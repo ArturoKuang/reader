@@ -279,7 +279,10 @@ final class TTSPlayerHost {
     private var observer: NSObjectProtocol?
     private(set) var isVisible = false
 
+    /// `pane` must be a plain container. An `NSSplitView` would arrange the pill as a pane
+    /// and pin it top and bottom, which shrinks the window to the pill's height.
     init(pane: NSView) {
+        assert(!(pane is NSSplitView), "The Read Aloud pill must float over the panes, not join the split view")
         self.pane = pane
         view.translatesAutoresizingMaskIntoConstraints = false
         pane.postsFrameChangedNotifications = true
