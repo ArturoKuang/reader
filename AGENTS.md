@@ -56,6 +56,8 @@ It prints one line per check and only the error lines of a failure. Full logs go
 
 **CI:** every pull request to `main` runs all five checks (the same as `Scripts/check.sh all`) in `.github/workflows/checks.yml` on the self-hosted Mac mini runner. CI names the checks (`Scripts/check.sh core sync mobile spec app`), so a missing tool fails the run instead of being skipped. Wait for it to pass before merging. Fork PRs don't run it. That workflow never packages, signs, or publishes: releases happen only in `release-main.yml`.
 
+**Formal verification, static analysis & hooks:** `.github/workflows/formal-verify.yml` (also a prerequisite gate on `release-main.yml`) runs `./Scripts/formal-verify.sh` on `macmini-ci`: G0 static analysis + architectural/code-quality ratchet (`.ci/quality-ratchet.json`), G1 TLA+/TLC models + negative canary kill proofs (`formal/tla/`), G2 Swift/mobile formal conformance harnesses, and G3 anti-cheat & sync-commit drift checks (`formal/manifest.json`). Install local pre-commit/pre-push hooks once with `./Scripts/install-hooks.sh`, and read `.cursor/skills/formal-verify-reader/SKILL.md` whenever changing sync, vault owned blocks, or updater code.
+
 Setup the checks need:
 
 - Xcode (Swift 5.9+; the TTS package needs Swift 6.2 and macOS 15) and `brew install xcodegen`.
