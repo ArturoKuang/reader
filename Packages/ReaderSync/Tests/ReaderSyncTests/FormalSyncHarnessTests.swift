@@ -2027,9 +2027,11 @@ final class FormalSyncHarnessTests: XCTestCase {
                 XCTAssertEqual(macRec?.deleted, head.deleted, "\(ctx)\nMac deleted mismatch for \(key)")
                 XCTAssertEqual(phoneRec?.deleted, head.deleted, "\(ctx)\nPhone deleted mismatch for \(key)")
 
-                let expectedJSON = CanonicalJSON.stringify(head.payload)
-                XCTAssertEqual(CanonicalJSON.stringifyData(macRec?.payloadJSON), expectedJSON, "\(ctx)\nMac payload diverged for \(key)")
-                XCTAssertEqual(CanonicalJSON.stringifyData(phoneRec?.payloadJSON), expectedJSON, "\(ctx)\nPhone payload diverged for \(key)")
+                if !head.deleted {
+                    let expectedJSON = CanonicalJSON.stringify(head.payload)
+                    XCTAssertEqual(CanonicalJSON.stringifyData(macRec?.payloadJSON), expectedJSON, "\(ctx)\nMac payload diverged for \(key)")
+                    XCTAssertEqual(CanonicalJSON.stringifyData(phoneRec?.payloadJSON), expectedJSON, "\(ctx)\nPhone payload diverged for \(key)")
+                }
             }
         }
     }

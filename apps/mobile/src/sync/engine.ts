@@ -296,10 +296,43 @@ export class SyncEngine {
   /** Try paused uploads again. A successful upload clears storageFull. */
   async recheckStorage(): Promise<void> {
     if (!this.state.storageFull && this.state.pausedBookIds.length === 0) return;
+    let serverBooks: BookListItem[] | null = null;
     for (const bookId of [...this.state.pausedBookIds]) {
       const bytes = this.pausedBytes.get(bookId);
       const book = this.state.books.find((item) => item.bookId === bookId);
-      if (!bytes || !book) continue;
+      if (!book) continue;
+      if (!bytes) {
+        // After an app restart pausedBytes is empty; check whether the server already has the blob.
+        try {
+          if (serverBooks === null) {
+            serverBooks = (await this.deps.transport.books()).books;
+          }
+          const remote = serverBooks.find((item) => item.bookId === bookId);
+          let alreadyStored =
+            remote !== undefined &&
+            ((remote.sha256 === book.sha256 && remote.hasBlob) ||
+              remote.files.some((file) => file.sha256 === book.sha256 && file.hasBlob));
+          if (!alreadyStored) {
+            try {
+              await this.deps.transport.blob(book.sha256, book.size > 0 ? { start: 0, end: 0 } : undefined);
+              alreadyStored = true;
+            } catch (blobError) {
+              if (blobError instanceof SyncApiError && blobError.status === 404) {
+                alreadyStored = false;
+              } else {
+                throw blobError;
+              }
+            }
+          }
+          if (alreadyStored) {
+            this.clearPaused(bookId);
+          }
+        } catch (error) {
+          if (isRetryable(error)) continue;
+          throw error;
+        }
+        continue;
+      }
       try {
         await this.deps.transport.uploadBlob(book.sha256, bytes);
         this.clearPaused(bookId);

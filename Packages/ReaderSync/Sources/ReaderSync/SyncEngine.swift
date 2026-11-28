@@ -1,57 +1,6 @@
 import Foundation
 import ReaderCore
 
-public struct BookSyncSnapshot: Sendable {
-    public var fileURL: URL
-    public var fileData: Data
-    public var format: String
-    public var title: String
-    public var docId: String?
-    public var highlights: [HighlightEntry]
-    public var notes: [NoteEntry]
-    public var words: [WordEntry]
-    public var isPDF: Bool
-    public var page: Int?
-    public var pdfPoint: (x: Double, y: Double)?
-    public var cfi: String?
-
-    public init(
-        fileURL: URL,
-        fileData: Data,
-        format: String,
-        title: String,
-        docId: String?,
-        highlights: [HighlightEntry],
-        notes: [NoteEntry],
-        words: [WordEntry],
-        isPDF: Bool,
-        page: Int?,
-        pdfPoint: (x: Double, y: Double)?,
-        cfi: String?
-    ) {
-        self.fileURL = fileURL
-        self.fileData = fileData
-        self.format = format
-        self.title = title
-        self.docId = docId
-        self.highlights = highlights
-        self.notes = notes
-        self.words = words
-        self.isPDF = isPDF
-        self.page = page
-        self.pdfPoint = pdfPoint
-        self.cfi = cfi
-    }
-
-    public var sha256: String { SHA256.hex(fileData) }
-    public var fingerprint: String { SHA256.fingerprint(fileData) }
-}
-
-public protocol SyncVaultWriting: AnyObject {
-    /// Project accepted records into the Mac vault. Must never write conflict-copy files.
-    func applyAcceptedRecords(_ records: [RecordEnvelope], vaultRoot: URL?) throws
-}
-
 public final class SyncEngine: @unchecked Sendable {
     public let store: SyncStore
     public let credentials: CredentialStoring
@@ -213,20 +162,20 @@ public final class SyncEngine: @unchecked Sendable {
     public func resolve(conflict: OpenConflict, choice: ConflictChoice) async throws {
         let macIds = Set(devices.filter(\.isMac).map(\.deviceId) + [macDeviceId])
         let prepared = try ConflictResolution.prepare(conflict: conflict, choice: choice, macDeviceIds: macIds)
-        _ = try await api.resolve(conflictId: conflict.conflictId, request: prepared.request)
+        let resolved = try await api.resolve(conflictId: conflict.conflictId, request: prepared.request)
         store.removeConflict(conflict.conflictId)
         // Apply the winning record through the normal vault writer, never as a conflict file.
         let envelope = RecordEnvelope(
             bookId: conflict.bookId,
             kind: conflict.kind,
             recordId: conflict.recordId,
-            version: conflict.baseVersion + 1,
-            baseVersion: conflict.baseVersion,
+            version: resolved.version,
+            baseVersion: prepared.request.baseVersion,
             deleted: prepared.request.deleted,
             deviceId: macDeviceId,
             changeId: prepared.request.changeId,
             clientTime: isoNow(),
-            seq: nil,
+            seq: resolved.seq,
             payload: prepared.request.payload,
             conflict: nil
         )
@@ -366,6 +315,22 @@ public final class SyncEngine: @unchecked Sendable {
         pendingProjectionRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
     }
 
+    private func unprojectedRemoteKeys(for bookId: String) -> Set<RecordKey> {
+        let localDeviceId = macDeviceId
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(
+            pendingProjectionRecords
+                .filter { $0.bookId == bookId && $0.deviceId != localDeviceId }
+                .map { RecordKey(bookId: $0.bookId, kind: $0.kind, recordId: $0.recordId) }
+        )
+    }
+
+    private static func deterministicBatchId(for items: [OutboxItem]) -> String {
+        let material = items.map(\.changeId).joined(separator: ",")
+        return "b_" + String(SHA256.hex(Data(material.utf8)).prefix(32))
+    }
+
     private func enqueueLocalRecords(_ snapshot: BookSyncSnapshot, bookId: String) {
         var liveKeys = Set<RecordKey>()
 
@@ -416,11 +381,13 @@ public final class SyncEngine: @unchecked Sendable {
         }
 
         // Propagate local deletions as tombstones so deleted notes, highlights, and words
-        // stay deleted instead of being resurrected by sync pulls.
+        // stay deleted instead of being resurrected by sync pulls. Never tombstone records
+        // that were pulled from a peer and have not yet been projected into the open session.
+        let unprojectedRemote = unprojectedRemoteKeys(for: bookId)
         let deletableKinds: Set<RecordKind> = [.highlight, .note, .word, .lookup]
         for stored in store.records(bookId: bookId) where deletableKinds.contains(stored.kind) && !stored.deleted {
             let key = RecordKey(bookId: bookId, kind: stored.kind, recordId: stored.recordId)
-            if !liveKeys.contains(key) {
+            if !liveKeys.contains(key) && !unprojectedRemote.contains(key) {
                 enqueue(kind: stored.kind, recordId: stored.recordId, payload: nil, deleted: true)
             }
         }
@@ -438,12 +405,17 @@ public final class SyncEngine: @unchecked Sendable {
     }
 
     private func pushOutbox() async throws {
-        let items = store.outbox()
+        let items = store.outbox().sorted { lhs, rhs in
+            if lhs.bookId != rhs.bookId { return lhs.bookId < rhs.bookId }
+            if lhs.kind.rawValue != rhs.kind.rawValue { return lhs.kind.rawValue < rhs.kind.rawValue }
+            if lhs.recordId != rhs.recordId { return lhs.recordId < rhs.recordId }
+            return lhs.changeId < rhs.changeId
+        }
         guard !items.isEmpty else { return }
         // One change per key already ensured by mergeOutbox. Group into batches of <= 500.
         let batches = stride(from: 0, to: items.count, by: 500).map { Array(items[$0..<min($0 + 500, items.count)]) }
         for batchItems in batches {
-            let batchId = batchItems.first?.batchId ?? newBatchId()
+            let batchId = Self.deterministicBatchId(for: batchItems)
             let changes: [PushChange] = batchItems.map { item in
                 let payload = item.payloadJSON.flatMap { try? JSONSupport.object(from: $0) }
                 return PushChange(
@@ -508,6 +480,7 @@ public final class SyncEngine: @unchecked Sendable {
                 store.resetForNewServer()
                 since = 0
                 store.serverId = page.serverId
+                health.serverId = page.serverId
                 continue
             }
             for change in page.changes {
@@ -515,6 +488,8 @@ public final class SyncEngine: @unchecked Sendable {
                     if let data = try? JSONSupport.data(conflictJSON(conflict)) {
                         store.saveConflict(conflict, json: data)
                     }
+                } else {
+                    store.removeConflicts(bookId: change.bookId, kind: change.kind, recordId: change.recordId)
                 }
                 if let existing = store.record(bookId: change.bookId, kind: change.kind, recordId: change.recordId), existing.dirty {
                     // Never overwrite a dirty local record; push and let the server decide.
@@ -547,6 +522,7 @@ public final class SyncEngine: @unchecked Sendable {
                     store.saveConflict(conflict, json: data)
                 }
             }
+            store.pruneConflicts(keepingIds: Set(listed.map(\.conflictId)))
         }
     }
 

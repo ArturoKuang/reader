@@ -483,6 +483,23 @@ public final class SyncStore: @unchecked Sendable {
         }
     }
 
+    public func removeConflicts(bookId: String, kind: RecordKind, recordId: String) {
+        withLock {
+            try? exec(
+                "DELETE FROM conflicts WHERE book_id = ?1 AND kind = ?2 AND record_id = ?3;",
+                binds: [valueParam(bookId), valueParam(kind.rawValue), valueParam(recordId)]
+            )
+        }
+    }
+
+    public func pruneConflicts(keepingIds activeIds: Set<String>) {
+        withLock {
+            for conflict in conflicts() where !activeIds.contains(conflict.conflictId) {
+                try? exec("DELETE FROM conflicts WHERE conflict_id = ?1;", binds: [valueParam(conflict.conflictId)])
+            }
+        }
+    }
+
     public func conflicts() -> [OpenConflict] {
         withLock {
 
