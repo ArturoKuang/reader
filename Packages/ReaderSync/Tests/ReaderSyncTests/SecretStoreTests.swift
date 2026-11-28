@@ -284,8 +284,11 @@ final class KeychainItemBackendLiveTests: XCTestCase {
             _ = backend.remove(account: SecretStore.bundleAccount)
             _ = backend.remove(account: "openai")
         }
+        // An SSH session has no access to the GUI user's login keychain.
+        let first = backend.write(account: "openai", secret: "sk-old")
+        try XCTSkipIf(first == errSecInteractionNotAllowed, "The login keychain is not available in this session (run from the logged-in desktop session)")
+        XCTAssertEqual(first, errSecSuccess)
         XCTAssertEqual(backend.read(account: SecretStore.bundleAccount), .notFound)
-        XCTAssertEqual(backend.write(account: "openai", secret: "sk-old"), errSecSuccess)
 
         let store = SecretStore(backend: backend)
         XCTAssertEqual(store.load(account: "openai"), "sk-old")
