@@ -55,7 +55,7 @@ final class AnnotationTests: XCTestCase {
             bookPath: "/Book.pdf",
             annotations: [
                 Annotation(highlight: HighlightEntry(id: "h1", color: 1, page: 1, quote: "hard to vary"), note: nil),
-                Annotation(highlight: nil, note: note),
+                Annotation(orphanNote: note),
             ]
         )
         XCTAssertEqual(VaultNoteFile.blocks(written).map(\.id), ["h1"])
@@ -296,7 +296,7 @@ final class AnnotationTests: XCTestCase {
             highlight: HighlightEntry(id: "h1", color: 4, cfi: "epubcfi(/6/10!/4,/1:211,/1:222)", quote: "hard to vary", section: "Chapter 4", noteID: "n1"),
             note: NoteEntry(id: "n1", cfi: "epubcfi(/6/10!/4,/1:211,/1:222)", quote: "hard to vary", section: "Chapter 4", body: "added later")
         )
-        let kept = Annotation(highlight: nil, note: NoteEntry(id: "n-old", quote: "handwritten passage", body: "my outline note"))
+        let kept = Annotation(orphanNote: NoteEntry(id: "n-old", quote: "handwritten passage", body: "my outline note"))
         let updated = VaultAnnotationSync.render(existing: original, bookPath: "/book.epub", annotations: [linked, kept], removeIDs: [])
         XCTAssertTrue(updated.hasPrefix(user))
         let blocks = VaultNoteFile.blocks(updated)

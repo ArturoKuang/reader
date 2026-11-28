@@ -20,20 +20,77 @@ public struct AnnotationAnchor: Equatable, Sendable {
     }
 }
 
-/// A highlight and the note attached to it, or a legacy note that has no highlight.
+/// A highlight, a highlight paired with its note, or a legacy standalone note.
+/// Backed by a closed sum type (`Content`) so an empty `(nil, nil)` annotation cannot be constructed.
 public struct Annotation: Equatable, Sendable, Identifiable {
-    public var highlight: HighlightEntry?
-    public var note: NoteEntry?
-
-    public init(highlight: HighlightEntry?, note: NoteEntry?) {
-        self.highlight = highlight
-        self.note = note
+    public enum Content: Equatable, Sendable {
+        case highlight(HighlightEntry)
+        case annotated(HighlightEntry, NoteEntry)
+        case orphanNote(NoteEntry)
     }
 
-    public var id: String { highlight?.id ?? note?.id ?? "" }
-    public var quote: String { highlight?.quote ?? note?.quote ?? "" }
+    public var content: Content
+
+    public init(content: Content) {
+        self.content = content
+    }
+
+    public init(highlight: HighlightEntry, note: NoteEntry? = nil) {
+        if let note {
+            self.content = .annotated(highlight, note)
+        } else {
+            self.content = .highlight(highlight)
+        }
+    }
+
+    public init(orphanNote note: NoteEntry) {
+        self.content = .orphanNote(note)
+    }
+
+    public init?(highlight: HighlightEntry?, note: NoteEntry?) {
+        switch (highlight, note) {
+        case let (.some(h), .some(n)):
+            self.content = .annotated(h, n)
+        case let (.some(h), .none):
+            self.content = .highlight(h)
+        case let (.none, .some(n)):
+            self.content = .orphanNote(n)
+        case (.none, .none):
+            return nil
+        }
+    }
+
+    public var highlight: HighlightEntry? {
+        switch content {
+        case .highlight(let h), .annotated(let h, _): return h
+        case .orphanNote: return nil
+        }
+    }
+
+    public var note: NoteEntry? {
+        switch content {
+        case .annotated(_, let n), .orphanNote(let n): return n
+        case .highlight: return nil
+        }
+    }
+
+    public var id: String {
+        switch content {
+        case .highlight(let h), .annotated(let h, _): return h.id
+        case .orphanNote(let n): return n.id
+        }
+    }
+
+    public var quote: String {
+        switch content {
+        case .highlight(let h), .annotated(let h, _): return h.quote
+        case .orphanNote(let n): return n.quote
+        }
+    }
+
     public var body: String { note?.body ?? "" }
-    public var color: Int { highlight?.color ?? 1 }
+    public var color: Int { highlight?.color ?? HighlightColor.yellow.rawValue }
+    public var highlightColor: HighlightColor { HighlightColor.clamping(color) }
     public var page: Int? { highlight?.page ?? note?.page }
     public var cfi: String? { highlight?.cfi ?? note?.cfi }
     public var section: String? {
@@ -47,7 +104,7 @@ public struct Annotation: Equatable, Sendable, Identifiable {
     public var hasNote: Bool { note != nil }
 }
 
-public enum AnnotationKind: Equatable, Sendable {
+public enum AnnotationKind: Hashable, Equatable, Sendable {
     case all
     case notes
     case color(Int)
@@ -87,39 +144,59 @@ public enum PassageIdentity {
 }
 
 public enum AnnotationIndex {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    private struct PassageKey: Hashable {
+        let quote: String
+        let page: Int?
+        let cfi: String?
+
+        init(quote: String, page: Int?, cfi: String?) {
+            self.quote = quote
+            self.page = page
+            self.cfi = PassageIdentity.cfi(cfi)
+        }
+    }
+
     public static func items(highlights: [HighlightEntry], notes: [NoteEntry]) -> [Annotation] {
         let notesByID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var usedNotes = Set<String>()
+        usedNotes.reserveCapacity(notes.count)
         var joined: [Annotation] = []
+        joined.reserveCapacity(highlights.count + notes.count)
+        var firstHighlightByPassage: [PassageKey: Int] = [:]
+        firstHighlightByPassage.reserveCapacity(highlights.count)
         for highlight in highlights {
             let note = highlight.noteID.flatMap { notesByID[$0] }
             if let note { usedNotes.insert(note.id) }
+            let key = PassageKey(quote: highlight.quote, page: highlight.page, cfi: highlight.cfi)
+            if firstHighlightByPassage[key] == nil {
+                firstHighlightByPassage[key] = joined.count
+            }
             joined.append(Annotation(highlight: highlight, note: note))
         }
         for note in notes where !usedNotes.contains(note.id) {
-            if let index = joined.firstIndex(where: { samePassage($0, as: note) && $0.highlight != nil }) {
-                if joined[index].note == nil {
-                    joined[index] = Annotation(highlight: joined[index].highlight, note: note)
+            let key = PassageKey(quote: note.quote, page: note.page, cfi: note.cfi)
+            if let index = firstHighlightByPassage[key] {
+                if joined[index].note == nil, let highlight = joined[index].highlight {
+                    joined[index] = Annotation(highlight: highlight, note: note)
                 }
                 continue
             }
-            joined.append(Annotation(highlight: nil, note: note))
+            joined.append(Annotation(orphanNote: note))
         }
         return sort(joined, .position)
     }
 
-    /// A highlight and a note written again under the highlight's id describe one passage.
-    private static func samePassage(_ item: Annotation, as note: NoteEntry) -> Bool {
-        PassageIdentity.same(quote: item.quote, page: item.page, cfi: item.cfi, otherQuote: note.quote, otherPage: note.page, otherCFI: note.cfi)
-    }
-
     public static func grouped(_ items: [Annotation]) -> [AnnotationGroup] {
         var groups: [AnnotationGroup] = []
+        var indexByTitle: [String: Int] = [:]
         for item in items {
             let title = item.section ?? item.page.map { "Page \($0)" } ?? "Notes"
-            if let index = groups.firstIndex(where: { $0.title == title }) {
+            if let index = indexByTitle[title] {
                 groups[index].items.append(item)
             } else {
+                indexByTitle[title] = groups.count
                 groups.append(AnnotationGroup(title: title, items: [item]))
             }
         }
@@ -150,15 +227,19 @@ public enum AnnotationIndex {
     }
 
     public static func sort(_ items: [Annotation], _ order: AnnotationSort) -> [Annotation] {
+        guard items.count > 1 else { return items }
+        let keyed = items.map { (item: $0, key: positionKey($0)) }
         switch order {
         case .position:
-            return items.sorted { positionKey($0) < positionKey($1) }
+            return keyed.sorted { $0.key < $1.key }.map(\.item)
         case .recentlyEdited:
-            return items.sorted { lhs, rhs in
-                if lhs.editedAt.isEmpty != rhs.editedAt.isEmpty { return !lhs.editedAt.isEmpty }
-                if lhs.editedAt != rhs.editedAt { return lhs.editedAt > rhs.editedAt }
-                return positionKey(lhs) < positionKey(rhs)
-            }
+            return keyed.sorted { lhs, rhs in
+                let leftEdited = lhs.item.editedAt
+                let rightEdited = rhs.item.editedAt
+                if leftEdited.isEmpty != rightEdited.isEmpty { return !leftEdited.isEmpty }
+                if leftEdited != rightEdited { return leftEdited > rightEdited }
+                return lhs.key < rhs.key
+            }.map(\.item)
         }
     }
 
@@ -225,7 +306,7 @@ public enum AnnotationIndex {
     }
 
     private static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: posixLocale)
     }
 
     /// Page, then top-of-page first (PDF y grows upward), then x. EPUB uses spine index and CFI offset;
@@ -283,14 +364,14 @@ public enum AnnotationEdit {
                 body: ""
             )
             package.notes.notes.append(note)
-            return Annotation(highlight: nil, note: note)
+            return Annotation(orphanNote: note)
         }
         if let existing = AnnotationIndex.highlight(matchingQuote: selection.text, page: selection.page, cfi: selection.cfi, rects: selection.rects, prefix: selection.prefix, suffix: selection.suffix, in: package.highlights.highlights) {
             // A note attached to a highlight always reuses the highlight's id (spec / Android).
             let linked = existing.noteID ?? existing.id
             addNote(toHighlight: existing.id, noteID: linked, now: now, package: &package)
             let note = package.notes.notes.first { $0.id == linked }
-            let highlight = package.highlights.highlights.first { $0.id == existing.id }
+            let highlight = package.highlights.highlights.first { $0.id == existing.id } ?? existing
             return Annotation(highlight: highlight, note: note)
         }
         // New highlight + note: both records share the highlight id, even if the
@@ -352,13 +433,32 @@ public enum AnnotationEdit {
 
     /// Removes a note that repeats a highlight's passage after the note was saved under the highlight's id.
     public static func dropDuplicateNotes(highlights: inout [HighlightEntry], notes: inout [NoteEntry]) {
+        guard !highlights.isEmpty, !notes.isEmpty else { return }
+        struct PassageKey: Hashable {
+            let quote: String
+            let page: Int?
+            let cfi: String?
+            init(quote: String, page: Int?, cfi: String?) {
+                self.quote = quote
+                self.page = page
+                self.cfi = PassageIdentity.cfi(cfi)
+            }
+        }
+        var linkedNoteIDs = Set<String>()
+        var firstHighlightHasNote: [PassageKey: Bool] = [:]
+        firstHighlightHasNote.reserveCapacity(highlights.count)
+        for highlight in highlights {
+            if let noteID = highlight.noteID { linkedNoteIDs.insert(noteID) }
+            let key = PassageKey(quote: highlight.quote, page: highlight.page, cfi: highlight.cfi)
+            if firstHighlightHasNote[key] == nil {
+                firstHighlightHasNote[key] = (highlight.noteID != nil)
+            }
+        }
         notes.removeAll { note in
             // With a repeated quote, the first matching passage may belong to another note.
-            if highlights.contains(where: { $0.noteID == note.id }) { return false }
-            guard let highlight = highlights.first(where: {
-                PassageIdentity.same(quote: $0.quote, page: $0.page, cfi: $0.cfi, otherQuote: note.quote, otherPage: note.page, otherCFI: note.cfi)
-            }) else { return false }
-            return highlight.noteID != nil
+            if linkedNoteIDs.contains(note.id) { return false }
+            let key = PassageKey(quote: note.quote, page: note.page, cfi: note.cfi)
+            return firstHighlightHasNote[key] == true
         }
     }
 
@@ -410,14 +510,29 @@ public enum AnnotationEdit {
         remove(ids: [id], package: &package)
     }
 
+    private static func lookupTables(in package: SidecarPackage) -> (byID: [String: Annotation], byNote: [String: Annotation]) {
+        let all = AnnotationIndex.items(highlights: package.highlights.highlights, notes: package.notes.notes)
+        var byID: [String: Annotation] = [:]
+        var byNote: [String: Annotation] = [:]
+        byID.reserveCapacity(all.count)
+        byNote.reserveCapacity(all.count)
+        for item in all {
+            if byID[item.id] == nil { byID[item.id] = item }
+            if let noteID = item.note?.id, byNote[noteID] == nil { byNote[noteID] = item }
+            if let noteID = item.highlight?.noteID, byNote[noteID] == nil { byNote[noteID] = item }
+        }
+        return (byID, byNote)
+    }
+
     /// Drops every selected annotation. Remaining highlights and notes keep their relative order.
     /// A highlight takes its linked note with it. Passing the previous arrays to `restore` puts the batch back.
     public static func remove(ids: Set<String>, package: inout SidecarPackage) {
         guard !ids.isEmpty else { return }
+        let tables = lookupTables(in: package)
         var highlightIDs = Set<String>()
         var noteIDs = ids
         for id in ids {
-            guard let item = AnnotationIndex.resolve(id: id, in: package) else { continue }
+            guard let item = tables.byID[id] ?? tables.byNote[id] else { continue }
             if let highlight = item.highlight { highlightIDs.insert(highlight.id) }
             if let noteID = item.highlight?.noteID { noteIDs.insert(noteID) }
             if let noteID = item.note?.id { noteIDs.insert(noteID) }
@@ -433,7 +548,8 @@ public enum AnnotationEdit {
 
     public static func recolor(ids: Set<String>, color: Int, package: inout SidecarPackage) {
         guard HighlightPalette.isValid(color) else { return }
-        let highlightIDs = Set(ids.compactMap { AnnotationIndex.resolve(id: $0, in: package)?.highlight?.id })
+        let tables = lookupTables(in: package)
+        let highlightIDs = Set(ids.compactMap { (tables.byID[$0] ?? tables.byNote[$0])?.highlight?.id })
         for index in package.highlights.highlights.indices where highlightIDs.contains(package.highlights.highlights[index].id) {
             package.highlights.highlights[index].color = color
         }
@@ -586,7 +702,8 @@ public enum VaultAnnotationSync {
         var text = updatingLocations
             ? blocks.reduce(existing) { VaultNoteFile.upsert($0, block: $1) }
             : VaultNoteFile.upsertPreservingLocations(existing, blocks: blocks)
-        for id in removeIDs where !blocks.contains(where: { $0.id == id }) {
+        let blockIDs = Set(blocks.map(\.id))
+        for id in removeIDs where !blockIDs.contains(id) {
             text = OwnedBlocks.remove(text, id: id)
         }
         return text

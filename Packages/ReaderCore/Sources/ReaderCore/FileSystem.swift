@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public protocol FileSystem {
     func exists(_ path: String) -> Bool
@@ -41,11 +46,18 @@ public struct LocalFileSystem: FileSystem {
     public func write(_ path: String, _ data: Data) throws {
         let url = URL(fileURLWithPath: path)
         let temporary = url.deletingLastPathComponent().appendingPathComponent(".reader-\(UUID().uuidString).tmp")
-        try data.write(to: temporary)
-        if files.fileExists(atPath: path) {
-            try files.removeItem(at: url)
+        do {
+            try data.write(to: temporary)
+            if DarwinOrGlibcRename(temporary.path, url.path) != 0 {
+                let code = errno
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [
+                    NSLocalizedDescriptionKey: String(cString: strerror(code)),
+                ])
+            }
+        } catch {
+            try? files.removeItem(at: temporary)
+            throw error
         }
-        try files.moveItem(at: temporary, to: url)
     }
 
     public func createDirectory(_ path: String) throws {
@@ -88,4 +100,12 @@ extension FileSystem {
         }
         try write(path, data)
     }
+}
+
+private func DarwinOrGlibcRename(_ from: String, _ to: String) -> Int32 {
+    #if canImport(Darwin)
+    return Darwin.rename(from, to)
+    #elseif canImport(Glibc)
+    return Glibc.rename(from, to)
+    #endif
 }

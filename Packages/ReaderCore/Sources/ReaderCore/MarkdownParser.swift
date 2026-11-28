@@ -98,25 +98,36 @@ public enum MarkdownParser {
 
     // MARK: - Block patterns
 
-    static func match(_ line: String, _ pattern: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let result = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+    private static func compile(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    static func match(_ line: String, _ regex: NSRegularExpression) -> [String]? {
+        guard let result = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
         return (0..<result.numberOfRanges).map { Range(result.range(at: $0), in: line).map { String(line[$0]) } ?? "" }
     }
 
-    private static let atx = "^ {0,3}(#{1,6})(?:[ ]+(.*?))?[ ]*$"
-    private static let fence = "^( {0,3})(`{3,}|~{3,})[ ]*([^`]*)$"
-    private static let rule = "^ {0,3}([-*_])(?:[ ]*\\1){2,}[ ]*$"
-    private static let marker = "^( {0,3})([-+*]|\\d{1,9}[.)])(?:( +)(.*))?$"
-    private static let quote = "^ {0,3}> ?(.*)$"
-    private static let footnote = "^ {0,3}\\[\\^([^\\]\\s]+)\\]:[ ]*(.*)$"
-    private static let reference = "^ {0,3}\\[([^\\]^][^\\]]*)\\]:[ ]*<?([^\\s>]+)>?(?:[ ]+[\"'(](.*)[\"')])?[ ]*$"
-    private static let delimiterRow = "^ {0,3}\\|?[ ]*:?-+:?[ ]*(\\|[ ]*:?-+:?[ ]*)*\\|?[ ]*$"
+    private static let atx = compile("^ {0,3}(#{1,6})(?:[ ]+(.*?))?[ ]*$")
+    private static let fence = compile("^( {0,3})(`{3,}|~{3,})[ ]*([^`]*)$")
+    private static let rule = compile("^ {0,3}([-*_])(?:[ ]*\\1){2,}[ ]*$")
+    private static let marker = compile("^( {0,3})([-+*]|\\d{1,9}[.)])(?:( +)(.*))?$")
+    private static let quote = compile("^ {0,3}> ?(.*)$")
+    private static let footnote = compile("^ {0,3}\\[\\^([^\\]\\s]+)\\]:[ ]*(.*)$")
+    private static let reference = compile("^ {0,3}\\[([^\\]^][^\\]]*)\\]:[ ]*<?([^\\s>]+)>?(?:[ ]+[\"'(](.*)[\"')])?[ ]*$")
+    private static let delimiterRow = compile("^ {0,3}\\|?[ ]*:?-+:?[ ]*(\\|[ ]*:?-+:?[ ]*)*\\|?[ ]*$")
+    private static let closingHashes = compile("^(.*?)(?:^|[ ]+)#+$")
+    private static let calloutHead = compile("^\\[!([A-Za-z-]+)\\]([-+]?)[ ]*(.*)$")
+    private static let setextRule = compile("^ {0,3}(=+|-+)[ ]*$")
+    private static let taskBox = compile("^\\[([ xX])\\](?:[ ]+(.*))?$")
+    private static let inlineLinkTitle = compile("^(.*?)[ \\n]+[\"'](.*)[\"']$")
+    private static let autolinkPattern = compile("^(https?://|mailto:)[^\\s<>]+$")
 
     private static func interrupts(_ line: String) -> Bool {
         if match(line, atx) != nil || match(line, fence) != nil || match(line, rule) != nil || match(line, quote) != nil { return true }
         if line.trimmed.hasPrefix("$$") { return true }
-        if let item = match(line, marker), !item[4].isEmpty { return !item[2].first!.isNumber || item[2].hasPrefix("1") }
+        if let item = match(line, marker), !item[4].isEmpty, let first = item[2].first {
+            return !first.isNumber || item[2].hasPrefix("1")
+        }
         return false
     }
 
@@ -224,7 +235,7 @@ public enum MarkdownParser {
                     result.append((.math(math), start))
                 } else if let found = match(line, atx) {
                     var text = found[2]
-                    if let closing = match(text, "^(.*?)(?:^|[ ]+)#+$") { text = closing[1] }
+                    if let closing = match(text, closingHashes) { text = closing[1] }
                     result.append((heading(found[1].count, text), start))
                     i += 1
                 } else if match(line, rule) != nil {
@@ -240,7 +251,7 @@ public enum MarkdownParser {
                         } else { break }
                         i += 1
                     }
-                    if let head = match(expandingTabs(inner.first ?? ""), "^\\[!([A-Za-z-]+)\\]([-+]?)[ ]*(.*)$") {
+                    if let head = match(expandingTabs(inner.first ?? ""), calloutHead) {
                         let type = head[1].lowercased()
                         let title = head[3].isEmpty ? [.text(type.capitalized)] : inline(head[3])
                         let fold: MarkdownCalloutFold = head[2] == "-" ? .collapsed : head[2] == "+" ? .expanded : .fixed
@@ -291,7 +302,7 @@ public enum MarkdownParser {
                     i += 1
                     var level = 0
                     while i < lines.count, !flat[i].trimmed.isEmpty {
-                        if let setext = match(flat[i], "^ {0,3}(=+|-+)[ ]*$") {
+                        if let setext = match(flat[i], setextRule) {
                             level = setext[1].hasPrefix("=") ? 1 : 2
                             i += 1
                             break
@@ -348,8 +359,11 @@ public enum MarkdownParser {
         }
 
         private mutating func list(_ lines: [String], _ flat: [String], _ i: inout Int, depth: Int) -> MarkdownBlock {
-            let first = match(flat[i], marker)!
-            let ordered = first[2].first!.isNumber
+            guard let first = match(flat[i], marker), let firstChar = first[2].first else {
+                i += 1
+                return .paragraph([])
+            }
+            let ordered = firstChar.isNumber
             let kind = first[2].last
             var items: [MarkdownListItem] = []
             var tight = true
@@ -374,7 +388,7 @@ public enum MarkdownParser {
                 }
                 if blank, i < lines.count, let next = match(flat[i], marker), next[2].last == kind { tight = false }
                 var task: Bool?
-                if let box = match(body[0], "^\\[([ xX])\\](?:[ ]+(.*))?$") {
+                if let box = match(body[0], taskBox) {
                     task = box[1] != " "
                     body[0] = box[2]
                 }
@@ -556,7 +570,7 @@ public enum MarkdownParser {
                         if after < end, c[after] == "(", let paren = bracketEnd(after, end, "(", ")") {
                             var body = String(c[(after + 1)..<paren]).trimmed
                             var title: String?
-                            if let found = match(body, "^(.*?)[ \\n]+[\"'](.*)[\"']$") { body = found[1]; title = found[2] }
+                            if let found = match(body, inlineLinkTitle) { body = found[1]; title = found[2] }
                             if body.hasPrefix("<"), body.hasSuffix(">") { body = String(body.dropFirst().dropLast()) }
                             destination = (body, title)
                             after = paren + 1
@@ -579,7 +593,7 @@ public enum MarkdownParser {
                 }
                 if ch == "<", let close = find(">", i + 1, end) {
                     let body = String(c[(i + 1)..<close])
-                    if match(body, "^(https?://|mailto:)[^\\s<>]+$") != nil {
+                    if match(body, autolinkPattern) != nil {
                         emit(.link([.text(body)], url: body, title: nil))
                         i = close + 1
                         continue

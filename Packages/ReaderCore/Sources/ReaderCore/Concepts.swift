@@ -9,11 +9,9 @@ public enum ConceptMatching {
     public static func range(of term: String, in text: String) -> Range<String.Index>? {
         let needle = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return nil }
-        let haystack = text.lowercased()
-        let query = needle.lowercased()
-        var cursor = haystack.startIndex
-        while let found = haystack.range(of: query, range: cursor..<haystack.endIndex) {
-            if isWholeToken(found, in: haystack) { return found }
+        var cursor = text.startIndex
+        while let found = text.range(of: needle, options: [.caseInsensitive], range: cursor..<text.endIndex) {
+            if isWholeToken(found, in: text) { return found }
             cursor = found.upperBound
         }
         return nil
@@ -38,15 +36,27 @@ public enum ConceptMatching {
 
 /// Remembers concept labels for a passage so a note's body can change without matching the quote again.
 public final class ConceptLabelCache: @unchecked Sendable {
+    private let lock = NSLock()
     private var values: [String: [String]] = [:]
+    private static let maxEntries = 2_048
 
     public init() {}
 
     public func labels(id: String, quote: String, concepts: [Concept], chapter: Int?) -> [String] {
         let key = "\(id)\u{1}\(quote)\u{1}\(chapter ?? -1)\u{1}\(concepts.count)"
-        if let cached = values[key] { return cached }
+        lock.lock()
+        if let cached = values[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
         let labels = ConceptsFile.suggested(passage: quote, concepts: concepts, chapter: chapter).map(\.id)
+        lock.lock()
+        if values.count >= Self.maxEntries {
+            values.removeAll(keepingCapacity: true)
+        }
         values[key] = labels
+        lock.unlock()
         return labels
     }
 }

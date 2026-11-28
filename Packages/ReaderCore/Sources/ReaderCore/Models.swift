@@ -1,24 +1,140 @@
 import Foundation
 
-public enum HighlightPalette {
-    public static let count = 6
-    /// Unnamed swatches. Files store colors as 1...6. The hues match the design draft
-    /// so a highlight is recognizable; the UI labels them only by number.
-    public static let hex = ["F2C94C", "6FCF97", "56CCF2", "F28FB1", "BB6BD9", "F2994A"]
+/// Validated 1-based highlight color index (`1...HighlightPalette.count`).
+/// Implemented as a struct so the palette can grow without breaking exhaustive switches,
+/// while rejecting out-of-range integers at construction boundaries.
+public struct HighlightColor: RawRepresentable, Hashable, Codable, Sendable, CaseIterable, Identifiable {
+    public let rawValue: Int
+    public var id: Int { rawValue }
 
-    public static func isValid(_ color: Int) -> Bool {
-        (1...count).contains(color)
+    public static let yellow = HighlightColor(unchecked: 1)
+    public static let green = HighlightColor(unchecked: 2)
+    public static let blue = HighlightColor(unchecked: 3)
+    public static let pink = HighlightColor(unchecked: 4)
+    public static let purple = HighlightColor(unchecked: 5)
+    public static let orange = HighlightColor(unchecked: 6)
+
+    public static let allCases: [HighlightColor] = [.yellow, .green, .blue, .pink, .purple, .orange]
+
+    private init(unchecked rawValue: Int) {
+        self.rawValue = rawValue
     }
 
-    public static func rgb(_ color: Int) -> (r: Double, g: Double, b: Double)? {
-        guard isValid(color) else { return nil }
-        let hex = hex[color - 1]
-        guard let value = Int(hex, radix: 16) else { return nil }
+    public init?(rawValue: Int) {
+        guard (1...HighlightPalette.count).contains(rawValue) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(Int.self)
+        guard let color = HighlightColor(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid highlight color index: \(raw)")
+        }
+        self = color
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public static func clamping(_ rawValue: Int) -> HighlightColor {
+        HighlightColor(rawValue: rawValue) ?? .yellow
+    }
+
+    public var hex: String {
+        HighlightPalette.hex[rawValue - 1]
+    }
+
+    public var name: String {
+        HighlightPalette.names[rawValue - 1]
+    }
+
+    public var rgb: (r: Double, g: Double, b: Double) {
+        let value = Int(hex, radix: 16) ?? 0
         return (
             Double((value >> 16) & 0xff) / 255,
             Double((value >> 8) & 0xff) / 255,
             Double(value & 0xff) / 255
         )
+    }
+}
+
+public enum HighlightPalette {
+    public static let count = 6
+    /// Unnamed swatches. Files store colors as 1...6. The hues match the design draft
+    /// so a highlight is recognizable; the UI labels them only by number.
+    public static let hex = ["F2C94C", "6FCF97", "56CCF2", "F28FB1", "BB6BD9", "F2994A"]
+    public static let names = ["Yellow", "Green", "Blue", "Pink", "Purple", "Orange"]
+
+    public static func isValid(_ color: Int) -> Bool {
+        HighlightColor(rawValue: color) != nil
+    }
+
+    public static func rgb(_ color: Int) -> (r: Double, g: Double, b: Double)? {
+        HighlightColor(rawValue: color)?.rgb
+    }
+}
+
+/// Extensible sidecar document kind. Known cases are typed; unknown future kinds round-trip via `.other`.
+public enum SidecarKind: Equatable, Hashable, Sendable {
+    case notes
+    case words
+    case highlights
+    case marks
+    case other(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "notes": self = .notes
+        case "words": self = .words
+        case "highlights": self = .highlights
+        case "marks": self = .marks
+        default: self = .other(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .notes: return "notes"
+        case .words: return "words"
+        case .highlights: return "highlights"
+        case .marks: return "marks"
+        case .other(let raw): return raw
+        }
+    }
+}
+
+/// Authorship of a note. Eliminates the illegal `ai == false && provider != nil` combination.
+public enum NoteOrigin: Equatable, Sendable {
+    case reader
+    case ai(provider: String?)
+}
+
+/// Extensible note scope. Known scopes are typed; unknown future scopes round-trip via `.other`.
+public enum NoteScope: Equatable, Hashable, Sendable {
+    case passage
+    case chapter
+    case book
+    case other(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "passage": self = .passage
+        case "chapter": self = .chapter
+        case "book": self = .book
+        default: self = .other(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .passage: return "passage"
+        case .chapter: return "chapter"
+        case .book: return "book"
+        case .other(let raw): return raw
+        }
     }
 }
 
@@ -267,10 +383,19 @@ public struct FrontMatter: Equatable, Sendable {
         self.epubID = epubID
     }
 
+    public var sidecarKind: SidecarKind {
+        get { SidecarKind(rawValue: kind) }
+        set { kind = newValue.rawValue }
+    }
+
     public func withKind(_ kind: String) -> FrontMatter {
         var copy = self
         copy.kind = kind
         return copy
+    }
+
+    public func withKind(_ kind: SidecarKind) -> FrontMatter {
+        withKind(kind.rawValue)
     }
 
     public var displayTitle: String {
@@ -294,6 +419,25 @@ public struct NoteEntry: Equatable, Sendable, Identifiable {
     public var scope: String
     public var body: String
     public var extras: [String: JSONValue]
+
+    public var origin: NoteOrigin {
+        get { ai ? .ai(provider: provider) : .reader }
+        set {
+            switch newValue {
+            case .reader:
+                ai = false
+                provider = nil
+            case .ai(let name):
+                ai = true
+                provider = name
+            }
+        }
+    }
+
+    public var noteScope: NoteScope {
+        get { NoteScope(rawValue: scope) }
+        set { scope = newValue.rawValue }
+    }
 
     public init(
         id: String,

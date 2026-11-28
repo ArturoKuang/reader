@@ -100,7 +100,10 @@ public struct EPUBBook: Equatable, Sendable {
         let prefix = root == "." || root == "/" ? "" : root + "/"
         let metadata = XML.inner(of: "metadata", in: opf) ?? opf
         let title = XML.text(of: "dc:title", in: metadata) ?? Paths.stem(opfPath)
-        let identifier = XML.text(of: "dc:identifier", in: metadata) ?? ""
+        let uniqueIdentifierID = XML.elements(allIn: opf)
+            .first { $0.name == "package" || $0.name.hasSuffix(":package") }?
+            .attributes["unique-identifier"]
+        let identifier = Self.resolveIdentifier(in: metadata, uniqueIdentifierID: uniqueIdentifierID)
         let creator = XML.text(of: "dc:creator", in: metadata)
         var manifest: [String: (href: String, type: String, properties: String)] = [:]
         for element in XML.elements(named: "item", in: opf) {
@@ -165,6 +168,19 @@ public struct EPUBBook: Equatable, Sendable {
         })
     }
 
+    private static func resolveIdentifier(in metadata: String, uniqueIdentifierID: String?) -> String {
+        var candidates = XML.elements(named: "dc:identifier", in: metadata)
+        if candidates.isEmpty {
+            candidates = XML.elements(named: "identifier", in: metadata)
+        }
+        if let uniqueIdentifierID, !uniqueIdentifierID.isEmpty,
+           let matched = candidates.first(where: { $0.attributes["id"] == uniqueIdentifierID }),
+           let value = XML.textValue(of: matched) {
+            return value
+        }
+        return candidates.compactMap(XML.textValue(of:)).first ?? ""
+    }
+
     private static func tableOfContents(
         opf: String,
         manifest: [String: (href: String, type: String, properties: String)],
@@ -208,19 +224,28 @@ public struct EPUBBook: Equatable, Sendable {
 }
 
 public enum XHTMLText {
+    private static let blockTags: Set<String> = ["p", "div", "h1", "h2", "h3", "h4", "li", "br", "tr", "section", "blockquote"]
+
     public static func plain(_ xhtml: String) -> String {
         var source = xhtml
         source = drop(tag: "script", in: source)
         source = drop(tag: "style", in: source)
         var text = ""
+        text.reserveCapacity(source.count / 2)
         var index = source.startIndex
         while index < source.endIndex {
             if source[index] == "<" {
                 let rest = source[index...]
+                if rest.hasPrefix("<!--") {
+                    if let end = rest.range(of: "-->")?.upperBound {
+                        index = end
+                        continue
+                    }
+                    break
+                }
                 let name = tagName(rest)
                 if let close = rest.firstIndex(of: ">") {
-                    let block = ["p", "div", "h1", "h2", "h3", "h4", "li", "br", "tr", "section", "blockquote"].contains(name)
-                    if block && !text.hasSuffix("\n") { text.append("\n") }
+                    if blockTags.contains(name) && !text.hasSuffix("\n") { text.append("\n") }
                     index = source.index(after: close)
                     continue
                 }
@@ -303,10 +328,14 @@ enum XML {
             ?? elements(allIn: xml).first { $0.attributes[name] != nil }?.attributes[name]
     }
 
-    static func text(of name: String, in xml: String) -> String? {
-        guard let element = elements(named: name, in: xml).first else { return nil }
+    static func textValue(of element: XMLElement) -> String? {
         let value = plainText(element.inner).trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+
+    static func text(of name: String, in xml: String) -> String? {
+        guard let element = elements(named: name, in: xml).first else { return nil }
+        return textValue(of: element)
     }
 
     static func inner(of name: String, in xml: String) -> String? {
@@ -338,7 +367,26 @@ enum XML {
             if next >= xml.endIndex { break }
             let mark = xml[next]
             if mark == "/" || mark == "!" || mark == "?" {
-                if let close = xml[open...].firstIndex(of: ">") {
+                let tail = xml[open...]
+                if tail.hasPrefix("<!--") {
+                    if let end = tail.range(of: "-->")?.upperBound {
+                        index = end
+                        continue
+                    }
+                    break
+                }
+                if tail.hasPrefix("<![CDATA[") {
+                    if let end = tail.range(of: "]]>")?.upperBound {
+                        index = end
+                        continue
+                    }
+                    break
+                }
+                if mark == "?", let end = tail.range(of: "?>")?.upperBound {
+                    index = end
+                    continue
+                }
+                if let close = tail.firstIndex(of: ">") {
                     index = xml.index(after: close)
                     continue
                 }
@@ -374,8 +422,21 @@ enum XML {
         var cursor = start
         while cursor < xml.endIndex {
             let slice = xml[cursor...]
+            let nextComment = slice.range(of: "<!--")?.lowerBound
+            let nextCDATA = slice.range(of: "<![CDATA[")?.lowerBound
             let nextOpen = slice.range(of: openToken)?.lowerBound
             let nextClose = slice.range(of: closeToken)?.lowerBound
+            let nextTag = [nextOpen, nextClose].compactMap { $0 }.min()
+            if let nextComment, nextTag == nil || nextComment < nextTag! {
+                guard let end = xml[nextComment...].range(of: "-->")?.upperBound else { return nil }
+                cursor = end
+                continue
+            }
+            if let nextCDATA, nextTag == nil || nextCDATA < nextTag! {
+                guard let end = xml[nextCDATA...].range(of: "]]>")?.upperBound else { return nil }
+                cursor = end
+                continue
+            }
             if let nextClose, nextOpen == nil || nextClose < nextOpen! {
                 depth -= 1
                 guard let end = xml[nextClose...].firstIndex(of: ">") else { return nil }
@@ -385,13 +446,18 @@ enum XML {
                 let afterName = xml.index(nextOpen, offsetBy: openToken.count, limitedBy: xml.endIndex) ?? xml.endIndex
                 if afterName < xml.endIndex {
                     let boundary = xml[afterName]
-                    if boundary.isLetter || boundary == ":" || boundary == "-" { 
+                    if boundary.isLetter || boundary == ":" || boundary == "-" {
                         cursor = afterName
                         continue
                     }
                 }
-                depth += 1
                 guard let end = xml[nextOpen...].firstIndex(of: ">") else { return nil }
+                let beforeEnd = xml.index(before: end)
+                if beforeEnd >= afterName && xml[beforeEnd] == "/" {
+                    cursor = xml.index(after: end)
+                    continue
+                }
+                depth += 1
                 cursor = xml.index(after: end)
             } else {
                 return nil

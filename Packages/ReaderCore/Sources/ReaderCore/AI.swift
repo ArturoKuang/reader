@@ -193,10 +193,39 @@ public enum CodexCommand {
         return invocation(executable: executable, prompt: prompt, workingDirectory: workingDirectory, model: resolvedModel, effort: effort)
     }
 
+    private struct SolModelCacheEntry {
+        var mtime: Date?
+        var size: UInt64?
+        var model: String
+    }
+
+    private static let solModelLock = NSLock()
+    private static var solModelCache: [String: SolModelCacheEntry] = [:]
+
     /// Resolves the best available Sol model from `~/.codex/models_cache.json`, preferring `gpt-6.2-sol`
     /// and falling back to the highest available `*-sol` slug (e.g. `gpt-6.1-sol`).
     public static func resolveSolModel(home: String, fs: FileSystem = LocalFileSystem()) -> String {
         let cachePath = Paths.join(home, ".codex/models_cache.json")
+        if fs is LocalFileSystem {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: cachePath)
+            let mtime = attrs?[.modificationDate] as? Date
+            let size = (attrs?[.size] as? NSNumber)?.uint64Value
+            solModelLock.lock()
+            if let cached = solModelCache[cachePath], cached.mtime == mtime && cached.size == size {
+                solModelLock.unlock()
+                return cached.model
+            }
+            solModelLock.unlock()
+            let resolved = parseSolModel(cachePath: cachePath, fs: fs)
+            solModelLock.lock()
+            solModelCache[cachePath] = SolModelCacheEntry(mtime: mtime, size: size, model: resolved)
+            solModelLock.unlock()
+            return resolved
+        }
+        return parseSolModel(cachePath: cachePath, fs: fs)
+    }
+
+    private static func parseSolModel(cachePath: String, fs: FileSystem) -> String {
         guard let data = try? fs.read(cachePath),
               let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let models = root["models"] as? [[String: Any]] else {
@@ -669,14 +698,21 @@ public final class FastLookupRouter: @unchecked Sendable {
                 continue
             }
             let started = Date()
+            let output: CommandResult
             do {
-                let output = try runner.run(invocation, timeout: timeout) { _ in }
-                if output.cancelled { throw ReaderFailure("Stopped.") }
-                if output.timedOut {
-                    recordFailure(provider: candidate.provider)
-                    lastError = ReaderFailure("\(candidate.label) timed out.")
-                    continue
-                }
+                output = try runner.run(invocation, timeout: timeout) { _ in }
+            } catch {
+                recordFailure(provider: candidate.provider)
+                lastError = error
+                continue
+            }
+            if output.cancelled { throw ReaderFailure("Stopped.") }
+            if output.timedOut {
+                recordFailure(provider: candidate.provider)
+                lastError = ReaderFailure("\(candidate.label) timed out.")
+                continue
+            }
+            do {
                 let rawText: String
                 switch candidate.provider {
                 case .claudeCLI: rawText = try CLIOutput.parseClaude(output.stdout)
@@ -856,7 +892,10 @@ public final class ProcessCommandRunner: CommandRunning {
         let running = process
         lock.unlock()
         if let running, running.isRunning {
-            kill(running.processIdentifier, SIGKILL)
+            let pid = running.processIdentifier
+            if pid > 0 {
+                kill(pid, SIGKILL)
+            }
             running.terminate()
         }
     }
@@ -904,10 +943,24 @@ public final class ProcessCommandRunner: CommandRunning {
         let stderr = Pipe()
         process.standardOutput = stdout
         process.standardError = stderr
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
         lock.lock()
         cancelled = false
         self.process = process
         lock.unlock()
+
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            lock.lock()
+            self.process = nil
+            lock.unlock()
+            throw error
+        }
 
         let outBox = LockedData()
         let errBox = LockedData()
@@ -936,16 +989,39 @@ public final class ProcessCommandRunner: CommandRunning {
             group.leave()
         }
 
-        try process.run()
-        let started = Date()
-        while process.isRunning {
-            if Date().timeIntervalSince(started) > timeout {
-                process.terminate()
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.02)
+        lock.lock()
+        let cancelledBeforeStart = cancelled
+        lock.unlock()
+        if cancelledBeforeStart && process.isRunning {
+            let pid = process.processIdentifier
+            if pid > 0 { kill(pid, SIGKILL) }
+            process.terminate()
         }
-        process.waitUntilExit()
+
+        let deadline: DispatchTime = timeout.isFinite
+            ? .now() + max(0, timeout)
+            : .distantFuture
+        let waitResult = exitSemaphore.wait(timeout: deadline)
+        var timedOut = false
+        if waitResult == .timedOut {
+            lock.lock()
+            let alreadyCancelled = cancelled
+            lock.unlock()
+            if !alreadyCancelled {
+                timedOut = true
+                if process.isRunning {
+                    let pid = process.processIdentifier
+                    process.terminate()
+                    if exitSemaphore.wait(timeout: .now() + 0.5) == .timedOut, pid > 0, process.isRunning {
+                        kill(pid, SIGKILL)
+                        _ = exitSemaphore.wait(timeout: .now() + 1.0)
+                    }
+                }
+            }
+        }
+        if process.isRunning {
+            process.waitUntilExit()
+        }
         _ = group.wait(timeout: .now() + 2)
 
         lock.lock()
@@ -954,12 +1030,11 @@ public final class ProcessCommandRunner: CommandRunning {
         lock.unlock()
         let output = outBox.string()
         let errors = errBox.string()
-        let timedOut = !wasCancelled && Date().timeIntervalSince(started) > timeout
         return CommandResult(
             exitCode: process.terminationStatus,
             stdout: output,
             stderr: errors,
-            timedOut: timedOut,
+            timedOut: !wasCancelled && timedOut,
             cancelled: wasCancelled
         )
     }
