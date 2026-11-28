@@ -129,10 +129,7 @@ final class SyncClientTests: XCTestCase {
             highlights: [highlight],
             notes: [note],
             words: [],
-            isPDF: true,
-            page: 4,
-            pdfPoint: nil,
-            cfi: nil
+            locator: .pdf(page: 4)
         )
         try await engine.sync(snapshot: first)
         pushedChanges.removeAll()
@@ -147,10 +144,7 @@ final class SyncClientTests: XCTestCase {
             highlights: [],
             notes: [],
             words: [],
-            isPDF: true,
-            page: 4,
-            pdfPoint: nil,
-            cfi: nil
+            locator: .pdf(page: 4)
         )
         try await engine.sync(snapshot: afterDelete)
 

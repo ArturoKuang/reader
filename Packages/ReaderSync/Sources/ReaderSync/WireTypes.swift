@@ -1,8 +1,116 @@
 import Foundation
 import ReaderCore
 
-public enum RecordKind: String, Equatable, Sendable, CaseIterable {
+public enum RecordKind: String, Equatable, Hashable, Sendable, CaseIterable {
     case book, highlight, note, word, lookup, position
+}
+
+/// Extensible paired device kind. Known roles are typed; future clients (e.g. "ipad", "web")
+/// round-trip safely through `.other(String)`.
+public enum DeviceKind: RawRepresentable, Equatable, Hashable, Sendable, ExpressibleByStringLiteral {
+    case mac
+    case phone
+    case other(String)
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "mac": self = .mac
+        case "phone": self = .phone
+        default: self = .other(rawValue)
+        }
+    }
+
+    public init(stringLiteral value: String) {
+        self.init(rawValue: value)
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .mac: return "mac"
+        case .phone: return "phone"
+        case .other(let raw): return raw
+        }
+    }
+}
+
+public struct PDFPoint: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
+/// Extensible reading position locator. Eliminates impossible mixed PDF+EPUB states
+/// while preserving unknown future formats via `.other(format:raw:)`.
+public enum SyncLocator: Equatable, Sendable {
+    case pdf(page: Int, point: PDFPoint? = nil)
+    case epub(cfi: String, progression: Double? = nil)
+    case other(format: String, raw: JSONObject)
+
+    public var format: String {
+        switch self {
+        case .pdf: return "pdf"
+        case .epub: return "epub"
+        case .other(let format, _): return format
+        }
+    }
+
+    public func jsonObject() -> JSONObject {
+        switch self {
+        case .pdf(let page, let point):
+            var object: JSONObject = [
+                "format": .string("pdf"),
+                "page": .number(Double(max(page, 1))),
+            ]
+            if let point {
+                object["point"] = .object([
+                    "x": .number(point.x),
+                    "y": .number(point.y),
+                ])
+            }
+            return object
+        case .epub(let cfi, let progression):
+            var object: JSONObject = [
+                "format": .string("epub"),
+                "cfi": .string(cfi),
+            ]
+            if let progression {
+                object["progression"] = .number(progression)
+            }
+            return object
+        case .other(let format, var raw):
+            raw["format"] = .string(format)
+            return raw
+        }
+    }
+
+    public static func parse(from object: JSONObject) -> SyncLocator? {
+        guard let format = object.string("format"), !format.isEmpty else { return nil }
+        switch format {
+        case "pdf":
+            guard let page = object.int("page") else { return nil }
+            let point: PDFPoint?
+            if let p = object.object("point"), let x = p.double("x"), let y = p.double("y") {
+                point = PDFPoint(x: x, y: y)
+            } else {
+                point = nil
+            }
+            return .pdf(page: page, point: point)
+        case "epub":
+            guard let cfi = object.string("cfi") else { return nil }
+            return .epub(cfi: cfi, progression: object.double("progression"))
+        default:
+            return .other(format: format, raw: object)
+        }
+    }
+
+    public static func parse(fromPositionPayload payload: JSONObject) -> SyncLocator? {
+        guard let locator = payload.object("locator") else { return nil }
+        return parse(from: locator)
+    }
 }
 
 public struct HealthResponse: Equatable, Sendable {
@@ -21,7 +129,7 @@ public struct HealthResponse: Equatable, Sendable {
     }
 
     public static func parse(_ data: Data) throws -> HealthResponse {
-        let object = try JSONSupport.object(from: data)
+        let object = try JSONSupport.jsonObject(from: data)
         return HealthResponse(
             ok: object.bool("ok") ?? false,
             serverId: object.string("serverId") ?? "",
@@ -40,9 +148,9 @@ public struct IssuedPairingToken: Equatable, Sendable {
     public var pairingQR: PairingQR? { try? PairingQR.parse(qr) }
 
     public static func parse(_ data: Data) throws -> IssuedPairingToken {
-        let object = try JSONSupport.object(from: data)
+        let object = try JSONSupport.jsonObject(from: data)
         guard let token = object.string("token"), let qr = object.string("qr") else {
-            throw SyncAPIError(status: 0, code: "bad_request", message: "pairing token response is missing fields")
+            throw SyncAPIError(status: 0, code: .badRequest, message: "pairing token response is missing fields")
         }
         return IssuedPairingToken(token: token, expiresAt: parseDate(object.string("expiresAt")) ?? Date().addingTimeInterval(600), qr: qr)
     }
@@ -52,17 +160,24 @@ public struct RedeemResponse: Equatable, Sendable {
     public var deviceId: String
     public var credential: String
     public var serverId: String
-    public var kind: String
+    public var kind: DeviceKind
+
+    public init(deviceId: String, credential: String, serverId: String, kind: DeviceKind) {
+        self.deviceId = deviceId
+        self.credential = credential
+        self.serverId = serverId
+        self.kind = kind
+    }
 
     public static func parse(_ data: Data) throws -> RedeemResponse {
-        let object = try JSONSupport.object(from: data)
+        let object = try JSONSupport.jsonObject(from: data)
         guard let deviceId = object.string("deviceId"),
               let credential = object.string("credential"),
               let serverId = object.string("serverId"),
               let kind = object.string("kind") else {
-            throw SyncAPIError(status: 0, code: "bad_request", message: "redeem response is missing fields")
+            throw SyncAPIError(status: 0, code: .badRequest, message: "redeem response is missing fields")
         }
-        return RedeemResponse(deviceId: deviceId, credential: credential, serverId: serverId, kind: kind)
+        return RedeemResponse(deviceId: deviceId, credential: credential, serverId: serverId, kind: DeviceKind(rawValue: kind))
     }
 }
 
@@ -70,26 +185,43 @@ public struct PairedDevice: Equatable, Sendable, Identifiable {
     public var deviceId: String
     public var name: String
     public var platform: String
-    public var kind: String
+    public var kind: DeviceKind
     public var createdAt: Date?
     public var lastSeenAt: Date?
     public var revoked: Bool
 
     public var id: String { deviceId }
+    public var isPhone: Bool { kind == .phone }
+    public var isMac: Bool { kind == .mac }
 
-    public var isPhone: Bool { kind == "phone" }
-    public var isMac: Bool { kind == "mac" }
+    public init(
+        deviceId: String,
+        name: String,
+        platform: String,
+        kind: DeviceKind,
+        createdAt: Date?,
+        lastSeenAt: Date?,
+        revoked: Bool
+    ) {
+        self.deviceId = deviceId
+        self.name = name
+        self.platform = platform
+        self.kind = kind
+        self.createdAt = createdAt
+        self.lastSeenAt = lastSeenAt
+        self.revoked = revoked
+    }
 
     public static func parseList(_ data: Data) throws -> [PairedDevice] {
-        let object = try JSONSupport.object(from: data)
-        let items = object["devices"] as? [Any] ?? []
+        let object = try JSONSupport.jsonObject(from: data)
+        let items = object.array("devices") ?? []
         return items.compactMap { item in
-            guard let row = item as? [String: Any], let deviceId = row.string("deviceId") else { return nil }
+            guard let row = item.object, let deviceId = row.string("deviceId") else { return nil }
             return PairedDevice(
                 deviceId: deviceId,
                 name: row.string("name") ?? deviceId,
                 platform: row.string("platform") ?? "",
-                kind: row.string("kind") ?? "",
+                kind: DeviceKind(rawValue: row.string("kind") ?? ""),
                 createdAt: parseDate(row.string("createdAt")),
                 lastSeenAt: parseDate(row.string("lastSeenAt")),
                 revoked: row.bool("revoked") ?? false
@@ -98,7 +230,7 @@ public struct PairedDevice: Equatable, Sendable, Identifiable {
     }
 }
 
-public struct PushChange: Sendable {
+public struct PushChange: Equatable, Sendable {
     public var changeId: String
     public var bookId: String
     public var kind: RecordKind
@@ -106,9 +238,9 @@ public struct PushChange: Sendable {
     public var baseVersion: Int
     public var deleted: Bool
     public var clientTime: String?
-    public var payload: [String: Any]?
+    public var payload: JSONObject?
 
-    public init(changeId: String, bookId: String, kind: RecordKind, recordId: String, baseVersion: Int, deleted: Bool, clientTime: String?, payload: [String: Any]?) {
+    public init(changeId: String, bookId: String, kind: RecordKind, recordId: String, baseVersion: Int, deleted: Bool, clientTime: String?, payload: JSONObject?) {
         self.changeId = changeId
         self.bookId = bookId
         self.kind = kind
@@ -119,49 +251,114 @@ public struct PushChange: Sendable {
         self.payload = payload
     }
 
-    public func jsonObject() -> [String: Any] {
-        var object: [String: Any] = [
-            "changeId": changeId,
-            "bookId": bookId,
-            "kind": kind.rawValue,
-            "id": recordId,
-            "baseVersion": baseVersion,
-            "deleted": deleted,
+    public func jsonObject() -> JSONObject {
+        var object: JSONObject = [
+            "changeId": .string(changeId),
+            "bookId": .string(bookId),
+            "kind": .string(kind.rawValue),
+            "id": .string(recordId),
+            "baseVersion": .number(Double(baseVersion)),
+            "deleted": .bool(deleted),
+            "payload": payload.map(JSONValue.object) ?? .null,
         ]
-        if let clientTime { object["clientTime"] = clientTime }
-        if let payload {
-            object["payload"] = payload
-        } else {
-            object["payload"] = NSNull()
-        }
+        if let clientTime { object["clientTime"] = .string(clientTime) }
         return object
     }
 }
 
+/// Discriminated per-change outcome from `POST /v1/changes`.
+/// Illegal combinations (e.g. `applied` with an error code) are unrepresentable;
+/// `.unknown(status:)` keeps clients forward-compatible with future server statuses.
+public enum ChangeOutcome: Equatable, Sendable {
+    case applied(version: Int, seq: Int?)
+    case noop(version: Int?, seq: Int?)
+    case conflict(conflictId: String?, version: Int?)
+    case rejected(code: SyncErrorCode, message: String)
+    case unknown(status: String)
+}
+
 public struct ChangeResult: Equatable, Sendable {
     public var changeId: String
-    public var status: String
-    public var version: Int?
-    public var seq: Int?
-    public var conflictId: String?
-    public var errorCode: String?
-    public var errorMessage: String?
+    public var outcome: ChangeOutcome
 
-    public var isApplied: Bool { status == "applied" || status == "noop" }
-    public var isConflict: Bool { status == "conflict" }
+    public init(changeId: String, outcome: ChangeOutcome) {
+        self.changeId = changeId
+        self.outcome = outcome
+    }
 
-    public static func parse(_ object: [String: Any]) -> ChangeResult? {
+    public var status: String {
+        switch outcome {
+        case .applied: return "applied"
+        case .noop: return "noop"
+        case .conflict: return "conflict"
+        case .rejected: return "rejected"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public var version: Int? {
+        switch outcome {
+        case .applied(let v, _): return v
+        case .noop(let v, _): return v
+        case .conflict(_, let v): return v
+        case .rejected, .unknown: return nil
+        }
+    }
+
+    public var seq: Int? {
+        switch outcome {
+        case .applied(_, let s), .noop(_, let s): return s
+        case .conflict, .rejected, .unknown: return nil
+        }
+    }
+
+    public var conflictId: String? {
+        if case .conflict(let id, _) = outcome { return id }
+        return nil
+    }
+
+    public var errorCode: String? {
+        if case .rejected(let code, _) = outcome { return code.rawValue }
+        return nil
+    }
+
+    public var errorMessage: String? {
+        if case .rejected(_, let message) = outcome { return message }
+        return nil
+    }
+
+    public var isApplied: Bool {
+        switch outcome {
+        case .applied, .noop: return true
+        case .conflict, .rejected, .unknown: return false
+        }
+    }
+
+    public var isConflict: Bool {
+        if case .conflict = outcome { return true }
+        return false
+    }
+
+    public static func parse(_ object: JSONObject) -> ChangeResult? {
         guard let changeId = object.string("changeId"), let status = object.string("status") else { return nil }
-        let error = object["error"] as? [String: Any]
-        return ChangeResult(
-            changeId: changeId,
-            status: status,
-            version: object.int("version"),
-            seq: object.int("seq"),
-            conflictId: object.string("conflictId"),
-            errorCode: error?.string("code"),
-            errorMessage: error?.string("message")
-        )
+        let outcome: ChangeOutcome
+        switch status {
+        case "applied":
+            guard let version = object.int("version") else { return nil }
+            outcome = .applied(version: version, seq: object.int("seq"))
+        case "noop":
+            outcome = .noop(version: object.int("version"), seq: object.int("seq"))
+        case "conflict":
+            outcome = .conflict(conflictId: object.string("conflictId"), version: object.int("version"))
+        case "rejected":
+            let error = object.object("error")
+            let code = SyncErrorCode(rawValue: error?.string("code") ?? "bad_request")
+            let message = error?.string("message") ?? code.rawValue
+            outcome = .rejected(code: code, message: message)
+        default:
+            outcome = .unknown(status: status)
+        }
+        return ChangeResult(changeId: changeId, outcome: outcome)
     }
 }
 
@@ -171,23 +368,21 @@ public struct PushResponse: Equatable, Sendable {
     public var results: [ChangeResult]
 
     public static func parse(_ data: Data) throws -> PushResponse {
-        let object = try JSONSupport.object(from: data)
-        let results = (object["results"] as? [Any] ?? []).compactMap { item in
-            (item as? [String: Any]).flatMap(ChangeResult.parse)
-        }
+        let object = try JSONSupport.jsonObject(from: data)
+        let results = (object.array("results") ?? []).compactMap { $0.object.flatMap(ChangeResult.parse) }
         return PushResponse(batchId: object.string("batchId") ?? "", seq: object.int("seq") ?? 0, results: results)
     }
 }
 
-public struct ConflictSide: Sendable {
+public struct ConflictSide: Equatable, Sendable {
     public var changeId: String
     public var deviceId: String
     public var version: Int?
     public var deleted: Bool
-    public var payload: [String: Any]?
+    public var payload: JSONObject?
     public var clientTime: String?
 
-    public init(changeId: String, deviceId: String, version: Int?, deleted: Bool, payload: [String: Any]?, clientTime: String?) {
+    public init(changeId: String, deviceId: String, version: Int?, deleted: Bool, payload: JSONObject?, clientTime: String?) {
         self.changeId = changeId
         self.deviceId = deviceId
         self.version = version
@@ -196,32 +391,38 @@ public struct ConflictSide: Sendable {
         self.clientTime = clientTime
     }
 
-    public static func parse(_ object: [String: Any]) -> ConflictSide {
-        let payload: [String: Any]?
-        if object["payload"] is NSNull {
-            payload = nil
-        } else {
-            payload = object["payload"] as? [String: Any]
-        }
-        return ConflictSide(
+    public func jsonObject() -> JSONObject {
+        var object: JSONObject = [
+            "changeId": .string(changeId),
+            "deviceId": .string(deviceId),
+            "deleted": .bool(deleted),
+        ]
+        if let version { object["version"] = .number(Double(version)) }
+        if let clientTime { object["clientTime"] = .string(clientTime) }
+        if let payload { object["payload"] = .object(payload) }
+        return object
+    }
+
+    public static func parse(_ object: JSONObject) -> ConflictSide {
+        ConflictSide(
             changeId: object.string("changeId") ?? "",
             deviceId: object.string("deviceId") ?? "",
             version: object.int("version"),
             deleted: object.bool("deleted") ?? false,
-            payload: payload,
+            payload: object.object("payload"),
             clientTime: object.string("clientTime")
         )
     }
 }
 
-public struct OpenConflict: Sendable, Identifiable {
+public struct OpenConflict: Equatable, Sendable, Identifiable {
     public var conflictId: String
     public var bookId: String
     public var kind: RecordKind
     public var recordId: String
     public var baseVersion: Int
     public var baseDeleted: Bool?
-    public var basePayload: [String: Any]?
+    public var basePayload: JSONObject?
     public var sides: [ConflictSide]
     public var openedSeq: Int?
 
@@ -234,7 +435,7 @@ public struct OpenConflict: Sendable, Identifiable {
         recordId: String,
         baseVersion: Int,
         baseDeleted: Bool?,
-        basePayload: [String: Any]?,
+        basePayload: JSONObject?,
         sides: [ConflictSide],
         openedSeq: Int?
     ) {
@@ -249,14 +450,34 @@ public struct OpenConflict: Sendable, Identifiable {
         self.openedSeq = openedSeq
     }
 
-    public static func parse(_ object: [String: Any]) -> OpenConflict? {
-        guard let conflictId = object.string("conflictId") else { return nil }
-        return parseWithId(conflictId, object)
+    public func jsonObject() -> JSONObject {
+        var object: JSONObject = [
+            "conflictId": .string(conflictId),
+            "bookId": .string(bookId),
+            "kind": .string(kind.rawValue),
+            "id": .string(recordId),
+            "baseVersion": .number(Double(baseVersion)),
+            "sides": .array(sides.map { .object($0.jsonObject()) }),
+        ]
+        if let openedSeq {
+            object["openedSeq"] = .number(Double(openedSeq))
+        }
+        if baseDeleted != nil || basePayload != nil {
+            var base: JSONObject = [:]
+            if let baseDeleted { base["deleted"] = .bool(baseDeleted) }
+            if let basePayload { base["payload"] = .object(basePayload) }
+            object["base"] = .object(base)
+        }
+        return object
     }
 
-    private static func parseWithId(_ conflictId: String, _ object: [String: Any]) -> OpenConflict? {
-        let kind = RecordKind(rawValue: object.string("kind") ?? "") ?? .highlight
-        let base = object["base"] as? [String: Any]
+    public static func parse(_ object: JSONObject) -> OpenConflict? {
+        guard let conflictId = object.string("conflictId"),
+              let rawKind = object.string("kind"),
+              let kind = RecordKind(rawValue: rawKind) else {
+            return nil
+        }
+        let base = object.object("base")
         return OpenConflict(
             conflictId: conflictId,
             bookId: object.string("bookId") ?? "",
@@ -264,14 +485,14 @@ public struct OpenConflict: Sendable, Identifiable {
             recordId: object.string("id") ?? "",
             baseVersion: object.int("baseVersion") ?? 0,
             baseDeleted: base?.bool("deleted"),
-            basePayload: base?["payload"] as? [String: Any],
-            sides: (object["sides"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).map(ConflictSide.parse) },
+            basePayload: base?.object("payload"),
+            sides: (object.array("sides") ?? []).compactMap { $0.object.map(ConflictSide.parse) },
             openedSeq: object.int("openedSeq")
         )
     }
 }
 
-public struct RecordEnvelope: Sendable {
+public struct RecordEnvelope: Equatable, Sendable {
     public var bookId: String
     public var kind: RecordKind
     public var recordId: String
@@ -282,25 +503,48 @@ public struct RecordEnvelope: Sendable {
     public var changeId: String?
     public var clientTime: String?
     public var seq: Int?
-    public var payload: [String: Any]?
+    public var payload: JSONObject?
     public var conflict: OpenConflict?
 
-    public static func parse(_ object: [String: Any]) -> RecordEnvelope? {
+    public init(
+        bookId: String,
+        kind: RecordKind,
+        recordId: String,
+        version: Int,
+        baseVersion: Int,
+        deleted: Bool,
+        deviceId: String?,
+        changeId: String?,
+        clientTime: String?,
+        seq: Int?,
+        payload: JSONObject?,
+        conflict: OpenConflict?
+    ) {
+        self.bookId = bookId
+        self.kind = kind
+        self.recordId = recordId
+        self.version = version
+        self.baseVersion = baseVersion
+        self.deleted = deleted
+        self.deviceId = deviceId
+        self.changeId = changeId
+        self.clientTime = clientTime
+        self.seq = seq
+        self.payload = payload
+        self.conflict = conflict
+    }
+
+    /// Typed reading position locator when this envelope is a non-deleted `.position` record.
+    public var positionLocator: SyncLocator? {
+        guard kind == .position, !deleted, let payload else { return nil }
+        return SyncLocator.parse(fromPositionPayload: payload)
+    }
+
+    public static func parse(_ object: JSONObject) -> RecordEnvelope? {
         guard let bookId = object.string("bookId"),
               let kind = RecordKind(rawValue: object.string("kind") ?? ""),
               let recordId = object.string("id") else { return nil }
-        let payload: [String: Any]?
-        if object["payload"] is NSNull {
-            payload = nil
-        } else {
-            payload = object["payload"] as? [String: Any]
-        }
-        let conflict: OpenConflict?
-        if let raw = object["conflict"] as? [String: Any] {
-            conflict = OpenConflict.parse(raw)
-        } else {
-            conflict = nil
-        }
+        let conflict = object.object("conflict").flatMap(OpenConflict.parse)
         return RecordEnvelope(
             bookId: bookId,
             kind: kind,
@@ -312,23 +556,21 @@ public struct RecordEnvelope: Sendable {
             changeId: object.string("changeId"),
             clientTime: object.string("clientTime"),
             seq: object.int("seq"),
-            payload: payload,
+            payload: object.object("payload"),
             conflict: conflict
         )
     }
 }
 
-public struct PullPage: Sendable {
+public struct PullPage: Equatable, Sendable {
     public var changes: [RecordEnvelope]
     public var cursor: Int
     public var hasMore: Bool
     public var serverId: String
 
     public static func parse(_ data: Data) throws -> PullPage {
-        let object = try JSONSupport.object(from: data)
-        let changes = (object["changes"] as? [Any] ?? []).compactMap { item in
-            (item as? [String: Any]).flatMap(RecordEnvelope.parse)
-        }
+        let object = try JSONSupport.jsonObject(from: data)
+        let changes = (object.array("changes") ?? []).compactMap { $0.object.flatMap(RecordEnvelope.parse) }
         return PullPage(
             changes: changes,
             cursor: object.int("cursor") ?? 0,
@@ -338,14 +580,14 @@ public struct PullPage: Sendable {
     }
 }
 
-public struct BookRegistration: Sendable {
+public struct BookRegistration: Equatable, Sendable {
     public var status: String
     public var bookId: String
     public var book: RecordEnvelope?
 
     public static func parse(_ data: Data) throws -> BookRegistration {
-        let object = try JSONSupport.object(from: data)
-        let book = (object["book"] as? [String: Any]).flatMap(RecordEnvelope.parse)
+        let object = try JSONSupport.jsonObject(from: data)
+        let book = object.object("book").flatMap(RecordEnvelope.parse)
         return BookRegistration(
             status: object.string("status") ?? "",
             bookId: object.string("bookId") ?? book?.bookId ?? "",
@@ -365,10 +607,10 @@ public struct BookListItem: Equatable, Sendable {
     public var hasBlob: Bool
 
     public static func parseList(_ data: Data) throws -> [BookListItem] {
-        let object = try JSONSupport.object(from: data)
-        let items = object["books"] as? [Any] ?? []
+        let object = try JSONSupport.jsonObject(from: data)
+        let items = object.array("books") ?? []
         return items.compactMap { item in
-            guard let row = item as? [String: Any], let bookId = row.string("bookId") else { return nil }
+            guard let row = item.object, let bookId = row.string("bookId") else { return nil }
             return BookListItem(
                 bookId: bookId,
                 title: row.string("title") ?? "",
@@ -383,40 +625,55 @@ public struct BookListItem: Equatable, Sendable {
     }
 }
 
-public struct ResolveRequest: Sendable {
+public struct ResolveRequest: Equatable, Sendable {
     public var changeId: String
     public var baseVersion: Int
     public var deleted: Bool
-    public var payload: [String: Any]?
+    public var payload: JSONObject?
 
-    public func jsonObject() -> [String: Any] {
-        var object: [String: Any] = [
-            "changeId": changeId,
-            "baseVersion": baseVersion,
-            "deleted": deleted,
-        ]
-        if let payload {
-            object["payload"] = payload
-        } else {
-            object["payload"] = NSNull()
-        }
-        return object
+    public init(changeId: String, baseVersion: Int, deleted: Bool, payload: JSONObject?) {
+        self.changeId = changeId
+        self.baseVersion = baseVersion
+        self.deleted = deleted
+        self.payload = payload
     }
+
+    public func jsonObject() -> JSONObject {
+        [
+            "changeId": .string(changeId),
+            "baseVersion": .number(Double(baseVersion)),
+            "deleted": .bool(deleted),
+            "payload": payload.map(JSONValue.object) ?? .null,
+        ]
+    }
+}
+
+private enum SyncDateFormatters {
+    static let lock = NSLock()
+    static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    static let wholeSeconds: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
 }
 
 func parseDate(_ raw: String?) -> Date? {
     guard let raw, !raw.isEmpty else { return nil }
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = iso.date(from: raw) { return date }
-    iso.formatOptions = [.withInternetDateTime]
-    return iso.date(from: raw)
+    SyncDateFormatters.lock.lock()
+    defer { SyncDateFormatters.lock.unlock() }
+    return SyncDateFormatters.fractional.date(from: raw)
+        ?? SyncDateFormatters.wholeSeconds.date(from: raw)
 }
 
 func isoNow() -> String {
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return iso.string(from: Date())
+    SyncDateFormatters.lock.lock()
+    defer { SyncDateFormatters.lock.unlock() }
+    return SyncDateFormatters.fractional.string(from: Date())
 }
 
 public func newChangeId() -> String { IDs.make("c") }

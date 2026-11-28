@@ -1,4 +1,5 @@
 import Foundation
+import ReaderCore
 
 public struct SyncHTTPResponse: Sendable {
     public var status: Int
@@ -109,8 +110,8 @@ public final class SyncHTTPClient: @unchecked Sendable {
         try await send(method: "DELETE", path: path, authorized: authorized)
     }
 
-    public func post(path: String, body: [String: Any]?, authorized: Bool = true, extraHeaders: [String: String] = [:]) async throws -> SyncHTTPResponse {
-        let data = try body.map { try JSONSupport.data($0) }
+    public func post(path: String, body: JSONObject?, authorized: Bool = true, extraHeaders: [String: String] = [:]) async throws -> SyncHTTPResponse {
+        let data = body.map { JSONSupport.data($0) }
         return try await send(method: "POST", path: path, body: data, authorized: authorized, extraHeaders: extraHeaders)
     }
 

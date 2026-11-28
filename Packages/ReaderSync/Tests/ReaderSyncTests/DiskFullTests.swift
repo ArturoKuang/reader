@@ -91,10 +91,7 @@ final class DiskFullTests: XCTestCase {
             highlights: [HighlightEntry(id: "h_1", color: 1, page: 1, quote: "hello", noteID: "h_1")],
             notes: [NoteEntry(id: "h_1", page: 1, quote: "hello", body: "a note")],
             words: [],
-            isPDF: true,
-            page: 1,
-            pdfPoint: nil,
-            cfi: nil
+            locator: .pdf(page: 1)
         )
         try await engine.sync(snapshot: snapshot)
         XCTAssertGreaterThan(blobAttempts, 0)

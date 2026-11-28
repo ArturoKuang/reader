@@ -10,99 +10,97 @@ public enum RecordAdapter {
         "p_\(bookId)_\(deviceId)"
     }
 
-    public static func highlightPayload(_ entry: HighlightEntry) -> [String: Any] {
-        var object: [String: Any] = [
-            "color": entry.color,
-            "quote": entry.quote,
-            "prefix": entry.prefix,
-            "suffix": entry.suffix,
-            "extras": extrasJSON(entry.extras),
+    public static func highlightPayload(_ entry: HighlightEntry) -> JSONObject {
+        var object: JSONObject = [
+            "color": .number(Double(entry.color)),
+            "quote": .string(entry.quote),
+            "prefix": .string(entry.prefix),
+            "suffix": .string(entry.suffix),
+            "extras": .object(entry.extras),
         ]
-        if let page = entry.page { object["page"] = page }
-        if let cfi = entry.cfi { object["cfi"] = cfi }
-        if let section = entry.section { object["section"] = section }
-        if !entry.rects.isEmpty { object["rects"] = entry.rects }
-        if let noteId = entry.noteID { object["noteId"] = noteId }
+        if let page = entry.page { object["page"] = .number(Double(page)) }
+        if let cfi = entry.cfi { object["cfi"] = .string(cfi) }
+        if let section = entry.section { object["section"] = .string(section) }
+        if !entry.rects.isEmpty {
+            object["rects"] = .array(entry.rects.map { .array($0.map(JSONValue.number)) })
+        }
+        if let noteId = entry.noteID { object["noteId"] = .string(noteId) }
         return object
     }
 
-    public static func notePayload(_ entry: NoteEntry, highlightId: String?) -> [String: Any] {
-        var object: [String: Any] = [
-            "quote": entry.quote,
-            "prefix": entry.prefix,
-            "suffix": entry.suffix,
-            "ai": entry.ai,
-            "scope": entry.scope,
-            "body": entry.body,
-            "extras": extrasJSON(entry.extras),
+    public static func notePayload(_ entry: NoteEntry, highlightId: String?) -> JSONObject {
+        var object: JSONObject = [
+            "quote": .string(entry.quote),
+            "prefix": .string(entry.prefix),
+            "suffix": .string(entry.suffix),
+            "ai": .bool(entry.ai),
+            "scope": .string(entry.scope),
+            "body": .string(entry.body),
+            "extras": .object(entry.extras),
         ]
-        if let page = entry.page { object["page"] = page }
-        if let cfi = entry.cfi { object["cfi"] = cfi }
-        if let section = entry.section { object["section"] = section }
-        if let created = entry.created { object["created"] = created }
-        if let updated = entry.updated { object["updated"] = updated }
-        if let provider = entry.provider { object["provider"] = provider }
-        if let highlightId { object["highlightId"] = highlightId }
+        if let page = entry.page { object["page"] = .number(Double(page)) }
+        if let cfi = entry.cfi { object["cfi"] = .string(cfi) }
+        if let section = entry.section { object["section"] = .string(section) }
+        if let created = entry.created { object["created"] = .string(created) }
+        if let updated = entry.updated { object["updated"] = .string(updated) }
+        if let provider = entry.provider { object["provider"] = .string(provider) }
+        if let highlightId { object["highlightId"] = .string(highlightId) }
         return object
     }
 
-    public static func wordPayload(_ entry: WordEntry) -> [String: Any] {
-        var object: [String: Any] = [
-            "word": entry.word,
-            "definition": entry.definition,
-            "learned": entry.learned,
-            "extras": extrasJSON(entry.extras),
+    public static func wordPayload(_ entry: WordEntry) -> JSONObject {
+        var object: JSONObject = [
+            "word": .string(entry.word),
+            "definition": .string(entry.definition),
+            "learned": .bool(entry.learned),
+            "extras": .object(entry.extras),
         ]
-        if let explanation = entry.explanation { object["explanation"] = explanation }
-        if let provider = entry.explanationProvider { object["explanationProvider"] = provider }
-        if let pronunciation = entry.pronunciation { object["pronunciation"] = pronunciation }
-        if let part = entry.partOfSpeech { object["partOfSpeech"] = part }
+        if let explanation = entry.explanation { object["explanation"] = .string(explanation) }
+        if let provider = entry.explanationProvider { object["explanationProvider"] = .string(provider) }
+        if let pronunciation = entry.pronunciation { object["pronunciation"] = .string(pronunciation) }
+        if let part = entry.partOfSpeech { object["partOfSpeech"] = .string(part) }
         return object
     }
 
-    public static func lookupPayload(_ entry: LookupEntry, wordId: String) -> [String: Any] {
-        var object: [String: Any] = [
-            "wordId": wordId,
-            "quote": entry.quote,
-            "prefix": entry.prefix,
-            "suffix": entry.suffix,
-            "sentence": entry.sentence,
-            "date": entry.date,
-            "extras": extrasJSON(entry.extras),
+    public static func lookupPayload(_ entry: LookupEntry, wordId: String) -> JSONObject {
+        var object: JSONObject = [
+            "wordId": .string(wordId),
+            "quote": .string(entry.quote),
+            "prefix": .string(entry.prefix),
+            "suffix": .string(entry.suffix),
+            "sentence": .string(entry.sentence),
+            "date": .string(entry.date),
+            "extras": .object(entry.extras),
         ]
-        if let page = entry.page { object["page"] = page }
-        if let cfi = entry.cfi { object["cfi"] = cfi }
-        if let section = entry.section { object["section"] = section }
+        if let page = entry.page { object["page"] = .number(Double(page)) }
+        if let cfi = entry.cfi { object["cfi"] = .string(cfi) }
+        if let section = entry.section { object["section"] = .string(section) }
         return object
     }
 
     /// EPUB positions are chapter-start only in v1: drop intra-chapter offsets and progression.
-    public static func positionPayload(bookId: String, deviceId: String, isPDF: Bool, page: Int?, point: (x: Double, y: Double)?, cfi: String?) -> [String: Any] {
-        let locator: [String: Any]
-        if isPDF {
-            var value: [String: Any] = ["format": "pdf", "page": page ?? 1]
-            if let point {
-                value["point"] = ["x": point.x, "y": point.y]
-            }
-            locator = value
-        } else {
-            locator = [
-                "format": "epub",
-                "cfi": EPUBPosition.chapterStart(cfi: cfi),
-            ]
+    public static func positionPayload(bookId: String, deviceId: String, locator: SyncLocator) -> JSONObject {
+        let normalized: SyncLocator
+        switch locator {
+        case .pdf(let page, let point):
+            normalized = .pdf(page: max(page, 1), point: point)
+        case .epub(let cfi, _):
+            normalized = .epub(cfi: EPUBPosition.chapterStart(cfi: cfi), progression: nil)
+        case .other(let format, let raw):
+            normalized = .other(format: format, raw: raw)
         }
         return [
-            "bookId": bookId,
-            "deviceId": deviceId,
-            "locator": locator,
-            "extras": [:],
+            "bookId": .string(bookId),
+            "deviceId": .string(deviceId),
+            "locator": .object(normalized.jsonObject()),
+            "extras": .object([:]),
         ]
     }
 
-    public static func highlight(from payload: [String: Any], id: String) -> HighlightEntry {
+    public static func highlight(from payload: JSONObject, id: String) -> HighlightEntry {
         HighlightEntry(
             id: id,
-            color: payload.int("color") ?? 1,
+            color: payload.int("color") ?? HighlightColor.yellow.rawValue,
             page: payload.int("page"),
             cfi: payload.string("cfi"),
             quote: payload.string("quote") ?? "",
@@ -115,7 +113,7 @@ public enum RecordAdapter {
         )
     }
 
-    public static func note(from payload: [String: Any], id: String) -> NoteEntry {
+    public static func note(from payload: JSONObject, id: String) -> NoteEntry {
         NoteEntry(
             id: id,
             page: payload.int("page"),
@@ -134,7 +132,7 @@ public enum RecordAdapter {
         )
     }
 
-    public static func word(from payload: [String: Any], id: String, lookups: [LookupEntry] = []) -> WordEntry {
+    public static func word(from payload: JSONObject, id: String, lookups: [LookupEntry] = []) -> WordEntry {
         WordEntry(
             id: id,
             word: payload.string("word") ?? "",
@@ -149,7 +147,7 @@ public enum RecordAdapter {
         )
     }
 
-    public static func lookup(from payload: [String: Any], id: String) -> LookupEntry {
+    public static func lookup(from payload: JSONObject, id: String) -> LookupEntry {
         LookupEntry(
             id: id,
             page: payload.int("page"),
@@ -165,33 +163,19 @@ public enum RecordAdapter {
     }
 
     public static func highlightColorName(_ color: Int) -> String {
-        switch color {
-        case 1: return "Yellow"
-        case 2: return "Green"
-        case 3: return "Blue"
-        case 4: return "Pink"
-        case 5: return "Purple"
-        case 6: return "Orange"
-        default: return "Highlight"
-        }
+        HighlightColor(rawValue: color)?.name ?? "Highlight"
     }
 
     public static func highlightColorHex(_ color: Int) -> String {
-        let palette = ["F2C94C", "6FCF97", "56CCF2", "F28FB1", "BB6BD9", "F2994A"]
-        guard HighlightPalette.isValid(color) else { return palette[0] }
-        return palette[color - 1]
+        HighlightColor.clamping(color).hex
     }
 
-    private static func extrasJSON(_ extras: [String: JSONValue]) -> [String: Any] {
-        Dictionary(uniqueKeysWithValues: extras.map { ($0.key, JSONSupport.any(from: $0.value)) })
-    }
-
-    private static func rects(from any: Any?) -> [[Double]] {
-        guard let rows = any as? [Any] else { return [] }
+    private static func rects(from value: JSONValue?) -> [[Double]] {
+        guard let rows = value?.array else { return [] }
         return rows.compactMap { row in
-            if let numbers = row as? [Double] { return numbers }
-            if let numbers = row as? [NSNumber] { return numbers.map(\.doubleValue) }
-            return nil
+            guard let items = row.array else { return nil }
+            let numbers = items.compactMap(\.double)
+            return numbers.count == items.count ? numbers : nil
         }
     }
 }
