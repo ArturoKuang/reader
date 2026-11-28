@@ -86,13 +86,15 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         paneHost.adopt(readingPanes[0].viewController)
         window.delegate = self
         window.minSize = NSSize(width: 720, height: 480)
-        restoreWindowFrame(window)
         configureSplit()
         configureToolbar()
         installToast()
         installMonitor()
         configureReadAloud()
         applyChrome()
+        // Last: setting `contentViewController` in configureSplit resizes the window to the
+        // split view's own size, so a frame applied before it is lost.
+        restoreWindowFrame(window)
     }
 
     /// Called once the document has adopted this window.
@@ -336,6 +338,8 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         guard session.hasSavedViewState, let frame = session.package.state.windowFrame else { return }
         let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
         guard rect.width > 400, rect.height > 300 else { return }
+        // A saved frame is exact; don't let showWindow offset it from other open windows.
+        shouldCascadeWindows = false
         window.setFrame(rect, display: false)
     }
 
