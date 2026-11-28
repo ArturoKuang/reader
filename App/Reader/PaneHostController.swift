@@ -2,6 +2,11 @@ import AppKit
 
 /// Side-by-side document panes inside the existing center split item.
 /// A narrow window stacks the same panes vertically. Nothing here is saved.
+///
+/// `view` is a plain container that holds `split` edge to edge. Views that float
+/// over every pane (the Read Aloud pill) belong in `view`, never in `split`:
+/// `NSSplitView` makes each subview an arranged pane and pins it to its edges,
+/// so a fixed-height subview there drags the whole window down to that height.
 final class PaneHostController: NSViewController {
     let split = NSSplitView()
     private(set) var panes: [NSViewController] = []
@@ -11,7 +16,16 @@ final class PaneHostController: NSViewController {
     override func loadView() {
         split.isVertical = true
         split.dividerStyle = .thin
-        view = split
+        split.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.addSubview(split)
+        NSLayoutConstraint.activate([
+            split.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            split.topAnchor.constraint(equalTo: container.topAnchor),
+            split.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        view = container
     }
 
     override func viewDidLayout() {
