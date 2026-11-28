@@ -170,18 +170,27 @@ enum IdentityMatch {
 }
 
 public enum PDFIdentity {
-    /// Best-effort scan of a PDF trailer `/ID [<hex> <hex>]`. The trailer is
-    /// usually uncompressed even when page streams are not. Returns nil when
-    /// the file has no readable ID (PDFKit on the Mac is the fallback).
+    private static let tailScanBytes = 65_536
+
+    /// Best-effort scan of a PDF trailer `/ID [<hex> <hex>]`. Scans only the
+    /// last 64 KiB first to avoid allocating a full-file string on large PDFs,
+    /// falling back to the whole buffer only when `/ID` sits earlier.
     public static func scan(_ data: Data) -> String? {
-        guard let text = String(data: data, encoding: .isoLatin1) else { return nil }
+        if data.count > tailScanBytes {
+            let tail = data.suffix(tailScanBytes)
+            if let found = scanSlice(tail) { return found }
+        }
+        return scanSlice(data)
+    }
+
+    private static func scanSlice(_ slice: Data) -> String? {
+        guard let text = String(data: slice, encoding: .isoLatin1) else { return nil }
         guard let range = text.range(of: "/ID", options: .backwards) else { return nil }
         let tail = text[range.upperBound...]
         guard let open = tail.firstIndex(of: "<"), let close = tail[tail.index(after: open)...].firstIndex(of: ">") else {
             return nil
         }
-        let hex = tail[tail.index(after: open)..<close]
-            .filter { $0.isHexDigit }
+        let hex = tail[tail.index(after: open)..<close].filter(\.isHexDigit)
         let value = String(hex).lowercased()
         return value.isEmpty ? nil : value
     }
@@ -195,9 +204,10 @@ public enum SidecarStore {
         index: inout LibraryIndex,
         applicationSupport: String,
         fs: FileSystem,
-        now: String = ISO8601DateFormatter().string(from: Date())
+        now: String = ISO8601Clock.string()
     ) throws -> OpenResult {
-        let fingerprint = SHA256.fingerprint(bookData)
+        let digest = SHA256.hex(bookData)
+        let fingerprint = "sha256:" + digest
         let filename = Paths.name(bookPath)
         let kind = BookKind.from(path: bookPath)
         let pdfID = kind == .pdf ? PDFIdentity.scan(bookData) : nil
@@ -280,7 +290,7 @@ public enum SidecarStore {
 
         let identity = FrontMatter(kind: "notes", document: filename, fingerprint: fingerprint, pdfID: pdfID, epubID: epubID)
         let package = SidecarPackage.empty(identity: identity)
-        let created = try create(package, sibling: sibling, digest: SHA256.hex(bookData), applicationSupport: applicationSupport, fs: fs)
+        let created = try create(package, sibling: sibling, digest: digest, applicationSupport: applicationSupport, fs: fs)
         let result = OpenResult(
             package: package,
             directory: created.directory,
@@ -311,7 +321,7 @@ public enum SidecarStore {
     /// the notes live elsewhere (a vault) and no package should be written.
     public static func adoptEditedBook(
         package: inout SidecarPackage, directory: String?, bookPath: String, fingerprint: String,
-        index: inout LibraryIndex, fs: FileSystem, now: String = ISO8601DateFormatter().string(from: Date())
+        index: inout LibraryIndex, fs: FileSystem, now: String = ISO8601Clock.string()
     ) throws {
         package = package.refreshingFingerprint(fingerprint)
         for position in index.documents.indices where index.documents[position].bookPath == bookPath {
@@ -322,10 +332,11 @@ public enum SidecarStore {
     }
 
     /// Where a vault book keeps its notes while it is not saving to the vault. Creates nothing.
-    public static func fallbackLocation(bookPath: String, bookData: Data, applicationSupport: String, fs: FileSystem) -> (directory: String, placement: Placement) {
+    public static func fallbackLocation(bookPath: String, bookData: Data, applicationSupport: String, fs: FileSystem, digest: String? = nil) -> (directory: String, placement: Placement) {
         let parent = Paths.parent(bookPath)
         let sibling = Paths.join(parent, Paths.stem(bookPath) + ".reader")
-        let support = Paths.join(Paths.join(applicationSupport, "Sidecars"), SHA256.hex(bookData) + ".reader")
+        let hex = digest ?? SHA256.hex(bookData)
+        let support = Paths.join(Paths.join(applicationSupport, "Sidecars"), hex + ".reader")
         if fs.isDirectory(sibling) && fs.isWritable(sibling) { return (sibling, .sibling) }
         if !fs.isDirectory(support) && fs.isWritable(parent) { return (sibling, .sibling) }
         return (support, .applicationSupport)

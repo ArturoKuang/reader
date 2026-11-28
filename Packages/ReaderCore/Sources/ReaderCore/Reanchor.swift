@@ -43,7 +43,8 @@ public enum Reanchorer {
     public static func locate(quote: String, prefix: String, suffix: String, in corpus: TextCorpus) -> ReanchorHit? {
         let needle = quote.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return nil }
-        if let hit = search(quote: needle, prefix: prefix, suffix: suffix, corpus: corpus, requireContext: true) {
+        if !prefix.isEmpty || !suffix.isEmpty,
+           let hit = search(quote: needle, prefix: prefix, suffix: suffix, corpus: corpus, requireContext: true) {
             return hit
         }
         return search(quote: needle, prefix: prefix, suffix: suffix, corpus: corpus, requireContext: false)
@@ -109,28 +110,26 @@ public enum Reanchorer {
     private static func search(quote: String, prefix: String, suffix: String, corpus: TextCorpus, requireContext: Bool) -> ReanchorHit? {
         for slice in corpus.slices {
             let text = slice.text
-            var search = text.startIndex
-            while let range = text.range(of: quote, range: search..<text.endIndex) {
-                let before = String(text[text.startIndex..<range.lowerBound])
-                let after = String(text[range.upperBound..<text.endIndex])
-                let prefixOK = prefix.isEmpty || before.hasSuffix(prefix)
-                let suffixOK = suffix.isEmpty || after.hasPrefix(suffix)
+            var cursor = text.startIndex
+            while let range = text.range(of: quote, range: cursor..<text.endIndex) {
+                let before = text[text.startIndex..<range.lowerBound]
+                let after = text[range.upperBound..<text.endIndex]
                 if requireContext {
-                    if prefixOK && suffixOK && (!prefix.isEmpty || !suffix.isEmpty) {
+                    let prefixOK = prefix.isEmpty || before.hasSuffix(prefix)
+                    let suffixOK = suffix.isEmpty || after.hasPrefix(suffix)
+                    if prefixOK && suffixOK {
                         return hit(slice: slice, quote: quote, before: before, after: after, confidence: .exactContext)
                     }
-                } else if prefix.isEmpty && suffix.isEmpty || !prefixOK || !suffixOK {
-                    if prefix.isEmpty && suffix.isEmpty || !requireContext {
-                        return hit(slice: slice, quote: quote, before: before, after: after, confidence: .quoteOnly)
-                    }
+                } else {
+                    return hit(slice: slice, quote: quote, before: before, after: after, confidence: .quoteOnly)
                 }
-                search = range.upperBound
+                cursor = range.upperBound
             }
         }
         return nil
     }
 
-    private static func hit(slice: TextSlice, quote: String, before: String, after: String, confidence: ReanchorHit.Confidence) -> ReanchorHit {
+    private static func hit(slice: TextSlice, quote: String, before: Substring, after: Substring, confidence: ReanchorHit.Confidence) -> ReanchorHit {
         let prefix = String(before.suffix(80))
         let suffix = String(after.prefix(80))
         var cfi: String?

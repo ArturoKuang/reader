@@ -32,12 +32,20 @@ public enum ZipError: Error, Equatable, CustomStringConvertible {
 }
 
 public enum ZipArchive {
-    public static func read(_ data: Data) throws -> [ZipEntry] {
+    private static let maxInflateBytes = 256 * 1024 * 1024
+
+    public static func read(_ rawData: Data) throws -> [ZipEntry] {
+        let data = rawData.startIndex == 0 ? rawData : Data(rawData)
         let directory = try centralDirectory(data)
         var entries: [ZipEntry] = []
+        entries.reserveCapacity(directory.count)
         for item in directory {
             let local = try localHeader(data, offset: item.offset)
-            let payload = data.subdata(in: local.dataStart..<(local.dataStart + item.compressedSize))
+            let (payloadEnd, overflow) = local.dataStart.addingReportingOverflow(item.compressedSize)
+            guard !overflow, item.compressedSize >= 0, payloadEnd <= data.count else {
+                throw ZipError.truncated
+            }
+            let payload = data.subdata(in: local.dataStart..<payloadEnd)
             let bytes: Data
             switch item.method {
             case 0:
@@ -108,12 +116,16 @@ public enum ZipArchive {
 
     private static func centralDirectory(_ data: Data) throws -> [Item] {
         guard let eocd = findEOCD(data) else { throw ZipError.signature }
+        guard eocd >= 0, eocd + 22 <= data.count else { throw ZipError.truncated }
         let count = Int(readU16(data, eocd + 10))
         let offset = Int(readU32(data, eocd + 16))
+        guard offset >= 0, offset <= data.count else { throw ZipError.truncated }
         var cursor = offset
         var items: [Item] = []
+        items.reserveCapacity(min(count, 4096))
         for _ in 0..<count {
-            guard cursor + 46 <= data.count, readU32(data, cursor) == 0x02014b50 else { throw ZipError.signature }
+            guard cursor >= 0, cursor + 46 <= data.count else { throw ZipError.truncated }
+            guard readU32(data, cursor) == 0x02014b50 else { throw ZipError.signature }
             let method = readU16(data, cursor + 10)
             let compressed = Int(readU32(data, cursor + 20))
             let uncompressed = Int(readU32(data, cursor + 24))
@@ -122,21 +134,28 @@ public enum ZipArchive {
             let commentLength = Int(readU16(data, cursor + 32))
             let local = Int(readU32(data, cursor + 42))
             let nameStart = cursor + 46
-            guard nameStart + nameLength <= data.count else { throw ZipError.truncated }
-            let name = String(data: data.subdata(in: nameStart..<(nameStart + nameLength)), encoding: .utf8) ?? ""
+            let (nameEnd, o1) = nameStart.addingReportingOverflow(nameLength)
+            let (afterExtra, o2) = nameEnd.addingReportingOverflow(extraLength)
+            let (nextCursor, o3) = afterExtra.addingReportingOverflow(commentLength)
+            guard !o1, !o2, !o3, nameEnd <= data.count, nextCursor <= data.count else {
+                throw ZipError.truncated
+            }
+            let name = String(data: data.subdata(in: nameStart..<nameEnd), encoding: .utf8) ?? ""
             items.append(Item(name: name, method: method, compressedSize: compressed, uncompressedSize: uncompressed, offset: local))
-            cursor = nameStart + nameLength + extraLength + commentLength
+            cursor = nextCursor
         }
         return items
     }
 
     private static func localHeader(_ data: Data, offset: Int) throws -> (dataStart: Int, method: UInt16) {
-        guard offset + 30 <= data.count, readU32(data, offset) == 0x04034b50 else { throw ZipError.signature }
+        guard offset >= 0, offset + 30 <= data.count else { throw ZipError.truncated }
+        guard readU32(data, offset) == 0x04034b50 else { throw ZipError.signature }
         let method = readU16(data, offset + 8)
         let nameLength = Int(readU16(data, offset + 26))
         let extraLength = Int(readU16(data, offset + 28))
-        let start = offset + 30 + nameLength + extraLength
-        guard start <= data.count else { throw ZipError.truncated }
+        let (headerSize, o1) = (30 + nameLength).addingReportingOverflow(extraLength)
+        let (start, o2) = offset.addingReportingOverflow(headerSize)
+        guard !o1, !o2, start <= data.count else { throw ZipError.truncated }
         return (start, method)
     }
 
@@ -207,7 +226,10 @@ public enum ZipArchive {
     }
 
     private static func assertSafe(_ name: String) throws {
-        if name.hasPrefix("/") || name.contains("..") || name.contains("\\") {
+        if name.isEmpty || name.hasPrefix("/") || name.contains("\\") || name.contains("\0") {
+            throw ZipError.unsafePath(name)
+        }
+        if name.split(separator: "/", omittingEmptySubsequences: false).contains("..") {
             throw ZipError.unsafePath(name)
         }
     }
@@ -244,7 +266,7 @@ public enum ZipArchive {
         let size = Int32(MemoryLayout<z_stream>.size)
         let status: Int32
         if inflating {
-            status = inflateInit2_( &stream, -15, version, size)
+            status = inflateInit2_(&stream, -15, version, size)
         } else {
             status = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, version, size)
         }
@@ -256,12 +278,23 @@ public enum ZipArchive {
             let input = raw.bindMemory(to: Bytef.self).baseAddress
             stream.next_in = UnsafeMutablePointer(mutating: input)
             stream.avail_in = uInt(data.count)
-            var output = Data(count: max(expected, 64))
+            let initialCapacity: Int
+            if inflating {
+                let capped = min(max(expected, 64), max(data.count * 8, 65_536))
+                initialCapacity = min(capped, maxInflateBytes)
+            } else {
+                initialCapacity = max(expected, 64)
+            }
+            var output = Data(count: initialCapacity)
             var produced = 0
             var code: Int32 = Z_OK
             while code != Z_STREAM_END {
                 if produced == output.count {
-                    output.append(Data(count: output.count))
+                    if inflating && output.count >= maxInflateBytes {
+                        throw ZipError.unsupported("ZIP entry exceeds maximum supported size.")
+                    }
+                    let grow = inflating ? min(output.count, maxInflateBytes - output.count) : output.count
+                    output.append(Data(count: max(grow, 64)))
                 }
                 let capacity = output.count
                 let written: Int = try output.withUnsafeMutableBytes { outRaw in
@@ -269,16 +302,22 @@ public enum ZipArchive {
                     stream.next_out = base.advanced(by: produced)
                     stream.avail_out = uInt(capacity - produced)
                     code = inflating ? CZLIB.inflate(&stream, Z_NO_FLUSH) : CZLIB.deflate(&stream, Z_FINISH)
+                    if code == Z_BUF_ERROR && stream.avail_out == 0 {
+                        return capacity - produced
+                    }
                     if code != Z_OK && code != Z_STREAM_END {
                         throw inflating ? ZipError.inflate(code) : ZipError.deflate(code)
                     }
                     return (capacity - produced) - Int(stream.avail_out)
                 }
                 produced += written
+                if inflating && produced > maxInflateBytes {
+                    throw ZipError.unsupported("ZIP entry exceeds maximum supported size.")
+                }
                 if stream.avail_in == 0 && code == Z_OK && !inflating {
                     continue
                 }
-                if inflating && stream.avail_in == 0 && code == Z_OK && stream.avail_out != 0 && produced > 0 && written == 0 {
+                if inflating && stream.avail_in == 0 && code == Z_OK && stream.avail_out != 0 && written == 0 {
                     break
                 }
             }

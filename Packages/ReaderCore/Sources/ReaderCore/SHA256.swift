@@ -1,13 +1,58 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
-/// FIPS 180-4 SHA-256. Pure Swift so fingerprints do not depend on CryptoKit
-/// (Apple-only) or a BoringSSL build.
+/// FIPS 180-4 SHA-256. Uses hardware-accelerated CryptoKit on Apple platforms
+/// and a pure-Swift implementation on Linux so fingerprints stay identical everywhere.
 public enum SHA256 {
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
     public static func hex(_ data: Data) -> String {
-        digest(data).map { String(format: "%02x", $0) }.joined()
+        encodeHex(digest(data))
     }
 
     public static func digest(_ data: Data) -> [UInt8] {
+        #if canImport(CryptoKit)
+        return Array(CryptoKit.SHA256.hash(data: data))
+        #else
+        return pureSwiftDigest(data)
+        #endif
+    }
+
+    public static func fingerprint(_ data: Data) -> String {
+        "sha256:" + hex(data)
+    }
+
+    /// Streams a file in chunks so large books can be hashed without loading them fully into RAM.
+    public static func hex(fileAt url: URL) throws -> String {
+        #if canImport(CryptoKit)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = CryptoKit.SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = handle.readData(ofLength: 1024 * 1024)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        return encodeHex(Array(hasher.finalize()))
+        #else
+        return hex(try Data(contentsOf: url))
+        #endif
+    }
+
+    private static func encodeHex(_ bytes: [UInt8]) -> String {
+        var chars = [UInt8]()
+        chars.reserveCapacity(bytes.count * 2)
+        for byte in bytes {
+            chars.append(hexDigits[Int(byte >> 4)])
+            chars.append(hexDigits[Int(byte & 0x0f)])
+        }
+        return String(decoding: chars, as: UTF8.self)
+    }
+
+    static func pureSwiftDigest(_ data: Data) -> [UInt8] {
         var message = [UInt8](data)
         let bitLength = UInt64(message.count) * 8
         message.append(0x80)
@@ -23,8 +68,8 @@ public enum SHA256 {
             0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
         ]
 
+        var w = [UInt32](repeating: 0, count: 64)
         for chunkStart in stride(from: 0, to: message.count, by: 64) {
-            var w = [UInt32](repeating: 0, count: 64)
             for i in 0..<16 {
                 let o = chunkStart + i * 4
                 w[i] = (UInt32(message[o]) << 24)
@@ -75,10 +120,6 @@ public enum SHA256 {
             out.append(UInt8(value & 0xff))
         }
         return out
-    }
-
-    public static func fingerprint(_ data: Data) -> String {
-        "sha256:" + hex(data)
     }
 
     private static func rotr(_ x: UInt32, _ n: UInt32) -> UInt32 {
