@@ -20,3 +20,6 @@ Reader.xcodeproj/
 # Generated tier M/L corpus books and sidecar annotation sets
 testdata/corpus/generated/
 testdata/corpus/annotations/
+
+# Local performance history JSONL (never committed; CI uploads as artifact)
+perf/history/
