@@ -69,15 +69,17 @@ mkdir -p "$CACHE_ROOT"
 
 if [ "$SKIP_SWIFT" = 0 ]; then
   DERIVED_DIR="$CACHE_ROOT/derived"
+  RELEASE_DERIVED_DIR="$CACHE_ROOT/release-derived"
   SOURCE_PKGS_DIR="$CACHE_ROOT/source-packages"
   SWIFTPM_DIR="$CACHE_ROOT/swiftpm"
   CORPUS_DIR="$CACHE_ROOT/corpus"
-  mkdir -p "$DERIVED_DIR" "$SOURCE_PKGS_DIR" "$SWIFTPM_DIR" "$CORPUS_DIR"
+  mkdir -p "$DERIVED_DIR" "$RELEASE_DERIVED_DIR" "$SOURCE_PKGS_DIR" "$SWIFTPM_DIR" "$CORPUS_DIR"
   emit_env "READER_BUILD_DIR" "$DERIVED_DIR"
+  emit_env "READER_RELEASE_DERIVED_DIR" "$RELEASE_DERIVED_DIR"
   emit_env "READER_SOURCE_PACKAGES_DIR" "$SOURCE_PKGS_DIR"
   emit_env "READER_SWIFTPM_CACHE" "$SWIFTPM_DIR"
   emit_env "READER_CORPUS_DIR" "$CORPUS_DIR"
-  echo "cache[swift]:  derived=$DERIVED_DIR sourcePackages=$SOURCE_PKGS_DIR swiftpm=$SWIFTPM_DIR corpus=$CORPUS_DIR"
+  echo "cache[swift]:  derived=$DERIVED_DIR releaseDerived=$RELEASE_DERIVED_DIR sourcePackages=$SOURCE_PKGS_DIR swiftpm=$SWIFTPM_DIR corpus=$CORPUS_DIR"
 fi
 
 # TLC scratch dir (prefer writable T9 SSD if accessible, else local cache root).

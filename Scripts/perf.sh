@@ -44,7 +44,7 @@ EXPLICIT_SCOPE=0
 NO_COMPARE=0
 BASELINE_OVERRIDE=""
 HISTORY_OVERRIDE=""
-APP_PATH_OVERRIDE=""
+APP_PATH_OVERRIDE="${READER_E2E_APP:-}"
 DIAG_CASE=""
 DIAG_BOOK=""
 DIAG_OUT=""
@@ -184,7 +184,7 @@ ensure_debug_app() {
   if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
     pkg_args=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
   fi
-  xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet
+  "$ROOT/Scripts/ci/ensure-xcodeproj.sh"
   xcodebuild \
     -project "$ROOT/Reader.xcodeproj" \
     -scheme Reader \

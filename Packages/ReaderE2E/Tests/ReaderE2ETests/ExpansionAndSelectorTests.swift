@@ -226,6 +226,7 @@ final class ExpansionAndSelectorTests: XCTestCase {
             "--app", "/tmp/Reader.app",
             "--manifest", "testdata/corpus/manifest.json",
             "--no-leaks",
+            "--jobs", "4",
         ])
         guard case .test(let opts) = cmd else {
             XCTFail("Expected .test command")
@@ -241,6 +242,43 @@ final class ExpansionAndSelectorTests: XCTestCase {
         XCTAssertEqual(opts.outputPath, "/private/tmp/out.xml")
         XCTAssertEqual(opts.appPath, "/tmp/Reader.app")
         XCTAssertFalse(opts.runLeaks)
+        XCTAssertEqual(opts.jobs, 4)
+
+        XCTAssertThrowsError(try ReaderFlowCLI.parseArguments(["test", "Tests/E2E/flows", "--jobs", "0"]))
+        XCTAssertThrowsError(try ReaderFlowCLI.parseArguments(["test", "Tests/E2E/flows", "--jobs", "abc"]))
+
+        let growthFlow = FlowFile(
+            sourcePath: "growth.yaml",
+            header: FlowHeader(name: "Growth", tags: ["pr", "growth"]),
+            steps: []
+        )
+        let normalFlow = FlowFile(
+            sourcePath: "normal.yaml",
+            header: FlowHeader(name: "Normal", tags: ["pr"]),
+            steps: []
+        )
+        XCTAssertTrue(ReaderFlowCLI.isExclusiveCase(ExpandedFlowCase(flow: growthFlow, book: nil, storage: .sidecar, corpusRoot: "/tmp")))
+        XCTAssertFalse(ReaderFlowCLI.isExclusiveCase(ExpandedFlowCase(flow: normalFlow, book: nil, storage: .sidecar, corpusRoot: "/tmp")))
+
+        let perFlowCmd = try ReaderFlowCLI.parseArguments(["test", "Tests/E2E/flows", "--leaks-mode", "per-flow"])
+        guard case .test(let perFlowOpts) = perFlowCmd else {
+            XCTFail("Expected .test")
+            return
+        }
+        XCTAssertEqual(perFlowOpts.leaksMode, .perFlow)
+        XCTAssertTrue(perFlowOpts.runLeaks)
+        XCTAssertThrowsError(try ReaderFlowCLI.parseArguments(["test", "Tests/E2E/flows", "--leaks-mode", "bogus"]))
+
+        let pdfBook = CorpusBook(id: "p1", file: "a.pdf", format: .pdf, tier: "S")
+        let epubBook = CorpusBook(id: "e1", file: "b.epub", format: .epub, tier: "S")
+        let sampleCases = [
+            ExpandedFlowCase(flow: normalFlow, book: pdfBook, storage: .sidecar, corpusRoot: "/tmp"),
+            ExpandedFlowCase(flow: normalFlow, book: pdfBook, storage: .fallback, corpusRoot: "/tmp"),
+            ExpandedFlowCase(flow: normalFlow, book: epubBook, storage: .sidecar, corpusRoot: "/tmp"),
+        ]
+        XCTAssertEqual(ReaderFlowCLI.leaksFlags(for: sampleCases, mode: .all), [true, true, true])
+        XCTAssertEqual(ReaderFlowCLI.leaksFlags(for: sampleCases, mode: .perFlow), [true, false, true])
+        XCTAssertEqual(ReaderFlowCLI.leaksFlags(for: sampleCases, mode: .off), [false, false, false])
 
         let hier = try ReaderFlowCLI.parseArguments(["hierarchy", "--socket", "/private/tmp/e2e.sock", "--json"])
         XCTAssertEqual(hier, .hierarchy(HierarchyOptions(socketPath: "/private/tmp/e2e.sock", window: nil, json: true)))

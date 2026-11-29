@@ -44,22 +44,38 @@ STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 BUNDLE_ID="com.reader.Reader.e2e.${STAMP}"
 APP="${READER_E2E_APP:-}"
 BUILT_APP=0
+STAGED_APP_DIR=""
 
 cleanup() {
   local rc=$?
-  if [[ "$BUILT_APP" -eq 1 && -n "$APP" && -d "$APP" ]]; then
+  if [[ -n "$APP" && -d "$APP" ]] && [[ "$BUILT_APP" -eq 1 || -n "$STAGED_APP_DIR" ]]; then
     local lsreg="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     if [[ -x "$lsreg" ]]; then
       "$lsreg" -u "$APP" >/dev/null 2>&1 || true
     fi
   fi
+  if [[ -n "$STAGED_APP_DIR" && -d "$STAGED_APP_DIR" ]]; then
+    rm -rf "$STAGED_APP_DIR"
+  fi
   exit "$rc"
 }
 trap cleanup EXIT
 
-if [[ -z "$APP" ]]; then
-  echo "==> [e2e] generating Reader.xcodeproj"
-  xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet
+if [[ -n "$APP" && -x "$APP/Contents/MacOS/Reader" ]]; then
+  # Reuse an already-built Debug Reader.app by cloning it on APFS, stamping a unique bundle ID,
+  # and signing with ReaderDebug.entitlements (adds get-task-allow for /usr/bin/leaks).
+  STAGED_APP_DIR="$(mktemp -d "/private/tmp/reader-e2e-app-${STAMP}-XXXX")"
+  STAGED_APP="$STAGED_APP_DIR/Reader.app"
+  cp -cR "$APP" "$STAGED_APP" 2>/dev/null || cp -R "$APP" "$STAGED_APP"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$STAGED_APP/Contents/Info.plist"
+  codesign --force --options runtime \
+    --entitlements "$ROOT/App/Reader/ReaderDebug.entitlements" \
+    --sign "-" "$STAGED_APP"
+  APP="$STAGED_APP"
+  echo "==> [e2e] reused prebuilt Debug Reader.app (staged bundle id: $BUNDLE_ID)"
+else
+  echo "==> [e2e] ensuring Reader.xcodeproj"
+  "$ROOT/Scripts/ci/ensure-xcodeproj.sh"
 
   echo "==> [e2e] building Debug Reader.app (bundle id: $BUNDLE_ID)"
   xcodebuild \
@@ -103,7 +119,7 @@ if [[ ! -x "$FLOW_BIN" ]]; then
 fi
 
 FLOW_TARGET="$ROOT/Tests/E2E/flows"
-EXTRA_ARGS=(--include-tags pr)
+EXTRA_ARGS=(--include-tags pr --exclude-tags perf)
 if [[ $# -gt 0 ]]; then
   if [[ "$1" != -* ]]; then
     FLOW_TARGET="$1"
@@ -112,6 +128,19 @@ if [[ $# -gt 0 ]]; then
   else
     EXTRA_ARGS=("$@")
   fi
+fi
+
+HAS_JOBS_FLAG=0
+HAS_LEAKS_FLAG=0
+for a in "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"; do
+  [[ "$a" == "--jobs" ]] && HAS_JOBS_FLAG=1
+  [[ "$a" == "--leaks-mode" || "$a" == "--no-leaks" ]] && HAS_LEAKS_FLAG=1
+done
+if [[ "$HAS_JOBS_FLAG" -eq 0 ]]; then
+  EXTRA_ARGS+=(--jobs "${READER_E2E_JOBS:-4}")
+fi
+if [[ "$HAS_LEAKS_FLAG" -eq 0 && -n "${READER_E2E_LEAKS_MODE:-}" ]]; then
+  EXTRA_ARGS+=(--leaks-mode "$READER_E2E_LEAKS_MODE")
 fi
 
 echo "==> [e2e] running reader-flow test $FLOW_TARGET ${EXTRA_ARGS[*]:-}"

@@ -6,6 +6,15 @@ public enum CLICommand: Equatable, Sendable {
     case help
 }
 
+public enum LeaksMode: String, Equatable, Sendable {
+    /// Run `leaks` before every `stopApp` on every expanded case.
+    case all
+    /// Run `leaks` on the first expanded case of each distinct `(flow, format)` pair.
+    case perFlow = "per-flow"
+    /// Skip automatic `leaks` before `stopApp` (explicit `checkLeaks` steps still run).
+    case off
+}
+
 public struct TestOptions: Equatable, Sendable {
     public var path: String
     public var includeTags: Set<String>
@@ -18,9 +27,11 @@ public struct TestOptions: Equatable, Sendable {
     public var manifestPath: String
     public var leaksAllowlistPath: String?
     public var runLeaks: Bool
+    public var leaksMode: LeaksMode
     public var logDir: String?
     public var matrixPath: String?
     public var metricsOutputPath: String?
+    public var jobs: Int
 
     public init(
         path: String,
@@ -34,9 +45,11 @@ public struct TestOptions: Equatable, Sendable {
         manifestPath: String = "testdata/corpus/manifest.json",
         leaksAllowlistPath: String? = "Tests/E2E/leaks-allowlist.txt",
         runLeaks: Bool = true,
+        leaksMode: LeaksMode? = nil,
         logDir: String? = nil,
         matrixPath: String? = nil,
-        metricsOutputPath: String? = nil
+        metricsOutputPath: String? = nil,
+        jobs: Int = 1
     ) {
         self.path = path
         self.includeTags = includeTags
@@ -48,10 +61,13 @@ public struct TestOptions: Equatable, Sendable {
         self.appPath = appPath
         self.manifestPath = manifestPath
         self.leaksAllowlistPath = leaksAllowlistPath
-        self.runLeaks = runLeaks
+        let resolvedMode = leaksMode ?? (runLeaks ? .all : .off)
+        self.leaksMode = resolvedMode
+        self.runLeaks = resolvedMode != .off
         self.logDir = logDir
         self.matrixPath = matrixPath
         self.metricsOutputPath = metricsOutputPath
+        self.jobs = max(1, jobs)
     }
 }
 
@@ -95,10 +111,12 @@ public enum ReaderFlowCLI {
       --app <path>               Path to Debug Reader.app bundle
       --manifest <path>          Path to corpus manifest.json (default: testdata/corpus/manifest.json)
       --leaks-allowlist <path>   Path to leaks allowlist file (default: Tests/E2E/leaks-allowlist.txt)
-      --no-leaks                 Skip automatic `leaks` check before stopApp
+      --leaks-mode <mode>        Leaks policy: all (default), per-flow, or off
+      --no-leaks                 Skip automatic `leaks` check before stopApp (alias for --leaks-mode off)
       --log-dir <path>           Failure evidence directory (default: $READER_CHECK_LOG_DIR)
       --matrix <path>            Optional matrix.json path (spec §10)
       --metrics-output <path>    Write collected timing samples as JSONL (spec §7.8)
+      --jobs <N>                 Max parallel isolated workers for non-growth/perf/soak flows (default: 1)
     """
 
     public static func parseArguments(_ args: [String]) throws -> CLICommand {
@@ -210,21 +228,14 @@ public enum ReaderFlowCLI {
             logDirectory: opts.logDir ?? ProcessInfo.processInfo.environment["READER_CHECK_LOG_DIR"]
         )
 
-        let runner = FlowRunner(
-            launcher: launcher,
-            config: runnerConfig,
-            onStepResult: { stepResult in
-                print(ConsoleReporter.formatStep(stepResult))
-            }
-        )
-
         let suiteStart = Date()
-        var results: [FlowCaseResult] = []
-        for flowCase in cases {
-            print(ConsoleReporter.formatCaseHeader(flowCase))
-            let result = runner.runCase(flowCase)
-            results.append(result)
-        }
+        let results = Self.executeCases(
+            cases,
+            jobs: opts.jobs,
+            leaksMode: opts.leaksMode,
+            launcher: launcher,
+            config: runnerConfig
+        )
         let suite = SuiteRunResult(
             results: results,
             totalDurationSeconds: Date().timeIntervalSince(suiteStart),
@@ -273,6 +284,128 @@ public enum ReaderFlowCLI {
     }
 
     // MARK: - Helpers
+
+    /// Tags that require exclusive CPU/memory measurement and therefore never overlap with parallel workers.
+    private static let exclusiveTags: Set<String> = ["growth", "soak", "perf"]
+
+    public static func isExclusiveCase(_ flowCase: ExpandedFlowCase) -> Bool {
+        let tags = Set(flowCase.flow.header.tags.map { $0.lowercased() })
+        return !tags.isDisjoint(with: exclusiveTags)
+    }
+
+    /// Returns a per-case boolean array indicating whether automatic `leaks` checks run for each case.
+    public static func leaksFlags(for cases: [ExpandedFlowCase], mode: LeaksMode) -> [Bool] {
+        switch mode {
+        case .all:
+            return Array(repeating: true, count: cases.count)
+        case .off:
+            return Array(repeating: false, count: cases.count)
+        case .perFlow:
+            var seen: Set<String> = []
+            return cases.map { item in
+                let key = "\(item.flow.sourcePath)|\(item.book?.format.rawValue ?? "none")"
+                return seen.insert(key).inserted
+            }
+        }
+    }
+
+    public static func executeCases(
+        _ cases: [ExpandedFlowCase],
+        jobs: Int,
+        leaksMode: LeaksMode = .all,
+        launcher: AppLauncher,
+        config: FlowRunnerConfiguration,
+        emit: @escaping @Sendable (String) -> Void = { print($0) }
+    ) -> [FlowCaseResult] {
+        let leaksPerCase = leaksFlags(for: cases, mode: leaksMode)
+        let workerCount = max(1, jobs)
+        if workerCount == 1 || cases.count <= 1 {
+            return cases.enumerated().map { idx, flowCase in
+                var caseConfig = config
+                caseConfig.runLeaksBeforeStop = config.runLeaksBeforeStop && leaksPerCase[idx]
+                let runner = FlowRunner(
+                    launcher: launcher,
+                    config: caseConfig,
+                    onStepResult: { stepResult in
+                        emit(ConsoleReporter.formatStep(stepResult))
+                    }
+                )
+                emit(ConsoleReporter.formatCaseHeader(flowCase))
+                return runner.runCase(flowCase)
+            }
+        }
+
+        let indexed = Array(cases.enumerated())
+        let parallelItems = indexed.filter { !isExclusiveCase($0.element) }
+        let exclusiveItems = indexed.filter { isExclusiveCase($0.element) }
+
+        let storageLock = NSLock()
+        let printLock = NSLock()
+        var ordered = Array<FlowCaseResult?>(repeating: nil, count: cases.count)
+
+        // Run exclusive (growth/soak/perf) cases first on a quiet WindowServer/host before
+        // fanning out parallel workers so footprint/timing measurements stay noise-free.
+        if !exclusiveItems.isEmpty {
+            emit("Running \(exclusiveItems.count) exclusive (growth/soak/perf) cases sequentially...")
+            for item in exclusiveItems {
+                var caseConfig = config
+                caseConfig.runLeaksBeforeStop = config.runLeaksBeforeStop && leaksPerCase[item.offset]
+                let runner = FlowRunner(
+                    launcher: launcher,
+                    config: caseConfig,
+                    onStepResult: { stepResult in
+                        emit(ConsoleReporter.formatStep(stepResult))
+                    }
+                )
+                emit(ConsoleReporter.formatCaseHeader(item.element))
+                let result = runner.runCase(item.element)
+                ordered[item.offset] = result
+            }
+        }
+
+        if !parallelItems.isEmpty {
+            let effectiveWorkers = min(workerCount, parallelItems.count)
+            emit("Running \(parallelItems.count) isolated E2E cases across \(effectiveWorkers) parallel workers (leaks=\(leaksMode.rawValue))...")
+            let semaphore = DispatchSemaphore(value: effectiveWorkers)
+            let group = DispatchGroup()
+            let queue = DispatchQueue(label: "com.reader.e2e.workers", attributes: .concurrent)
+
+            for item in parallelItems {
+                let runLeaks = config.runLeaksBeforeStop && leaksPerCase[item.offset]
+                semaphore.wait()
+                group.enter()
+                queue.async {
+                    defer {
+                        semaphore.signal()
+                        group.leave()
+                    }
+                    var caseConfig = config
+                    caseConfig.runLeaksBeforeStop = runLeaks
+                    var lines: [String] = [ConsoleReporter.formatCaseHeader(item.element)]
+                    let runner = FlowRunner(
+                        launcher: launcher,
+                        config: caseConfig,
+                        onStepResult: { stepResult in
+                            lines.append(ConsoleReporter.formatStep(stepResult))
+                        }
+                    )
+                    let result = runner.runCase(item.element)
+                    storageLock.lock()
+                    ordered[item.offset] = result
+                    storageLock.unlock()
+
+                    printLock.lock()
+                    for line in lines {
+                        emit(line)
+                    }
+                    printLock.unlock()
+                }
+            }
+            group.wait()
+        }
+
+        return ordered.compactMap { $0 }
+    }
 
     public static func discoverFlows(at path: String) throws -> [String] {
         let fm = FileManager.default
@@ -342,10 +475,23 @@ public enum ReaderFlowCLI {
         var appPath: String?
         var manifestPath = "testdata/corpus/manifest.json"
         var leaksAllowlistPath: String? = "Tests/E2E/leaks-allowlist.txt"
-        var runLeaks = true
+        var leaksMode: LeaksMode = {
+            if let raw = ProcessInfo.processInfo.environment["READER_E2E_LEAKS_MODE"],
+               let parsed = LeaksMode(rawValue: raw.lowercased()) {
+                return parsed
+            }
+            return .all
+        }()
         var logDir: String?
         var matrixPath: String?
         var metricsOutputPath: String?
+        var jobs: Int = {
+            if let raw = ProcessInfo.processInfo.environment["READER_E2E_JOBS"],
+               let parsed = Int(raw), parsed >= 1 {
+                return parsed
+            }
+            return 1
+        }()
 
         var i = 0
         func nextValue(_ flag: String) throws -> String {
@@ -394,14 +540,26 @@ public enum ReaderFlowCLI {
                 manifestPath = try nextValue(arg)
             case "--leaks-allowlist":
                 leaksAllowlistPath = try nextValue(arg)
+            case "--leaks-mode":
+                let raw = try nextValue(arg).lowercased()
+                guard let parsed = LeaksMode(rawValue: raw) else {
+                    throw CLIError.invalidArguments("Invalid --leaks-mode '\(raw)' (expected all, per-flow, or off)")
+                }
+                leaksMode = parsed
             case "--no-leaks":
-                runLeaks = false
+                leaksMode = .off
             case "--log-dir":
                 logDir = try nextValue(arg)
             case "--matrix":
                 matrixPath = try nextValue(arg)
             case "--metrics-output":
                 metricsOutputPath = try nextValue(arg)
+            case "--jobs":
+                let raw = try nextValue(arg)
+                guard let parsed = Int(raw), parsed >= 1 else {
+                    throw CLIError.invalidArguments("Invalid --jobs value '\(raw)' (expected positive integer)")
+                }
+                jobs = parsed
             default:
                 if arg.hasPrefix("-") {
                     throw CLIError.invalidArguments("Unknown option '\(arg)'")
@@ -430,10 +588,12 @@ public enum ReaderFlowCLI {
             appPath: appPath,
             manifestPath: manifestPath,
             leaksAllowlistPath: leaksAllowlistPath,
-            runLeaks: runLeaks,
+            runLeaks: leaksMode != .off,
+            leaksMode: leaksMode,
             logDir: logDir,
             matrixPath: matrixPath,
-            metricsOutputPath: metricsOutputPath
+            metricsOutputPath: metricsOutputPath,
+            jobs: jobs
         )
     }
 
