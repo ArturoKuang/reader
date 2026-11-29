@@ -13,6 +13,7 @@
 #   corpus  verify tier S corpus hashes + ReaderTestSupport     (~5 s)
 #   matrix  verify pairwise coverage in testdata/matrix.json    (~1 s)
 #   synce2e fake HTTP sync server + Mac/Phone two-client tests  (~15 s)
+#   bench   ReaderBench unit tests + core regression benchmarks (~30 s)
 #   app     xcodegen + Debug xcodebuild of Reader.app           (~40 s clean; first run fetches FluidAudio)
 #
 # Full logs go to $READER_CHECK_LOG_DIR (default $TMPDIR/reader-check). Only failures print.
@@ -26,7 +27,7 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-ALL="core sync mobile spec corpus matrix synce2e app"
+ALL="core sync mobile spec corpus matrix synce2e bench app"
 SELECTED=""
 EXPLICIT=0
 RESULTS=""
@@ -58,8 +59,9 @@ auto_select() {
       testdata/*|Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
       docs/sync-design/spec/fixtures/*) add core sync mobile spec ;;
       *.md) ;;
-      Packages/ReaderCore/*) add core sync app ;;
-      Packages/ReaderSync/*) add sync synce2e app ;;
+      Packages/ReaderCore/*) add core sync bench app ;;
+      Packages/ReaderSync/*) add sync synce2e bench app ;;
+      Packages/ReaderBench/*|perf/*|Scripts/bench.sh|Scripts/perf.sh) add bench ;;
       Packages/ReaderKokoro/*|App/*|project.yml) add app ;;
       apps/mobile/src/sync/*|apps/mobile/scripts/fake-sync-server.ts|apps/mobile/scripts/synce2e-scenario.ts) add mobile synce2e ;;
       apps/mobile/*) add mobile ;;
@@ -162,6 +164,11 @@ check_matrix() {
 
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
 
+check_bench() {
+  swift test --package-path "$ROOT/Packages/ReaderBench" || return 1
+  "$ROOT/Scripts/bench.sh"
+}
+
 check_app() {
   xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet || return 1
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
@@ -171,7 +178,7 @@ check_app() {
 
 run_target() {
   case "$1" in
-    core|sync|corpus)
+    core|sync|corpus|bench)
       command -v swift >/dev/null || { missing "$1" "swift not found"; return; }
       run "$1" "check_$1" ;;
     matrix)
@@ -203,7 +210,7 @@ for arg in "$@"; do
     -h|--help|help) usage; exit 0 ;;
     auto) auto_select ;;
     all) add $ALL ;;
-    core|sync|mobile|spec|corpus|matrix|synce2e|app) EXPLICIT=1; add "$arg" ;;
+    core|sync|mobile|spec|corpus|matrix|synce2e|bench|app) EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac
 done

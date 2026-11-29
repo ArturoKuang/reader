@@ -63,7 +63,15 @@ jobs:
       - name: Run checks
         env:
           READER_CHECK_LOG_DIR: ${{ runner.temp }}/reader-check
-        run: Scripts/check.sh core sync mobile spec corpus matrix synce2e app
+        run: Scripts/check.sh core sync mobile spec corpus matrix synce2e bench app
+
+      - name: Upload performance history
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-history
+          path: ${{ runner.temp }}/reader-check/perf/
+          if-no-files-found: ignore
 
       - name: Upload check logs
         if: failure()
