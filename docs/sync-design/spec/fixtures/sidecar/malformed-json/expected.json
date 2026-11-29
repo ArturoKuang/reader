@@ -1,0 +1,109 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Malformed.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "n_good",
+        "quote": "valid note survives",
+        "prefix": "",
+        "suffix": "",
+        "ai": false,
+        "scope": "passage",
+        "body": "Good body.",
+        "extras": {},
+        "page": 3
+      }
+    ],
+    "warnings": [
+      "Ignored a note block with no readable reader anchor.",
+      "Ignored a note block with no readable reader anchor."
+    ]
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Malformed.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "h_good",
+        "color": 3,
+        "quote": "valid highlight survives",
+        "prefix": "",
+        "suffix": "",
+        "rects": [],
+        "extras": {},
+        "page": 1
+      }
+    ],
+    "warnings": [
+      "Ignored a highlight block with no readable reader anchor.",
+      "Ignored a highlight with a missing or invalid color."
+    ]
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Malformed.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "w_steady",
+        "word": "steady",
+        "definition": "Firmly fixed or balanced.",
+        "learned": false,
+        "lookups": [
+          {
+            "id": "l_good",
+            "quote": "steady",
+            "prefix": "kept ",
+            "suffix": " through noise.",
+            "sentence": "kept steady through noise.",
+            "date": "2026-11-15",
+            "extras": {},
+            "page": 2
+          }
+        ],
+        "extras": {}
+      }
+    ],
+    "warnings": [
+      "Ignored broken: the entry has no reader anchor.",
+      "Ignored a word sighting with no reader anchor: - p. 1 · 2026-11-15 · \"a **steady** pulse.\""
+    ]
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Malformed.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "m_good",
+        "symbol": "m",
+        "scope": "local",
+        "position": {
+          "page": 3,
+          "quote": "valid mark survives"
+        },
+        "setAt": "2026-11-15T00:00:00Z",
+        "extras": {}
+      }
+    ],
+    "warnings": [
+      "Ignored a mark block with no readable reader anchor.",
+      "Ignored a mark with no symbol."
+    ]
+  }
+}

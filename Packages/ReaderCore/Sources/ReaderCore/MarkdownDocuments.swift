@@ -124,10 +124,15 @@ public struct NotesDocument: Equatable, Sendable {
                 continue
             }
             guard let object = ReaderComment.parse(line: line)?.object else {
-                if line.contains("<!--") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("<!--") {
                     extraWarnings.append("Ignored a note block with no readable reader anchor.")
+                    index += 1
+                    consumeNoteBlockBody(body, index: &index)
+                } else {
+                    extraWarnings.append("Ignored a note block with no reader anchor.")
+                    consumeNoteBlockBody(body, index: &index)
                 }
-                index += 1
                 continue
             }
             index += 1
@@ -144,7 +149,8 @@ public struct NotesDocument: Equatable, Sendable {
             var prose: [String] = []
             while index < body.count {
                 let next = body[index]
-                if next.hasPrefix("## ") || next.hasPrefix("# ") || ReaderComment.parse(line: next) != nil {
+                let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
+                if next.hasPrefix("## ") || next.hasPrefix("# ") || nextTrimmed.hasPrefix("<!--") || ReaderComment.parse(line: next) != nil {
                     break
                 }
                 prose.append(next)
@@ -157,6 +163,38 @@ public struct NotesDocument: Equatable, Sendable {
         }
         let front = matter ?? FrontMatter(kind: "notes", document: "", fingerprint: "")
         return NotesDocument(frontMatter: front, notes: notes, warnings: extraWarnings)
+    }
+
+    private static func consumeNoteBlockBody(_ body: [String], index: inout Int) {
+        var consumedQuote = false
+        while index < body.count, body[index].hasPrefix(">") {
+            consumedQuote = true
+            index += 1
+        }
+        if consumedQuote, index < body.count, body[index].trimmingCharacters(in: .whitespaces).isEmpty {
+            index += 1
+        }
+        while index < body.count {
+            let next = body[index]
+            let trimmed = next.trimmingCharacters(in: .whitespaces)
+            if next.hasPrefix("## ") || next.hasPrefix("# ") || trimmed.hasPrefix("<!--") {
+                break
+            }
+            if trimmed.isEmpty {
+                var peek = index + 1
+                while peek < body.count, body[peek].trimmingCharacters(in: .whitespaces).isEmpty {
+                    peek += 1
+                }
+                if peek >= body.count
+                    || body[peek].hasPrefix(">")
+                    || body[peek].hasPrefix("## ")
+                    || body[peek].hasPrefix("# ")
+                    || body[peek].trimmingCharacters(in: .whitespaces).hasPrefix("<!--") {
+                    break
+                }
+            }
+            index += 1
+        }
     }
 
     public func render() -> String {
@@ -258,8 +296,34 @@ public struct HighlightsDocument: Equatable, Sendable {
                 index += 1
                 continue
             }
-            guard let object = ReaderComment.parse(line: line)?.object else {
+            if line.hasPrefix("# ") || line.trimmingCharacters(in: .whitespaces).isEmpty {
                 index += 1
+                continue
+            }
+            guard let object = ReaderComment.parse(line: line)?.object else {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.hasPrefix("<!--") {
+                    extra.append("Ignored a highlight block with no readable reader anchor.")
+                    index += 1
+                    while index < body.count, body[index].hasPrefix(">") {
+                        index += 1
+                    }
+                } else if line.hasPrefix(">") {
+                    extra.append("Ignored a highlight block with no reader anchor.")
+                    while index < body.count, body[index].hasPrefix(">") {
+                        index += 1
+                    }
+                } else {
+                    extra.append("Ignored a highlight block with no reader anchor.")
+                    while index < body.count {
+                        let next = body[index]
+                        let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
+                        if nextTrimmed.isEmpty || next.hasPrefix("# ") || next.hasPrefix("## ") || next.hasPrefix(">") || nextTrimmed.hasPrefix("<!--") {
+                            break
+                        }
+                        index += 1
+                    }
+                }
                 continue
             }
             index += 1
@@ -363,7 +427,13 @@ public struct WordsDocument: Equatable, Sendable {
         var extra = warnings
         let chunks = splitSections(body)
         for chunk in chunks {
-            guard chunk.heading.hasPrefix("## ") else { continue }
+            guard chunk.heading.hasPrefix("## ") else {
+                let hasContent = chunk.lines.contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                if hasContent {
+                    extra.append("Ignored a word block with no reader anchor.")
+                }
+                continue
+            }
             let word = String(chunk.heading.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             if let entry = parseWord(word, lines: chunk.lines, warnings: &extra) {
                 words.append(entry)
@@ -443,9 +513,23 @@ public struct WordsDocument: Equatable, Sendable {
             if trimmed.hasPrefix("- ") && !followingComment(lines, index: index) {
                 warnings.append("Ignored a word sighting with no reader anchor: \(trimmed)")
                 index += 1
+                var peek = index
+                while peek < lines.count, lines[peek].trimmingCharacters(in: .whitespaces).isEmpty {
+                    peek += 1
+                }
+                if peek < lines.count, lines[peek].trimmingCharacters(in: .whitespaces).hasPrefix("<!--") {
+                    index = peek + 1
+                }
                 continue
             }
-            if !trimmed.hasPrefix("- ") && !trimmed.hasPrefix("<!--") {
+            if trimmed.hasPrefix("<!--") {
+                if meta != nil {
+                    warnings.append("Ignored a malformed reader anchor in \(word).")
+                }
+                index += 1
+                continue
+            }
+            if !trimmed.hasPrefix("- ") {
                 prose.append(line)
             }
             index += 1
@@ -632,47 +716,101 @@ public struct MarksDocument: Equatable, Sendable {
         self.warnings = warnings
     }
 
+    private static let dropped: Set<String> = [
+        "id", "symbol", "scope", "page", "scrollY", "zoom", "pdfX", "pdfY",
+        "cfi", "section", "quote", "prefix", "suffix",
+        "bookFingerprint", "bookPath", "document", "setAt",
+    ]
+
     public static func parse(_ text: String, forcedScope: MarkScope? = nil) -> MarksDocument {
         let (matter, body, warnings) = MarkdownText.splitFrontMatter(text)
         var marks: [MarkEntry] = []
         var extra = warnings
+        var inSection = false
+        var sectionHasMark = false
+        var sectionWarned = false
+        var sectionHasNonBlank = false
+
+        func finishSection() {
+            if inSection && !sectionHasMark && !sectionWarned && sectionHasNonBlank {
+                extra.append("Ignored a mark block with no reader anchor.")
+            }
+        }
+
         var index = 0
         while index < body.count {
             let line = body[index]
-            guard let object = ReaderComment.parse(line: line)?.object else {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("## ") {
+                finishSection()
+                inSection = true
+                sectionHasMark = false
+                sectionWarned = false
+                sectionHasNonBlank = false
                 index += 1
                 continue
             }
-            guard let symbol = object["symbol"]?.string, !symbol.isEmpty else {
-                extra.append("Ignored a mark with no symbol.")
+            if line.hasPrefix("# ") || trimmed.isEmpty {
                 index += 1
                 continue
             }
-            let scope = forcedScope ?? (object["scope"]?.string == "global" ? .global : MarkScope.forSymbol(symbol))
-            let position = ReadingPosition(
-                page: object["page"]?.int,
-                scrollY: object["scrollY"]?.double,
-                zoom: object["zoom"]?.double,
-                pdfX: object["pdfX"]?.double,
-                pdfY: object["pdfY"]?.double,
-                cfi: object["cfi"]?.string,
-                section: object["section"]?.string,
-                quote: object["quote"]?.string,
-                prefix: object["prefix"]?.string,
-                suffix: object["suffix"]?.string
-            )
-            marks.append(MarkEntry(
-                id: object["id"]?.string ?? "m_\(symbol)",
-                symbol: symbol,
-                scope: scope,
-                position: position,
-                bookFingerprint: object["bookFingerprint"]?.string,
-                bookPath: object["bookPath"]?.string,
-                documentTitle: object["document"]?.string,
-                setAt: object["setAt"]?.string ?? ""
-            ))
-            index += 1
+            if let object = ReaderComment.parse(line: line)?.object {
+                guard let symbol = object["symbol"]?.string, !symbol.isEmpty else {
+                    extra.append("Ignored a mark with no symbol.")
+                    sectionWarned = true
+                    index += 1
+                    continue
+                }
+                let scope = forcedScope ?? (object["scope"]?.string == "global" ? .global : MarkScope.forSymbol(symbol))
+                let position = ReadingPosition(
+                    page: object["page"]?.int,
+                    scrollY: object["scrollY"]?.double,
+                    zoom: object["zoom"]?.double,
+                    pdfX: object["pdfX"]?.double,
+                    pdfY: object["pdfY"]?.double,
+                    cfi: object["cfi"]?.string,
+                    section: object["section"]?.string,
+                    quote: object["quote"]?.string,
+                    prefix: object["prefix"]?.string,
+                    suffix: object["suffix"]?.string
+                )
+                marks.append(MarkEntry(
+                    id: object["id"]?.string ?? "m_\(symbol)",
+                    symbol: symbol,
+                    scope: scope,
+                    position: position,
+                    bookFingerprint: object["bookFingerprint"]?.string,
+                    bookPath: object["bookPath"]?.string,
+                    documentTitle: object["document"]?.string,
+                    setAt: object["setAt"]?.string ?? "",
+                    extras: MarkdownText.knownKeys(object, drop: dropped)
+                ))
+                sectionHasMark = true
+                index += 1
+                continue
+            }
+            if trimmed.hasPrefix("<!--") {
+                extra.append("Ignored a mark block with no readable reader anchor.")
+                sectionWarned = true
+                index += 1
+                continue
+            }
+            if inSection {
+                sectionHasNonBlank = true
+                index += 1
+            } else {
+                extra.append("Ignored a mark block with no reader anchor.")
+                while index < body.count {
+                    let next = body[index]
+                    let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
+                    if nextTrimmed.isEmpty || next.hasPrefix("# ") || next.hasPrefix("## ") || nextTrimmed.hasPrefix("<!--") {
+                        break
+                    }
+                    index += 1
+                }
+            }
         }
+        finishSection()
         let front = matter ?? FrontMatter(kind: "marks", document: "", fingerprint: "")
         return MarksDocument(frontMatter: front, marks: marks, warnings: extra)
     }
@@ -694,11 +832,10 @@ public struct MarksDocument: Equatable, Sendable {
     }
 
     private static func json(_ mark: MarkEntry) -> JSONValue {
-        var object: [String: JSONValue] = [
-            "id": .string(mark.id),
-            "symbol": .string(mark.symbol),
-            "scope": .string(mark.scope.rawValue),
-        ]
+        var object = mark.extras
+        object["id"] = .string(mark.id)
+        object["symbol"] = .string(mark.symbol)
+        object["scope"] = .string(mark.scope.rawValue)
         let position = mark.position
         if let page = position.page { object["page"] = .number(Double(page)) }
         if let scrollY = position.scrollY { object["scrollY"] = .number(scrollY) }

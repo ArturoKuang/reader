@@ -1,0 +1,232 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Origin of Species.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "pdfId": "4b1e77c0"
+    },
+    "entries": [
+      {
+        "id": "n_001",
+        "quote": "",
+        "prefix": "",
+        "suffix": "",
+        "ai": false,
+        "scope": "passage",
+        "body": "",
+        "extras": {},
+        "page": 10
+      },
+      {
+        "id": "n_002",
+        "quote": "we often see\nsuperabundance of food",
+        "prefix": "bright with gladness, ",
+        "suffix": "; we do not see",
+        "ai": false,
+        "scope": "passage",
+        "body": "Abundance hides constant destruction.\nSecond line of the note body.",
+        "extras": {},
+        "page": 62,
+        "section": "Ch. 3 · Struggle for Existence",
+        "created": "2026-11-14T20:51:00Z",
+        "updated": "2026-11-14T21:05:00Z"
+      },
+      {
+        "id": "n_003",
+        "quote": "preservation of favourable",
+        "prefix": "before ",
+        "suffix": " variations",
+        "ai": true,
+        "scope": "chapter",
+        "body": "AI summary for the chapter.",
+        "extras": {},
+        "cfi": "epubcfi(/6/8!/4/2/1:0,/1:24)",
+        "section": "Ch. 4 · Natural Selection",
+        "created": "2026-11-15T10:00:00Z",
+        "provider": "ChatGPT"
+      }
+    ],
+    "warnings": []
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Origin of Species.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "pdfId": "4b1e77c0"
+    },
+    "entries": [
+      {
+        "id": "h_001",
+        "color": 1,
+        "quote": "we do not see, or we forget",
+        "prefix": "of food; ",
+        "suffix": ", that the birds",
+        "rects": [],
+        "extras": {},
+        "page": 62,
+        "section": "Ch. 3"
+      },
+      {
+        "id": "h_002",
+        "color": 3,
+        "quote": "mostly live on insects",
+        "prefix": "birds ",
+        "suffix": " or seeds",
+        "rects": [
+          [
+            72,
+            188.3,
+            540.2,
+            230.9
+          ],
+          [
+            72,
+            170.5,
+            310.125,
+            186.25
+          ]
+        ],
+        "extras": {},
+        "page": 62,
+        "section": "Ch. 3"
+      },
+      {
+        "id": "h_003",
+        "color": 4,
+        "quote": "variations however slight",
+        "prefix": "and ",
+        "suffix": " will be preserved",
+        "rects": [],
+        "extras": {},
+        "cfi": "epubcfi(/6/8!/4/2/1:10,/1:32)",
+        "section": "Ch. 4"
+      }
+    ],
+    "warnings": []
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Origin of Species.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "pdfId": "4b1e77c0"
+    },
+    "entries": [
+      {
+        "id": "w_economy",
+        "word": "economy",
+        "definition": "The orderly system of nature.",
+        "learned": false,
+        "lookups": [
+          {
+            "id": "l_003",
+            "quote": "economy",
+            "prefix": "the whole ",
+            "suffix": " of nature",
+            "sentence": "the whole economy of nature.",
+            "date": "2026-11-14T20:00:00Z",
+            "extras": {},
+            "page": 12,
+            "section": "Ch. 1"
+          }
+        ],
+        "extras": {}
+      },
+      {
+        "id": "w_progeny",
+        "word": "progeny",
+        "definition": "Offspring; descendants of a person, animal, or plant.",
+        "learned": true,
+        "lookups": [
+          {
+            "id": "l_001",
+            "quote": "progeny",
+            "prefix": "covered by the ",
+            "suffix": " of a single pair",
+            "sentence": "the earth would soon be covered by the progeny of a single pair.",
+            "date": "2026-11-14T21:12:00Z",
+            "extras": {},
+            "page": 63,
+            "section": "Ch. 3"
+          },
+          {
+            "id": "l_002",
+            "quote": "progeny",
+            "prefix": "each ",
+            "suffix": " inherits",
+            "sentence": "each progeny inherits small differences.",
+            "date": "2026-11-15",
+            "extras": {},
+            "cfi": "epubcfi(/6/8!/4/2/1:4)",
+            "section": "Ch. 4"
+          }
+        ],
+        "extras": {},
+        "explanation": "all the descendants of a single pair.",
+        "explanationProvider": "ChatGPT",
+        "pronunciation": "/ˈprɒdʒəni/",
+        "partOfSpeech": "noun"
+      }
+    ],
+    "warnings": []
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Origin of Species.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "pdfId": "4b1e77c0"
+    },
+    "entries": [
+      {
+        "id": "m_1",
+        "symbol": "1",
+        "scope": "local",
+        "position": {
+          "page": 5
+        },
+        "setAt": "2026-11-14T19:00:00Z",
+        "extras": {}
+      },
+      {
+        "id": "m_a",
+        "symbol": "a",
+        "scope": "local",
+        "position": {
+          "page": 63,
+          "scrollY": 0.42,
+          "zoom": 1.25,
+          "pdfX": 10,
+          "pdfY": 700.5,
+          "section": "Ch. 3",
+          "quote": "struggle for existence",
+          "prefix": "the ",
+          "suffix": " is universal"
+        },
+        "setAt": "2026-11-14T22:00:00Z",
+        "extras": {},
+        "bookFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "bookPath": "/books/Origin of Species.pdf",
+        "documentTitle": "Origin of Species"
+      },
+      {
+        "id": "m_b",
+        "symbol": "b",
+        "scope": "local",
+        "position": {
+          "cfi": "epubcfi(/6/8!/4/2/1:0)",
+          "section": "Ch. 4"
+        },
+        "setAt": "2026-11-15T11:00:00Z",
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  }
+}
