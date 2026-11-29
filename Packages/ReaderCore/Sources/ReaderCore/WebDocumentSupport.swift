@@ -1,0 +1,294 @@
+import Foundation
+
+/// Pure styling configuration for EPUB and Markdown web documents, derived from `BookState`.
+public struct WebAppearance: Equatable, Sendable {
+    private static let lineHeights = ["1.4", "1.6", "1.9"]
+    private static let marginSteps = [24, 48, 80]
+
+    public let theme: String
+    public let fontName: String
+    public let fontCSS: String
+    public let lineHeight: String
+    public let marginPx: Int
+    public let background: String
+    public let foreground: String
+    public let justify: Bool
+    public let align: String
+
+    public init(state: ViewState) {
+        self.init(
+            theme: state.epubTheme,
+            fontName: state.epubFont,
+            lineIndex: state.epubLine,
+            marginIndex: state.epubMargin,
+            justify: state.epubJustify
+        )
+    }
+
+    public init(theme: String, fontName: String, lineIndex: Int, marginIndex: Int, justify: Bool) {
+        self.theme = theme
+        self.fontName = fontName
+        switch fontName {
+        case "New York": self.fontCSS = "\"New York\", serif"
+        case "San Francisco": self.fontCSS = "-apple-system, sans-serif"
+        case "Georgia": self.fontCSS = "Georgia, serif"
+        case "Charter": self.fontCSS = "Charter, serif"
+        case "Iowan": self.fontCSS = "\"Iowan Old Style\", serif"
+        default: self.fontCSS = ""
+        }
+        self.lineHeight = Self.lineHeights[min(max(lineIndex, 0), 2)]
+        self.marginPx = Self.marginSteps[min(max(marginIndex, 0), 2)]
+        self.justify = justify
+        self.align = justify ? "justify" : "start"
+        switch theme {
+        case "paper":
+            self.background = "#f4ecd8"
+            self.foreground = "#2b2118"
+        case "quiet":
+            self.background = "#ececec"
+            self.foreground = "#1c1c1e"
+        case "night":
+            self.background = "#1c1c1e"
+            self.foreground = "#f2f2f7"
+        default:
+            self.background = "transparent"
+            self.foreground = "inherit"
+        }
+    }
+
+    /// sRGB hex background color for `WKWebView.underPageBackgroundColor`, or nil for system default.
+    public var backgroundHex: Int? {
+        switch theme {
+        case "paper": return 0xF4ECD8
+        case "quiet": return 0xECECEC
+        case "night": return 0x1C1C1E
+        default: return nil
+        }
+    }
+
+    public var highlightCSS: String {
+        switch theme {
+        case "night":
+            return HighlightAppearance.css(dark: true)
+        case "paper", "quiet":
+            return HighlightAppearance.css(dark: false)
+        default:
+            return HighlightAppearance.css(dark: false)
+                + "\n@media (prefers-color-scheme: dark) {\n"
+                + HighlightAppearance.css(dark: true)
+                + "\n}"
+        }
+    }
+
+    public func markdownOptions(
+        documentDirectory: String,
+        vaultRoot: String?,
+        fontScale: Double,
+        twoPages: Bool
+    ) -> MarkdownRenderOptions {
+        MarkdownRenderOptions(
+            documentDirectory: documentDirectory,
+            vaultRoot: vaultRoot,
+            theme: theme,
+            fontFamily: fontName,
+            fontScale: fontScale,
+            lineHeight: lineHeight,
+            marginPx: marginPx,
+            justify: justify,
+            twoPages: twoPages
+        )
+    }
+
+    /// The same custom properties `MarkdownHTMLRenderer.renderDocumentHTML` puts on the body.
+    public func markdownVariables(fontScale: Double) -> [String: String] {
+        [
+            "--font-family": fontCSS.isEmpty ? "-apple-system, sans-serif" : fontCSS,
+            "--font-scale": String(fontScale),
+            "--line-height": lineHeight,
+            "--page-margin": "\(marginPx)px",
+            "--text-align": align,
+        ]
+    }
+}
+
+/// Pure HTML and JavaScript-literal builders for EPUB and Markdown web views.
+public enum WebHTMLBuilder {
+    public static func javaScriptString(_ value: String) -> String {
+        let data = (try? JSONEncoder().encode(value)) ?? Data("\"\"".utf8)
+        return String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+    }
+
+    /// What goes inside a spine item's `<section>`: a heading when the chapter has none, then its body.
+    public static func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook) -> String {
+        let html = epub.xhtml(for: item.href) ?? "<p>Missing \(MarkdownHTMLRenderer.escape(item.href))</p>"
+        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(MarkdownHTMLRenderer.escape(item.title))</h2>"
+        return heading + html
+    }
+
+    public static func epubDocumentHTML(
+        items: [EPUBSpineItem],
+        in epub: EPUBBook,
+        placements: [SpinePlacement],
+        appearance: WebAppearance,
+        fontScale: Double,
+        twoPages: Bool,
+        continuous: Bool,
+        annotationCSS: String,
+        script: String
+    ) -> String {
+        let columns = twoPages && !continuous ? "column-count: 2; column-gap: 32px; height: 100vh;" : ""
+        let spineIndexByID = Dictionary(
+            epub.spine.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var body = ""
+        for item in items {
+            let index = spineIndexByID[item.id] ?? 0
+            let chapter = placements.indices.contains(index) ? placements[index].chapter : nil
+            body += "<section id=\"spine-\(MarkdownHTMLRenderer.escape(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
+        }
+        let family = appearance.fontCSS.isEmpty ? "inherit" : appearance.fontCSS
+        let css = """
+        body { font: \(16 * fontScale)px \(family); line-height: \(appearance.lineHeight); margin: \(appearance.marginPx)px auto; max-width: \(twoPages ? 920 : 680)px; \(columns) background: \(appearance.background); color: \(appearance.foreground); text-align: \(appearance.align); }
+        \(HighlightAppearance.css(dark: false))
+        @media (prefers-color-scheme: dark) {
+        \(HighlightAppearance.css(dark: true))
+        }
+        h2 { overflow-wrap: anywhere; }
+        \(annotationCSS)
+        .reader-flash { background: #ffe08a; transition: background 1s; }
+        """
+        return """
+        <!doctype html><html><head><meta charset="utf-8"><style>\(css)</style></head><body>
+        \(body)
+        <script>\(script)</script></body></html>
+        """
+    }
+}
+
+public struct WebCSSRect: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct WebSelectionPayload: Equatable, Sendable {
+    public var text: String
+    public var index: Int?
+    public var cfi: String?
+    public var prefix: String
+    public var suffix: String
+    public var sentence: String
+    public var ttsStart: TTSTextPosition?
+    public var rect: WebCSSRect?
+
+    public init(
+        text: String,
+        index: Int? = nil,
+        cfi: String? = nil,
+        prefix: String = "",
+        suffix: String = "",
+        sentence: String = "",
+        ttsStart: TTSTextPosition? = nil,
+        rect: WebCSSRect? = nil
+    ) {
+        self.text = text
+        self.index = index
+        self.cfi = cfi
+        self.prefix = prefix
+        self.suffix = suffix
+        self.sentence = sentence
+        self.ttsStart = ttsStart
+        self.rect = rect
+    }
+}
+
+/// Typed representation of messages posted from the web view via `webkit.messageHandlers.reader`.
+public enum WebBridgeMessage: Equatable, Sendable {
+    case ttsManualScroll
+    case dismissBar
+    case copy(code: String)
+    case openAnnotation(id: String, option: Bool)
+    case scroll(scrollY: Double?, index: Int?)
+    case contextHighlight(id: String?)
+    case spine(index: Int)
+    case selection(WebSelectionPayload)
+
+    public static func parse(_ body: [String: Any]) -> WebBridgeMessage? {
+        if let kind = body["kind"] as? String {
+            switch kind {
+            case "tts-manual-scroll":
+                return .ttsManualScroll
+            case "dismiss-bar":
+                return .dismissBar
+            case "copy":
+                guard let code = body["code"] as? String else { return nil }
+                return .copy(code: code)
+            case "note", "open-highlight":
+                guard let id = body["id"] as? String else { return nil }
+                return .openAnnotation(id: id, option: body["option"] as? Bool == true)
+            case "scroll":
+                return .scroll(scrollY: body["scrollY"] as? Double, index: parseInt(body["index"]))
+            case "context-highlight":
+                return .contextHighlight(id: body["id"] as? String)
+            case "spine":
+                guard let index = parseInt(body["index"]) else { return nil }
+                return .spine(index: index)
+            default:
+                return nil
+            }
+        }
+        guard let payload = parseSelection(body) else { return nil }
+        return .selection(payload)
+    }
+
+    public static func parseSelection(_ object: [String: Any]) -> WebSelectionPayload? {
+        guard let text = object["text"] as? String else { return nil }
+        return WebSelectionPayload(
+            text: text,
+            index: parseInt(object["index"]),
+            cfi: object["cfi"] as? String,
+            prefix: object["prefix"] as? String ?? "",
+            suffix: object["suffix"] as? String ?? "",
+            sentence: object["sentence"] as? String ?? text,
+            ttsStart: parseTTSPosition(object["tts"]),
+            rect: parseRect(object["rect"])
+        )
+    }
+
+    public static func parseInt(_ value: Any?) -> Int? {
+        if let number = value as? Int { return number }
+        if let number = value as? NSNumber { return number.intValue }
+        return nil
+    }
+
+    public static func parseTTSPosition(_ value: Any?) -> TTSTextPosition? {
+        guard let object = value as? [String: Any],
+              let section = parseInt(object["sectionIndex"]),
+              let offset = parseInt(object["offset"]) else { return nil }
+        return TTSTextPosition(pageOrSection: section, utf16Offset: offset)
+    }
+
+    public static func parseRect(_ value: Any?) -> WebCSSRect? {
+        guard let rect = value as? [String: Any] else { return nil }
+        func number(_ key: String) -> Double? {
+            if let value = rect[key] as? NSNumber { return value.doubleValue }
+            if let value = rect[key] as? Double { return value }
+            return nil
+        }
+        guard let x = number("x"), let y = number("y"),
+              let width = number("width"), let height = number("height"),
+              width > 1, height > 1 else { return nil }
+        return WebCSSRect(x: x, y: y, width: width, height: height)
+    }
+}
