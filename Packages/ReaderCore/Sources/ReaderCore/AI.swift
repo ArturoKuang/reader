@@ -23,6 +23,19 @@ public enum AIError: Error, Equatable, Sendable {
             return detail.isEmpty ? "\(provider) didn't answer." : "\(provider): \(detail)"
         }
     }
+
+    public var needsSettings: Bool {
+        switch self {
+        case .missingKey, .missingCLI: return true
+        case .failed: return false
+        }
+    }
+
+    public static func displayMessage(for error: Error) -> String {
+        (error as? AIError)?.userMessage
+            ?? (error as? ReaderFailure)?.message
+            ?? error.localizedDescription
+    }
 }
 
 public struct HTTPRequest: Equatable, Sendable {
