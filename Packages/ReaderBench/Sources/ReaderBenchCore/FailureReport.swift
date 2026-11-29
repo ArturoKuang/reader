@@ -1,16 +1,17 @@
 import Foundation
 
-/// Writes spec §8 failure evidence under `$READER_CHECK_LOG_DIR/bench/<benchmark-id>/`.
+/// Writes spec §8 failure evidence under `$READER_CHECK_LOG_DIR/<subdirectory>/<benchmark-id>/`.
 public enum FailureReportWriter {
     public static func write(
         evaluation: EvaluatedBenchmark,
         machine: MachineProfile,
         baseline: BaselineEntry?,
-        logRoot: URL
+        logRoot: URL,
+        subdirectory: String = "bench"
     ) throws -> URL {
         let safeID = evaluation.id.replacingOccurrences(of: "/", with: "_")
         let dir = logRoot
-            .appendingPathComponent("bench", isDirectory: true)
+            .appendingPathComponent(subdirectory, isDirectory: true)
             .appendingPathComponent(safeID, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 

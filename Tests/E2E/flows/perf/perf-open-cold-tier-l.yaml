@@ -1,0 +1,23 @@
+appId: com.reader.Reader
+name: Performance — cold launch and open (Tier L)
+tags: [perf, full]
+books:
+  ids: [pdf-1200p, epub-400ch-5mb, markdown-50k-lines]
+storage: [sidecar]
+---
+- repeat:
+    times: 10
+    commands:
+      - launchApp:
+          clearState: true
+      - openBook
+      - waitForSignal:
+          signal: reader.page.firstDrawn
+          timeout: 60
+      - waitForSignal:
+          signal: reader.bookText.ready
+          timeout: 60
+      - recordMetrics: cold-open-tier-l
+      - stopApp:
+          checkLeaks: false
+- assertBookUnchanged

@@ -20,6 +20,7 @@ public struct TestOptions: Equatable, Sendable {
     public var runLeaks: Bool
     public var logDir: String?
     public var matrixPath: String?
+    public var metricsOutputPath: String?
 
     public init(
         path: String,
@@ -34,7 +35,8 @@ public struct TestOptions: Equatable, Sendable {
         leaksAllowlistPath: String? = "Tests/E2E/leaks-allowlist.txt",
         runLeaks: Bool = true,
         logDir: String? = nil,
-        matrixPath: String? = nil
+        matrixPath: String? = nil,
+        metricsOutputPath: String? = nil
     ) {
         self.path = path
         self.includeTags = includeTags
@@ -49,6 +51,7 @@ public struct TestOptions: Equatable, Sendable {
         self.runLeaks = runLeaks
         self.logDir = logDir
         self.matrixPath = matrixPath
+        self.metricsOutputPath = metricsOutputPath
     }
 }
 
@@ -95,6 +98,7 @@ public enum ReaderFlowCLI {
       --no-leaks                 Skip automatic `leaks` check before stopApp
       --log-dir <path>           Failure evidence directory (default: $READER_CHECK_LOG_DIR)
       --matrix <path>            Optional matrix.json path (spec §10)
+      --metrics-output <path>    Write collected timing samples as JSONL (spec §7.8)
     """
 
     public static func parseArguments(_ args: [String]) throws -> CLICommand {
@@ -196,7 +200,10 @@ public enum ReaderFlowCLI {
             allowlist = LeaksAllowlist()
         }
 
-        let launcher = IsolatedAppLauncher(appBundlePath: appPath)
+        let launcher = IsolatedAppLauncher(
+            appBundlePath: appPath,
+            enableMallocStackLogging: opts.runLeaks
+        )
         let runnerConfig = FlowRunnerConfiguration(
             runLeaksBeforeStop: opts.runLeaks,
             leaksAllowlist: allowlist,
@@ -240,7 +247,29 @@ public enum ReaderFlowCLI {
             }
         }
 
+        if let metricsPath = opts.metricsOutputPath, !metricsPath.isEmpty {
+            try writeTimingSamples(suite: suite, to: metricsPath)
+        }
+
         return suite.allPassed ? 0 : 1
+    }
+
+    public static func writeTimingSamples(suite: SuiteRunResult, to path: String) throws {
+        let outURL = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(
+            at: outURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var data = Data()
+        for result in suite.results {
+            for sample in result.collectedTimingSamples {
+                data.append(try encoder.encode(sample))
+                data.append(0x0A)
+            }
+        }
+        try data.write(to: outURL, options: .atomic)
     }
 
     // MARK: - Helpers
@@ -316,6 +345,7 @@ public enum ReaderFlowCLI {
         var runLeaks = true
         var logDir: String?
         var matrixPath: String?
+        var metricsOutputPath: String?
 
         var i = 0
         func nextValue(_ flag: String) throws -> String {
@@ -370,6 +400,8 @@ public enum ReaderFlowCLI {
                 logDir = try nextValue(arg)
             case "--matrix":
                 matrixPath = try nextValue(arg)
+            case "--metrics-output":
+                metricsOutputPath = try nextValue(arg)
             default:
                 if arg.hasPrefix("-") {
                     throw CLIError.invalidArguments("Unknown option '\(arg)'")
@@ -400,7 +432,8 @@ public enum ReaderFlowCLI {
             leaksAllowlistPath: leaksAllowlistPath,
             runLeaks: runLeaks,
             logDir: logDir,
-            matrixPath: matrixPath
+            matrixPath: matrixPath,
+            metricsOutputPath: metricsOutputPath
         )
     }
 

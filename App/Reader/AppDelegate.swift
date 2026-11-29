@@ -127,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         welcome?.center()
         welcome?.makeKeyAndOrderFront(nil)
+        AppMetrics.shared.completeLaunchIfNeeded(document: nil, windowTitle: welcome?.title)
         NSApp.activate(ignoringOtherApps: true)
     }
 

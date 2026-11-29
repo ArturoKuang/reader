@@ -1,0 +1,97 @@
+appId: com.reader.Reader
+name: Performance — warm open and interactive timings (Tier L)
+tags: [perf, full]
+books:
+  ids: [pdf-1200p, epub-400ch-5mb, markdown-50k-lines]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- openBook
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 60
+- waitForSignal:
+    signal: reader.bookText.ready
+    timeout: 60
+- tapOn:
+    menu: [File, Close]
+- repeat:
+    times: 10
+    commands:
+      - openBook
+      - waitForSignal:
+          signal: reader.page.firstDrawn
+          timeout: 60
+      - waitForSignal:
+          signal: reader.bookText.ready
+          timeout: 60
+      - tapOn:
+          menu: [File, Close]
+- openBook
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 60
+- repeat:
+    times: 5
+    commands:
+      - tapOn:
+          menu: [Go, Next Page]
+      - tapOn:
+          menu: [Go, Previous Page]
+- tapOn:
+    menu: [Edit, Find]
+- repeat:
+    times: 5
+    commands:
+      - eraseText
+      - inputText: "${book.quote}"
+      - pressKey:
+          key: return
+      - eraseText
+      - inputText: "the"
+      - pressKey:
+          key: return
+- pressKey:
+    key: escape
+- repeat:
+    times: 5
+    commands:
+      - selectQuote: ${book.quote}
+      - tapOn:
+          menu: [Tools, Highlight Yellow]
+      - waitForSignal:
+          signal: reader.annotations.painted
+          timeout: 15
+      - pressKey:
+          key: s
+          modifiers: [cmd]
+      - waitForSignal:
+          signal: reader.sidecar.saved
+          timeout: 15
+      - selectQuote: ${book.quote}
+      - tapOn:
+          menu: [Tools, Highlight Green]
+      - waitForSignal:
+          signal: reader.annotations.painted
+          timeout: 15
+      - pressKey:
+          key: s
+          modifiers: [cmd]
+      - waitForSignal:
+          signal: reader.sidecar.saved
+          timeout: 15
+- repeat:
+    times: 3
+    commands:
+      - tapOn:
+          menu: [Tools, Read Aloud]
+      - waitForSignal:
+          signal: reader.tts.firstAudio
+          timeout: 20
+      - tapOn:
+          id: tts-close-button
+- recordMetrics: warm-suite-tier-l
+- stopApp:
+    checkLeaks: false
+- assertBookUnchanged

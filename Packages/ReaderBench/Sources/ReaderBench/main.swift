@@ -10,6 +10,7 @@ usage: reader-bench [command] [options]
 Commands:
   run              Run core benchmarks and compare against baseline (default)
   update-baseline  Run benchmarks and write perf/baselines/<machine-key>.json
+  evaluate-app     Aggregate & compare app timing JSONL samples against baseline
   report           Print performance trends from history JSONL
   machine-key      Print the detected machine key
   list             List benchmark IDs for the chosen tier
@@ -25,6 +26,11 @@ Options:
   --changed-files <csv>  Select benchmarks via source-file map for comma-separated repo-relative paths
   --changed-file <path>  Add one changed file for source-file map selection (repeatable)
   --include-300mb        Include the 300 MB PDF fingerprint benchmark
+  --samples <path>       App-timing JSONL file for `evaluate-app` (repeatable)
+  --rerun-samples <path> Rerun app-timing JSONL file for `evaluate-app` (repeatable)
+  --is-vm                Treat host as a macOS VM (never fail or save VM baselines)
+  --write-reports        Write spec §8 failure reports under `<log-dir>/perf/<case>/` in `evaluate-app`
+  --no-history           Do not append to history JSONL in `evaluate-app` (useful for pass 1 before rerun)
   --baseline <path>      Override baseline JSON path
   --history <path>       Append run history to this JSONL path
   --log-dir <path>       Directory for spec §8 failure reports (default: $READER_CHECK_LOG_DIR or $TMPDIR/reader-check)
@@ -54,13 +60,19 @@ private struct CLIOptions {
     var reportLimit: Int?
     var reportMachineKey: String?
     var outputJSON = false
+    var samplePaths: [String] = []
+    var rerunSamplePaths: [String] = []
+    var updateAppBaseline = false
+    var forceVM = false
+    var writeReports = false
+    var skipHistory = false
 }
 
 private func parseCLI(_ args: [String]) throws -> CLIOptions {
     var opts = CLIOptions()
     var i = 0
     if let first = args.first, !first.hasPrefix("-") {
-        let known = ["run", "update-baseline", "report", "machine-key", "list", "select-changed"]
+        let known = ["run", "update-baseline", "evaluate-app", "report", "machine-key", "list", "select-changed"]
         if known.contains(first) {
             opts.command = first
             i = 1
@@ -121,10 +133,24 @@ private func parseCLI(_ args: [String]) throws -> CLIOptions {
             opts.reportLimit = n
         case "--machine-key":
             opts.reportMachineKey = try nextValue(arg)
+        case "--samples":
+            opts.samplePaths.append(try nextValue(arg))
+        case "--rerun-samples":
+            opts.rerunSamplePaths.append(try nextValue(arg))
+        case "--is-vm":
+            opts.forceVM = true
+        case "--write-reports":
+            opts.writeReports = true
+        case "--no-history":
+            opts.skipHistory = true
         case "--json":
             opts.outputJSON = true
         case "--update-baseline":
-            opts.command = "update-baseline"
+            if opts.command == "evaluate-app" {
+                opts.updateAppBaseline = true
+            } else {
+                opts.command = "update-baseline"
+            }
         case "--report":
             opts.command = "report"
         default:
@@ -314,6 +340,34 @@ private func main() throws {
     }
 
     let repoRoot = try resolveRepoRoot(options.repoPath)
+
+    if options.command == "evaluate-app" {
+        let code = try runEvaluateAppCommand(
+            samplePaths: options.samplePaths,
+            rerunSamplePaths: options.rerunSamplePaths,
+            baselinePath: options.baselinePath,
+            historyPath: options.historyPath,
+            logDirPath: options.logDirPath,
+            updateBaseline: options.updateAppBaseline,
+            noCompare: options.noCompare,
+            forceVM: options.forceVM,
+            writeReports: options.writeReports,
+            skipHistory: options.skipHistory,
+            outputJSON: options.outputJSON,
+            tier: options.tier,
+            repoRoot: repoRoot,
+            machine: machine,
+            env: env,
+            gitCommit: currentGitCommit(repoRoot: repoRoot),
+            isoTimestamp: isoTimestampNow(),
+            appendHistory: appendHistoryDestinations,
+            defaultLogDir: defaultLogDir
+        )
+        if code != 0 {
+            exit(code)
+        }
+        return
+    }
 
     if options.command == "report" {
         let targetKey = options.reportMachineKey ?? machine.key
@@ -505,7 +559,8 @@ private func main() throws {
             recordedAt: now,
             gitCommit: gitCommit,
             thresholds: policy,
-            benchmarks: merged
+            benchmarks: merged,
+            appTimings: existingBaseline?.appTimings
         )
         try file.write(to: baselineURL)
         if !options.outputJSON {

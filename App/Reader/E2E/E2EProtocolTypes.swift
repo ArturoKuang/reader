@@ -286,6 +286,8 @@ struct E2ETimingMetric: Codable, Sendable {
     var name: String
     var durationMs: Double
     var timestamp: Double
+    var document: String?
+    var info: [String: String]?
 }
 
 struct E2EProcessFootprint: Codable, Sendable {

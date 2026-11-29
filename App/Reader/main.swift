@@ -1,5 +1,6 @@
 import AppKit
 
+AppMetrics.shared.markProcessStart()
 AppEnvironment.bootstrapProcess()
 
 /// Retained for the process lifetime. NSApplication.delegate does not keep it alive.

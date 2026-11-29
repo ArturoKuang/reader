@@ -99,10 +99,12 @@ public final class FlowRunner: @unchecked Sendable {
         var session: IsolatedSession
         var driver: E2EDriver?
         var variables: [String: String]
-        var signalCursor: Int = 0
+        var signalCursorByName: [String: Int] = [:]
+        var lastRecordedTimingCount: Int = 0
         var stepResults: [StepRunResult] = []
         var memorySamples: [MemorySample] = []
         var recordedMetrics: [String: MetricsSnapshot] = [:]
+        var collectedTimingSamples: [RecordedTimingSample] = []
         var screenshots: [(name: String, snapshot: WindowSnapshot)] = []
         var lastLeaksOutput: String?
 
@@ -194,6 +196,7 @@ public final class FlowRunner: @unchecked Sendable {
                 memorySamples: state.memorySamples,
                 memoryReport: memoryReport,
                 recordedMetrics: state.recordedMetrics,
+                collectedTimingSamples: state.collectedTimingSamples,
                 screenshots: state.screenshots
             )
         } catch let stepErr as StepFailureError {
@@ -248,6 +251,7 @@ public final class FlowRunner: @unchecked Sendable {
             memorySamples: state.memorySamples,
             memoryReport: memoryReport,
             recordedMetrics: state.recordedMetrics,
+            collectedTimingSamples: state.collectedTimingSamples,
             screenshots: state.screenshots
         )
     }
@@ -345,7 +349,8 @@ public final class FlowRunner: @unchecked Sendable {
                 arguments: resolvedArgs,
                 env: resolvedEnv
             )
-            state.signalCursor = 0
+            state.signalCursorByName.removeAll()
+            state.lastRecordedTimingCount = 0
             if let appearance = flowCase.appearance, let driver = state.driver {
                 _ = try driver.appearance(mode: appearance)
             }
@@ -655,17 +660,18 @@ public final class FlowRunner: @unchecked Sendable {
             let driver = try requireDriver(state)
             let effectiveTimeout = timeout ?? config.defaultTimeoutSeconds
             let deadline = clock.now().addingTimeInterval(effectiveTimeout)
+            let cursor = state.signalCursorByName[signalName] ?? 0
             while true {
-                let res = try driver.signals(since: state.signalCursor)
+                let res = try driver.signals(since: cursor)
                 if let match = res.signals.first(where: { $0.name == signalName }) {
-                    state.signalCursor = max(state.signalCursor, match.seq)
+                    state.signalCursorByName[signalName] = max(cursor, match.seq)
                     return signalName
                 }
                 if clock.now() >= deadline {
                     let seen = res.signals.map(\.name).joined(separator: ", ")
                     throw StepFailureError.failed(
                         expected: "signal '\(signalName)' within \(String(format: "%.1fs", effectiveTimeout))",
-                        actual: seen.isEmpty ? "no new signals since seq \(state.signalCursor)" : "saw [\(seen)]"
+                        actual: seen.isEmpty ? "no new signals since seq \(cursor)" : "saw [\(seen)]"
                     )
                 }
                 clock.sleep(seconds: config.pollIntervalSeconds)
@@ -787,7 +793,26 @@ public final class FlowRunner: @unchecked Sendable {
             let driver = try requireDriver(state)
             let snap = try driver.metrics()
             state.recordedMetrics[name] = snap
-            return name
+            let startIndex = min(state.lastRecordedTimingCount, snap.timings.count)
+            let freshTimings = snap.timings.dropFirst(startIndex)
+            state.lastRecordedTimingCount = snap.timings.count
+            let flowSlug = flowCase.slug.flow
+            for metric in freshTimings {
+                state.collectedTimingSamples.append(RecordedTimingSample(
+                    name: metric.name,
+                    durationMs: metric.durationMs,
+                    timestamp: metric.timestamp,
+                    document: metric.document,
+                    info: metric.info,
+                    flow: flowSlug,
+                    label: name,
+                    bookId: flowCase.book?.id,
+                    bookFormat: flowCase.book?.format.rawValue,
+                    bookTier: flowCase.book?.tier,
+                    storage: flowCase.storage.rawValue
+                ))
+            }
+            return "\(name) (+\(freshTimings.count) timings)"
 
         case .sampleMemory(let rawLabel):
             let label = rawLabel.map(sub)

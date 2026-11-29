@@ -182,7 +182,30 @@ public struct CorpusBook: Codable, Equatable, Sendable, Identifiable {
         if file.hasPrefix("/") {
             return file
         }
-        return URL(fileURLWithPath: corpusRoot).appendingPathComponent(file).standardizedFileURL.path
+        let direct = URL(fileURLWithPath: corpusRoot).appendingPathComponent(file).standardizedFileURL.path
+        if FileManager.default.fileExists(atPath: direct) {
+            return direct
+        }
+        if file.hasPrefix("generated/") {
+            let env = ProcessInfo.processInfo.environment
+            if let override = env["READER_CORPUS_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+                let candidate = URL(fileURLWithPath: override).appendingPathComponent(file).standardizedFileURL.path
+                if FileManager.default.fileExists(atPath: candidate) {
+                    return candidate
+                }
+            }
+            let repoRoot = URL(fileURLWithPath: corpusRoot)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+            let defaultGenerated = repoRoot
+                .appendingPathComponent("build/corpus")
+                .appendingPathComponent(file)
+                .standardizedFileURL.path
+            if FileManager.default.fileExists(atPath: defaultGenerated) {
+                return defaultGenerated
+            }
+        }
+        return direct
     }
 
     public func resolvedVariantPath(name: String, corpusRoot: String) -> String? {

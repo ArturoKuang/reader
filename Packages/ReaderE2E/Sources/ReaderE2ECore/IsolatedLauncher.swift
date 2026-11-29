@@ -377,7 +377,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             if !process.isRunning {
                 throw LauncherError.launchFailed("Reader process \(pid) exited early with status \(process.terminationStatus)")
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            Thread.sleep(forTimeInterval: 0.01)
         }
         throw LauncherError.socketDidNotAppear(path: session.socketPath, timeoutSeconds: socketStartupTimeoutSeconds)
     }

@@ -268,6 +268,14 @@ final class ReaderSession: ObservableObject {
     }
 
     func publishAnnotationsChanged() {
+        if !annotationObservers.isEmpty {
+            AppMetrics.shared.begin(
+                .annotationsPaint,
+                key: bookURL.path,
+                document: bookURL.path,
+                info: ["kind": bookKind.rawValue, "highlights": "\(highlights.count)", "notes": "\(notes.count)"]
+            )
+        }
         onAnnotationsChanged?()
         for update in annotationObservers.values {
             update()
@@ -443,6 +451,7 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(bookText?.pages.count ?? 0)",
                 ]
             )
+            AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "parsed"])
             return
         }
         if isPDF, pdfDocument?.isLocked == true {
@@ -461,6 +470,7 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(cached.pages.count)",
                 ]
             )
+            AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "cache"])
             return
         }
         let title = bookURL.deletingPathExtension().lastPathComponent
@@ -499,6 +509,7 @@ final class ReaderSession: ObservableObject {
                             "pages": "\(text.pages.count)",
                         ]
                     )
+                    AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "extracted"])
                 }
                 return text
             }
@@ -516,6 +527,7 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(text.pages.count)",
                 ]
             )
+            AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "extracted"])
         }
     }
 
