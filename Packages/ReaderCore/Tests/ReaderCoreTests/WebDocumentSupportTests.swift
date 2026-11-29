@@ -41,6 +41,7 @@ final class WebDocumentSupportTests: XCTestCase {
 
     func testWebBridgeMessageParsesAllKindsAndRejectsMalformedPayloads() {
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "tts-manual-scroll"]), .ttsManualScroll)
+        XCTAssertEqual(WebBridgeMessage.parse(["kind": "tts-stale"]), .ttsContentStale)
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "dismiss-bar"]), .dismissBar)
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "copy", "code": "let x = 1"]), .copy(code: "let x = 1"))
         XCTAssertNil(WebBridgeMessage.parse(["kind": "copy"]))

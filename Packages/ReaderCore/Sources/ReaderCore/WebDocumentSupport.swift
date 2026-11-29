@@ -238,6 +238,8 @@ public struct WebTTSHit: Equatable, Sendable {
 /// Typed representation of messages posted from the web view via `webkit.messageHandlers.reader`.
 public enum WebBridgeMessage: Equatable, Sendable {
     case ttsManualScroll
+    /// The page's text no longer matches what Read Aloud planned, so its offsets are wrong.
+    case ttsContentStale
     /// A plain click on the page while it is being read aloud.
     case ttsClickSeek(WebTTSHit)
     /// A mouseup that left no selection.
@@ -255,6 +257,8 @@ public enum WebBridgeMessage: Equatable, Sendable {
             switch kind {
             case "tts-manual-scroll":
                 return .ttsManualScroll
+            case "tts-stale":
+                return .ttsContentStale
             case "tts-click-seek":
                 return .ttsClickSeek(parseTTSHit(body))
             case "selection-cleared":
