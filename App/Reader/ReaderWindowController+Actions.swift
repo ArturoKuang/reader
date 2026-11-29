@@ -223,15 +223,21 @@ extension ReaderWindowController {
     }
 
     @objc func goBack(_ sender: Any?) {
-        if let pdf = pdfController, pdf.goBack() { return }
-        guard let position = session.backPosition(current: pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)) else { return }
-        reveal(position)
+        let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
+        if let position = session.backPosition(current: current) {
+            reveal(position)
+            return
+        }
+        _ = pdfController?.goBack()
     }
 
     @objc func goForward(_ sender: Any?) {
-        if let pdf = pdfController, pdf.goForward() { return }
-        guard let position = session.forwardPosition(current: pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)) else { return }
-        reveal(position)
+        let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
+        if let position = session.forwardPosition(current: current) {
+            reveal(position)
+            return
+        }
+        _ = pdfController?.goForward()
     }
 
     @objc func nextPage(_ sender: Any?) { pdfController?.nextPage(); webController?.nextPage() }
@@ -565,19 +571,26 @@ extension ReaderWindowController {
         panel.prompt = "Link"
         panel.begin { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            let fs = AppEnvironment.current.fs
-            switch VaultFinder.resolve(bookPath: self.session.bookURL.path, linkedFolder: url.path, fs: fs) {
-            case .vault(let location):
-                self.session.package.state.vaultBookFolder = location.bookFolder
-                self.storeVaultLink(location.bookFolder)
-                self.mergeSidecarIntoVault(location)
-                var paths = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults") ?? []
-                paths.removeAll { $0 == self.session.bookURL.path }
-                UserDefaults.standard.set(paths, forKey: "reader.unlinkedVaults")
-                self.session.notice = "Linked to \(location.bookFolder). Reopen the book to write there."
-            case .missingLink, .none:
-                self.session.notice = "That folder is not inside an Obsidian vault."
-            }
+            _ = self.applyVaultLink(folderPath: url.path)
+        }
+    }
+
+    @discardableResult
+    func applyVaultLink(folderPath: String) -> Bool {
+        let fs = AppEnvironment.current.fs
+        switch VaultFinder.resolve(bookPath: session.bookURL.path, linkedFolder: folderPath, fs: fs) {
+        case .vault(let location):
+            session.package.state.vaultBookFolder = location.bookFolder
+            storeVaultLink(location.bookFolder)
+            mergeSidecarIntoVault(location)
+            var paths = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults") ?? []
+            paths.removeAll { $0 == session.bookURL.path }
+            UserDefaults.standard.set(paths, forKey: "reader.unlinkedVaults")
+            session.notice = "Linked to \(location.bookFolder). Reopen the book to write there."
+            return true
+        case .missingLink, .none:
+            session.notice = "That folder is not inside an Obsidian vault."
+            return false
         }
     }
 

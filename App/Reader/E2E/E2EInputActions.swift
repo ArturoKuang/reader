@@ -44,6 +44,22 @@ enum E2EInputActions {
             return E2EPressResult(performed: "accessibilityPress")
         }
 
+        if let obj = target.object as? NSObject {
+            let pressSel = NSSelectorFromString("accessibilityPerformPress")
+            if obj.responds(to: pressSel) {
+                let imp = obj.method(for: pressSel)
+                let fn = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> ObjCBool).self)
+                if fn(obj, pressSel).boolValue {
+                    return E2EPressResult(performed: "accessibilityPress")
+                }
+            }
+            let actions = (obj.accessibilityActionNames() as? [NSAccessibility.Action]) ?? []
+            if actions.contains(.press) {
+                obj.accessibilityPerformAction(.press)
+                return E2EPressResult(performed: "accessibilityPerformAction")
+            }
+        }
+
         _ = try click(ref: ref, point: nil, windowName: nil, count: 1, button: "left")
         return E2EPressResult(performed: "click")
     }
@@ -175,18 +191,10 @@ enum E2EInputActions {
             }
         }
 
-        if NSApp.keyWindow != nil {
-            NSApp.postEvent(keyDown, atStart: false)
-            NSApp.postEvent(keyUp, atStart: false)
-        } else if let targetWindow {
-            // When running in background over SSH, NSApp.keyWindow is nil, so post directly
-            // to the target window (after posting to NSApp queue for local monitors).
-            targetWindow.sendEvent(keyDown)
-            targetWindow.sendEvent(keyUp)
-        } else {
-            NSApp.sendEvent(keyDown)
-            NSApp.sendEvent(keyUp)
-        }
+        // Always post via NSApp so local event monitors (vim marks, pane chords, Escape,
+        // TTS Space toggle) receive the event even when running in background over SSH.
+        NSApp.postEvent(keyDown, atStart: false)
+        NSApp.postEvent(keyUp, atStart: false)
         return E2EKeyResult(sent: true)
     }
 
@@ -232,6 +240,9 @@ enum E2EInputActions {
 
         for (depth, segment) in path.enumerated() {
             currentMenu.update()
+            if NSApp.keyWindow == nil {
+                validateMenuInBackground(currentMenu, window: resolveWindow(named: nil))
+            }
             guard let matched = findMenuItem(named: segment, in: currentMenu) else {
                 throw E2EDriverCommandError(
                     code: "not_found",
@@ -297,6 +308,16 @@ enum E2EInputActions {
             }
         }
         return nil
+    }
+
+    private static func validateMenuInBackground(_ menu: NSMenu, window: NSWindow?) {
+        for item in menu.items {
+            guard !item.isSeparatorItem, let action = item.action else { continue }
+            let target: AnyObject? = item.target ?? resolveResponderTarget(for: action, in: window)
+            if let validator = target as? NSMenuItemValidation {
+                item.isEnabled = validator.validateMenuItem(item)
+            }
+        }
     }
 
     private static func dispatchMenuItem(_ item: NSMenuItem, in window: NSWindow?) -> Bool {

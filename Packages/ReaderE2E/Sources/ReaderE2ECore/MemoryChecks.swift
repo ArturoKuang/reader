@@ -91,6 +91,7 @@ public struct LeakRecord: Equatable, Sendable {
 public struct LeaksEvaluation: Equatable, Sendable {
     public var reportedLeakCount: Int
     public var reportedLeakedBytes: Int
+    public var summaryFound: Bool
     public var allowed: [LeakRecord]
     public var unallowed: [LeakRecord]
     public var rawOutput: String
@@ -98,18 +99,21 @@ public struct LeaksEvaluation: Equatable, Sendable {
     public init(
         reportedLeakCount: Int,
         reportedLeakedBytes: Int,
+        summaryFound: Bool = true,
         allowed: [LeakRecord],
         unallowed: [LeakRecord],
         rawOutput: String
     ) {
         self.reportedLeakCount = reportedLeakCount
         self.reportedLeakedBytes = reportedLeakedBytes
+        self.summaryFound = summaryFound
         self.allowed = allowed
         self.unallowed = unallowed
         self.rawOutput = rawOutput
     }
 
     public var passed: Bool {
+        if !summaryFound { return false }
         if !unallowed.isEmpty { return false }
         if reportedLeakCount > 0 && allowed.isEmpty { return false }
         return true
@@ -117,6 +121,10 @@ public struct LeaksEvaluation: Equatable, Sendable {
 
     public var failureSummary: String {
         if passed { return "No unallowed leaks detected." }
+        if !summaryFound {
+            let preview = rawOutput.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
+            return "leaks did not produce a valid summary line (failed closed): \(preview)"
+        }
         if unallowed.isEmpty && reportedLeakCount > 0 {
             return "leaks reported \(reportedLeakCount) leak(s) (\(reportedLeakedBytes) bytes) that could not be matched to allowlist."
         }
@@ -143,7 +151,7 @@ public enum LeaksChecker {
     )
 
     public static func evaluate(output: String, allowlist: LeaksAllowlist) -> LeaksEvaluation {
-        let (reportedCount, reportedBytes) = parseTotals(output)
+        let (summaryFound, reportedCount, reportedBytes) = parseTotals(output)
         let records = parseRecords(output)
 
         var allowed: [LeakRecord] = []
@@ -158,23 +166,24 @@ public enum LeaksChecker {
         return LeaksEvaluation(
             reportedLeakCount: reportedCount,
             reportedLeakedBytes: reportedBytes,
+            summaryFound: summaryFound,
             allowed: allowed,
             unallowed: unallowed,
             rawOutput: output
         )
     }
 
-    private static func parseTotals(_ output: String) -> (Int, Int) {
-        guard let regex = summaryRegex else { return (0, 0) }
+    private static func parseTotals(_ output: String) -> (Bool, Int, Int) {
+        guard let regex = summaryRegex else { return (false, 0, 0) }
         let range = NSRange(output.startIndex..<output.endIndex, in: output)
         guard let match = regex.firstMatch(in: output, options: [], range: range),
               let countRange = Range(match.range(at: 1), in: output),
               let bytesRange = Range(match.range(at: 2), in: output),
               let count = Int(output[countRange]),
               let bytes = Int(output[bytesRange]) else {
-            return (0, 0)
+            return (false, 0, 0)
         }
-        return (count, bytes)
+        return (true, count, bytes)
     }
 
     private static func parseRecords(_ output: String) -> [LeakRecord] {

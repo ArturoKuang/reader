@@ -20,6 +20,7 @@ struct ConflictReviewView: View {
         }
         .frame(minWidth: 640, idealWidth: 640, maxWidth: 640, minHeight: 320, idealHeight: 520, maxHeight: 540)
         .background(.background)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.conflictReviewSheet)
         .onChange(of: conflicts.count) { _, newCount in
             if newCount > 0 {

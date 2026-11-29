@@ -1,0 +1,27 @@
+appId: com.reader.Reader
+name: Broken books show error, write nothing, app stays running
+tags: [pr, broken]
+books:
+  tier: S
+  tags: [broken]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- openBook:
+    path: ${book.path}
+    expectError: true
+- assertState:
+    documents: 0
+    error: "*"
+- assertSidecar:
+    exists: false
+- openBook:
+    bookId: pdf-text-10p
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 15
+- assertState:
+    documents: 1
+- stopApp
+- assertBookUnchanged

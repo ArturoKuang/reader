@@ -1,0 +1,29 @@
+appId: com.reader.Reader
+name: Note popover (type, save, reopen)
+tags: [pr, annotations]
+books:
+  ids: [pdf-text-10p, epub-v3-nav, markdown-journal]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- selectQuote: ${book.quote}
+- tapOn:
+    id: selection-note-button
+- assertVisible:
+    id: note-popover
+- assertVisible:
+    id: highlight-note-input
+- inputText: "E2E popover note verification"
+- runFlow: common/save-sidecar.yaml
+- assertSidecar:
+    notes: 1
+    noteBody: "E2E popover note verification"
+- stopApp
+- launchApp
+- runFlow: common/open-book.yaml
+- assertState:
+    notes: 1
+- stopApp
+- assertBookUnchanged

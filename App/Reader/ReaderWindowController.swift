@@ -416,7 +416,22 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             pane.controller.tearDown()
             pane.session.detachPresenter(self)
         }
+        readingPanes.removeAll()
         boundSessions.removeAll()
+        inspectorObservation = nil
+        appearanceObservation = nil
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        slideshowTimer?.invalidate()
+        slideshowTimer = nil
+        markPause?.invalidate()
+        markPause = nil
+        sidebarItem = nil
+        panelItem = nil
+        window?.toolbar = nil
+        window?.contentViewController = nil
     }
 
     /// Saves the open note, view state, and anything still scheduled, before returning.

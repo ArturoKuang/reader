@@ -296,6 +296,10 @@ public enum FlowParser {
             return try parseTakeScreenshot(value, index: index, path: path)
         case "openBook":
             return try parseOpenBook(value, index: index, path: path)
+        case "openURL":
+            return try parseOpenURL(value, index: index, path: path)
+        case "linkVault":
+            return try parseLinkVault(value, index: index, path: path)
         case "selectQuote":
             return try parseSelectQuote(value, index: index, path: path)
         case "waitForSignal":
@@ -515,6 +519,7 @@ public enum FlowParser {
         let dict = try expectDict(value, step: "repeat", index: index, path: path)
         try rejectUnknownKeys(dict, allowed: ["times", "while", "maxIterations", "commands", "when"], step: "repeat", index: index, path: path)
         let times = parseInt(dict["times"])
+        let timesExpr: String? = (times == nil) ? (dict["times"] as? String) : nil
         let whileCond: RepeatWhileCondition? = try dict["while"].map { rawWhile in
             let wDict = try expectDict(rawWhile, step: "repeat.while", index: index, path: path)
             try rejectUnknownKeys(wDict, allowed: ["visible", "notVisible", "true"], step: "repeat.while", index: index, path: path)
@@ -523,7 +528,7 @@ public enum FlowParser {
             let isTrue = wDict["true"].map(stringifyScalar)
             return RepeatWhileCondition(visible: vis, notVisible: notVis, isTrue: isTrue)
         }
-        guard times != nil || whileCond != nil else {
+        guard times != nil || timesExpr != nil || whileCond != nil else {
             throw FlowParseError.invalidStep(path: path, stepIndex: index, step: "repeat", detail: "Expected 'times' or 'while'")
         }
         guard let rawCommands = dict["commands"] as? [Any] else {
@@ -532,7 +537,7 @@ public enum FlowParser {
         let commands = try parseStepList(rawCommands, path: path)
         let maxIterations = max(1, parseInt(dict["maxIterations"]) ?? 1000)
         let when = try dict["when"].map { try parseCondition($0, step: "repeat", index: index, path: path) }
-        return (.repeatSteps(times: times, whileCondition: whileCond, maxIterations: maxIterations, commands: commands), when)
+        return (.repeatSteps(times: times, timesExpression: timesExpr, whileCondition: whileCond, maxIterations: maxIterations, commands: commands), when)
     }
 
     private static func parseTakeScreenshot(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {
@@ -550,16 +555,43 @@ public enum FlowParser {
     }
 
     private static func parseOpenBook(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {
-        guard let value else { return (.openBook(path: nil, timeout: nil), nil) }
+        guard let value else { return (.openBook(path: nil, bookId: nil, expectError: false, timeout: nil), nil) }
         if let bookPath = value as? String {
-            return (.openBook(path: bookPath, timeout: nil), nil)
+            return (.openBook(path: bookPath, bookId: nil, expectError: false, timeout: nil), nil)
         }
         let dict = try expectDict(value, step: "openBook", index: index, path: path)
-        try rejectUnknownKeys(dict, allowed: ["path", "book", "timeout", "when"], step: "openBook", index: index, path: path)
+        try rejectUnknownKeys(dict, allowed: ["path", "book", "bookId", "expectError", "timeout", "when"], step: "openBook", index: index, path: path)
         let bookPath = (dict["path"] ?? dict["book"]).map(stringifyScalar)
+        let bookId = dict["bookId"].map(stringifyScalar)
+        let expectError = (dict["expectError"] as? Bool) ?? false
         let timeout = parseDouble(dict["timeout"])
         let when = try dict["when"].map { try parseCondition($0, step: "openBook", index: index, path: path) }
-        return (.openBook(path: bookPath, timeout: timeout), when)
+        return (.openBook(path: bookPath, bookId: bookId, expectError: expectError, timeout: timeout), when)
+    }
+
+    private static func parseOpenURL(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {
+        if let url = value as? String {
+            return (.openURL(url: url, timeout: nil), nil)
+        }
+        let dict = try expectDict(value, step: "openURL", index: index, path: path)
+        try rejectUnknownKeys(dict, allowed: ["url", "timeout", "when"], step: "openURL", index: index, path: path)
+        guard let url = dict["url"].map(stringifyScalar), !url.isEmpty else {
+            throw FlowParseError.invalidStep(path: path, stepIndex: index, step: "openURL", detail: "Missing 'url'")
+        }
+        let timeout = parseDouble(dict["timeout"])
+        let when = try dict["when"].map { try parseCondition($0, step: "openURL", index: index, path: path) }
+        return (.openURL(url: url, timeout: timeout), when)
+    }
+
+    private static func parseLinkVault(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {
+        guard let value else { return (.linkVault(path: nil), nil) }
+        if let vaultPath = value as? String {
+            return (.linkVault(path: vaultPath), nil)
+        }
+        let dict = try expectDict(value, step: "linkVault", index: index, path: path)
+        try rejectUnknownKeys(dict, allowed: ["path", "when"], step: "linkVault", index: index, path: path)
+        let when = try dict["when"].map { try parseCondition($0, step: "linkVault", index: index, path: path) }
+        return (.linkVault(path: dict["path"].map(stringifyScalar)), when)
     }
 
     private static func parseSelectQuote(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {
@@ -631,7 +663,9 @@ public enum FlowParser {
             allowed: [
                 "windows", "documents", "kind", "page", "pageCount",
                 "highlights", "notes", "words", "marks", "bookmarks",
-                "storageMode", "isDirty", "error", "appearance", "timeout", "when",
+                "storageMode", "isDirty", "error", "appearance",
+                "panes", "activePane", "ttsStatus", "syncState", "needsReanchor", "notice",
+                "timeout", "when",
             ],
             step: "assertState",
             index: index,
@@ -658,7 +692,13 @@ public enum FlowParser {
             storageMode: dict["storageMode"].map(stringifyScalar),
             isDirty: dict["isDirty"] as? Bool,
             error: dict["error"].map(stringifyScalar),
-            appearance: appearance
+            appearance: appearance,
+            panes: parseInt(dict["panes"]),
+            activePane: parseInt(dict["activePane"]),
+            ttsStatus: dict["ttsStatus"].map(stringifyScalar),
+            syncState: dict["syncState"].map(stringifyScalar),
+            needsReanchor: dict["needsReanchor"] as? Bool,
+            notice: dict["notice"].map(stringifyScalar)
         )
         let timeout = parseDouble(dict["timeout"])
         let when = try dict["when"].map { try parseCondition($0, step: "assertState", index: index, path: path) }

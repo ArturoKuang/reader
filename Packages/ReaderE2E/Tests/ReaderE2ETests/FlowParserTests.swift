@@ -160,6 +160,66 @@ final class FlowParserTests: XCTestCase {
         }
     }
 
+    func testParsesOpenURLLinkVaultBrokenOpenBookAndDynamicRepeat() throws {
+        let yaml = """
+        - openBook:
+            bookId: pdf-outline
+            expectError: true
+        - openURL: "reader://open?path=${book.path.encoded}&id=${state.firstHighlightID}"
+        - linkVault
+        - repeat:
+            times: "${env.SOAK_CYCLES}"
+            commands:
+              - sampleMemory: soak
+        - assertState:
+            panes: 2
+            activePane: 1
+            ttsStatus: playing
+            syncState: synced
+            needsReanchor: true
+            notice: "Re-anchor"
+        """
+        let flow = try FlowParser.parse(yaml: yaml, sourcePath: "ext.yaml")
+        XCTAssertEqual(flow.steps.count, 5)
+        XCTAssertEqual(flow.steps[0].kind, .openBook(path: nil, bookId: "pdf-outline", expectError: true, timeout: nil))
+        XCTAssertEqual(flow.steps[1].kind, .openURL(url: "reader://open?path=${book.path.encoded}&id=${state.firstHighlightID}", timeout: nil))
+        XCTAssertEqual(flow.steps[2].kind, .linkVault(path: nil))
+        if case .repeatSteps(let times, let expr, _, _, _) = flow.steps[3].kind {
+            XCTAssertNil(times)
+            XCTAssertEqual(expr, "${env.SOAK_CYCLES}")
+        } else {
+            XCTFail("Expected repeatSteps")
+        }
+        if case .assertState(let assertion, _) = flow.steps[4].kind {
+            XCTAssertEqual(assertion.panes, 2)
+            XCTAssertEqual(assertion.activePane, 1)
+            XCTAssertEqual(assertion.ttsStatus, "playing")
+            XCTAssertEqual(assertion.syncState, "synced")
+            XCTAssertEqual(assertion.needsReanchor, true)
+            XCTAssertEqual(assertion.notice, "Re-anchor")
+        } else {
+            XCTFail("Expected assertState")
+        }
+    }
+
+    func testDiscoverFlowsRecursesSubdirectoriesAndSkipsCommon() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/reader-e2e-discover-\(UUID().uuidString)")
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("common"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("soak"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "- launchApp\n".write(to: root.appendingPathComponent("smoke.yaml"), atomically: true, encoding: .utf8)
+        try "- openBook\n".write(to: root.appendingPathComponent("common/open-book.yaml"), atomically: true, encoding: .utf8)
+        try "- launchApp\n".write(to: root.appendingPathComponent("soak/open-close-30x.yaml"), atomically: true, encoding: .utf8)
+
+        let discovered = try ReaderFlowCLI.discoverFlows(at: root.path)
+        XCTAssertEqual(discovered.count, 2)
+        XCTAssertTrue(discovered.contains { $0.hasSuffix("/smoke.yaml") })
+        XCTAssertTrue(discovered.contains { $0.hasSuffix("/soak/open-close-30x.yaml") })
+        XCTAssertFalse(discovered.contains { $0.contains("/common/") })
+    }
+
     func testVariableSubstitution() {
         let vars = [
             "book.path": "/private/tmp/book.pdf",

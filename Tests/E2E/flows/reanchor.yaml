@@ -1,0 +1,34 @@
+appId: com.reader.Reader
+name: Re-anchoring after editBookFile (new edition)
+tags: [pr, reanchor]
+books:
+  ids: [pdf-text-10p, epub-v3-nav, markdown-journal]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- selectQuote: ${book.quote}
+- tapOn:
+    id: highlight-color-1
+- runFlow: common/save-sidecar.yaml
+- assertSidecar:
+    highlights: 1
+- stopApp
+- editBookFile:
+    variant: newEdition
+- launchApp
+- runFlow: common/open-book.yaml
+- assertState:
+    needsReanchor: true
+    timeout: 20
+- tapOn:
+    menu: [View, Thumbnails]
+- tapOn:
+    id: sidebar-reanchor-button
+- assertState:
+    needsReanchor: false
+    highlights: 1
+- runFlow: common/save-sidecar.yaml
+- stopApp
+- assertBookUnchanged

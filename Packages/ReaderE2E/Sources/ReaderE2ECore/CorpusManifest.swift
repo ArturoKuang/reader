@@ -394,6 +394,7 @@ public struct ExpandedFlowCase: Equatable, Sendable {
     public var book: CorpusBook?
     public var storage: StorageMode
     public var corpusRoot: String
+    public var manifestBooks: [CorpusBook]
     public var appearance: AppearanceMode?
     public var reduceMotion: Bool?
 
@@ -402,6 +403,7 @@ public struct ExpandedFlowCase: Equatable, Sendable {
         book: CorpusBook?,
         storage: StorageMode,
         corpusRoot: String = "",
+        manifestBooks: [CorpusBook] = [],
         appearance: AppearanceMode? = nil,
         reduceMotion: Bool? = nil
     ) {
@@ -409,6 +411,7 @@ public struct ExpandedFlowCase: Equatable, Sendable {
         self.book = book
         self.storage = storage
         self.corpusRoot = corpusRoot
+        self.manifestBooks = manifestBooks
         self.appearance = appearance
         self.reduceMotion = reduceMotion
     }
@@ -437,14 +440,29 @@ public struct ExpandedFlowCase: Equatable, Sendable {
             vars["book.id"] = book.id
             vars["book.format"] = book.format.rawValue
             vars["book.tier"] = book.tier
-            vars["book.path"] = bookPathOverride ?? book.resolvedPath(corpusRoot: corpusRoot)
+            let resolvedPath = bookPathOverride ?? book.resolvedPath(corpusRoot: corpusRoot)
+            vars["book.path"] = resolvedPath
+            vars["book.stem"] = URL(fileURLWithPath: resolvedPath).deletingPathExtension().lastPathComponent
+            var queryAllowed = CharacterSet.alphanumerics
+            queryAllowed.insert(charactersIn: "-._~")
+            vars["book.path.encoded"] = resolvedPath.addingPercentEncoding(withAllowedCharacters: queryAllowed) ?? resolvedPath
             if let pages = book.expect?.pages {
                 vars["book.pages"] = String(pages)
             }
-            if let firstQuote = book.expect?.quotes?.first {
-                vars["book.quote"] = firstQuote.quote
-                if let prefix = firstQuote.prefix { vars["book.quote.prefix"] = prefix }
-                if let suffix = firstQuote.suffix { vars["book.quote.suffix"] = suffix }
+            if let expectedError = book.expect?.error {
+                vars["book.error"] = expectedError
+            }
+            if let quotes = book.expect?.quotes {
+                if let firstQuote = quotes.first {
+                    vars["book.quote"] = firstQuote.quote
+                    if let prefix = firstQuote.prefix { vars["book.quote.prefix"] = prefix }
+                    if let suffix = firstQuote.suffix { vars["book.quote.suffix"] = suffix }
+                    if let page = firstQuote.page { vars["book.quote.page"] = String(page) }
+                }
+                if quotes.count > 1 {
+                    vars["book.quote2"] = quotes[1].quote
+                    if let page = quotes[1].page { vars["book.quote2.page"] = String(page) }
+                }
             }
         }
         return vars
@@ -503,7 +521,8 @@ public enum FlowExpander {
                             flow: flow,
                             book: book,
                             storage: storage,
-                            corpusRoot: manifest.rootDirectory
+                            corpusRoot: manifest.rootDirectory,
+                            manifestBooks: manifest.books
                         ))
                     }
                 }
@@ -513,7 +532,8 @@ public enum FlowExpander {
                         flow: flow,
                         book: nil,
                         storage: storage,
-                        corpusRoot: manifest?.rootDirectory ?? ""
+                        corpusRoot: manifest?.rootDirectory ?? "",
+                        manifestBooks: manifest?.books ?? []
                     ))
                 }
             }

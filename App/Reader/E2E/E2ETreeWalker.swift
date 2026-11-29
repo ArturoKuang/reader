@@ -17,6 +17,7 @@ final class E2ETreeWalker {
 
     private var refTargets: [String: E2ERefTarget] = [:]
     private var refCounter = 0
+    private var didEnableEnhancedUI = false
 
     private init() {}
 
@@ -26,6 +27,12 @@ final class E2ETreeWalker {
 
     /// Walks Reader's windows (plus sheets, popovers, and optionally the menu bar) and rebuilds the ref cache.
     func buildTree(windowFilter: String?) -> E2EElementTreeResult {
+        if !didEnableEnhancedUI {
+            didEnableEnhancedUI = true
+            // SwiftUI's NSHostingView builds its AccessibilityNode graph lazily when
+            // AXEnhancedUserInterface is enabled on NSApplication.
+            NSApp.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+        }
         refTargets.removeAll()
         refCounter = 0
 
@@ -38,9 +45,10 @@ final class E2ETreeWalker {
             if let windowFilter, !matchesWindow(title: title, pattern: windowFilter) {
                 continue
             }
+            let parentWin = window.sheetParent ?? window.parent
             let effectiveKey = window.isKeyWindow
                 || (window === keyWindow)
-                || (window.parent != nil && (window.parent === keyWindow || window.parent?.isKeyWindow == true))
+                || (parentWin != nil && (parentWin === keyWindow || parentWin?.isKeyWindow == true))
             var visited = Set<ObjectIdentifier>()
             let rootNode = buildNode(for: window, in: window, visited: &visited, depth: 0)
             trees.append(E2EWindowTree(
@@ -168,15 +176,35 @@ final class E2ETreeWalker {
             }
         }
 
+        var gotAXChildren = false
         if let proto = element as? NSAccessibilityProtocol,
-           let axChildren = proto.accessibilityChildren() {
+           let axChildren = proto.accessibilityChildren(),
+           !axChildren.isEmpty {
+            gotAXChildren = true
             for raw in axChildren {
                 appendUnique(raw as AnyObject)
             }
         }
+        if let obj = element as? NSObject {
+            if let axChildren = callObjectSelector(obj, "accessibilityChildren") as? [AnyObject],
+               !axChildren.isEmpty {
+                gotAXChildren = true
+                for raw in axChildren {
+                    appendUnique(raw)
+                }
+            } else if !gotAXChildren,
+                      let axChildren = obj.accessibilityAttributeValue(.children) as? [AnyObject],
+                      !axChildren.isEmpty {
+                gotAXChildren = true
+                for raw in axChildren {
+                    appendUnique(raw)
+                }
+            }
+        }
 
-        // Supplement with visible NSView subviews so both AppKit custom containers and
-        // SwiftUI NSHostingView-bridged controls are always reachable in-process.
+        // Supplement with visible NSView subviews so custom AppKit containers are reachable,
+        // but avoid re-walking raw SwiftUI platform subviews under NSHostingView when SwiftUI's
+        // AccessibilityNode graph already supplied the children.
         if let win = element as? NSWindow {
             if let content = win.contentView {
                 appendUnique(content)
@@ -189,8 +217,11 @@ final class E2ETreeWalker {
                 }
             }
         } else if let view = element as? NSView {
-            for subview in view.subviews where !subview.isHidden {
-                appendUnique(subview)
+            let isHostingView = NSStringFromClass(type(of: view)).contains("NSHostingView")
+            if !(isHostingView && gotAXChildren) {
+                for subview in view.subviews where !subview.isHidden {
+                    appendUnique(subview)
+                }
             }
         }
 
@@ -245,9 +276,27 @@ final class E2ETreeWalker {
 
     // MARK: - Attribute Readers
 
+    private func callObjectSelector(_ obj: NSObject, _ selectorName: String) -> AnyObject? {
+        let sel = NSSelectorFromString(selectorName)
+        guard obj.responds(to: sel) else { return nil }
+        return obj.perform(sel)?.takeUnretainedValue()
+    }
+
+    private func callBoolSelector(_ obj: NSObject, _ selectorName: String) -> Bool? {
+        let sel = NSSelectorFromString(selectorName)
+        guard obj.responds(to: sel) else { return nil }
+        let imp = obj.method(for: sel)
+        let fn = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> ObjCBool).self)
+        return fn(obj, sel).boolValue
+    }
+
     private func readRole(of element: AnyObject) -> String {
         if let proto = element as? NSAccessibilityProtocol, let role = proto.accessibilityRole() {
             return role.rawValue
+        }
+        if let obj = element as? NSObject,
+           let role = nonEmpty(callObjectSelector(obj, "accessibilityRole") as? String) {
+            return role
         }
         if element is NSWindow { return NSAccessibility.Role.window.rawValue }
         if element is NSButton { return NSAccessibility.Role.button.rawValue }
@@ -264,6 +313,10 @@ final class E2ETreeWalker {
         if let proto = element as? NSAccessibilityProtocol, let title = nonEmpty(proto.accessibilityTitle()) {
             return title
         }
+        if let obj = element as? NSObject,
+           let title = nonEmpty(callObjectSelector(obj, "accessibilityTitle") as? String) {
+            return title
+        }
         if let button = element as? NSButton {
             return nonEmpty(button.title)
         }
@@ -272,6 +325,10 @@ final class E2ETreeWalker {
 
     private func readLabel(of element: AnyObject) -> String? {
         if let proto = element as? NSAccessibilityProtocol, let label = nonEmpty(proto.accessibilityLabel()) {
+            return label
+        }
+        if let obj = element as? NSObject,
+           let label = nonEmpty(callObjectSelector(obj, "accessibilityLabel") as? String) {
             return label
         }
         if let view = element as? NSView {
@@ -284,6 +341,8 @@ final class E2ETreeWalker {
         let raw: Any?
         if let proto = element as? NSAccessibilityProtocol {
             raw = proto.accessibilityValue()
+        } else if let obj = element as? NSObject {
+            raw = callObjectSelector(obj, "accessibilityValue")
         } else {
             raw = nil
         }
@@ -306,6 +365,14 @@ final class E2ETreeWalker {
         if let proto = element as? NSAccessibilityProtocol, let id = nonEmpty(proto.accessibilityIdentifier()) {
             return id
         }
+        if let obj = element as? NSObject,
+           let id = nonEmpty(callObjectSelector(obj, "accessibilityIdentifier") as? String) {
+            return id
+        }
+        if let obj = element as? NSObject,
+           let id = nonEmpty(obj.accessibilityAttributeValue(.identifier) as? String) {
+            return id
+        }
         if let view = element as? NSView, let id = nonEmpty(view.identifier?.rawValue) {
             return id
         }
@@ -324,6 +391,24 @@ final class E2ETreeWalker {
             let rect = proto.accessibilityFrame()
             if rect.width > 0 || rect.height > 0 { return rect }
         }
+        if let obj = element as? NSObject,
+           obj.responds(to: NSSelectorFromString("accessibilityFrame")),
+           let rectVal = obj.value(forKey: "accessibilityFrame") as? NSValue {
+            let rect = rectVal.rectValue
+            if rect.width > 0 || rect.height > 0 { return rect }
+        }
+        if let obj = element as? NSObject,
+           let posVal = obj.accessibilityAttributeValue(.position) as? NSValue,
+           let sizeVal = obj.accessibilityAttributeValue(.size) as? NSValue {
+            let pos = posVal.pointValue
+            let size = sizeVal.sizeValue
+            if size.width > 0 || size.height > 0 {
+                // AXPosition is top-left in primary screen coordinates; flip Y to AppKit screen coordinates.
+                let screenHeight = NSScreen.screens.first?.frame.height ?? window.screen?.frame.height ?? 1080
+                let flippedY = screenHeight - pos.y - size.height
+                return NSRect(x: pos.x, y: flippedY, width: size.width, height: size.height)
+            }
+        }
         return .zero
     }
 
@@ -338,6 +423,10 @@ final class E2ETreeWalker {
            proto.isAccessibilitySelectorAllowed(#selector(NSAccessibilityProtocol.isAccessibilityEnabled)) {
             return proto.isAccessibilityEnabled()
         }
+        if let obj = element as? NSObject,
+           let enabled = callBoolSelector(obj, "isAccessibilityEnabled") {
+            return enabled
+        }
         return true
     }
 
@@ -347,6 +436,10 @@ final class E2ETreeWalker {
         }
         if let proto = element as? NSAccessibilityProtocol {
             return proto.isAccessibilityFocused()
+        }
+        if let obj = element as? NSObject,
+           let focused = callBoolSelector(obj, "isAccessibilityFocused") {
+            return focused
         }
         return false
     }

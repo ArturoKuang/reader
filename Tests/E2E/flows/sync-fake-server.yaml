@@ -1,0 +1,29 @@
+appId: com.reader.Reader
+name: Sync with local fake-sync-server.ts (C6)
+tags: [full, sync]
+books:
+  ids: [pdf-text-10p]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+    env:
+      READER_TEST_SYNC_URL: "${env.READER_TEST_SYNC_URL}"
+- runFlow: common/open-book.yaml
+- assertVisible:
+    id: sync-status-chip
+- selectQuote: ${book.quote}
+- tapOn:
+    id: highlight-color-3
+- runFlow: common/save-sidecar.yaml
+- assertSidecar:
+    highlights: 1
+- tapOn:
+    id: sync-status-chip
+- assertVisible:
+    id: sync-sheet
+- tapOn:
+    id: sync-now
+    optional: true
+- stopApp
+- assertBookUnchanged

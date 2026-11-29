@@ -90,6 +90,7 @@ struct WordsBrowser: View {
                 .padding(8)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.wordsBrowser)
         .task {
             let entries = books

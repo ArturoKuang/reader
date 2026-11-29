@@ -125,6 +125,7 @@ struct AnnotationBrowser: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.annotationBrowser)
         .onAppear {
             suppressJump = true

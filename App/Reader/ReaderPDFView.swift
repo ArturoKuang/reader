@@ -28,6 +28,30 @@ final class ReaderPDFView: PDFView {
     /// Recorded on mouse down, because following a link changes what is under the pointer.
     private var pressedOnLink = false
 
+    override func goBack(_ sender: Any?) {
+        if sender as AnyObject? === self {
+            super.goBack(nil)
+            return
+        }
+        if let wc = window?.windowController as? ReaderWindowController {
+            wc.goBack(sender)
+        } else {
+            super.goBack(sender)
+        }
+    }
+
+    override func goForward(_ sender: Any?) {
+        if sender as AnyObject? === self {
+            super.goForward(nil)
+            return
+        }
+        if let wc = window?.windowController as? ReaderWindowController {
+            wc.goForward(sender)
+        } else {
+            super.goForward(sender)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point

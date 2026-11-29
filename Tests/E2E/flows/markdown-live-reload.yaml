@@ -1,0 +1,22 @@
+appId: com.reader.Reader
+name: Markdown live reload after editBookFile
+tags: [pr, markdown]
+books:
+  ids: [markdown-journal]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- assertNotVisible:
+    web:
+      text: "LiveReloadSentinel42"
+- editBookFile:
+    append: "\n\n## Live Reload Check\n\nLiveReloadSentinel42 appears after external edit.\n"
+- extendedWaitUntil:
+    visible:
+      web:
+        text: "LiveReloadSentinel42"
+    timeout: 5
+- stopApp
+- assertBookUnchanged

@@ -308,7 +308,17 @@ enum WebAnnotationScript {
         const text = sel.toString();
         const range = sel.getRangeAt(0);
         // The offset is the range's own, so two equal words in one text node get different locations.
-        const start = range.startContainer.nodeType === 3 ? range.startOffset : 0;
+        // When a selection falls inside an injected `.reader-hl-*` span, measure from the enclosing
+        // non-highlight parent so re-selecting an existing highlight produces the same EPUB CFI.
+        let start = range.startContainer.nodeType === 3 ? range.startOffset : 0;
+        const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        const hlSpan = startEl && startEl.closest ? startEl.closest('span[class^="reader-hl-"]') : null;
+        if (hlSpan && hlSpan.parentElement) {
+          const pre = document.createRange();
+          pre.selectNodeContents(hlSpan.parentElement);
+          pre.setEnd(range.startContainer, range.startOffset);
+          start = pre.toString().length;
+        }
         const host = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
         const selector = "section[id^='spine-'], section[data-tts-section]";
         const section = host && host.closest ? host.closest(selector) : null;

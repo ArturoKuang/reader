@@ -210,6 +210,8 @@ private final class ScrollTrackingDriver: E2EDriver, @unchecked Sendable {
     func text(string: String) throws -> TextResult { try base.text(string: string) }
     func menu(path: [String]) throws -> MenuResult { try base.menu(path: path) }
     func openBook(path: String) throws -> OpenBookResult { try base.openBook(path: path) }
+    func openURL(url: String) throws -> OpenURLResult { try base.openURL(url: url) }
+    func linkVault(path: String) throws -> LinkVaultResult { try base.linkVault(path: path) }
     func selectQuote(quote: String, prefix: String?, suffix: String?, occurrence: Int?) throws -> SelectQuoteResult {
         try base.selectQuote(quote: quote, prefix: prefix, suffix: suffix, occurrence: occurrence)
     }

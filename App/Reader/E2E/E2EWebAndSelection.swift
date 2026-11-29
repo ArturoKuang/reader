@@ -9,6 +9,8 @@ import WebKit
 /// Arbitrary JavaScript evaluation is deliberately forbidden; only named read-only queries
 /// and data-parameterized selectors are accepted.
 enum E2EWebAndSelection {
+    static var lastOpenError: String?
+
     // MARK: - openBook
 
     static func openBook(
@@ -26,13 +28,16 @@ enum E2EWebAndSelection {
         let url = URL(fileURLWithPath: path)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { document, _, error in
             if let error {
-                completion(.failure(E2EDriverCommandError(code: "open_failed", message: error.localizedDescription)))
+                let message = error.localizedDescription
+                Self.lastOpenError = message
+                completion(.success(E2EOpenBookResult(opened: false, path: path, error: message)))
                 return
             }
+            Self.lastOpenError = nil
             if let window = document?.windowControllers.first?.window {
                 window.makeKeyAndOrderFront(nil)
             }
-            completion(.success(E2EOpenBookResult(opened: true, path: path)))
+            completion(.success(E2EOpenBookResult(opened: true, path: path, error: nil)))
         }
     }
 

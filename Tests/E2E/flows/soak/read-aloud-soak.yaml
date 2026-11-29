@@ -1,0 +1,38 @@
+appId: com.reader.Reader
+name: Soak (Read Aloud continuous playback)
+tags: [soak, full]
+books:
+  ids: [pdf-text-10p]
+storage: [sidecar]
+env:
+  # Default 600 cycles (~10 minutes at ~1s/cycle for full soak); override via READER_SOAK_TTS_CYCLES.
+  READER_SOAK_TTS_CYCLES: "600"
+---
+- launchApp:
+    clearState: true
+    env:
+      MallocStackLogging: "0"
+- runFlow: common/open-book.yaml
+- tapOn:
+    menu: [Tools, Read Aloud]
+- waitForSignal:
+    signal: reader.tts.firstAudio
+    timeout: 15
+- assertVisible:
+    id: tts-player
+- repeat:
+    times: "${env.READER_SOAK_TTS_CYCLES}"
+    commands:
+      - assertState:
+          ttsStatus: playing
+      - sampleMemory: tts-soak
+      - tapOn:
+          id: tts-play-pause-button
+      - assertState:
+          ttsStatus: paused
+      - tapOn:
+          id: tts-play-pause-button
+      - assertState:
+          ttsStatus: playing
+- stopApp
+- assertBookUnchanged

@@ -1,0 +1,5 @@
+# Shared subflow: open the current corpus book and wait until the first page paints.
+- openBook: ${book.path}
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 20

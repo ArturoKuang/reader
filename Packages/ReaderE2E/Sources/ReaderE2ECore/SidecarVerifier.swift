@@ -61,7 +61,9 @@ public enum SidecarVerifier {
             )
         }
 
-        if storage == .vault && isVaultBookFolder(dir, fs: fs) {
+        if isVaultBookFolder(dir, fs: fs)
+            || (storage == .vault && !fs.exists(Paths.join(dir, "highlights.md")))
+            || driverState?.documents.first?.storageMode == "vault" {
             return try verifyVaultFolder(dir, assertion: assertion, fs: fs)
         }
         return try verifySidecarPackage(dir, assertion: assertion, fs: fs)

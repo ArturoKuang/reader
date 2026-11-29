@@ -29,7 +29,7 @@ public struct FlowRunnerConfiguration: Sendable {
 
     public init(
         defaultTimeoutSeconds: Double = 10.0,
-        pollIntervalSeconds: Double = 0.05,
+        pollIntervalSeconds: Double = 0.025,
         runLeaksBeforeStop: Bool = true,
         leaksAllowlist: LeaksAllowlist = LeaksAllowlist(),
         memoryThresholds: MemoryGrowthThresholds = .default,
@@ -144,7 +144,8 @@ public final class FlowRunner: @unchecked Sendable {
             )
         }
 
-        let initialVars = flowCase.baseVariables(bookPathOverride: session.primaryBookPath)
+        var initialVars = flowCase.baseVariables(bookPathOverride: session.primaryBookPath)
+        initialVars["scratch.dir"] = session.scratchDir
         let state = CaseState(session: session, variables: initialVars)
         var failedStep: (index: Int, name: String, error: StepFailureError)?
 
@@ -352,7 +353,8 @@ public final class FlowRunner: @unchecked Sendable {
 
         case .stopApp(let explicitLeaks):
             let shouldCheckLeaks = explicitLeaks ?? config.runLeaksBeforeStop
-            if shouldCheckLeaks, state.driver != nil {
+            if shouldCheckLeaks, let driver = state.driver {
+                try? waitForSettle(driver: driver, timeout: 2.0)
                 try performLeaksCheck(allowlistPath: nil, state: state)
             }
             try launcher.stop(session: &state.session, driver: state.driver)
@@ -517,8 +519,16 @@ public final class FlowRunner: @unchecked Sendable {
             }
             return ""
 
-        case .repeatSteps(let times, let whileCond, let maxIterations, let commands):
-            let limit = times ?? maxIterations
+        case .repeatSteps(let times, let timesExpr, let whileCond, let maxIterations, let commands):
+            let resolvedTimes: Int? = {
+                if let times { return times }
+                if let timesExpr {
+                    let evaluated = sub(timesExpr).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return Int(evaluated)
+                }
+                return nil
+            }()
+            let limit = resolvedTimes ?? maxIterations
             var iterations = 0
             while iterations < limit {
                 if let whileCond, !evaluateRepeatWhile(whileCond, state: state) {
@@ -540,19 +550,84 @@ public final class FlowRunner: @unchecked Sendable {
             }
             return name
 
-        case .openBook(let rawPath, let timeout):
-            let targetPath = rawPath.map(sub) ?? state.session.primaryBookPath ?? ""
+        case .openBook(let rawPath, let rawBookId, let expectError, let timeout):
+            let targetPath: String
+            if let rawBookId {
+                let resolvedId = sub(rawBookId)
+                guard let matchedBook = flowCase.manifestBooks.first(where: { $0.id == resolvedId }) else {
+                    throw StepFailureError.failed(
+                        expected: "corpus book with id '\(resolvedId)'",
+                        actual: "not found in manifest"
+                    )
+                }
+                let src = matchedBook.resolvedPath(corpusRoot: flowCase.corpusRoot)
+                targetPath = try launcher.stageAdditionalBook(session: &state.session, sourcePath: src)
+            } else {
+                targetPath = rawPath.map(sub) ?? state.session.primaryBookPath ?? ""
+            }
             guard !targetPath.isEmpty else {
                 throw StepFailureError.failed(expected: "a book path to open", actual: "no book path in step or flow case")
             }
             let driver = try requireDriver(state)
             try retryStep(timeout: timeout, driver: driver, settle: false, description: "openBook \(targetPath)") {
                 let res = try driver.openBook(path: targetPath)
-                guard res.opened else {
-                    throw StepFailureError.failed(expected: "openBook(\(targetPath)) to succeed", actual: "opened=false")
+                if expectError {
+                    guard !res.opened else {
+                        throw StepFailureError.failed(
+                            expected: "openBook(\(targetPath)) to fail with error",
+                            actual: "opened=true"
+                        )
+                    }
+                } else {
+                    guard res.opened else {
+                        throw StepFailureError.failed(
+                            expected: "openBook(\(targetPath)) to succeed",
+                            actual: "opened=false error=\(res.error ?? "none")"
+                        )
+                    }
                 }
             }
-            return URL(fileURLWithPath: targetPath).lastPathComponent
+            let name = URL(fileURLWithPath: targetPath).lastPathComponent
+            return expectError ? "\(name) (expected error)" : name
+
+        case .openURL(let rawURL, let timeout):
+            let driver = try requireDriver(state)
+            if let currentState = try? driver.state(), let doc = currentState.documents.first {
+                if let firstID = doc.firstHighlightID { state.variables["state.firstHighlightID"] = firstID }
+                if let lastID = doc.lastHighlightID { state.variables["state.lastHighlightID"] = lastID }
+            }
+            let resolvedURL = FlowParser.substitute(rawURL, variables: state.variables)
+            try retryStep(timeout: timeout, driver: driver, settle: true, description: "openURL \(resolvedURL)") {
+                let res = try driver.openURL(url: resolvedURL)
+                guard res.opened else {
+                    throw StepFailureError.failed(expected: "openURL to succeed", actual: "opened=false")
+                }
+            }
+            return resolvedURL
+
+        case .linkVault(let rawPath):
+            let driver = try requireDriver(state)
+            let vaultBookDir: String
+            if let rawPath {
+                vaultBookDir = sub(rawPath)
+            } else {
+                let stem = state.variables["book.stem"] ?? "book"
+                let vaultRoot = state.session.scratchDir + "/linked-vault"
+                let bookDir = vaultRoot + "/" + stem
+                try FileManager.default.createDirectory(atPath: vaultRoot + "/.obsidian", withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(atPath: bookDir + "/notes", withIntermediateDirectories: true)
+                vaultBookDir = bookDir
+            }
+            try waitForSettle(driver: driver, timeout: config.defaultTimeoutSeconds)
+            let res = try driver.linkVault(path: vaultBookDir)
+            guard res.linked else {
+                throw StepFailureError.failed(
+                    expected: "linkVault(\(vaultBookDir)) to succeed",
+                    actual: "linked=false notice=\(res.notice ?? "none")"
+                )
+            }
+            state.variables["vault.bookFolder"] = res.path
+            return URL(fileURLWithPath: res.path).lastPathComponent
 
         case .selectQuote(let rawQuote, let rawPrefix, let rawSuffix, let occurrence, let timeout):
             let quote = sub(rawQuote)
@@ -632,6 +707,9 @@ public final class FlowRunner: @unchecked Sendable {
             let expectedError = rawAssertion.error.map(sub)
             let expectedKind = rawAssertion.kind.map(sub)
             let expectedStorage = rawAssertion.storageMode.map(sub)
+            let expectedTTS = rawAssertion.ttsStatus.map(sub)
+            let expectedSync = rawAssertion.syncState.map(sub)
+            let expectedNotice = rawAssertion.notice.map(sub)
             let assertion = StateAssertion(
                 windows: rawAssertion.windows,
                 documents: rawAssertion.documents,
@@ -646,10 +724,20 @@ public final class FlowRunner: @unchecked Sendable {
                 storageMode: expectedStorage,
                 isDirty: rawAssertion.isDirty,
                 error: expectedError,
-                appearance: rawAssertion.appearance
+                appearance: rawAssertion.appearance,
+                panes: rawAssertion.panes,
+                activePane: rawAssertion.activePane,
+                ttsStatus: expectedTTS,
+                syncState: expectedSync,
+                needsReanchor: rawAssertion.needsReanchor,
+                notice: expectedNotice
             )
             try retryStep(timeout: timeout, driver: driver, settle: true, description: "assertState") {
                 let current = try driver.state()
+                if let doc = current.documents.first {
+                    if let firstID = doc.firstHighlightID { state.variables["state.firstHighlightID"] = firstID }
+                    if let lastID = doc.lastHighlightID { state.variables["state.lastHighlightID"] = lastID }
+                }
                 let mismatches = evaluateStateAssertion(assertion, against: current)
                 if !mismatches.isEmpty {
                     throw StepFailureError.failed(
@@ -704,6 +792,7 @@ public final class FlowRunner: @unchecked Sendable {
         case .sampleMemory(let rawLabel):
             let label = rawLabel.map(sub)
             let driver = try requireDriver(state)
+            try waitForSettle(driver: driver, timeout: 5)
             let snap = try driver.metrics()
             let sample = MemorySample(
                 cycle: state.memorySamples.count,
@@ -959,11 +1048,33 @@ public final class FlowRunner: @unchecked Sendable {
         if let expected = assertion.appearance, state.appearance != expected {
             failures.append("appearance: expected \(expected.rawValue), actual \(state.appearance?.rawValue ?? "nil")")
         }
+        if let expected = assertion.panes, state.panes != expected {
+            failures.append("panes: expected \(expected), actual \(state.panes.map(String.init) ?? "nil")")
+        }
+        if let expected = assertion.activePane, state.activePane != expected {
+            failures.append("activePane: expected \(expected), actual \(state.activePane.map(String.init) ?? "nil")")
+        }
+        if let expected = assertion.ttsStatus, state.ttsStatus != expected {
+            failures.append("ttsStatus: expected \(expected), actual \(state.ttsStatus ?? "nil")")
+        }
+        if let expected = assertion.syncState, state.syncState != expected {
+            failures.append("syncState: expected \(expected), actual \(state.syncState ?? "nil")")
+        }
+        if let expected = assertion.error {
+            let actualErr = state.documents.first?.error ?? state.lastError ?? ""
+            if expected == "*" {
+                if actualErr.isEmpty {
+                    failures.append("error: expected non-empty error, actual empty")
+                }
+            } else if !actualErr.localizedCaseInsensitiveContains(expected) {
+                failures.append("error: expected containing '\(expected)', actual '\(actualErr)'")
+            }
+        }
         let doc = state.documents.first
         let needsDoc = assertion.kind != nil || assertion.page != nil || assertion.pageCount != nil
             || assertion.highlights != nil || assertion.notes != nil || assertion.words != nil
             || assertion.marks != nil || assertion.bookmarks != nil || assertion.storageMode != nil
-            || assertion.isDirty != nil || assertion.error != nil
+            || assertion.isDirty != nil || assertion.needsReanchor != nil || assertion.notice != nil
         if needsDoc {
             guard let doc else {
                 failures.append("expected an open document, but documents is empty")
@@ -999,10 +1110,13 @@ public final class FlowRunner: @unchecked Sendable {
             if let expected = assertion.isDirty, doc.isDirty != expected {
                 failures.append("isDirty: expected \(expected), actual \(doc.isDirty)")
             }
-            if let expected = assertion.error {
-                let actualErr = doc.error ?? ""
-                if !actualErr.contains(expected) {
-                    failures.append("error: expected containing '\(expected)', actual '\(actualErr)'")
+            if let expected = assertion.needsReanchor, doc.needsReanchor != expected {
+                failures.append("needsReanchor: expected \(expected), actual \(doc.needsReanchor.map(String.init) ?? "nil")")
+            }
+            if let expected = assertion.notice {
+                let actualNotice = doc.notice ?? ""
+                if !actualNotice.localizedCaseInsensitiveContains(expected) {
+                    failures.append("notice: expected containing '\(expected)', actual '\(actualNotice)'")
                 }
             }
         }
@@ -1018,11 +1132,23 @@ public final class FlowRunner: @unchecked Sendable {
         switch operation {
         case .variant(let variantName):
             let resolvedName = substitute(variantName)
-            guard let book = flowCase.book,
-                  let sourceVariant = book.resolvedVariantPath(name: resolvedName, corpusRoot: flowCase.corpusRoot) else {
+            guard let book = flowCase.book else {
                 throw StepFailureError.failed(
                     expected: "manifest variant '\(resolvedName)'",
-                    actual: "variant not defined for book '\(flowCase.book?.id ?? "none")'"
+                    actual: "no book in flow case"
+                )
+            }
+            let sourceVariant: String? = {
+                if let rawVariant = book.variants?[resolvedName],
+                   let targetBook = flowCase.manifestBooks.first(where: { $0.id == rawVariant }) {
+                    return targetBook.resolvedPath(corpusRoot: flowCase.corpusRoot)
+                }
+                return book.resolvedVariantPath(name: resolvedName, corpusRoot: flowCase.corpusRoot)
+            }()
+            guard let sourceVariant else {
+                throw StepFailureError.failed(
+                    expected: "manifest variant '\(resolvedName)'",
+                    actual: "variant not defined for book '\(book.id)'"
                 )
             }
             let data = try Data(contentsOf: URL(fileURLWithPath: sourceVariant))

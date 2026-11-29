@@ -38,6 +38,12 @@ final class MemoryAndLeaksTests: XCTestCase {
         let unparsedOutput = "Process 1234: 3 leaks for 512 total leaked bytes.\n(details truncated)\n"
         let evalClosed = LeaksChecker.evaluate(output: unparsedOutput, allowlist: allowlist)
         XCTAssertFalse(evalClosed.passed)
+
+        // Fail closed when leaks cannot attach or emits no summary line at all
+        let attachFailure = "leaks[9999]: cannot examine process 1234 (permission denied)\n"
+        let evalAttach = LeaksChecker.evaluate(output: attachFailure, allowlist: allowlist)
+        XCTAssertFalse(evalAttach.passed)
+        XCTAssertFalse(evalAttach.summaryFound)
     }
 
     func testMemoryGrowthPassesAfterWarmupSpike() {

@@ -1,0 +1,17 @@
+appId: com.reader.Reader
+name: Smoke (launch, open, quit)
+tags: [pr, smoke]
+books:
+  ids: [pdf-text-10p]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- assertVisible:
+    id: reader-surface
+- assertState:
+    documents: 1
+    windows: 1
+- stopApp
+- assertBookUnchanged

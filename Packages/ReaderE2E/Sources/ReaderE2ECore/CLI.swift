@@ -254,16 +254,24 @@ public enum ReaderFlowCLI {
         if !isDir.boolValue {
             return [path]
         }
-        let items = try fm.contentsOfDirectory(atPath: path).sorted()
-        return items.compactMap { name in
-            guard name.hasSuffix(".yaml") || name.hasSuffix(".yml") else { return nil }
-            let full = URL(fileURLWithPath: path).appendingPathComponent(name).path
-            var childIsDir: ObjCBool = false
-            guard fm.fileExists(atPath: full, isDirectory: &childIsDir), !childIsDir.boolValue else {
-                return nil
+        var found: [String] = []
+        func walk(_ dirPath: String) throws {
+            let items = try fm.contentsOfDirectory(atPath: dirPath).sorted()
+            for name in items {
+                let full = URL(fileURLWithPath: dirPath).appendingPathComponent(name).path
+                var childIsDir: ObjCBool = false
+                guard fm.fileExists(atPath: full, isDirectory: &childIsDir) else { continue }
+                if childIsDir.boolValue {
+                    // Shared subflows under `common/` are invoked via `runFlow`, not executed standalone.
+                    if name == "common" { continue }
+                    try walk(full)
+                } else if name.hasSuffix(".yaml") || name.hasSuffix(".yml") {
+                    found.append(full)
+                }
             }
-            return full
         }
+        try walk(path)
+        return found.sorted()
     }
 
     private static func applyMatrix(
