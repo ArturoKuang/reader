@@ -497,4 +497,72 @@ public enum TTSTextPlanner {
         guard count > 0 else { return nil }
         return (chapter, min(max(previousSegment, 0), count - 1))
     }
+
+    // MARK: - Speakable position & lookahead
+
+    /// First position at or after `(chapter, segment, utf16Offset)` that still contains
+    /// speakable characters (letters or numbers). Offsets inside a composed character
+    /// sequence snap to its start.
+    public static func nextSpeakablePosition(
+        chapter: Int,
+        segment: Int,
+        utf16Offset: Int,
+        in chapters: [TTSChapterPlan]
+    ) -> (chapter: Int, segment: Int, offset: Int)? {
+        var chapter = max(chapter, 0)
+        var segment = max(segment, 0)
+        var offset = max(utf16Offset, 0)
+        while chapter < chapters.count {
+            let segments = chapters[chapter].segments
+            while segment < segments.count {
+                let text = segments[segment].text as NSString
+                if offset < text.length {
+                    let start = text.rangeOfComposedCharacterSequence(at: offset).location
+                    let remaining = text.substring(from: start)
+                    if remaining.contains(where: { $0.isLetter || $0.isNumber }) {
+                        return (chapter, segment, start)
+                    }
+                }
+                segment += 1
+                offset = 0
+            }
+            chapter += 1
+            segment = 0
+            offset = 0
+        }
+        return nil
+    }
+
+    /// Up to `count` synthesis pages immediately following `page`, planned with `budget`.
+    public static func lookaheadPages(
+        after page: TTSSynthesisPage,
+        count: Int = 2,
+        budget: TTSPageBudget = .steady,
+        isolated: [Int: Set<Int>] = [:],
+        in chapters: [TTSChapterPlan]
+    ) -> [TTSSynthesisPage] {
+        var targets: [TTSSynthesisPage] = []
+        var previous = page
+        for _ in 0..<max(count, 0) {
+            guard chapters.indices.contains(previous.chapterIndex),
+                  chapters[previous.chapterIndex].segments.indices.contains(previous.lastSegmentIndex) else { break }
+            let endOffset = chapters[previous.chapterIndex].segments[previous.lastSegmentIndex].utf16Length
+            guard let next = nextSpeakablePosition(
+                chapter: previous.chapterIndex,
+                segment: previous.lastSegmentIndex,
+                utf16Offset: endOffset,
+                in: chapters
+            ),
+            let planned = TTSSynthesisPager.page(
+                in: chapters[next.chapter],
+                segmentIndex: next.segment,
+                offset: next.offset,
+                budget: budget,
+                isolated: isolated[next.chapter] ?? []
+            ) else { break }
+            targets.append(planned)
+            previous = planned
+        }
+        return targets
+    }
 }
