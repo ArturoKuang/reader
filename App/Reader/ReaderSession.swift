@@ -30,9 +30,7 @@ final class ReaderSession: ObservableObject {
     @Published var needsReanchor: Bool
     @Published var toast: String?
     @Published var concepts: [Concept] = []
-    @Published var mastery: [String: MasteryRecord] = [:]
     @Published var tutorLines: [String] = []
-    @Published var showConceptMarkers = true
     var usesVault = false
     var vaultName: String?
     var vaultRoot: String?

@@ -386,7 +386,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Open Vault Folder", #selector(ReaderWindowController.openVaultFolder(_:))),
             item("Pause Saving to Vault", #selector(ReaderWindowController.pauseVault(_:))),
             item("Vault Settings…", #selector(ReaderWindowController.showVaultSettings(_:))),
-            item("Concept Markers", #selector(ReaderWindowController.toggleConceptMarkers(_:))),
             item("Words", #selector(showWords(_:)), "w", [.command, .shift]),
         ]))
         main.addItem(menu("Window", items: [

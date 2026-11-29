@@ -25,9 +25,7 @@ final class PDFTTSOverlay: NSView {
 
     private let sentenceFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.10)
     private let wordFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.28)
-    private let wordUnderline = NSColor(srgbRed: 55 / 255, green: 68 / 255, blue: 224 / 255, alpha: 0.78)
     private let cornerRadius: CGFloat = 3
-    private let underlineThickness: CGFloat = 1.5
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
@@ -49,9 +47,6 @@ final class PDFTTSOverlay: NSView {
         for rect in viewRects(highlight.word, on: highlight.page) where rect.intersects(dirtyRect) {
             wordFill.setFill()
             NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
-            wordUnderline.setFill()
-            let bar = NSRect(x: rect.minX, y: rect.maxY - underlineThickness, width: rect.width, height: underlineThickness)
-            NSBezierPath(roundedRect: bar, xRadius: underlineThickness / 2, yRadius: underlineThickness / 2).fill()
         }
     }
 }

@@ -882,10 +882,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             applySection(index)
             return
         }
-        if body["kind"] as? String == "concept", let id = body["id"] as? String, let concept = session.concepts.first(where: { $0.id == id }) {
-            ConceptAlertPresenter.present(concept, session: session)
-            return
-        }
         guard let text = body["text"] as? String else { return }
         if let index = integer(body["index"]) { applySection(index) }
         session.selection = SelectionContext(
@@ -1056,31 +1052,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         }
     }
 
-    private func conceptScript() -> String {
-        let chapter = ChapterFiles.number(in: session.sectionTitle)
-        let visible = session.concepts.filter { concept in
-            guard session.showConceptMarkers else { return false }
-            if session.continuous || session.isMarkdown { return true }
-            return concept.chapter == nil || concept.chapter == chapter
-        }
-        let payload: [[String: Any]] = visible.map { concept in
-            let color: String
-            switch MasteryFile.badge(session.mastery[concept.id]) {
-            case .notStarted: color = "#8e8e93"
-            case .learning: color = "#0a84ff"
-            case .known: color = "#30d158"
-            case .due: color = "#ff9f0a"
-            }
-            return [
-                "id": concept.id,
-                "color": color,
-                "chapter": concept.chapter.map(String.init) ?? "",
-                "terms": concept.findTerms,
-            ]
-        }
-        return json(payload)
-    }
-
     private func loadDocument() {
         hasLoadedDocument = true
         loadGeneration += 1
@@ -1150,8 +1121,8 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         guard hasLoadedDocument else { return }
         guard spineLoaded, let model = session.markdown else { return loadDocument() }
         let article = MarkdownHTMLRenderer.renderArticleHTML(model, options: markdownOptions(), fs: LocalFileSystem())
-        call("window.readerReplaceArticle(article, JSON.parse(highlights), JSON.parse(notes), JSON.parse(concepts))", [
-            "article": article, "highlights": highlightScript(), "notes": marginNoteScript(), "concepts": conceptScript(),
+        call("window.readerReplaceArticle(article, JSON.parse(highlights), JSON.parse(notes))", [
+            "article": article, "highlights": highlightScript(), "notes": marginNoteScript(),
         ])
     }
 
@@ -1200,10 +1171,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         \(HighlightAppearance.css(dark: true))
         }
         h2 { overflow-wrap: anywhere; }
-        .reader-word { border-bottom: 1.5px dotted #666; }
         \(WebAnnotationScript.css)
-        .reader-concept { border-bottom: 1px solid #8e8e93; cursor: pointer; }
-        .reader-badge { font: 10px -apple-system, sans-serif; margin-left: 3px; color: #8e8e93; cursor: pointer; }
         .reader-flash { background: #ffe08a; transition: background 1s; }
         """
         let html = """
@@ -1237,7 +1205,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             .replacingOccurrences(of: "'", with: "&#39;")
     }
 
-    /// Selection, highlights, notes, concepts, and scroll reporting for both document kinds.
+    /// Selection, highlights, notes, and scroll reporting for both document kinds.
     private func readerScript() -> String {
         return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + """
         const sections = [...document.querySelectorAll("section[id^='spine-']")];
@@ -1301,7 +1269,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             style.id = "reader-app-style";
             document.head.appendChild(style);
           }
-          const nextCSS = highlightCSS + " " + \(javaScriptString(WebAnnotationScript.css)) + " .reader-concept { border-bottom: 1px solid #8e8e93; cursor: pointer; } .reader-badge { font: 10px -apple-system, sans-serif; margin-left: 3px; color: #8e8e93; cursor: pointer; } .reader-flash { background: #ffe08a; transition: background 1s; } pre { position: relative; } .reader-copy { position: absolute; right: 8px; bottom: 8px; font: 11px -apple-system, sans-serif; opacity: 0; cursor: pointer; } pre:hover .reader-copy, .reader-copy:focus { opacity: 1; }";
+          const nextCSS = highlightCSS + " " + \(javaScriptString(WebAnnotationScript.css)) + " .reader-flash { background: #ffe08a; transition: background 1s; } pre { position: relative; } .reader-copy { position: absolute; right: 8px; bottom: 8px; font: 11px -apple-system, sans-serif; opacity: 0; cursor: pointer; } pre:hover .reader-copy, .reader-copy:focus { opacity: 1; }";
           // Reassigning identical CSS would re-parse the sheet and restyle the whole page.
           if (style.textContent !== nextCSS) style.textContent = nextCSS;
         };
@@ -1316,7 +1284,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
           });
         };
         window.readerAddCopyButtons();
-        window.readerReplaceArticle = function(html, highlights, notes, concepts) {
+        window.readerReplaceArticle = function(html, highlights, notes) {
           const x = window.scrollX, y = window.scrollY;
           if (window.readerTTSReset) window.readerTTSReset();
           const article = document.getElementById("reader-md-article");
@@ -1329,7 +1297,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
           window.readerAddCopyButtons();
           window.readerPaint(highlights);
           window.readerMarginNotes(notes);
-          window.readerPaintConcepts(concepts);
           window.scrollTo(x, y);
         };
         let lastScrollKey = "";
@@ -1353,24 +1320,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
           const value = window.readerSelection();
           if (value && window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value);
         });
-        function tokenAt(text, at, length) {
-          const word = /[0-9A-Za-z'’]/;
-          if (at > 0 && word.test(text[at - 1])) return false;
-          if (at + length < text.length && word.test(text[at + length])) return false;
-          return true;
-        }
-        function findTerm(text, term) {
-          const lower = text.toLowerCase();
-          const needle = term.toLowerCase();
-          let from = 0;
-          while (from < lower.length) {
-            const at = lower.indexOf(needle, from);
-            if (at < 0) return -1;
-            if (tokenAt(text, at, needle.length)) return at;
-            from = at + needle.length;
-          }
-          return -1;
-        }
         window.readerFind = function(query, forward, fresh) {
           if (!query) return false;
           const needle = query.toLowerCase();
@@ -1426,68 +1375,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         };
         window.readerPaint(\(highlightScript()));
         window.readerMarginNotes(\(marginNoteScript()));
-        window.readerPaintConcepts = function(concepts) {
-          if (!concepts || !concepts.length) {
-            if (window.readerTTSInvalidate) window.readerTTSInvalidate();
-            return;
-          }
-          const byChapter = new Map();
-          const globalConcepts = [];
-          for (const concept of concepts) {
-            if (concept.chapter) {
-              const list = byChapter.get(concept.chapter) || [];
-              list.push(concept);
-              byChapter.set(concept.chapter, list);
-            } else {
-              globalConcepts.push(concept);
-            }
-          }
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          const nodes = [];
-          while (walker.nextNode()) nodes.push(walker.currentNode);
-          for (const initialNode of nodes) {
-            if (!initialNode.nodeValue || !initialNode.parentNode) continue;
-            if (initialNode.parentNode.closest && initialNode.parentNode.closest(".reader-concept")) continue;
-            const section = initialNode.parentElement && initialNode.parentElement.closest && initialNode.parentElement.closest("section[data-chapter]");
-            const sectionChapter = section ? (section.dataset.chapter || "") : "";
-            const chapterConcepts = sectionChapter ? (byChapter.get(sectionChapter) || []) : [];
-            const candidates = chapterConcepts.length ? chapterConcepts.concat(globalConcepts) : globalConcepts;
-            if (!candidates.length) continue;
-            let activeNode = initialNode;
-            for (const concept of candidates) {
-              if (!activeNode || !activeNode.nodeValue || !activeNode.parentNode) break;
-              let matched = false;
-              for (const term of concept.terms) {
-                const at = findTerm(activeNode.nodeValue, term);
-                if (at < 0) continue;
-                const span = document.createElement("span");
-                span.className = "reader-concept";
-                span.dataset.id = concept.id;
-                span.style.borderBottomColor = concept.color;
-                span.textContent = activeNode.nodeValue.slice(at, at + term.length);
-                const badge = document.createElement("sup");
-                badge.className = "reader-badge";
-                badge.dataset.id = concept.id;
-                badge.style.color = concept.color;
-                badge.textContent = concept.id;
-                const text = activeNode.nodeValue;
-                const parent = activeNode.parentNode;
-                parent.insertBefore(document.createTextNode(text.slice(0, at)), activeNode);
-                parent.insertBefore(span, activeNode);
-                parent.insertBefore(badge, activeNode);
-                const trailing = document.createTextNode(text.slice(at + term.length));
-                parent.insertBefore(trailing, activeNode);
-                parent.removeChild(activeNode);
-                activeNode = trailing;
-                matched = true;
-                break;
-              }
-              if (matched) continue;
-            }
-          }
-          if (window.readerTTSInvalidate) window.readerTTSInvalidate();
-        };
-        window.readerPaintConcepts(\(conceptScript()));
         window.readerTTSSetTheme(\(javaScriptString(session.package.state.epubTheme)));
         const reportContextHighlight = event => {
           const painted = event.target && event.target.closest && event.target.closest("span[data-annotation-id]");
@@ -1510,9 +1397,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             window.webkit.messageHandlers.reader.postMessage({kind: "open-highlight", id: painted.dataset.annotationId});
             return;
           }
-          const el = event.target.closest && event.target.closest(".reader-concept, .reader-badge");
-          if (!el || !el.dataset.id || !window.webkit) return;
-          window.webkit.messageHandlers.reader.postMessage({kind: "concept", id: el.dataset.id});
         });
         """
     }

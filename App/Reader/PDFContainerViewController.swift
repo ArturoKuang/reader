@@ -35,17 +35,9 @@ final class PDFContainerViewController: NSViewController {
     private var findCommitted = false
     private var contactHost: NSHostingController<ContactSheetView>?
     private var annotations: [PDFAnnotation] = []
-    private var conceptAnnotations: [PDFAnnotation] = []
     private var highlightIDs: [ObjectIdentifier: String] = [:]
-    private var conceptIDs: [ObjectIdentifier: String] = [:]
-    private var renderedConceptsKey: ConceptsRenderKey?
     private let lookupPopover = LookupPopoverController()
 
-    private struct ConceptsRenderKey: Equatable {
-        let enabled: Bool
-        let concepts: [Concept]
-        let mastery: [String: MasteryRecord]
-    }
     private var didRestorePosition = false
     private var didFinishOpeningLayout = false
     private var applyingJump = false
@@ -138,8 +130,6 @@ final class PDFContainerViewController: NSViewController {
             self.session.lastAnnotationHit = id
             self.session.openAnnotation(id)
         }
-        pdfView.conceptAt = { [weak self] point in self?.conceptID(atViewPoint: point) }
-        pdfView.onConcept = { [weak self] id in self?.presentConcept(id) }
         pdfView.session = session
         pdfView.prepareSelection = { [weak self] in self?.captureSelection(showBar: false) }
         pdfView.beginFind = { [weak self] in self?.toggleFind() }
@@ -686,19 +676,6 @@ final class PDFContainerViewController: NSViewController {
                 highlightIDs[ObjectIdentifier(annotation)] = highlight.id
             }
         }
-        for word in session.words {
-            for lookup in word.lookups {
-                guard let pageNumber = lookup.page, let page = document.page(at: pageNumber - 1) else { continue }
-                for rect in rectsFor(quote: lookup.quote.isEmpty ? word.word : lookup.quote, on: page) {
-                    let bounds = NSRect(x: rect[0], y: rect[1], width: max(rect[2] - rect[0], 4), height: max(rect[3] - rect[1], 4))
-                    let annotation = PDFAnnotation(bounds: bounds, forType: .underline, withProperties: nil)
-                    annotation.color = .secondaryLabelColor
-                    page.addAnnotation(annotation)
-                    annotations.append(annotation)
-                }
-            }
-        }
-        refreshConceptMarkersIfNeeded(in: document)
         overlay.needsLayout = true
     }
 
@@ -707,55 +684,6 @@ final class PDFContainerViewController: NSViewController {
         for (key, rotation) in session.package.state.rotations {
             guard let number = Int(key), let page = document.page(at: number - 1) else { continue }
             if page.rotation != rotation { page.rotation = rotation }
-        }
-    }
-
-    private func refreshConceptMarkersIfNeeded(in document: PDFDocument) {
-        let nextKey = ConceptsRenderKey(enabled: session.showConceptMarkers, concepts: session.concepts, mastery: session.mastery)
-        guard nextKey != renderedConceptsKey else { return }
-        renderedConceptsKey = nextKey
-        for annotation in conceptAnnotations {
-            annotation.page?.removeAnnotation(annotation)
-        }
-        conceptAnnotations.removeAll()
-        conceptIDs.removeAll()
-        guard session.showConceptMarkers, !session.concepts.isEmpty else { return }
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index), let string = page.string else { continue }
-            let section = session.outline.last { ($0.page ?? 0) <= index + 1 }?.title ?? ""
-            let chapter = ChapterFiles.number(in: section)
-            for concept in session.concepts where concept.chapter == nil || concept.chapter == chapter {
-                for term in concept.findTerms {
-                    guard let range = ConceptMatching.range(of: term, in: string),
-                          let selection = page.selection(for: NSRange(range, in: string)) else { continue }
-                    let bounds = selection.bounds(for: page)
-                    let mark = PDFAnnotation(bounds: bounds, forType: .underline, withProperties: nil)
-                    mark.color = conceptColor(concept)
-                    mark.contents = concept.id
-                    page.addAnnotation(mark)
-                    conceptAnnotations.append(mark)
-                    conceptIDs[ObjectIdentifier(mark)] = concept.id
-                    let pageBounds = page.bounds(for: pdfView.displayBox)
-                    let badge = PDFAnnotation(bounds: NSRect(x: pageBounds.maxX - 42, y: bounds.minY, width: 38, height: max(bounds.height, 12)), forType: .freeText, withProperties: nil)
-                    badge.contents = concept.id
-                    badge.font = NSFont.systemFont(ofSize: 8)
-                    badge.color = conceptColor(concept).withAlphaComponent(0.18)
-                    badge.fontColor = conceptColor(concept)
-                    page.addAnnotation(badge)
-                    conceptAnnotations.append(badge)
-                    conceptIDs[ObjectIdentifier(badge)] = concept.id
-                    break
-                }
-            }
-        }
-    }
-
-    private func conceptColor(_ concept: Concept) -> NSColor {
-        switch MasteryFile.badge(session.mastery[concept.id]) {
-        case .notStarted: return .secondaryLabelColor
-        case .learning: return .systemBlue
-        case .known: return .systemGreen
-        case .due: return .systemOrange
         }
     }
 
@@ -912,20 +840,6 @@ final class PDFContainerViewController: NSViewController {
         }
     }
 
-    private func conceptID(atViewPoint point: NSPoint) -> String? {
-        guard let page = pdfView.page(for: point, nearest: true) else { return nil }
-        let pagePoint = pdfView.convert(point, to: page)
-        for annotation in page.annotations where annotation.bounds.contains(pagePoint) {
-            if let id = conceptIDs[ObjectIdentifier(annotation)] { return id }
-        }
-        return nil
-    }
-
-    private func presentConcept(_ id: String) {
-        guard let concept = session.concepts.first(where: { $0.id == id }) else { return }
-        ConceptAlertPresenter.present(concept, session: session)
-    }
-
     func currentPosition() -> ReadingPosition {
         guard let page = pdfView.currentPage, let document = pdfView.document else {
             return ReadingPosition(page: session.page, zoom: pdfView.scaleFactor)
@@ -1061,8 +975,6 @@ final class ReaderPDFView: PDFView {
     private var mouseDownPoint: NSPoint?
     private let highlightMenu = HighlightContextMenuBuilder()
     var onOpenHighlight: ((String, Bool) -> Void)?
-    var conceptAt: ((NSPoint) -> String?)?
-    var onConcept: ((String) -> Void)?
     var prepareSelection: (() -> Void)?
     var beginFind: (() -> Void)?
 
@@ -1080,10 +992,6 @@ final class ReaderPDFView: PDFView {
         let selecting = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if !dragged, !selecting, let id = highlightIDAt?(point) {
             onOpenHighlight?(id, event.modifierFlags.contains(.option))
-            return
-        }
-        if !dragged, let id = conceptAt?(point) {
-            onConcept?(id)
             return
         }
         onMouseUp?()

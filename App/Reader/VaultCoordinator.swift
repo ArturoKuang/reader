@@ -55,7 +55,6 @@ final class VaultCoordinator {
         session.vaultName = location.vaultName
         session.vaultRoot = location.vaultRoot
         session.bookFolder = location.bookFolder
-        session.showConceptMarkers = settings.showConceptMarkers
         session.vaultNotesFolder = settings.notesFolder
         session.vaultVocabularyFile = settings.vocabularyFile ?? ""
         session.vaultEnabled = settings.enabled
@@ -93,7 +92,6 @@ final class VaultCoordinator {
             // Anything changed before pausing still belongs in the vault.
             if wasWriting, !isWriting, self.needsFlush { self.flushReportingErrors(session) }
             self.settings.view = session.package.state
-            self.settings.showConceptMarkers = session.showConceptMarkers
             self.settings.claudeSessionID = session.claudeSessionID
             self.settings.enabled = isWriting
             if Paths.isSafeRelative(session.vaultNotesFolder) {
@@ -247,7 +245,6 @@ final class VaultCoordinator {
     func reload(into session: ReaderSession, mergePending: Bool) {
         if mergePending { session.flushNoteBodies() }
         session.concepts = loadConcepts()
-        session.mastery = loadMastery()
         let directory = notesDirectory
         let mine = mergePending ? annotationsByFile(session) : [:]
         // A file that does not exist yet still needs the annotations that were never written.
@@ -378,7 +375,6 @@ final class VaultCoordinator {
         try writeWords(session)
         settings.view = session.package.state
         settings.claudeSessionID = session.claudeSessionID
-        settings.showConceptMarkers = session.showConceptMarkers
         session.persistVaultMarks()
         try settings.save(bookFolder: location.bookFolder, fs: fs)
         needsFlush = false
@@ -495,12 +491,6 @@ final class VaultCoordinator {
         guard let text = try? fs.readString(path) else { return [] }
         return ConceptsFile.parse(text)
     }
-
-    private func loadMastery() -> [String: MasteryRecord] {
-        let path = Paths.join(location.bookFolder, "learner/mastery.json")
-        guard let text = try? fs.readString(path) else { return [:] }
-        return MasteryFile.parse(text)
-    }
 }
 
 final class VaultFolderWatcher {
@@ -516,7 +506,6 @@ final class VaultFolderWatcher {
             Paths.parent(vocabularyFile),
             vocabularyFile,
             Paths.join(bookFolder, "learner"),
-            Paths.join(bookFolder, "learner/mastery.json"),
             Paths.join(bookFolder, "curriculum/concepts.md"),
             Paths.join(bookFolder, "learning/events.jsonl"),
         ]

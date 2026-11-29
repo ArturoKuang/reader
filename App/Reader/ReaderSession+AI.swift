@@ -669,13 +669,6 @@ extension ReaderSession {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    func askAboutConcept(_ concept: Concept) {
-        var question = "Ask about \(concept.id) \(concept.title)."
-        if let claim = concept.claim { question += " Claim: \(claim)" }
-        if let trap = concept.trap { question += " Trap: \(trap)" }
-        askTutor(command: nil, question: question)
-    }
-
     func askTutor(command: TutorCommand?, question: String) {
         guard let bookFolder, tutorAvailable else { return }
         let passage = selection?.text ?? ""

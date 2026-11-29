@@ -13,20 +13,20 @@ enum WebTTSScript {
     /// selection blue. `data-tts-theme` is set on `<html>` by `readerTTSSetTheme`.
     static let css = #"""
     ::highlight(tts-sentence) { background-color: rgba(67, 83, 255, 0.08); }
-    ::highlight(tts-word) { background-color: rgba(67, 83, 255, 0.24); text-decoration: underline; text-decoration-color: rgba(55, 68, 224, 0.72); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+    ::highlight(tts-word) { background-color: rgba(67, 83, 255, 0.24); }
     @media (prefers-color-scheme: dark) {
       :root[data-tts-theme="original"] ::highlight(tts-sentence) { background-color: rgba(129, 146, 255, 0.14); }
-      :root[data-tts-theme="original"] ::highlight(tts-word) { background-color: rgba(129, 146, 255, 0.34); color: #ffffff; text-decoration-color: rgba(165, 178, 255, 0.85); }
+      :root[data-tts-theme="original"] ::highlight(tts-word) { background-color: rgba(129, 146, 255, 0.34); color: #ffffff; }
     }
     :root[data-tts-theme="paper"] ::highlight(tts-sentence) { background-color: rgba(58, 78, 176, 0.09); }
-    :root[data-tts-theme="paper"] ::highlight(tts-word) { background-color: rgba(58, 78, 176, 0.23); color: #1f1810; text-decoration-color: rgba(48, 66, 158, 0.72); }
+    :root[data-tts-theme="paper"] ::highlight(tts-word) { background-color: rgba(58, 78, 176, 0.23); color: #1f1810; }
     :root[data-tts-theme="quiet"] ::highlight(tts-sentence) { background-color: rgba(58, 76, 210, 0.09); }
-    :root[data-tts-theme="quiet"] ::highlight(tts-word) { background-color: rgba(58, 76, 210, 0.24); color: #141416; text-decoration-color: rgba(48, 64, 196, 0.75); }
+    :root[data-tts-theme="quiet"] ::highlight(tts-word) { background-color: rgba(58, 76, 210, 0.24); color: #141416; }
     :root[data-tts-theme="night"] ::highlight(tts-sentence) { background-color: rgba(136, 152, 255, 0.14); }
-    :root[data-tts-theme="night"] ::highlight(tts-word) { background-color: rgba(136, 152, 255, 0.34); color: #ffffff; text-decoration-color: rgba(172, 184, 255, 0.86); }
+    :root[data-tts-theme="night"] ::highlight(tts-word) { background-color: rgba(136, 152, 255, 0.34); color: #ffffff; }
     #reader-tts-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 2147483000; }
     #reader-tts-layer div { position: absolute; border-radius: 3px; background: rgba(67, 83, 255, 0.08); }
-    #reader-tts-layer div.word { background: rgba(67, 83, 255, 0.24); box-shadow: inset 0 -1.5px 0 rgba(55, 68, 224, 0.72); }
+    #reader-tts-layer div.word { background: rgba(67, 83, 255, 0.24); }
     """#
 
     /// The script text, with the highlight CSS embedded.
@@ -39,7 +39,7 @@ enum WebTTSScript {
     (function () {
       if (window.readerTTSExtractSections) return;
 
-      const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-badge, .reader-copy-btn, .reader-copy, script, style, noscript, template, title';
+      const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-copy-btn, .reader-copy, script, style, noscript, template, title';
       const BLOCKS = new Set(["address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul"]);
       const SECTIONS = "section[data-tts-section], section[id^='spine-']";
       const hasHighlights = !!(window.CSS && CSS.highlights && typeof Highlight !== "undefined");
