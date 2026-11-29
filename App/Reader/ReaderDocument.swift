@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import ReaderCore
 
 final class ReaderDocument: NSDocument {
@@ -28,6 +29,7 @@ final class ReaderDocument: NSDocument {
 
     override func read(from url: URL, ofType typeName: String) throws {
         let opened = try Self.resolveBook(url)
+        try Self.validateBook(data: opened.data, kind: opened.kind)
         bookData = opened.data
         fileURL = opened.url
         switch opened.kind {
@@ -374,5 +376,20 @@ final class ReaderDocument: NSDocument {
         let data = try Data(contentsOf: url)
         let kind = BookKind.from(path: url.path) ?? .pdf
         return (url, data, kind)
+    }
+
+    private static func validateBook(data: Data, kind: BookKind) throws {
+        switch kind {
+        case .pdf:
+            guard let document = PDFDocument(data: data), document.pageCount > 0 || document.isLocked else {
+                throw ReaderFailure("Couldn't read this PDF.")
+            }
+        case .epub:
+            _ = try EPUBBook(data: data)
+        case .markdown:
+            guard String(data: data, encoding: .utf8) != nil else {
+                throw ReaderFailure("Couldn't read this Markdown file: invalid UTF-8 encoding.")
+            }
+        }
     }
 }

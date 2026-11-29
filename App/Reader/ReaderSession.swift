@@ -136,6 +136,7 @@ final class ReaderSession: ObservableObject {
     var pendingAnchor: String?
     var bookText: BookText?
     var bookTextTask: Task<BookText?, Never>?
+    var pdfPassword: String?
     var onDirty: (() -> Void)?
     var onPageChange: (() -> Void)?
     var onAnnotationsChanged: (() -> Void)?
@@ -427,7 +428,7 @@ final class ReaderSession: ObservableObject {
         onPageChange?()
     }
 
-    private func prepareBookText() {
+    func prepareBookText() {
         let env = AppEnvironment.current
         let documentPath = bookURL.path
         // Markdown parses quickly and changes on disk, so its text is never cached.
@@ -442,6 +443,9 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(bookText?.pages.count ?? 0)",
                 ]
             )
+            return
+        }
+        if isPDF, pdfDocument?.isLocked == true {
             return
         }
         let caches = env.ensureDirectory(env.paths.caches)
@@ -465,8 +469,13 @@ final class ReaderSession: ObservableObject {
         if isPDF {
             let data = bookData
             let capturedOutline = outline
+            let capturedPassword = pdfPassword
+            bookTextTask?.cancel()
             bookTextTask = Task.detached(priority: .utility) { [weak self] in
                 guard let document = PDFDocument(data: data) else { return nil }
+                if document.isLocked {
+                    guard let capturedPassword, document.unlock(withPassword: capturedPassword) else { return nil }
+                }
                 var pages: [BookPage] = []
                 pages.reserveCapacity(document.pageCount)
                 let sections = Self.sectionByPage(outline: capturedOutline, count: document.pageCount)
@@ -533,7 +542,7 @@ final class ReaderSession: ObservableObject {
         return sections
     }
 
-    private static func outline(of document: PDFDocument?) -> [OutlineRow] {
+    static func outline(of document: PDFDocument?) -> [OutlineRow] {
         guard let root = document?.outlineRoot else { return [] }
         var rows: [OutlineRow] = []
         func walk(_ outline: PDFOutline, depth: Int) {

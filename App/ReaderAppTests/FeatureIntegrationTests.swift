@@ -1,0 +1,355 @@
+import AppKit
+import Foundation
+import ReaderCore
+import ReaderSync
+import ReaderTestSupport
+import WebKit
+import XCTest
+@testable import Reader
+
+final class FeatureIntegrationTests: XCTestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        AppTestHarness.closeAllOpenDocuments()
+        AppTestHarness.resetIsolatedAppState()
+    }
+
+    override func tearDownWithError() throws {
+        AppTestHarness.closeAllOpenDocuments()
+        AppTestHarness.resetIsolatedAppState()
+        try super.tearDownWithError()
+    }
+
+    // MARK: - AI with Fakes (OpenAI, Anthropic, Claude CLI, Codex CLI)
+
+    func testAIQuestionFlowWithHTTPAndCLIFakes() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "ai-fakes")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let env = AppEnvironment.current
+        let fakeHTTP = try XCTUnwrap(env.fakeHTTPTransport)
+        let fakeCLI = try XCTUnwrap(env.fakeCommandRunner)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key-for-tests")
+        _ = try env.secrets.update(account: "anthropic", secret: "fake-anthropic-key-for-tests")
+
+        var settings = env.settings.load()
+        settings.claudeCLIPath = "/fake/bin/claude"
+        settings.codexCLIPath = "/fake/bin/codex"
+        settings.openAIModel = "gpt-4o-mini"
+        settings.anthropicModel = "claude-sonnet-4-20250514"
+        env.settings.save(settings)
+
+        let seq = env.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+        if session.bookText == nil {
+            XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.bookTextReady, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+        }
+
+        let selection = SelectionContext(
+            text: quote.quote,
+            page: quote.page,
+            cfi: nil,
+            section: "Chapter 1",
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: [],
+            ttsStart: nil
+        )
+
+        // 1. OpenAI HTTP fake
+        fakeHTTP.reset()
+        let openAIAnswer = "OpenAI scripted explanation of \(quote.quote)."
+        fakeHTTP.enqueueOpenAI(text: openAIAnswer)
+        session.selection = selection
+        session.provider = .openai
+        session.ask(purpose: .ask("What does this passage mean?"), provider: .openai)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "OpenAI ask timed out")
+        XCTAssertEqual(session.answer, openAIAnswer)
+        XCTAssertEqual(fakeHTTP.recordedRequests.count, 1)
+        let openAIReq = try XCTUnwrap(fakeHTTP.recordedRequests.first)
+        XCTAssertTrue(openAIReq.url.contains("openai.com") || openAIReq.url.contains("chat/completions"), "Unexpected OpenAI URL: \(openAIReq.url)")
+        XCTAssertEqual(openAIReq.headers["Authorization"], "Bearer fake-openai-key-for-tests")
+        let openAIBody = try XCTUnwrap(JSONSerialization.jsonObject(with: openAIReq.body) as? [String: Any])
+        XCTAssertEqual(openAIBody["model"] as? String, "gpt-4o-mini")
+        let openAIMessages = try XCTUnwrap(openAIBody["messages"] as? [[String: Any]])
+        XCTAssertTrue(openAIMessages.contains { ($0["content"] as? String)?.contains("What does this passage mean?") == true })
+
+        session.saveAnswerAsNote()
+        XCTAssertTrue(session.notes.contains { $0.body == openAIAnswer && $0.ai }, "OpenAI answer must be stored in notes")
+
+        // 2. Anthropic HTTP fake
+        fakeHTTP.reset()
+        let anthropicAnswer = "Anthropic scripted explanation of \(quote.quote)."
+        fakeHTTP.enqueueAnthropic(text: anthropicAnswer)
+        session.selection = selection
+        session.provider = .anthropic
+        session.ask(purpose: .ask("Summarize the claim."), provider: .anthropic)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Anthropic ask timed out")
+        XCTAssertEqual(session.answer, anthropicAnswer)
+        XCTAssertEqual(fakeHTTP.recordedRequests.count, 1)
+        let anthReq = try XCTUnwrap(fakeHTTP.recordedRequests.first)
+        XCTAssertTrue(anthReq.url.contains("anthropic.com") || anthReq.url.contains("/messages"), "Unexpected Anthropic URL: \(anthReq.url)")
+        XCTAssertEqual(anthReq.headers["x-api-key"], "fake-anthropic-key-for-tests")
+        let anthBody = try XCTUnwrap(JSONSerialization.jsonObject(with: anthReq.body) as? [String: Any])
+        XCTAssertEqual(anthBody["model"] as? String, "claude-sonnet-4-20250514")
+        let anthMessages = try XCTUnwrap(anthBody["messages"] as? [[String: Any]])
+        XCTAssertTrue(anthMessages.contains { ($0["content"] as? String)?.contains("Summarize the claim.") == true })
+
+        // 3. Claude CLI fake
+        fakeCLI.reset()
+        let claudeAnswer = "Claude CLI scripted response for \(quote.quote)."
+        fakeCLI.enqueueClaude(text: claudeAnswer)
+        session.selection = selection
+        session.provider = .claudeCLI
+        session.ask(purpose: .ask("Explain via Claude CLI."), provider: .claudeCLI)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Claude CLI ask timed out")
+        XCTAssertEqual(session.answer, claudeAnswer)
+        XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
+        let claudeInv = try XCTUnwrap(fakeCLI.recordedInvocations.first)
+        XCTAssertEqual(claudeInv.executable, "/fake/bin/claude")
+        XCTAssertTrue(claudeInv.arguments.contains("--print"))
+        XCTAssertTrue(claudeInv.arguments.contains("--output-format"))
+        XCTAssertTrue(claudeInv.arguments.contains("stream-json"))
+        XCTAssertTrue(claudeInv.arguments.contains("--tools"))
+        XCTAssertTrue(claudeInv.arguments.contains("Read,Grep,Glob"))
+        XCTAssertTrue(claudeInv.arguments.contains("--permission-mode"))
+        XCTAssertTrue(claudeInv.arguments.contains("dontAsk"))
+        XCTAssertFalse(claudeInv.arguments.contains("--dangerously-skip-permissions"))
+
+        // 4. Codex CLI fake
+        fakeCLI.reset()
+        let codexAnswer = "Codex CLI scripted response for \(quote.quote)."
+        fakeCLI.enqueueCodex(text: codexAnswer)
+        session.selection = selection
+        session.provider = .codexCLI
+        session.ask(purpose: .ask("Explain via Codex CLI."), provider: .codexCLI)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Codex CLI ask timed out")
+        XCTAssertEqual(session.answer, codexAnswer)
+        XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
+        let codexInv = try XCTUnwrap(fakeCLI.recordedInvocations.first)
+        XCTAssertEqual(codexInv.executable, "/fake/bin/codex")
+        XCTAssertEqual(codexInv.arguments.first, "exec")
+        XCTAssertTrue(codexInv.arguments.contains("--sandbox"))
+        XCTAssertTrue(codexInv.arguments.contains("read-only"))
+
+        session.saveAnswerAsNote()
+        XCTAssertTrue(session.notes.contains { $0.body == codexAnswer && $0.ai }, "CLI answer must be stored in notes")
+        try session.saveNow()
+
+        try staged.hashGuard.verify()
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+
+    // MARK: - Vault External Edit
+
+    func testVaultExternalEditWinsAndPreservesHandWrittenText() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        let staged = try AppTestHarness.stageBook(book, mode: .vault, paths: paths, caseName: "vault-external-edit")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let env = AppEnvironment.current
+        let seq = env.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertTrue(session.usesVault && session.writesToVault)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+
+        // Create a highlighted note and flush to vault.
+        session.selection = SelectionContext(
+            text: quote.quote,
+            page: quote.page,
+            cfi: nil,
+            section: "Chapter 1",
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: [],
+            ttsStart: nil
+        )
+        let originalBody = "Original Reader note text"
+        session.addNote(body: originalBody)
+        wc.notePopover.closeIfShown()
+        try session.saveNow()
+
+        let bookFolder = try XCTUnwrap(session.bookFolder)
+        let notesDir = Paths.join(bookFolder, session.vaultNotesFolder)
+        let noteFiles = try env.fs.list(notesDir).filter { $0.hasSuffix(".md") }.sorted()
+        let notePath = try XCTUnwrap(noteFiles.first.map { Paths.join(notesDir, $0) })
+        let writtenBefore = try env.fs.readString(notePath)
+        XCTAssertTrue(writtenBefore.contains(originalBody))
+
+        // Externally add hand-written prose around the owned block AND edit the owned block's body.
+        let handHeader = "# Personal Marginalia\n\nThis paragraph belongs solely to the user — Unicode café 42.\n\n"
+        let handFooter = "\n\n## Trailing Thoughts\n- Unrelated hand-written bullet\n"
+        let externalBody = "Edited externally in Obsidian"
+        let modified = handHeader + writtenBefore.replacingOccurrences(of: originalBody, with: externalBody) + handFooter
+        try env.fs.writeString(notePath, modified)
+
+        // Save/sync from Reader; VaultCoordinator detects disk change, merges, and external edit wins.
+        try session.saveNow()
+
+        XCTAssertTrue(
+            session.notes.contains { $0.body == externalBody },
+            "External edit to owned block should win in session.notes; got: \(session.notes.map(\.body))"
+        )
+        let diskAfter = try env.fs.readString(notePath)
+        XCTAssertTrue(diskAfter.hasPrefix(handHeader), "Hand-written header must remain byte-for-byte identical")
+        XCTAssertTrue(diskAfter.hasSuffix(handFooter), "Hand-written footer must remain byte-for-byte identical")
+        XCTAssertTrue(diskAfter.contains(externalBody), "External edit inside owned block must persist on disk")
+
+        try staged.hashGuard.verify()
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+
+    // MARK: - Read Aloud (System Voice)
+
+    @MainActor
+    func testReadAloudSystemVoiceFirstAudioAndAdvance() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        // Use a multi-page PDF with multiple sentences so TTS produces multiple segments.
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "read-aloud")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let env = AppEnvironment.current
+        XCTAssertEqual(env.tts, .systemOnly, "Test mode without READER_TEST_KOKORO_MODELS must use systemOnly TTS")
+
+        let seqOpen = env.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seqOpen, documentPath: staged.bookFileURL.path, timeout: 20))
+        if session.bookText == nil {
+            XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.bookTextReady, since: seqOpen, documentPath: staged.bookFileURL.path, timeout: 20))
+        }
+
+        let pane = try XCTUnwrap(wc.activePaneController)
+        var initialSegment: Int?
+        var initialOffset: Int?
+        var observedAdvance = false
+        var observedPositions: [(segment: Int, offset: Int, elapsed: Double)] = []
+
+        // Fast rate so sentences advance quickly during the test.
+        wc.tts.setRateMultiplier(2.5)
+        let prevOnStateChange = wc.tts.onStateChange
+        wc.tts.onStateChange = { state in
+            prevOnStateChange?(state)
+            if state.status == .playing {
+                let seg = wc.tts.segmentIndex
+                let off = wc.tts.utf16Offset
+                observedPositions.append((seg, off, state.elapsed))
+                if initialSegment == nil {
+                    initialSegment = seg
+                    initialOffset = off
+                } else if seg > (initialSegment ?? 0) {
+                    observedAdvance = true
+                }
+            }
+        }
+
+        let seqTTS = env.signals.latestSeq
+        wc.startReading(.viewport, in: pane, key: nil)
+
+        guard let firstAudio = AppTestHarness.waitForSignal(
+            ReaderSignals.ttsFirstAudio,
+            since: seqTTS,
+            documentPath: staged.bookFileURL.path,
+            timeout: 15
+        ) else {
+            AppTestHarness.failWithEvidence(
+                caseName: "read-aloud",
+                bookID: book.id,
+                storageMode: "sidecar",
+                step: "tts.firstAudio",
+                expected: "reader.tts.firstAudio within 15s",
+                actual: "timed out; tts.state=\(wc.tts.state)",
+                scratchDir: staged.caseDir,
+                window: wc.window
+            )
+            return
+        }
+        XCTAssertEqual(firstAudio.info["engine"], "system")
+
+        let startSeg = wc.tts.segmentIndex
+        let startSentenceRects = wc.pdfController?.ttsOverlay.highlight?.sentence ?? []
+        let advanced = AppTestHarness.waitUntil(timeout: 15) {
+            if observedAdvance || wc.tts.segmentIndex > startSeg { return true }
+            let nowRects = wc.pdfController?.ttsOverlay.highlight?.sentence ?? []
+            if !startSentenceRects.isEmpty && !nowRects.isEmpty && nowRects != startSentenceRects { return true }
+            return false
+        }
+        XCTAssertTrue(
+            advanced,
+            "Read Aloud highlighted sentence should advance after firstAudio (startSeg=\(startSeg), endSeg=\(wc.tts.segmentIndex), startOff=\(String(describing: initialOffset)), endOff=\(wc.tts.utf16Offset), observations=\(observedPositions.count))"
+        )
+
+        wc.tts.stop()
+        XCTAssertFalse(wc.tts.isActive, "TTS must stop cleanly")
+
+        try staged.hashGuard.verify()
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+
+    // MARK: - Markdown Live Reload
+
+    func testMarkdownLiveReloadWithinTwoSeconds() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .markdown, tier: .small, platform: .mac, opens: true).first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "markdown-live-reload")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let env = AppEnvironment.current
+        let seq = env.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+
+        let webVC = try XCTUnwrap(wc.webController)
+        let webView = try XCTUnwrap(webVC.webView)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { webVC.spineLoaded })
+
+        let sentinel = "LIVE_RELOAD_SENTINEL_\(UUID().uuidString.prefix(12))"
+        let original = try String(contentsOf: staged.bookFileURL, encoding: .utf8)
+        let updated = original + "\n\n## Reloaded Section\n\n\(sentinel)\n"
+        try updated.write(to: staged.bookFileURL, atomically: true, encoding: .utf8)
+
+        let reloaded = AppTestHarness.waitUntil(timeout: 2.0) {
+            let text = (try? AppTestHarness.evaluateJS("document.body.innerText", in: webView, timeout: 0.5)) as? String ?? ""
+            return text.contains(sentinel)
+        }
+        if !reloaded {
+            let actualText = (try? AppTestHarness.evaluateJS("document.body.innerText", in: webView, timeout: 1.0)) as? String ?? "<unreadable>"
+            AppTestHarness.failWithEvidence(
+                caseName: "markdown-live-reload",
+                bookID: book.id,
+                storageMode: "sidecar",
+                step: "markdown.liveReload",
+                expected: "WKWebView body contains '\(sentinel)' within 2s",
+                actual: "body tail='\(actualText.suffix(200))'",
+                scratchDir: staged.caseDir,
+                window: wc.window
+            )
+            return
+        }
+
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+}

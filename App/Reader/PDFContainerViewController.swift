@@ -73,7 +73,11 @@ final class PDFContainerViewController: NSViewController {
         pdfView.minScaleFactor = 0.1
         pdfView.maxScaleFactor = 8
         // Each pane owns a document. A shared PDFDocument only redraws annotations in one PDFView.
-        pdfView.document = PDFDocument(data: session.bookData) ?? session.pdfDocument
+        let doc = PDFDocument(data: session.bookData) ?? session.pdfDocument
+        if let password = session.pdfPassword, doc?.isLocked == true {
+            _ = doc?.unlock(withPassword: password)
+        }
+        pdfView.document = doc
         applyDisplayedRotations()
         view.addSubview(pdfView)
         // Below the note overlay so glyphs and cards stay on top of the spoken sentence.
@@ -752,6 +756,17 @@ final class PDFContainerViewController: NSViewController {
                 "notes": "\(session.notes.count)",
             ]
         )
+    }
+
+    func unlockPDF(password: String) -> Bool {
+        let sessionOK = session.unlockPDF(password: password)
+        if let doc = pdfView.document, doc.isLocked {
+            _ = doc.unlock(withPassword: password)
+        }
+        applyDisplayedRotations()
+        refreshAnnotations()
+        scheduleFirstDrawnCheckIfNeeded()
+        return sessionOK
     }
 
     private func applyDisplayedRotations() {

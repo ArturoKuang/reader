@@ -63,7 +63,7 @@ jobs:
       - name: Run checks
         env:
           READER_CHECK_LOG_DIR: ${{ runner.temp }}/reader-check
-        run: Scripts/check.sh core sync mobile spec corpus matrix synce2e bench app
+        run: Scripts/check.sh core sync mobile spec corpus matrix synce2e bench app apptest
 
       - name: Upload performance history
         if: always()

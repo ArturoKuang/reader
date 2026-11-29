@@ -11,7 +11,7 @@ public struct ZipEntry: Equatable, Sendable {
     }
 }
 
-public enum ZipError: Error, Equatable, CustomStringConvertible {
+public enum ZipError: LocalizedError, Equatable, CustomStringConvertible {
     case truncated
     case signature
     case inflate(Int32)
@@ -29,6 +29,9 @@ public enum ZipError: Error, Equatable, CustomStringConvertible {
         case .unsupported(let message): return message
         }
     }
+
+    public var errorDescription: String? { description }
+    public var failureReason: String? { description }
 }
 
 public enum ZipArchive {

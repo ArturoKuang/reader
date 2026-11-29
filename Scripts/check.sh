@@ -15,6 +15,7 @@
 #   synce2e fake HTTP sync server + Mac/Phone two-client tests  (~15 s)
 #   bench   ReaderBench unit tests + core regression benchmarks (~30 s)
 #   app     xcodegen + Debug xcodebuild of Reader.app           (~40 s clean; first run fetches FluidAudio)
+#   apptest hosted XCTest integration + deallocation suite      (~60 s)
 #
 # Full logs go to $READER_CHECK_LOG_DIR (default $TMPDIR/reader-check). Only failures print.
 # Exit status is non-zero if any check failed, or if a check you named could not run.
@@ -27,7 +28,7 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-ALL="core sync mobile spec corpus matrix synce2e bench app"
+ALL="core sync mobile spec corpus matrix synce2e bench app apptest"
 SELECTED=""
 EXPLICIT=0
 RESULTS=""
@@ -56,13 +57,16 @@ auto_select() {
     [ -n "$f" ] || continue
     case "$f" in
       testdata/matrix.json|Scripts/matrix-plan.py) add matrix ;;
-      testdata/*|Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
+      testdata/*) add corpus apptest ;;
+      Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
       docs/sync-design/spec/fixtures/*) add core sync mobile spec ;;
       *.md) ;;
       Packages/ReaderCore/*) add core sync bench app ;;
       Packages/ReaderSync/*) add sync synce2e bench app ;;
       Packages/ReaderBench/*|perf/*|Scripts/bench.sh|Scripts/perf.sh) add bench ;;
-      Packages/ReaderKokoro/*|App/*|project.yml) add app ;;
+      App/ReaderAppTests/*|Scripts/apptest.sh) add apptest ;;
+      App/Reader/*|project.yml) add app apptest ;;
+      Packages/ReaderKokoro/*|App/*) add app ;;
       apps/mobile/src/sync/*|apps/mobile/scripts/fake-sync-server.ts|apps/mobile/scripts/synce2e-scenario.ts) add mobile synce2e ;;
       apps/mobile/*) add mobile ;;
       docs/sync-design/spec/*) add spec synce2e ;;
@@ -176,6 +180,10 @@ check_app() {
     CODE_SIGN_IDENTITY=- build
 }
 
+check_apptest() {
+  READER_CHECK_LOG_DIR="$LOG_DIR" "$ROOT/Scripts/apptest.sh"
+}
+
 run_target() {
   case "$1" in
     core|sync|corpus|bench)
@@ -201,6 +209,10 @@ run_target() {
       command -v xcodegen >/dev/null || { missing app "run: brew install xcodegen"; return; }
       command -v xcodebuild >/dev/null || { missing app "xcodebuild not found (install Xcode)"; return; }
       run app check_app ;;
+    apptest)
+      command -v xcodegen >/dev/null || { missing apptest "run: brew install xcodegen"; return; }
+      command -v xcodebuild >/dev/null || { missing apptest "xcodebuild not found (install Xcode)"; return; }
+      run apptest check_apptest ;;
   esac
 }
 
@@ -210,7 +222,7 @@ for arg in "$@"; do
     -h|--help|help) usage; exit 0 ;;
     auto) auto_select ;;
     all) add $ALL ;;
-    core|sync|mobile|spec|corpus|matrix|synce2e|bench|app) EXPLICIT=1; add "$arg" ;;
+    core|sync|mobile|spec|corpus|matrix|synce2e|bench|app|apptest) EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac
 done

@@ -55,10 +55,12 @@ public enum Paths {
     }
 }
 
-public struct ReaderFailure: Error, Equatable, CustomStringConvertible, Sendable {
+public struct ReaderFailure: LocalizedError, Equatable, CustomStringConvertible, Sendable {
     public var message: String
     public init(_ message: String) { self.message = message }
     public var description: String { message }
+    public var errorDescription: String? { message }
+    public var failureReason: String? { message }
 }
 
 public enum IDs {
