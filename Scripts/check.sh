@@ -10,6 +10,7 @@
 #   sync    swift test, Packages/ReaderSync (live test skipped) (~20 s)
 #   mobile  typecheck, tests, and lint in apps/mobile           (~10 s)
 #   spec    sync spec schemas, fixtures, OpenAPI, and codegen   (~1 s)
+#   corpus  verify tier S corpus hashes + ReaderTestSupport     (~5 s)
 #   app     xcodegen + Debug xcodebuild of Reader.app           (~40 s clean; first run fetches FluidAudio)
 #
 # Full logs go to $READER_CHECK_LOG_DIR (default $TMPDIR/reader-check). Only failures print.
@@ -23,14 +24,14 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-ALL="core sync mobile spec app"
+ALL="core sync mobile spec corpus app"
 SELECTED=""
 EXPLICIT=0
 RESULTS=""
 FAILED=0
 SKIPPED=0
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 add() {
   for t in "$@"; do
@@ -44,13 +45,14 @@ auto_select() {
   base="$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null || true)"
   if [ -z "$base" ]; then
     echo "auto: no origin/main to diff against; running every check except app"
-    add core sync mobile spec
+    add core sync mobile spec corpus
     return
   fi
   files="$( { git -C "$ROOT" diff --name-only "$base"; git -C "$ROOT" ls-files --others --exclude-standard; } | sort -u)"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
+      testdata/*|Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
       *.md) ;;
       Packages/ReaderCore/*) add core sync app ;;
       Packages/ReaderSync/*) add sync app ;;
@@ -142,6 +144,11 @@ check_spec() {
   echo "schemas match make_schemas.py"
 }
 
+check_corpus() {
+  "$ROOT/Scripts/make-corpus.swift" --check || return 1
+  swift test --package-path "$ROOT/Packages/ReaderTestSupport"
+}
+
 check_app() {
   xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet || return 1
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
@@ -151,7 +158,7 @@ check_app() {
 
 run_target() {
   case "$1" in
-    core|sync)
+    core|sync|corpus)
       command -v swift >/dev/null || { missing "$1" "swift not found"; return; }
       run "$1" "check_$1" ;;
     mobile)
@@ -175,7 +182,7 @@ for arg in "$@"; do
     -h|--help|help) usage; exit 0 ;;
     auto) auto_select ;;
     all) add $ALL ;;
-    core|sync|mobile|spec|app) EXPLICIT=1; add "$arg" ;;
+    core|sync|mobile|spec|corpus|app) EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac
 done

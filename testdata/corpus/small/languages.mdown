@@ -1,0 +1,66 @@
+# Languages
+
+Verify the tokenizer roster against every supported language.
+
+```swift
+struct Tide { let meters: Int = 2 }
+```
+
+```python
+def tide_height(level): return level + 2
+```
+
+```javascript
+const tide = 2; function read() { return tide; }
+```
+
+```typescript
+const tide: number = 2; export type Gauge = string;
+```
+
+```rust
+pub fn tide() -> i32 { let level = 2; level }
+```
+
+```go
+package main
+func tide() int { return 2 }
+```
+
+```bash
+if [ -n "$TIDE" ]; then echo "high"; fi
+```
+
+```json
+{"tide": true, "meters": 2}
+```
+
+```yaml
+tide: true
+meters: 2
+```
+
+```html
+<section class="tide"><p>High water</p></section>
+```
+
+```css
+@media screen { .tide { color: navy; } }
+```
+
+```sql
+SELECT station, depth FROM soundings WHERE depth > 2;
+```
+
+```c
+const int tide = 2; /* meters */
+```
+
+```cpp
+constexpr int tide = 2; // meters
+```
+
+```markdown
+# Tide Summary
+- High water at dawn
+```

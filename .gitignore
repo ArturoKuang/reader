@@ -16,3 +16,7 @@ Reader.xcodeproj/
 
 # Formal verification harness reports
 .formal-reports/
+
+# Generated tier M/L corpus books and sidecar annotation sets
+testdata/corpus/generated/
+testdata/corpus/annotations/

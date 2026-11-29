@@ -1,0 +1,29 @@
+{
+  "bookmarks" : [
+    {
+      "id" : "bm_ch2",
+      "page" : 6,
+      "section" : "Chapter 2",
+      "title" : "Chapter 2"
+    }
+  ],
+  "continuous" : true,
+  "epubFont" : "Original",
+  "epubJustify" : false,
+  "epubLine" : 1,
+  "epubMargin" : 1,
+  "epubTheme" : "original",
+  "fitMode" : "fitWidth",
+  "lastHighlightColor" : 3,
+  "page" : 3,
+  "panelTab" : "notes",
+  "panelVisible" : true,
+  "rotations" : {
+    "2" : 90
+  },
+  "showMarginNotes" : false,
+  "sidebar" : "thumbnails",
+  "twoPages" : false,
+  "version" : 1,
+  "zoom" : 1
+}
