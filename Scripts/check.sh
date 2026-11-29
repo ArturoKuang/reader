@@ -11,6 +11,7 @@
 #   mobile  typecheck, tests, and lint in apps/mobile           (~10 s)
 #   spec    sync spec schemas, fixtures, OpenAPI, and codegen   (~1 s)
 #   corpus  verify tier S corpus hashes + ReaderTestSupport     (~5 s)
+#   synce2e fake HTTP sync server + Mac/Phone two-client tests  (~15 s)
 #   app     xcodegen + Debug xcodebuild of Reader.app           (~40 s clean; first run fetches FluidAudio)
 #
 # Full logs go to $READER_CHECK_LOG_DIR (default $TMPDIR/reader-check). Only failures print.
@@ -24,14 +25,14 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-ALL="core sync mobile spec corpus app"
+ALL="core sync mobile spec corpus synce2e app"
 SELECTED=""
 EXPLICIT=0
 RESULTS=""
 FAILED=0
 SKIPPED=0
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 
 add() {
   for t in "$@"; do
@@ -45,7 +46,7 @@ auto_select() {
   base="$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null || true)"
   if [ -z "$base" ]; then
     echo "auto: no origin/main to diff against; running every check except app"
-    add core sync mobile spec corpus
+    add core sync mobile spec corpus synce2e
     return
   fi
   files="$( { git -C "$ROOT" diff --name-only "$base"; git -C "$ROOT" ls-files --others --exclude-standard; } | sort -u)"
@@ -55,10 +56,13 @@ auto_select() {
       testdata/*|Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
       *.md) ;;
       Packages/ReaderCore/*) add core sync app ;;
-      Packages/ReaderSync/*) add sync app ;;
+      Packages/ReaderSync/*) add sync synce2e app ;;
       Packages/ReaderKokoro/*|App/*|project.yml) add app ;;
+      apps/mobile/src/sync/*|apps/mobile/scripts/fake-sync-server.ts|apps/mobile/scripts/synce2e-scenario.ts) add mobile synce2e ;;
       apps/mobile/*) add mobile ;;
+      docs/sync-design/spec/*) add spec synce2e ;;
       docs/sync-design/*) add spec ;;
+      Scripts/synce2e.sh) add synce2e ;;
       spec/*) add core mobile ;;
     esac
   done <<EOF
@@ -149,6 +153,8 @@ check_corpus() {
   swift test --package-path "$ROOT/Packages/ReaderTestSupport"
 }
 
+check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
+
 check_app() {
   xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet || return 1
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
@@ -169,6 +175,11 @@ run_target() {
       "$SPEC_PY" -c 'import jsonschema, referencing, openapi_spec_validator, yaml' 2>/dev/null || {
         missing spec "needs jsonschema referencing openapi-spec-validator pyyaml (pip install, or set READER_SPEC_PYTHON)"; return; }
       run spec check_spec ;;
+    synce2e)
+      command -v swift >/dev/null || { missing synce2e "swift not found"; return; }
+      command -v npm >/dev/null || { missing synce2e "npm not found"; return; }
+      [ -d "$ROOT/apps/mobile/node_modules" ] || { missing synce2e "run: npm ci --prefix apps/mobile"; return; }
+      run synce2e check_synce2e ;;
     app)
       command -v xcodegen >/dev/null || { missing app "run: brew install xcodegen"; return; }
       command -v xcodebuild >/dev/null || { missing app "xcodebuild not found (install Xcode)"; return; }
@@ -182,7 +193,7 @@ for arg in "$@"; do
     -h|--help|help) usage; exit 0 ;;
     auto) auto_select ;;
     all) add $ALL ;;
-    core|sync|mobile|spec|corpus|app) EXPLICIT=1; add "$arg" ;;
+    core|sync|mobile|spec|corpus|synce2e|app) EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac
 done
