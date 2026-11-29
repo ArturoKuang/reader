@@ -1,0 +1,433 @@
+import Foundation
+
+public enum CLICommand: Equatable, Sendable {
+    case test(TestOptions)
+    case hierarchy(HierarchyOptions)
+    case help
+}
+
+public struct TestOptions: Equatable, Sendable {
+    public var path: String
+    public var includeTags: Set<String>
+    public var excludeTags: Set<String>
+    public var booksFilter: BooksFilter?
+    public var storageModes: [StorageMode]?
+    public var format: String?
+    public var outputPath: String?
+    public var appPath: String?
+    public var manifestPath: String
+    public var leaksAllowlistPath: String?
+    public var runLeaks: Bool
+    public var logDir: String?
+    public var matrixPath: String?
+
+    public init(
+        path: String,
+        includeTags: Set<String> = [],
+        excludeTags: Set<String> = [],
+        booksFilter: BooksFilter? = nil,
+        storageModes: [StorageMode]? = nil,
+        format: String? = nil,
+        outputPath: String? = nil,
+        appPath: String? = nil,
+        manifestPath: String = "testdata/corpus/manifest.json",
+        leaksAllowlistPath: String? = "Tests/E2E/leaks-allowlist.txt",
+        runLeaks: Bool = true,
+        logDir: String? = nil,
+        matrixPath: String? = nil
+    ) {
+        self.path = path
+        self.includeTags = includeTags
+        self.excludeTags = excludeTags
+        self.booksFilter = booksFilter
+        self.storageModes = storageModes
+        self.format = format
+        self.outputPath = outputPath
+        self.appPath = appPath
+        self.manifestPath = manifestPath
+        self.leaksAllowlistPath = leaksAllowlistPath
+        self.runLeaks = runLeaks
+        self.logDir = logDir
+        self.matrixPath = matrixPath
+    }
+}
+
+public struct HierarchyOptions: Equatable, Sendable {
+    public var socketPath: String
+    public var window: String?
+    public var json: Bool
+
+    public init(socketPath: String, window: String? = nil, json: Bool = false) {
+        self.socketPath = socketPath
+        self.window = window
+        self.json = json
+    }
+}
+
+public enum CLIError: Error, CustomStringConvertible, Equatable, Sendable {
+    case invalidArguments(String)
+    case fileNotFound(String)
+
+    public var description: String {
+        switch self {
+        case .invalidArguments(let msg): return "Argument error: \(msg)"
+        case .fileNotFound(let path): return "Path not found: \(path)"
+        }
+    }
+}
+
+public enum ReaderFlowCLI {
+    public static let usageText = """
+    Usage:
+      reader-flow test <path> [options]
+      reader-flow hierarchy --socket <path> [--window <title>] [--json]
+
+    Test options:
+      --include-tags <t1,t2>     Run only flows carrying at least one listed tag
+      --exclude-tags <t1,t2>     Skip flows carrying any listed tag
+      --books <filter>           Manifest filter (e.g. pdf,epub | tier:S | tag:text-layer | id:pdf-text-10p)
+      --storage <m1,m2>          Storage modes (sidecar, fallback, vault)
+      --format junit             Output format (junit)
+      --output <path>            Write JUnit XML report to path
+      --app <path>               Path to Debug Reader.app bundle
+      --manifest <path>          Path to corpus manifest.json (default: testdata/corpus/manifest.json)
+      --leaks-allowlist <path>   Path to leaks allowlist file (default: Tests/E2E/leaks-allowlist.txt)
+      --no-leaks                 Skip automatic `leaks` check before stopApp
+      --log-dir <path>           Failure evidence directory (default: $READER_CHECK_LOG_DIR)
+      --matrix <path>            Optional matrix.json path (spec §10)
+    """
+
+    public static func parseArguments(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else { return .help }
+        if sub == "-h" || sub == "--help" || sub == "help" { return .help }
+
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "test":
+            return .test(try parseTestOptions(rest))
+        case "hierarchy":
+            return .hierarchy(try parseHierarchyOptions(rest))
+        default:
+            throw CLIError.invalidArguments("Unknown subcommand '\(sub)' (expected 'test' or 'hierarchy')")
+        }
+    }
+
+    public static func run(arguments: [String]) -> Int32 {
+        do {
+            let command = try parseArguments(arguments)
+            switch command {
+            case .help:
+                print(usageText)
+                return 0
+            case .hierarchy(let opts):
+                return try runHierarchy(opts)
+            case .test(let opts):
+                return try runTest(opts)
+            }
+        } catch {
+            fputs("error: \(error)\n", stderr)
+            return 2
+        }
+    }
+
+    // MARK: - Subcommands
+
+    private static func runHierarchy(_ opts: HierarchyOptions) throws -> Int32 {
+        let driver = SocketE2EDriver(socketPath: opts.socketPath)
+        let tree = try driver.tree(window: opts.window)
+        if opts.json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(tree)
+            if let str = String(data: data, encoding: .utf8) {
+                print(str)
+            }
+        } else {
+            print(SelectorMatcher.formatHierarchy(tree))
+        }
+        return 0
+    }
+
+    private static func runTest(_ opts: TestOptions) throws -> Int32 {
+        let flowPaths = try discoverFlows(at: opts.path)
+        guard !flowPaths.isEmpty else {
+            fputs("error: no .yaml flow files found at \(opts.path)\n", stderr)
+            return 2
+        }
+
+        // Parse every flow up front so syntax errors and unknown steps fail immediately.
+        let flows = try flowPaths.map { try FlowParser.parseFile(at: $0) }
+
+        let manifest: CorpusManifest?
+        if FileManager.default.fileExists(atPath: opts.manifestPath) {
+            manifest = try CorpusManifest.load(from: opts.manifestPath)
+        } else {
+            manifest = nil
+        }
+
+        var cases = FlowExpander.expand(
+            flows: flows,
+            manifest: manifest,
+            cliBooksFilter: opts.booksFilter,
+            cliStorageModes: opts.storageModes,
+            includeTags: opts.includeTags,
+            excludeTags: opts.excludeTags
+        )
+
+        var coveredCells: [String] = []
+        if let matrixPath = opts.matrixPath, FileManager.default.fileExists(atPath: matrixPath) {
+            let matrix = try MatrixConfig.load(from: matrixPath)
+            (cases, coveredCells) = applyMatrix(matrix, to: cases)
+        }
+
+        guard !cases.isEmpty else {
+            fputs("error: no flow cases matched the filters\n", stderr)
+            return 1
+        }
+
+        guard let appPath = opts.appPath ?? ProcessInfo.processInfo.environment["READER_E2E_APP"] else {
+            throw CLIError.invalidArguments("Missing --app <path> (or READER_E2E_APP environment variable)")
+        }
+
+        let allowlist: LeaksAllowlist
+        if let path = opts.leaksAllowlistPath, FileManager.default.fileExists(atPath: path) {
+            allowlist = try LeaksAllowlist.load(from: path)
+        } else {
+            allowlist = LeaksAllowlist()
+        }
+
+        let launcher = IsolatedAppLauncher(appBundlePath: appPath)
+        let runnerConfig = FlowRunnerConfiguration(
+            runLeaksBeforeStop: opts.runLeaks,
+            leaksAllowlist: allowlist,
+            logDirectory: opts.logDir ?? ProcessInfo.processInfo.environment["READER_CHECK_LOG_DIR"]
+        )
+
+        let runner = FlowRunner(
+            launcher: launcher,
+            config: runnerConfig,
+            onStepResult: { stepResult in
+                print(ConsoleReporter.formatStep(stepResult))
+            }
+        )
+
+        let suiteStart = Date()
+        var results: [FlowCaseResult] = []
+        for flowCase in cases {
+            print(ConsoleReporter.formatCaseHeader(flowCase))
+            let result = runner.runCase(flowCase)
+            results.append(result)
+        }
+        let suite = SuiteRunResult(
+            results: results,
+            totalDurationSeconds: Date().timeIntervalSince(suiteStart),
+            coveredCells: coveredCells
+        )
+
+        print(ConsoleReporter.formatSuiteSummary(suite))
+
+        if opts.format?.lowercased() == "junit" || opts.outputPath != nil {
+            let xml = JUnitReporter.render(suite)
+            if let out = opts.outputPath {
+                let outURL = URL(fileURLWithPath: out)
+                try FileManager.default.createDirectory(
+                    at: outURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try xml.write(to: outURL, atomically: true, encoding: .utf8)
+            } else {
+                print(xml)
+            }
+        }
+
+        return suite.allPassed ? 0 : 1
+    }
+
+    // MARK: - Helpers
+
+    public static func discoverFlows(at path: String) throws -> [String] {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: path, isDirectory: &isDir) else {
+            throw CLIError.fileNotFound(path)
+        }
+        if !isDir.boolValue {
+            return [path]
+        }
+        let items = try fm.contentsOfDirectory(atPath: path).sorted()
+        return items.compactMap { name in
+            guard name.hasSuffix(".yaml") || name.hasSuffix(".yml") else { return nil }
+            let full = URL(fileURLWithPath: path).appendingPathComponent(name).path
+            var childIsDir: ObjCBool = false
+            guard fm.fileExists(atPath: full, isDirectory: &childIsDir), !childIsDir.boolValue else {
+                return nil
+            }
+            return full
+        }
+    }
+
+    private static func applyMatrix(
+        _ matrix: MatrixConfig,
+        to cases: [ExpandedFlowCase]
+    ) -> ([ExpandedFlowCase], [String]) {
+        guard !matrix.cells.isEmpty else { return (cases, []) }
+        var covered: Set<String> = []
+        var updated: [ExpandedFlowCase] = []
+        for item in cases {
+            let matching = matrix.cells.filter { cell in
+                let formatOK = cell.format == nil || cell.format == item.book?.format
+                let storageOK = cell.storage == nil || cell.storage == item.storage
+                return formatOK && storageOK
+            }
+            if matching.isEmpty {
+                updated.append(item)
+            } else {
+                for cell in matching {
+                    covered.insert(cell.id)
+                    var copy = item
+                    copy.appearance = cell.appearance ?? copy.appearance
+                    copy.reduceMotion = cell.reduceMotion ?? copy.reduceMotion
+                    updated.append(copy)
+                }
+            }
+        }
+        return (updated, covered.sorted())
+    }
+
+    private static func parseTestOptions(_ args: [String]) throws -> TestOptions {
+        var path: String?
+        var includeTags: Set<String> = []
+        var excludeTags: Set<String> = []
+        var booksFilter: BooksFilter?
+        var storageModes: [StorageMode]?
+        var format: String?
+        var outputPath: String?
+        var appPath: String?
+        var manifestPath = "testdata/corpus/manifest.json"
+        var leaksAllowlistPath: String? = "Tests/E2E/leaks-allowlist.txt"
+        var runLeaks = true
+        var logDir: String?
+        var matrixPath: String?
+
+        var i = 0
+        func nextValue(_ flag: String) throws -> String {
+            i += 1
+            guard i < args.count else {
+                throw CLIError.invalidArguments("Missing value after \(flag)")
+            }
+            return args[i]
+        }
+
+        while i < args.count {
+            let arg = args[i]
+            switch arg {
+            case "--include-tags":
+                let val = try nextValue(arg)
+                for tag in val.split(separator: ",") {
+                    let trimmed = tag.trimmingCharacters(in: .whitespaces)
+                    if !trimmed.isEmpty { includeTags.insert(trimmed) }
+                }
+            case "--exclude-tags":
+                let val = try nextValue(arg)
+                for tag in val.split(separator: ",") {
+                    let trimmed = tag.trimmingCharacters(in: .whitespaces)
+                    if !trimmed.isEmpty { excludeTags.insert(trimmed) }
+                }
+            case "--books":
+                let parsed = BooksFilter.parseCLIFilter(try nextValue(arg))
+                booksFilter = booksFilter.map { $0.intersecting(parsed) } ?? parsed
+            case "--storage":
+                let raw = try nextValue(arg)
+                let parsed = try raw.split(separator: ",").map { token -> StorageMode in
+                    let trimmed = token.trimmingCharacters(in: .whitespaces)
+                    guard let mode = StorageMode.parse(trimmed) else {
+                        throw CLIError.invalidArguments("Unknown storage mode '\(trimmed)'")
+                    }
+                    return mode
+                }
+                storageModes = (storageModes ?? []) + parsed
+            case "--format":
+                format = try nextValue(arg)
+            case "--output":
+                outputPath = try nextValue(arg)
+            case "--app":
+                appPath = try nextValue(arg)
+            case "--manifest":
+                manifestPath = try nextValue(arg)
+            case "--leaks-allowlist":
+                leaksAllowlistPath = try nextValue(arg)
+            case "--no-leaks":
+                runLeaks = false
+            case "--log-dir":
+                logDir = try nextValue(arg)
+            case "--matrix":
+                matrixPath = try nextValue(arg)
+            default:
+                if arg.hasPrefix("-") {
+                    throw CLIError.invalidArguments("Unknown option '\(arg)'")
+                }
+                if path == nil {
+                    path = arg
+                } else {
+                    throw CLIError.invalidArguments("Unexpected extra positional argument '\(arg)'")
+                }
+            }
+            i += 1
+        }
+
+        guard let flowPath = path else {
+            throw CLIError.invalidArguments("Missing flow file or directory path for `reader-flow test <path>`")
+        }
+
+        return TestOptions(
+            path: flowPath,
+            includeTags: includeTags,
+            excludeTags: excludeTags,
+            booksFilter: booksFilter,
+            storageModes: storageModes,
+            format: format,
+            outputPath: outputPath,
+            appPath: appPath,
+            manifestPath: manifestPath,
+            leaksAllowlistPath: leaksAllowlistPath,
+            runLeaks: runLeaks,
+            logDir: logDir,
+            matrixPath: matrixPath
+        )
+    }
+
+    private static func parseHierarchyOptions(_ args: [String]) throws -> HierarchyOptions {
+        var socketPath: String? = ProcessInfo.processInfo.environment["READER_E2E_SOCKET"]
+        var window: String?
+        var json = false
+
+        var i = 0
+        func nextValue(_ flag: String) throws -> String {
+            i += 1
+            guard i < args.count else {
+                throw CLIError.invalidArguments("Missing value after \(flag)")
+            }
+            return args[i]
+        }
+
+        while i < args.count {
+            let arg = args[i]
+            switch arg {
+            case "--socket":
+                socketPath = try nextValue(arg)
+            case "--window":
+                window = try nextValue(arg)
+            case "--json":
+                json = true
+            default:
+                throw CLIError.invalidArguments("Unknown option for hierarchy: '\(arg)'")
+            }
+            i += 1
+        }
+
+        guard let resolvedSocket = socketPath, !resolvedSocket.isEmpty else {
+            throw CLIError.invalidArguments("Missing --socket <path> (or READER_E2E_SOCKET)")
+        }
+        return HierarchyOptions(socketPath: resolvedSocket, window: window, json: json)
+    }
+}
