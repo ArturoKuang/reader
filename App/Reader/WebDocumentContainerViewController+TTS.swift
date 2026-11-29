@@ -83,7 +83,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                   let rows = object["sections"] as? [[String: Any]] else { return completion([]) }
             self.ttsViewport = self.viewportPosition(object["viewport"])
             let sources = rows.compactMap { row -> TTSTextPlanner.WebSectionSource? in
-                guard let index = self.integer(row["index"]), let text = row["text"] as? String else { return nil }
+                guard let index = WebBridgeMessage.parseInt(row["index"]), let text = row["text"] as? String else { return nil }
                 return TTSTextPlanner.WebSectionSource(sectionIndex: index, title: titles(index), text: text)
             }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -100,7 +100,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         let loaded = loadedSpineIndices
         return epub.spine.enumerated().compactMap { index, item in
             guard !loaded.contains(index), epub.xhtml(for: item.href) != nil else { return nil }
-            return ["index": index, "html": spineSectionHTML(item, in: epub)]
+            return ["index": index, "html": WebHTMLBuilder.spineSectionHTML(item, in: epub)]
         }
     }
 
@@ -156,9 +156,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
     }
 
     private func viewportPosition(_ value: Any?) -> (section: Int, offset: Int)? {
-        guard let object = value as? [String: Any],
-              let section = integer(object["sectionIndex"]), let offset = integer(object["offset"]) else { return nil }
-        return (section, offset)
+        WebBridgeMessage.parseTTSPosition(value).map { ($0.pageOrSection, $0.utf16Offset) }
     }
 
     // MARK: Highlight
@@ -278,9 +276,9 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                 }
                 return
             }
-            let position = self.ttsPosition(object["position"])
+            let position = WebBridgeMessage.parseTTSPosition(object["position"])
             let text = object["text"] as? String ?? ""
-            let section = self.integer(object["sectionIndex"])
+            let section = WebBridgeMessage.parseInt(object["sectionIndex"])
             let quote = TTSQuoteAnchor(
                 text: text, prefix: object["prefix"] as? String ?? "", suffix: object["suffix"] as? String ?? "",
                 pageOrSection: section
@@ -290,10 +288,5 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
             } ?? .quote(quote)
             window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
         }
-    }
-
-    /// A `{ sectionIndex, offset }` the page worked out from its section table.
-    func ttsPosition(_ value: Any?) -> TTSTextPosition? {
-        viewportPosition(value).map { TTSTextPosition(pageOrSection: $0.section, utf16Offset: $0.offset) }
     }
 }
