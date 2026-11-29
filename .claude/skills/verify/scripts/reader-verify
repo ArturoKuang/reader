@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import pathlib
+import plistlib
 import re
 import shutil
 import signal
@@ -364,6 +365,22 @@ def cmd_launch(args: argparse.Namespace) -> None:
     exe_path = app_copy / "Contents" / "MacOS" / "Reader"
 
     bundle_id = f"com.reader.Reader.verify.{run_id}"
+    info_plist = app_copy / "Contents" / "Info.plist"
+    if info_plist.is_file():
+        with info_plist.open("rb") as fh:
+            plist_data = plistlib.load(fh)
+        plist_data["CFBundleIdentifier"] = bundle_id
+        with info_plist.open("wb") as fh:
+            plistlib.dump(plist_data, fh)
+        # Re-sign ad-hoc so macOS accepts the modified Info.plist and cfprefsd isolates UserDefaults.
+        sign_proc = subprocess.run(
+            ["/usr/bin/codesign", "--force", "--sign", "-", str(app_copy)],
+            capture_output=True,
+            text=True,
+        )
+        if sign_proc.returncode != 0:
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+            fail(f"Failed to ad-hoc re-sign scratch Reader.app with unique bundle ID: {sign_proc.stderr.strip()}")
     log_path = scratch_dir / "app.log"
     signals_path = scratch_dir / "signals.jsonl"
     metrics_path = scratch_dir / "metrics.jsonl"
@@ -475,8 +492,17 @@ def cmd_launch(args: argparse.Namespace) -> None:
                 os.kill(proc.pid, signal.SIGTERM)
             except OSError:
                 pass
+            kill_deadline = time.monotonic() + 3.0
+            while time.monotonic() < kill_deadline and process_owns_scratch(proc.pid, str(scratch_dir)):
+                time.sleep(0.1)
+            if process_owns_scratch(proc.pid, str(scratch_dir)):
+                try:
+                    os.kill(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
         log_text = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
         restore_writable(books_dir)
+        clean_bundle_state(bundle_id)
         shutil.rmtree(scratch_dir, ignore_errors=True)
         detail = f" (last error: {last_err})" if last_err else ""
         fail(f"Timed out waiting for E2E socket readiness at {socket_path}{detail}. Log:\n{log_text}")
@@ -544,7 +570,8 @@ def cmd_doctor(args: argparse.Namespace) -> None:
         app_mtime = app_bin.stat().st_mtime
         newest_swift = max(
             (p.stat().st_mtime for root_p in (REPO_ROOT / "App" / "Reader", REPO_ROOT / "Packages")
-             if root_p.exists() for p in root_p.rglob("*.swift")),
+             if root_p.exists() for p in root_p.rglob("*.swift")
+             if ".build" not in p.parts),
             default=0.0,
         )
         if newest_swift > app_mtime:
@@ -632,9 +659,14 @@ def cmd_open_book(args: argparse.Namespace) -> None:
             shutil.copytree(src, dest)
         else:
             shutil.copy2(src, dest)
-    meta.setdefault("tracked_books", {})[str(dest)] = sha256_path(dest)
+    if dest.suffix.lower() != ".reader":
+        meta.setdefault("tracked_books", {})[str(dest)] = sha256_path(dest)
     save_run(meta)
-    res = send_e2e(meta["socket_path"], "openBook", {"path": str(dest)})
+    try:
+        res = send_e2e(meta["socket_path"], "openBook", {"path": str(dest)})
+    except E2EError as exc:
+        append_run_log(meta, f"open-book {dest} -> ERROR: {exc}")
+        raise
     wait_for_settled(meta["socket_path"], timeout=10.0)
     append_run_log(meta, f"open-book {dest}")
     print(json.dumps(res, indent=2, sort_keys=True))
@@ -771,6 +803,8 @@ def cmd_sidecar(args: argparse.Namespace) -> None:
     docs = st.get("documents") or []
     if not docs:
         fail("No open document in state; cannot snapshot sidecar")
+    if args.doc_index < 0 or args.doc_index >= len(docs):
+        fail(f"--doc-index {args.doc_index} out of range (open documents: {len(docs)})")
     sidecar_src = docs[args.doc_index].get("sidecarFolder")
     if not sidecar_src or not pathlib.Path(sidecar_src).exists():
         fail(f"Sidecar/vault folder does not exist on disk yet: {sidecar_src}")
@@ -981,6 +1015,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("flow", help="Run a YAML flow file via Packages/ReaderE2E reader-flow")
     sp.add_argument("path")
+    sp.add_argument("--app", default=None, help="Explicit path to Debug Reader.app")
     sp.add_argument("extra", nargs=argparse.REMAINDER)
     sp.set_defaults(func=cmd_flow)
 
