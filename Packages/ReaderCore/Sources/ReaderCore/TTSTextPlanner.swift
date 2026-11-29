@@ -71,7 +71,9 @@ public enum TTSTextPlanner {
         let sorted = outline.enumerated()
             .filter { (0...lastPage).contains($0.element.startPageIndex) }
             .sorted { ($0.element.startPageIndex, $0.offset) < ($1.element.startPageIndex, $1.offset) }
-        for (_, bound) in sorted where bounds.last?.startPageIndex != bound.startPageIndex {
+        for (_, bound) in sorted {
+            // The innermost (last listed) heading names a page that several share.
+            if bounds.last?.startPageIndex == bound.startPageIndex { bounds.removeLast() }
             bounds.append(bound)
         }
 
@@ -354,6 +356,8 @@ public enum TTSTextPlanner {
     /// whitespace differences and smart punctuation, and may span segments.
     /// Among repeats, the preferred page or section wins, then the occurrence
     /// whose surroundings best agree with `prefix` and `suffix`, then the first.
+    /// A shortened quote only matches inside the preferred page or section, if
+    /// one is given.
     public static func findStartSegment(
         matchingQuote quote: String,
         prefix: String = "",
@@ -378,6 +382,8 @@ public enum TTSTextPlanner {
                     let origin = stream.origins[found]
                     let segment = chapters[origin.chapter].segments[origin.segment]
                     let preferred = segment.locator.pageOrSectionIndex == preferredPageOrSection
+                    // A few opening words found elsewhere say less than where the reader pointed.
+                    if attempt.kind == .partial, preferredPageOrSection != nil, !preferred { continue }
                     // A shortened needle ends inside the quote, so its suffix does not apply.
                     let end = found + attempt.needle.count
                     let context = agreement(stream.units[..<found].reversed().drop { $0 == space }, before.reversed())

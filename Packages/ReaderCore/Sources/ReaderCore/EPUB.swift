@@ -44,7 +44,7 @@ public enum SpineChapters {
         var placements: [SpinePlacement] = []
         var carried = SpinePlacement(title: "", chapter: nil)
         for item in spine {
-            if let match = toc.last(where: { hrefsMatch(item.href, $0.href) }) {
+            if let match = entry(for: item.href, in: toc) {
                 let chapter = ChapterFiles.number(in: match.title) ?? carried.chapter
                 carried = SpinePlacement(title: match.title, chapter: chapter)
             } else if !carried.title.isEmpty {
@@ -57,6 +57,13 @@ public enum SpineChapters {
         return placements
     }
 
+    /// The TOC entry that names a spine item: the first one pointing at the whole
+    /// file, otherwise the first one pointing inside it.
+    static func entry(for spineHref: String, in toc: [EPUBTOCItem]) -> EPUBTOCItem? {
+        let matches = toc.filter { hrefsMatch(spineHref, $0.href) }
+        return matches.first { !$0.href.contains("#") } ?? matches.first
+    }
+
     static func hrefsMatch(_ spineHref: String, _ tocHref: String) -> Bool {
         let left = bare(spineHref)
         let right = bare(tocHref)
@@ -66,9 +73,17 @@ public enum SpineChapters {
 
     private static func bare(_ href: String) -> String {
         let noHash = href.split(separator: "#").first.map(String.init) ?? href
-        var value = noHash.removingPercentEncoding ?? noHash
-        while value.hasPrefix("./") { value.removeFirst(2) }
-        return value
+        let value = noHash.removingPercentEncoding ?? noHash
+        var segments: [Substring] = []
+        for segment in value.split(separator: "/", omittingEmptySubsequences: false) {
+            switch segment {
+            case ".": continue
+            // A leading ".." climbs out of the TOC file's folder, which suffix matching covers.
+            case "..": _ = segments.popLast()
+            default: segments.append(segment)
+            }
+        }
+        return segments.joined(separator: "/")
     }
 }
 
@@ -119,14 +134,9 @@ public struct EPUBBook: Equatable, Sendable {
             if let id = element.attributes["idref"] { spineIDs.append(id) }
         }
         let toc = Self.tableOfContents(opf: opf, manifest: manifest, files: files, prefix: prefix)
-        var titles: [String: String] = [:]
-        for item in toc {
-            let bare = item.href.split(separator: "#").first.map(String.init) ?? item.href
-            if titles[bare] == nil { titles[bare] = item.title }
-        }
         let spine = spineIDs.compactMap { id -> EPUBSpineItem? in
             guard let item = manifest[id] else { return nil }
-            return EPUBSpineItem(id: id, href: item.href, mediaType: item.type, title: titles[item.href] ?? item.href)
+            return EPUBSpineItem(id: id, href: item.href, mediaType: item.type, title: SpineChapters.entry(for: item.href, in: toc)?.title ?? item.href)
         }
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.identifier = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -204,7 +214,12 @@ public struct EPUBBook: Equatable, Sendable {
     }
 
     private static func navTOC(_ html: String) -> [EPUBTOCItem] {
-        let nav = XML.inner(of: "nav", in: html) ?? html
+        // An EPUB 3 navigation file may list landmarks or page numbers before the contents.
+        let navs = XML.elements(named: "nav", in: html)
+        let contents = navs.first {
+            ($0.attributes["epub:type"] ?? "").lowercased().split(whereSeparator: \.isWhitespace).contains("toc")
+        }
+        let nav = (contents ?? navs.first)?.inner ?? html
         return XML.elements(named: "a", in: nav).compactMap { element in
             guard let href = element.attributes["href"] else { return nil }
             let title = XHTMLText.plain(element.inner).trimmingCharacters(in: .whitespacesAndNewlines)

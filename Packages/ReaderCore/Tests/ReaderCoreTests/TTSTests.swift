@@ -207,7 +207,7 @@ final class TTSTests: XCTestCase {
             .init(title: "Two", startPageIndex: 3), .init(title: "One", startPageIndex: 1),
             .init(title: "One, subsection", startPageIndex: 1), .init(title: "Broken", startPageIndex: 99),
         ])
-        XCTAssertEqual(plans.map(\.title), ["Page 1", "One", "Two"])
+        XCTAssertEqual(plans.map(\.title), ["Page 1", "One, subsection", "Two"])
         XCTAssertEqual(plans.map(\.chapterIndex), [0, 1, 2])
         XCTAssertEqual(plans[1].segments.map(\.text), ["Chapter one starts with a wrapped line.", "Then more.", "It continues here."])
         XCTAssertEqual(plans[1].segments.map(\.sentenceIndex), [0, 1, 2])
@@ -218,6 +218,15 @@ final class TTSTests: XCTestCase {
             let word = segment.wordRanges[0]
             XCTAssertEqual(slice(pages[page].text, segment.locator.sourceRange(forSegmentRange: word)), slice(segment.text, word))
         }
+    }
+
+    func testPDFHeadingsSharingAPageUseTheInnermostTitle() {
+        let plans = TTSTextPlanner.planPDF(pages: pages, outline: [
+            .init(title: "Chapter Two", startPageIndex: 4), .init(title: "Part I", startPageIndex: 1),
+            .init(title: "Chapter One", startPageIndex: 1), .init(title: "Section 1.1", startPageIndex: 1),
+        ])
+        XCTAssertEqual(plans.map(\.title), ["Page 1", "Section 1.1", "Chapter Two"])
+        XCTAssertEqual(plans[1].segments.map(\.locator.pageOrSectionIndex), [1, 1, 2])
     }
 
     func testPDFPlanWithoutOutline() {
@@ -272,6 +281,48 @@ final class TTSTests: XCTestCase {
     }
 
     // MARK: - Start from selection
+
+    func testLocateReportsThePlansOwnChapterIndex() throws {
+        let plans = web("Alpha beta gamma.", "Delta epsilon zeta. Eta theta iota.")
+        let exact = try XCTUnwrap(plans[1].locate(quote: "theta"))
+        XCTAssertEqual(exact.target, TTSSeekTarget(chapterIndex: 1, segmentIndex: 1, charOffset: 4))
+        let partial = try XCTUnwrap(plans[1].locate(quote: "delta epsilon zeta missing"))
+        XCTAssertEqual(partial.kind, .partial)
+        XCTAssertEqual(partial.target.chapterIndex, 1)
+        XCTAssertNil(plans[1].locate(quote: "alpha"))
+    }
+
+    func testAPartialMatchElsewhereDoesNotBeatThePreferredSection() throws {
+        let plans = web("The reader opens. Then it closes.", "Bibliography. The quick brown fox, collected essays.")
+        func find(_ quote: String, section: Int?) -> TTSStartMatch? {
+            TTSTextPlanner.findStartSegment(matchingQuote: quote, preferredPageOrSection: section, in: plans)
+        }
+        let fallback = try XCTUnwrap(find("The quick brown cat sat", section: 0))
+        XCTAssertEqual(fallback.kind, .pageOrSection)
+        XCTAssertEqual(fallback.target, TTSSeekTarget(chapterIndex: 0, segmentIndex: 0, charOffset: 0))
+        // A whole quote is still followed to another section.
+        let exact = try XCTUnwrap(find("The quick brown fox", section: 0))
+        XCTAssertEqual(exact.kind, .exact)
+        XCTAssertEqual(exact.target.chapterIndex, 1)
+        // Shortened quotes still work in the preferred section, and anywhere without one.
+        for section in [1, nil] {
+            let partial = try XCTUnwrap(find("The quick brown cat sat", section: section))
+            XCTAssertEqual(partial.kind, .partial)
+            XCTAssertEqual(partial.target.chapterIndex, 1)
+        }
+        // A section with no text has nowhere to fall back to.
+        XCTAssertNil(find("The quick brown cat sat", section: 9))
+    }
+
+    func testThePreferredSectionsPartialMatchBeatsAnEarlierOne() throws {
+        let plans = web("One two three four.", "Intro. One two three five.")
+        let match = try XCTUnwrap(TTSTextPlanner.findStartSegment(
+            matchingQuote: "one two three missing", preferredPageOrSection: 1, in: plans
+        ))
+        XCTAssertEqual(match.kind, .partial)
+        XCTAssertEqual(match.target, TTSSeekTarget(chapterIndex: 1, segmentIndex: 1, charOffset: 0))
+    }
+
 
     func testStartFromExactPhrase() throws {
         let plans = web("First one here. “Smart” quotes — and 🎉 emoji follow.", "Another section talks about turtles.")
