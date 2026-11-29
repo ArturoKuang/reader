@@ -242,11 +242,11 @@ final class TTSPlayerView: NSView {
         menu.addItem(.separator())
         let selectedVoiceID = KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
         let voices = NSMenu(title: "Kokoro Voice")
-        for (index, group) in TTSVoiceCatalog.groups().enumerated() {
+        for (index, group) in KokoroVoiceCatalog.groups().enumerated() {
             if index > 0 { voices.addItem(.separator()) }
             voices.addItem(.sectionHeader(title: group.title))
             for voice in group.voices {
-                voices.addItem(voiceItem(voice.label, identifier: voice.identifier, selectedID: selectedVoiceID))
+                voices.addItem(voiceItem(voice.label, identifier: voice.id, selectedID: selectedVoiceID))
             }
         }
         let voice = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")

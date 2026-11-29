@@ -14,7 +14,6 @@ struct SettingsView: View {
     @State private var keysLoaded = false
     @State private var keyStatus = ""
     @State private var detectingCLIs = false
-    @State private var voiceGroups: [TTSVoiceCatalog.Group] = TTSVoiceCatalog.groups()
     @State private var kokoroStatus: KokoroModelStatus = KokoroEngineService.isModelCachedOnDisk() ? .cached : .notDownloaded
     @State private var openInspector = UserDefaults.standard.object(forKey: "reader.openInspector") as? Bool ?? true
     @FocusState private var keyField: String?
@@ -61,7 +60,6 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             .onAppear {
-                voiceGroups = TTSVoiceCatalog.groups()
                 Task { kokoroStatus = await KokoroEngineService.shared.currentStatus() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .kokoroStatusDidChange)) { _ in
@@ -306,9 +304,9 @@ struct SettingsView: View {
                 ForEach(TTSSpeedPreset.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
             }
             Picker("Voice", selection: selectedKokoroVoiceID) {
-                ForEach(voiceGroups, id: \.title) { group in
+                ForEach(KokoroVoiceCatalog.groups(), id: \.title) { group in
                     Section(group.title) {
-                        ForEach(group.voices, id: \.identifier) { Text($0.label).tag($0.identifier) }
+                        ForEach(group.voices) { Text($0.label).tag($0.id) }
                     }
                 }
             }

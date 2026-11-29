@@ -283,16 +283,7 @@ final class ReaderSession: ObservableObject {
     }
 
     private func activePresenter() -> ReaderSessionPresenting? {
-        var live: [ReaderSessionPresenting] = []
-        var deadKeys: [ObjectIdentifier] = []
-        for (key, box) in presenters {
-            if let value = box.value {
-                live.append(value)
-            } else {
-                deadKeys.append(key)
-            }
-        }
-        for key in deadKeys { presenters.removeValue(forKey: key) }
+        let live = allPresenters()
         return live.first(where: { $0.isActivePresenter(for: self) }) ?? live.first
     }
 
