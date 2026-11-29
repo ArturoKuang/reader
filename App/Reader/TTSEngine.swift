@@ -622,6 +622,10 @@ final class TTSEngine {
             joinedTask = inFlight
             activePrefetchKey = nil
             activePrefetchTask = nil
+            // Stop the driver so it can't start another prefetch; leave `inFlight` running.
+            prefetchGeneration &+= 1
+            prefetchDriverTask?.cancel()
+            prefetchDriverTask = nil
         } else {
             // Unrelated prefetch shouldn't delay the active segment.
             cancelPrefetchTasks()
