@@ -106,28 +106,36 @@ function rangeFromIndexes(root, start, end) {
   range.setEnd(endNode, Math.min(endOffset, (endNode.nodeValue || "").length));
   return range;
 }
+function escapeAttrValue(value) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(String(value));
+  return String(value).replace(/["\\\\]/g, "\\\\$&");
+}
 function findQuote(text, quote, prefix, suffix) {
   if (!quote) return null;
+  const hasContext = !!(prefix || suffix);
   function scan(requireContext) {
     let from = 0;
+    const step = Math.max(quote.length, 1);
     while (from <= text.length) {
       const index = text.indexOf(quote, from);
       if (index < 0) return null;
-      const before = text.slice(0, index);
-      const after = text.slice(index + quote.length);
-      const prefixOk = !prefix || before.endsWith(prefix);
-      const suffixOk = !suffix || after.startsWith(suffix);
+      if (!hasContext) return index;
+      const prefixOk = !prefix || (index >= prefix.length && text.slice(index - prefix.length, index) === prefix);
+      const afterStart = index + quote.length;
+      const suffixOk = !suffix || text.slice(afterStart, afterStart + suffix.length) === suffix;
       if (requireContext) {
-        if (prefixOk && suffixOk && (prefix || suffix)) return index;
-      } else if ((!prefix && !suffix) || !prefixOk || !suffixOk) {
+        if (prefixOk && suffixOk) return index;
+      } else if (!prefixOk || !suffixOk) {
         return index;
       }
-      from = index + Math.max(quote.length, 1);
+      from = index + step;
     }
     return null;
   }
-  const exact = scan(true);
-  if (exact !== null) return exact;
+  if (hasContext) {
+    const exact = scan(true);
+    if (exact !== null) return exact;
+  }
   return scan(false);
 }
 function isWordChar(ch) {
@@ -292,15 +300,20 @@ import * as pdfjs from "./pdfjs/pdf.min.mjs";
 ${shared}
 const pages = [];
 const highlights = new Map();
+let workerObjectUrl = null;
+let lastEmittedPdfPage = null;
+let pdfScrollRaf = 0;
+let pdfListenersBound = false;
 function pageRecord(element) {
   return pages.find((page) => page.element === element);
 }
 function paint(highlight, ignorePageHint) {
   highlights.set(highlight.id, highlight);
+  const selector = '[data-id="' + escapeAttrValue(highlight.id) + '"]';
   let painted = 0;
   for (const page of pages) {
     const marks = page.element.querySelector(".marks");
-    marks.querySelectorAll('[data-id="' + highlight.id + '"]').forEach((node) => node.remove());
+    marks.querySelectorAll(selector).forEach((node) => node.remove());
     if (!ignorePageHint && highlight.page && page.pageNumber !== highlight.page) continue;
     const index = findQuote(page.text, highlight.quote, highlight.prefix, highlight.suffix);
     if (index === null) continue;
@@ -331,7 +344,7 @@ function pdfHintResolves(highlight) {
 }
 function restoreHighlight(highlight) {
   if (pdfHintResolves(highlight) && paint(highlight)) return;
-  const located = locate(highlight, "restore");
+  const located = locate(Object.assign({ reason: "restore" }, highlight));
   if (located.found) {
     const updated = Object.assign({}, highlight, {
       page: located.page,
@@ -348,7 +361,7 @@ function restoreHighlight(highlight) {
 }
 function removeHighlight(id) {
   highlights.delete(id);
-  document.querySelectorAll('[data-id="' + id + '"]').forEach((node) => node.remove());
+  document.querySelectorAll('[data-id="' + escapeAttrValue(id) + '"]').forEach((node) => node.remove());
 }
 function locate(request) {
   for (const page of pages) {
@@ -421,17 +434,33 @@ function currentPdfPage() {
   }
   return best;
 }
-function emitPdfLocation() {
-  emit({ type: "location", format: "pdf", page: currentPdfPage(), pageCount: pages.length });
+function emitPdfLocation(force) {
+  const page = currentPdfPage();
+  if (!force && page === lastEmittedPdfPage) return;
+  lastEmittedPdfPage = page;
+  emit({ type: "location", format: "pdf", page, pageCount: pages.length });
+}
+function onPdfScroll() {
+  if (pdfScrollRaf) return;
+  pdfScrollRaf = requestAnimationFrame(() => {
+    pdfScrollRaf = 0;
+    emitPdfLocation(false);
+  });
 }
 function gotoPdf(page) {
   const target = pages.find((item) => item.pageNumber === page);
   if (target) target.element.scrollIntoView();
-  emitPdfLocation();
+  emitPdfLocation(true);
 }
 async function openPdf(base64, workerSource, startPage) {
+  if (workerObjectUrl) {
+    URL.revokeObjectURL(workerObjectUrl);
+    workerObjectUrl = null;
+  }
   const blob = new Blob([workerSource], { type: "text/javascript" });
-  pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+  workerObjectUrl = URL.createObjectURL(blob);
+  pdfjs.GlobalWorkerOptions.workerSrc = workerObjectUrl;
+  lastEmittedPdfPage = null;
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -474,13 +503,16 @@ async function openPdf(base64, workerSource, startPage) {
     slices.push({ page: number, section: "Page " + number, text });
   }
   emit({ type: "corpus", slices });
-  watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
-    const id = highlightIdAtPoint(clientX, clientY);
-    if (id) emit({ type: "open-highlight", id });
-  });
-  window.addEventListener("scroll", emitPdfLocation, { passive: true });
+  if (!pdfListenersBound) {
+    pdfListenersBound = true;
+    watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
+      const id = highlightIdAtPoint(clientX, clientY);
+      if (id) emit({ type: "open-highlight", id });
+    });
+    window.addEventListener("scroll", onPdfScroll, { passive: true });
+  }
   if (startPage) gotoPdf(startPage);
-  else emitPdfLocation();
+  else emitPdfLocation(true);
 }
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
@@ -521,6 +553,7 @@ const view = document.createElement("foliate-view");
 document.body.append(view);
 const highlights = new Map();
 let sections = [];
+let epubRelocateBound = false;
 function epubCfiSpineIndex(cfi) {
   const match = /epubcfi\\(\\/6\\/(\\d+)/.exec(cfi || "");
   if (!match) return null;
@@ -680,7 +713,10 @@ async function openEpub(base64, startCfi) {
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   const file = new File([bytes], "book.epub", { type: "application/epub+zip" });
   await view.open(file);
-  view.addEventListener("relocate", (event) => emitEpubLocation(event.detail));
+  if (!epubRelocateBound) {
+    epubRelocateBound = true;
+    view.addEventListener("relocate", (event) => emitEpubLocation(event.detail));
+  }
   await view.init({ lastLocation: startCfi, showTextStart: !startCfi });
   sections = await sectionDocs();
   emit({

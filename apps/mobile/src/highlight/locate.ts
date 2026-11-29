@@ -42,10 +42,11 @@ export function locate(
 ): AnchorHit | null {
   const needle = quote.trim();
   if (needle.length === 0) return null;
-  return (
-    search(needle, prefix, suffix, corpus, true) ??
-    search(needle, prefix, suffix, corpus, false)
-  );
+  if (prefix.length > 0 || suffix.length > 0) {
+    const exact = search(needle, prefix, suffix, corpus, true);
+    if (exact) return exact;
+  }
+  return search(needle, prefix, suffix, corpus, false);
 }
 
 /**
@@ -69,29 +70,28 @@ function search(
   corpus: readonly TextSlice[],
   requireContext: boolean,
 ): AnchorHit | null {
+  const hasContext = prefix.length > 0 || suffix.length > 0;
   for (const slice of corpus) {
+    const text = slice.text;
     let from = 0;
-    while (from <= slice.text.length) {
-      const index = slice.text.indexOf(quote, from);
+    while (from <= text.length) {
+      const index = text.indexOf(quote, from);
       if (index < 0) break;
-      const before = slice.text.slice(0, index);
-      const after = slice.text.slice(index + quote.length);
-      const prefixOk = prefix.length === 0 || before.endsWith(prefix);
-      const suffixOk = suffix.length === 0 || after.startsWith(suffix);
+      const afterStart = index + quote.length;
+      const prefixOk =
+        prefix.length === 0 ||
+        (index >= prefix.length && text.slice(index - prefix.length, index) === prefix);
+      const suffixOk =
+        suffix.length === 0 ||
+        text.slice(afterStart, afterStart + suffix.length) === suffix;
       if (requireContext) {
-        if (prefixOk && suffixOk && (prefix.length > 0 || suffix.length > 0)) {
-          return hit(slice, quote, before, after, index, "exactContext");
+        if (hasContext && prefixOk && suffixOk) {
+          return hit(slice, quote, text.slice(0, index), text.slice(afterStart), index, "exactContext");
         }
-      } else if (
-        (prefix.length === 0 && suffix.length === 0) ||
-        !prefixOk ||
-        !suffixOk
-      ) {
-        if ((prefix.length === 0 && suffix.length === 0) || !requireContext) {
-          return hit(slice, quote, before, after, index, "quoteOnly");
-        }
+      } else if (!hasContext || !prefixOk || !suffixOk) {
+        return hit(slice, quote, text.slice(0, index), text.slice(afterStart), index, "quoteOnly");
       }
-      from = index + quote.length;
+      from = afterStart;
     }
   }
   return null;
