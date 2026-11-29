@@ -201,7 +201,8 @@ private final class SelectionChrome: NSView {
         layer?.shadowRadius = 10
         layer?.shadowOffset = NSSize(width: 0, height: -1)
         effect.material = .popover
-        effect.blendingMode = .behindWindow
+        // Blend with the document underneath, not with whatever is behind the window.
+        effect.blendingMode = .withinWindow
         effect.state = .active
         effect.wantsLayer = true
         effect.layer?.masksToBounds = true
