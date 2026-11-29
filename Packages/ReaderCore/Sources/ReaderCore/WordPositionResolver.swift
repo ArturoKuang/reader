@@ -16,6 +16,13 @@ public struct OutlineRow: Identifiable, Equatable, Sendable {
     }
 }
 
+public extension Array where Element == OutlineRow {
+    /// The last entry at or before 1-based `number`. Entries without a page never match.
+    func outlineTitle(atPage number: Int) -> String? {
+        last { row in row.page.map { $0 <= number } ?? false }?.title
+    }
+}
+
 public enum WordPositionResolver {
     /// Resolves a word's reading position, using its stored page/CFI when available
     /// and falling back to searching the book text for its context sentence or word.
