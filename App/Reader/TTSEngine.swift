@@ -49,12 +49,15 @@ final class TTSEngine {
     /// True while the player is open or still preparing to open.
     var isActive: Bool { state.isPresented || isLoading }
 
-    private struct PrefetchKey: Hashable, Sendable {
-        let chapter: Int
-        let segment: Int
-        let offset: Int
+    private struct PageKey: Hashable, Sendable {
+        let page: TTSSynthesisPage.ID
         let voiceID: String
         let rateHundredths: Int
+    }
+
+    private struct PrefetchTarget: Sendable {
+        let page: TTSSynthesisPage
+        let key: PageKey
     }
 
     private let loadSettings: () -> AISettings
@@ -75,13 +78,18 @@ final class TTSEngine {
     private var prefetchGeneration: UInt64 = 0
     private var activeSynthesisTask: Task<Void, Never>?
     private var prefetchDriverTask: Task<Void, Never>?
-    private var activePrefetchKey: PrefetchKey?
+    private var activePrefetchKey: PageKey?
     private var activePrefetchTask: Task<KokoroSynthesizedClip, Error>?
-    private var prefetchCache: [PrefetchKey: KokoroSynthesizedClip] = [:]
-    private var prefetchOrder: [PrefetchKey] = []
+    private var prefetchCache: [PageKey: KokoroSynthesizedClip] = [:]
+    private var prefetchOrder: [PageKey] = []
+    private static let prefetchCacheLimit = 3
 
+    /// The page being synthesized or played.
+    private var currentPage: TTSSynthesisPage?
     private var currentClip: KokoroSynthesizedClip?
-    private var currentSliceStartOffset = 0
+    /// Word clock of `currentClip`.
+    private var timeline: TTSPageTimeline?
+    /// Index into `timeline.words`.
     private var activeTimingIndex: Int?
     private var wordRange: NSRange?
     private var hasScheduledBuffer = false
@@ -91,6 +99,10 @@ final class TTSEngine {
     private var hasEmittedFirstAudio = false
     private var systemVoiceTTS: SystemVoiceTTS?
     private var syncTimer: Timer?
+    /// Segments, by chapter, from a multi-segment page that failed. Each is synthesized
+    /// alone, so that only the unreadable one is skipped.
+    private var isolatedSegments: [Int: Set<Int>] = [:]
+    private var frameBudget = KokoroFrameBudget()
     /// Segments skipped in a row because synthesis failed; playback pauses at the limit.
     private var consecutiveSynthesisFailures = 0
     private static let synthesisFailureLimit = 3
@@ -188,6 +200,7 @@ final class TTSEngine {
         }
         let settings = loadSettings()
         chapters = plans
+        isolatedSegments = [:]
         clearPrefetchCache()
         let resolvedVoice = KokoroVoiceCatalog.resolve(settings.ttsVoiceIdentifier).id
         state = TTSEngineState(
@@ -228,6 +241,7 @@ final class TTSEngine {
         cancelSpeech(cancelPrefetch: true)
         stopSyncTimer()
         clearPrefetchCache()
+        isolatedSegments = [:]
         if audioEngine.isRunning { audioEngine.stop() }
         hasEmittedFirstAudio = false
         isLoading = false
@@ -288,7 +302,7 @@ final class TTSEngine {
         }
         if finishedWhilePaused {
             finishedWhilePaused = false
-            advanceAfterCurrentSegment()
+            advanceAfterCurrentPage()
             return
         }
         if AppEnvironment.current.tts == .systemOnly, systemVoiceTTS?.resume() == true {
@@ -304,7 +318,7 @@ final class TTSEngine {
                 state.status = .playing
                 startSyncTimer()
                 publish()
-                schedulePrefetch(afterChapter: chapterIndex, segment: segmentIndex)
+                if let currentPage { schedulePrefetch(after: currentPage) }
                 return
             } catch {
                 needsSynthesisOnResume = true
@@ -360,6 +374,7 @@ final class TTSEngine {
         let resolved = KokoroVoiceCatalog.resolve(identifier).id
         guard resolved != state.voiceIdentifier else { return }
         state.voiceIdentifier = resolved
+        frameBudget = KokoroFrameBudget()
         clearPrefetchCache()
         persist { $0.ttsVoiceIdentifier = resolved }
         restartAtCurrentWord()
@@ -377,6 +392,7 @@ final class TTSEngine {
         }
         if voice != state.voiceIdentifier {
             state.voiceIdentifier = voice
+            frameBudget = KokoroFrameBudget()
             changed = true
         }
         guard changed else { return }
@@ -428,14 +444,40 @@ final class TTSEngine {
         KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
     }
 
-    private func prefetchKey(chapter: Int, segment: Int, offset: Int) -> PrefetchKey {
-        PrefetchKey(
-            chapter: chapter,
-            segment: segment,
-            offset: offset,
+    private func pageKey(for page: TTSSynthesisPage) -> PageKey {
+        PageKey(
+            page: page.id,
             voiceID: activeVoiceID,
             rateHundredths: Int((state.rate * 100).rounded())
         )
+    }
+
+    private func plannedPage(chapter: Int, segment: Int, offset: Int, budget: TTSPageBudget) -> TTSSynthesisPage? {
+        TTSSynthesisPager.page(
+            in: chapters[chapter], segmentIndex: segment, offset: offset,
+            budget: budget, isolated: isolatedSegments[chapter] ?? []
+        )
+    }
+
+    /// The first page after a start or seek, sized for the current speed.
+    private var openingBudget: TTSPageBudget {
+        .opening(maxBaseSeconds: frameBudget.maxBaseSeconds(
+            forFrames: frameBudget.openingMaxFrames,
+            speed: KokoroSpeedPlan(rate: state.rate).kokoroSpeed
+        ))
+    }
+
+    /// True when a failed page should be retried one segment at a time.
+    private static func shouldIsolate(_ page: TTSSynthesisPage, after error: Error) -> Bool {
+        guard page.spans.count > 1, let error = error as? KokoroServiceError else { return false }
+        switch error {
+        case .unpronounceableText, .synthesisFailed: return true
+        case .modelUnavailable: return false
+        }
+    }
+
+    private func isolate(_ page: TTSSynthesisPage) {
+        isolatedSegments[page.chapterIndex, default: []].formUnion(page.spans.map(\.segmentIndex))
     }
 
     private func cancelPrefetchTasks() {
@@ -457,7 +499,9 @@ final class TTSEngine {
         }
         systemVoiceTTS?.stop()
         playerNode.stop()
+        currentPage = nil
         currentClip = nil
+        timeline = nil
         activeTimingIndex = nil
         hasScheduledBuffer = false
         isBufferPaused = false
@@ -471,12 +515,12 @@ final class TTSEngine {
         prefetchOrder.removeAll()
     }
 
-    private func storePrefetch(_ clip: KokoroSynthesizedClip, for key: PrefetchKey) {
+    private func storePrefetch(_ clip: KokoroSynthesizedClip, for key: PageKey) {
         if prefetchCache[key] == nil {
             prefetchOrder.append(key)
         }
         prefetchCache[key] = clip
-        while prefetchOrder.count > 4 {
+        while prefetchOrder.count > Self.prefetchCacheLimit {
             let evicted = prefetchOrder.removeFirst()
             prefetchCache.removeValue(forKey: evicted)
         }
@@ -508,7 +552,12 @@ final class TTSEngine {
         return nil
     }
 
-    private func move(chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool, cause: TTSRepaintCause) {
+    /// `continuation` is true when this follows the previous page, which takes the steady
+    /// budget the prefetch planned with. Anything else starts with a short opening page.
+    private func move(
+        chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool,
+        cause: TTSRepaintCause, continuation: Bool = false
+    ) {
         guard state.isPresented else { return }
         cancelSpeech(cancelPrefetch: !preservePrefetch)
         guard let position = speakablePosition(chapter: chapter, segment: segment, offset: offset) else {
@@ -518,7 +567,6 @@ final class TTSEngine {
         chapterIndex = position.chapter
         segmentIndex = position.segment
         utf16Offset = position.offset
-        currentSliceStartOffset = position.offset
         reachedEnd = false
         let current = chapters[chapterIndex].segments[segmentIndex]
         wordRange = current.wordRanges.first { $0.location <= utf16Offset && utf16Offset < $0.end }?.nsRange
@@ -533,30 +581,38 @@ final class TTSEngine {
         }
         highlight(cause)
         if play {
-            beginSynthesizingCurrentSegment()
+            beginSynthesizingCurrentPage(budget: continuation ? .steady : openingBudget)
         } else {
             stopSyncTimer()
         }
         publish()
     }
 
-    private func beginSynthesizingCurrentSegment() {
+    private func beginSynthesizingCurrentPage(budget: TTSPageBudget) {
         let gen = generation
-        let chapter = chapterIndex
-        let segment = segmentIndex
-        let sliceOffset = utf16Offset
-        let segmentModel = chapters[chapter].segments[segment]
-        let sliceText = (segmentModel.text as NSString).substring(from: sliceOffset)
+        // The system voice speaks one segment at a time. With no page or timeline,
+        // finishing advances past this segment only.
         if AppEnvironment.current.tts == .systemOnly {
-            speakWithSystemVoice(sliceText: sliceText, sliceOffset: sliceOffset, generation: gen)
+            currentPage = nil
+            timeline = nil
+            let sliceOffset = utf16Offset
+            let segmentText = chapters[chapterIndex].segments[segmentIndex].text as NSString
+            speakWithSystemVoice(
+                sliceText: segmentText.substring(from: sliceOffset), sliceOffset: sliceOffset, generation: gen
+            )
             return
         }
-        let key = prefetchKey(chapter: chapter, segment: segment, offset: sliceOffset)
+        guard let page = plannedPage(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, budget: budget) else {
+            advanceAfterCurrentPage()
+            return
+        }
+        currentPage = page
+        let key = pageKey(for: page)
 
         // 1. Instant hit from completed lookahead cache.
         if let cached = prefetchCache.removeValue(forKey: key) {
             prefetchOrder.removeAll { $0 == key }
-            playClip(cached, generation: gen)
+            playClip(cached, page: page, generation: gen)
             return
         }
 
@@ -599,10 +655,10 @@ final class TTSEngine {
                     }
                 } else {
                     clip = try await svc.synthesize(
-                        sliceText: sliceText,
-                        sliceUTF16Offset: sliceOffset,
+                        text: page.text,
                         voiceID: voiceID,
-                        rate: rate
+                        rate: rate,
+                        allowShortClipPadding: page.spans.count == 1
                     )
                 }
                 guard !Task.isCancelled else { return }
@@ -610,7 +666,7 @@ final class TTSEngine {
                     guard let self, self.generation == gen,
                           self.state.isPresented, self.state.status == .playing else { return }
                     self.activeSynthesisTask = nil
-                    self.playClip(clip, generation: gen)
+                    self.playClip(clip, page: page, generation: gen)
                 }
             } catch is CancellationError {
                 return
@@ -620,9 +676,19 @@ final class TTSEngine {
                     guard let self, self.generation == gen,
                           self.state.isPresented, self.state.status == .playing else { return }
                     self.activeSynthesisTask = nil
+                    if Self.shouldIsolate(page, after: error) {
+                        // Plan the same spot again, now as single-segment pages.
+                        self.isolate(page)
+                        self.move(
+                            chapter: page.chapterIndex, segment: page.id.firstSegmentIndex,
+                            offset: page.id.startOffset, play: true, preservePrefetch: true,
+                            cause: .advance, continuation: true
+                        )
+                        return
+                    }
                     switch error {
                     case .unpronounceableText:
-                        self.advanceAfterCurrentSegment()
+                        self.advanceAfterCurrentPage()
                     case .synthesisFailed(let detail):
                         self.skipFailedSegment(detail)
                     case .modelUnavailable(let detail):
@@ -650,7 +716,7 @@ final class TTSEngine {
             return
         }
         onToast?("Skipped unreadable sentence")
-        advanceAfterCurrentSegment()
+        advanceAfterCurrentPage()
     }
 
     private func handleSynthesisFailure(_ message: String) {
@@ -716,12 +782,12 @@ final class TTSEngine {
         return format
     }
 
-    private func playClip(_ clip: KokoroSynthesizedClip, generation gen: UInt64) {
+    private func playClip(_ clip: KokoroSynthesizedClip, page: TTSSynthesisPage, generation gen: UInt64) {
         guard gen == generation, state.isPresented, state.status == .playing else { return }
         state.statusDetail = nil
 
         guard !clip.samples.isEmpty, clip.sampleRate > 0 else {
-            advanceAfterCurrentSegment()
+            advanceAfterCurrentPage()
             return
         }
 
@@ -752,19 +818,23 @@ final class TTSEngine {
             let token = playbackToken
             playerNode.stop()
 
+            let clock = TTSPageTimeline(page: page, pageTimings: clip.timings, rawDuration: clip.rawAudioDuration)
             currentClip = clip
+            timeline = clock
             activeTimingIndex = nil
             hasScheduledBuffer = true
             isBufferPaused = false
             finishedWhilePaused = false
             needsSynthesisOnResume = false
 
-            if let firstWord = clip.timings.first {
+            if let firstWord = clock.words.first {
                 activeTimingIndex = 0
-                utf16Offset = firstWord.utf16Range.location
-                wordRange = firstWord.utf16Range.nsRange
-                highlight(.advance)
+                select(firstWord)
+            } else {
+                segmentIndex = page.spans[0].segmentIndex
+                utf16Offset = page.spans[0].segmentStartOffset
             }
+            highlight(.advance)
 
             playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 DispatchQueue.main.async {
@@ -774,7 +844,7 @@ final class TTSEngine {
                               token == self.playbackToken,
                               self.state.isPresented else { return }
                         if self.state.status == .playing {
-                            self.advanceAfterCurrentSegment()
+                            self.advanceAfterCurrentPage()
                         } else if self.state.status == .paused {
                             self.hasScheduledBuffer = false
                             self.isBufferPaused = false
@@ -788,52 +858,67 @@ final class TTSEngine {
             consecutiveSynthesisFailures = 0
             startSyncTimer()
             publish()
-            schedulePrefetch(afterChapter: chapterIndex, segment: segmentIndex)
+            // A padded clip's frames include the stretched pause.
+            if !clip.wasPadded {
+                frameBudget.observe(
+                    baseSeconds: TTSTimeEstimator.baseDuration(for: page.text),
+                    speed: clip.speedPlan.kokoroSpeed,
+                    acousticFrames: clip.acousticFrames
+                )
+            }
+            schedulePrefetch(after: page)
         } catch {
             handleSynthesisFailure("Read Aloud paused: \(error.localizedDescription)")
         }
     }
 
-    private func advanceAfterCurrentSegment() {
-        guard chapters.indices.contains(chapterIndex),
-              chapters[chapterIndex].segments.indices.contains(segmentIndex) else {
+    /// Where the page after `page` is looked for.
+    private func endPosition(of page: TTSSynthesisPage) -> (chapter: Int, segment: Int, offset: Int) {
+        let last = chapters[page.chapterIndex].segments[page.lastSegmentIndex]
+        return (page.chapterIndex, page.lastSegmentIndex, last.utf16Length)
+    }
+
+    private func advanceAfterCurrentPage() {
+        // Read before `move`, which clears the current page.
+        let end: (chapter: Int, segment: Int, offset: Int)
+        if let currentPage {
+            end = endPosition(of: currentPage)
+        } else if chapters.indices.contains(chapterIndex),
+                  chapters[chapterIndex].segments.indices.contains(segmentIndex) {
+            end = (chapterIndex, segmentIndex, chapters[chapterIndex].segments[segmentIndex].utf16Length)
+        } else {
             finishAtEnd()
             return
         }
-        let length = chapters[chapterIndex].segments[segmentIndex].utf16Length
-        move(chapter: chapterIndex, segment: segmentIndex, offset: length, play: true, preservePrefetch: true, cause: .advance)
+        move(
+            chapter: end.chapter, segment: end.segment, offset: end.offset,
+            play: true, preservePrefetch: true, cause: .advance, continuation: true
+        )
     }
 
-    private func schedulePrefetch(afterChapter chapter: Int, segment: Int) {
+    /// Synthesizes the two pages after `page` ahead of time.
+    private func schedulePrefetch(after page: TTSSynthesisPage) {
         guard state.isPresented, state.status == .playing else { return }
 
-        var targets: [(chapter: Int, segment: Int, offset: Int, text: String, key: PrefetchKey)] = []
-        var cursorChapter = chapter
-        var cursorSegment = segment
+        var targets: [PrefetchTarget] = []
+        var previous = page
         for _ in 0..<2 {
-            guard chapters.indices.contains(cursorChapter),
-                  chapters[cursorChapter].segments.indices.contains(cursorSegment) else { break }
-            let endOffset = chapters[cursorChapter].segments[cursorSegment].utf16Length
-            guard let next = speakablePosition(chapter: cursorChapter, segment: cursorSegment, offset: endOffset) else { break }
-            let key = prefetchKey(chapter: next.chapter, segment: next.segment, offset: next.offset)
-            let text = (chapters[next.chapter].segments[next.segment].text as NSString).substring(from: next.offset)
-            targets.append((next.chapter, next.segment, next.offset, text, key))
-            cursorChapter = next.chapter
-            cursorSegment = next.segment
+            let end = endPosition(of: previous)
+            guard let next = speakablePosition(chapter: end.chapter, segment: end.segment, offset: end.offset),
+                  let planned = plannedPage(chapter: next.chapter, segment: next.segment, offset: next.offset, budget: .steady)
+            else { break }
+            targets.append(PrefetchTarget(page: planned, key: pageKey(for: planned)))
+            previous = planned
         }
 
-        let desiredKeys = Set(targets.map(\.key))
-        // Keep any in-flight prefetch if it matches one of our desired lookahead segments.
-        let preservedKey: PrefetchKey?
-        let preservedTask: Task<KokoroSynthesizedClip, Error>?
-        if let activeKey = activePrefetchKey, desiredKeys.contains(activeKey), let activeTask = activePrefetchTask {
-            preservedKey = activeKey
-            preservedTask = activeTask
+        // Keep any in-flight prefetch if it matches one of our desired lookahead pages.
+        let preserved: (target: PrefetchTarget, task: Task<KokoroSynthesizedClip, Error>)?
+        if let activeTask = activePrefetchTask, let target = targets.first(where: { $0.key == activePrefetchKey }) {
+            preserved = (target, activeTask)
             prefetchDriverTask?.cancel()
             prefetchDriverTask = nil
         } else {
-            preservedKey = nil
-            preservedTask = nil
+            preserved = nil
             cancelPrefetchTasks()
         }
 
@@ -848,22 +933,15 @@ final class TTSEngine {
 
         prefetchDriverTask = Task { [weak self] in
             // Finish any preserved in-flight prefetch first so its work is stored and never wasted.
-            if let preservedKey, let preservedTask {
-                if let clip = try? await preservedTask.value, !Task.isCancelled {
-                    await MainActor.run { [weak self] in
-                        guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return }
-                        if self.activePrefetchKey == preservedKey {
-                            self.activePrefetchKey = nil
-                            self.activePrefetchTask = nil
-                        }
-                        self.storePrefetch(clip, for: preservedKey)
-                    }
-                }
+            if let preserved {
+                let result = await preserved.task.result
+                guard !Task.isCancelled,
+                      self?.completePrefetch(result, for: preserved.target, generation: prefetchGen) == true else { return }
             }
 
             for target in pendingTargets {
                 guard !Task.isCancelled else { return }
-                if target.key == preservedKey { continue }
+                if target.key == preserved?.target.key { continue }
 
                 let alreadyCached = await MainActor.run { [weak self] () -> Bool in
                     guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return true }
@@ -873,10 +951,10 @@ final class TTSEngine {
 
                 let synthTask = Task<KokoroSynthesizedClip, Error> {
                     try await svc.synthesize(
-                        sliceText: target.text,
-                        sliceUTF16Offset: target.offset,
+                        text: target.page.text,
                         voiceID: voiceID,
-                        rate: rate
+                        rate: rate,
+                        allowShortClipPadding: target.page.spans.count == 1
                     )
                 }
 
@@ -891,28 +969,34 @@ final class TTSEngine {
                     return
                 }
 
-                do {
-                    let clip = try await synthTask.value
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run { [weak self] in
-                        guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return }
-                        if self.activePrefetchKey == target.key {
-                            self.activePrefetchKey = nil
-                            self.activePrefetchTask = nil
-                        }
-                        self.storePrefetch(clip, for: target.key)
-                    }
-                } catch {
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        if self.activePrefetchKey == target.key {
-                            self.activePrefetchKey = nil
-                            self.activePrefetchTask = nil
-                        }
-                    }
-                    if Task.isCancelled { return }
-                }
+                let result = await synthTask.result
+                guard !Task.isCancelled,
+                      self?.completePrefetch(result, for: target, generation: prefetchGen) == true else { return }
             }
+        }
+    }
+
+    /// Files a finished lookahead page. False means the driver that awaited it must stop.
+    private func completePrefetch(
+        _ result: Result<KokoroSynthesizedClip, Error>, for target: PrefetchTarget, generation gen: UInt64
+    ) -> Bool {
+        guard prefetchGeneration == gen, state.isPresented else { return false }
+        if activePrefetchKey == target.key {
+            activePrefetchKey = nil
+            activePrefetchTask = nil
+        }
+        switch result {
+        case .success(let clip):
+            storePrefetch(clip, for: target.key)
+            return true
+        case .failure(let error):
+            guard Self.shouldIsolate(target.page, after: error) else { return true }
+            isolate(target.page)
+            // Later targets were planned around the failed page. Plan them again so the
+            // single-segment pages are ready before the playing page ends. Without a
+            // buffer, the page being synthesized schedules this itself.
+            if hasScheduledBuffer, let currentPage { schedulePrefetch(after: currentPage) }
+            return false
         }
     }
 
@@ -965,34 +1049,31 @@ final class TTSEngine {
     /// A nil `cause` paints without ever scrolling, for the last refresh before a pause.
     private func refreshFromPlaybackClock(forceHighlight: Bool, cause: TTSRepaintCause? = .advance) {
         guard state.status == .playing,
-              let clip = currentClip,
+              let timeline,
               chapters.indices.contains(chapterIndex),
-              chapters[chapterIndex].segments.indices.contains(segmentIndex),
               let playbackSec = currentBufferPlaybackTime() else { return }
 
         var shouldPublish = false
-        if let idx = KokoroWordAligner.activeWordIndex(at: playbackSec, in: clip.timings, leadSeconds: 0),
+        if let idx = timeline.activeWordIndex(at: playbackSec),
            forceHighlight || idx != activeTimingIndex {
             activeTimingIndex = idx
-            let timing = clip.timings[idx]
-            utf16Offset = timing.utf16Range.location
-            wordRange = timing.utf16Range.nsRange
+            select(timeline.words[idx])
             highlight(cause)
             shouldPublish = true
         }
 
-        let chapter = chapters[chapterIndex]
-        let segment = chapter.segments[segmentIndex]
-        let startBase = chapter.baseTime(segmentIndex: segmentIndex, utf16Offset: currentSliceStartOffset)
-        let endBase = chapter.baseTime(segmentIndex: segmentIndex, utf16Offset: segment.utf16Length)
-        let duration = max(clip.rawAudioDuration, 0.001)
-        let fraction = min(max(playbackSec / duration, 0), 1)
-        let projected = startBase + fraction * max(endBase - startBase, 0)
+        let projected = timeline.baseElapsed(at: playbackSec, in: chapters[chapterIndex])
         if abs(projected - state.elapsed) >= 0.05 || shouldPublish {
             state.elapsed = max(state.elapsed, projected)
             shouldPublish = true
         }
         if shouldPublish { publish() }
+    }
+
+    private func select(_ word: TTSPageWordTiming) {
+        segmentIndex = word.segmentIndex
+        utf16Offset = word.utf16RangeInSegment.location
+        wordRange = word.utf16RangeInSegment.nsRange
     }
 
     private func resetElapsed() {
@@ -1056,7 +1137,7 @@ final class TTSEngine {
             },
             onFinish: { [weak self] in
                 guard let self, self.generation == gen, self.state.isPresented, self.state.status == .playing else { return }
-                self.advanceAfterCurrentSegment()
+                self.advanceAfterCurrentPage()
             }
         )
     }
