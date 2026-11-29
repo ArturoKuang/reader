@@ -3,18 +3,19 @@ import ReaderCore
 import ReaderSync
 
 final class IngestTrackingTests: XCTestCase {
-    private func snapshot(page: Int = 1, data: Data = Data()) -> BookSyncSnapshot {
+    private func snapshot(page: Int = 1, sha256: String = "abc") -> BookSyncSnapshot {
         BookSyncSnapshot(
-            fileURL: URL(fileURLWithPath: "/tmp/book.pdf"), fileData: data, format: "pdf", title: "book", docId: nil,
-            highlights: [], notes: [], words: [], isPDF: true, page: page, pdfPoint: nil, cfi: nil
+            fileURL: URL(fileURLWithPath: "/tmp/book.pdf"), sha256: sha256, fileSize: 10, format: "pdf",
+            title: "book", docId: nil, highlights: [], notes: [], words: [], locator: .pdf(page: page)
         )
     }
 
-    func testSignatureFollowsTheFileAndTheContentButNotTheBytes() {
+    func testSignatureFollowsTheFileAndTheContent() {
         let stamp = BookFileStamp(size: 10, modified: Date(timeIntervalSince1970: 1), inode: 1)
         let base = BookIngestSignature(file: stamp, snapshot: snapshot())
-        XCTAssertEqual(base, BookIngestSignature(file: stamp, snapshot: snapshot(data: Data("bytes".utf8))))
+        XCTAssertEqual(base, BookIngestSignature(file: stamp, snapshot: snapshot(sha256: "sha256:abc")))
         XCTAssertNotEqual(base, BookIngestSignature(file: stamp, snapshot: snapshot(page: 2)))
+        XCTAssertNotEqual(base, BookIngestSignature(file: stamp, snapshot: snapshot(sha256: "def")))
         var touched = stamp
         touched.modified = Date(timeIntervalSince1970: 2)
         XCTAssertNotEqual(base, BookIngestSignature(file: touched, snapshot: snapshot()))

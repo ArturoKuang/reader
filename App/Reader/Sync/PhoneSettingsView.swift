@@ -2,9 +2,14 @@ import SwiftUI
 import ReaderSync
 
 struct PhoneSettingsView: View {
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return formatter
+    }()
+
     @ObservedObject var controller = SyncController.shared
     @State private var secondsLeft: Int = 0
-    let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ScrollView(.vertical) {
@@ -26,29 +31,50 @@ struct PhoneSettingsView: View {
             Task { await controller.refreshDevices() }
             updateCountdown()
         }
-        .onReceive(timer) { _ in updateCountdown() }
+        .task(id: controller.issuedQR?.token) {
+            guard controller.issuedQR != nil else {
+                secondsLeft = 0
+                return
+            }
+            updateCountdown()
+            while !Task.isCancelled && controller.issuedQR != nil && secondsLeft > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                updateCountdown()
+            }
+        }
     }
 
-    private var isOffline: Bool { controller.status.state == .error }
+    private var isUnreachable: Bool { controller.status.state == .error }
+
+    private var connectionHeadline: String {
+        switch controller.status.state {
+        case .error: return "Can't reach Mac mini"
+        case .storageFull: return "Mac mini storage is full"
+        case .conflict: return "Versions need review"
+        case .offline: return "Not connected yet"
+        case .syncing, .synced: return "Connected over Tailscale"
+        }
+    }
 
     private var connectionRow: some View {
-        HStack {
+        let statusColor = Color(hex: controller.status.state.dotHex)
+        return HStack {
             Circle()
-                .fill(Color(hex: isOffline ? "EB5757" : "27AE60"))
+                .fill(statusColor)
                 .frame(width: 9, height: 9)
             VStack(alignment: .leading, spacing: 2) {
-                Text(isOffline ? "Can't reach Mac mini" : "Connected over Tailscale")
+                Text(connectionHeadline)
                     .font(.headline)
                 Text(controller.status.hostCaption)
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if isOffline {
+            if isUnreachable {
                 Button("Retry") { Task { await controller.retry() } }
             } else {
                 Text(controller.status.label)
-                    .foregroundStyle(Color(hex: "27AE60"))
+                    .foregroundStyle(statusColor)
             }
         }
         .padding(14)
@@ -65,17 +91,17 @@ struct PhoneSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if controller.issuedQR == nil && !isOffline {
+                if controller.issuedQR == nil && !isUnreachable {
                     Button("Show QR code") { Task { await controller.showPhoneQR() } }
                         .keyboardShortcut(.defaultAction)
                 }
             }
-            if isOffline {
+            if isUnreachable {
                 Text("Pairing needs the Mac mini online. Check Tailscale, then retry.")
                     .font(.subheadline)
                     .foregroundStyle(.red)
             }
-            if let qr = controller.issuedQR, !isOffline {
+            if controller.issuedQR != nil && !isUnreachable {
                 HStack(alignment: .center, spacing: 20) {
                     ZStack {
                         Color.white
@@ -125,7 +151,7 @@ struct PhoneSettingsView: View {
                 }
             }
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
-            Text("Revoking removes the phone's token immediately. Highlights already synced stay in your vault.")
+            Text("Revoking removes the device's token immediately. Highlights already synced stay in your vault.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -143,7 +169,7 @@ struct PhoneSettingsView: View {
             Spacer()
             if device.deviceId != controller.macDeviceId {
                 if controller.confirmRevokeId == device.deviceId {
-                    Text("Stop syncing this phone?")
+                    Text(device.isPhone ? "Stop syncing this phone?" : "Stop syncing this Mac?")
                         .font(.caption)
                         .foregroundStyle(.red)
                     Button("Revoke access") { Task { await controller.revoke(device.deviceId) } }
@@ -167,9 +193,7 @@ struct PhoneSettingsView: View {
         default: platform = device.platform.capitalized
         }
         if let seen = device.lastSeenAt {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .short
-            return "\(platform) · Synced \(formatter.localizedString(for: seen, relativeTo: Date()))"
+            return "\(platform) · Synced \(Self.relativeFormatter.localizedString(for: seen, relativeTo: Date()))"
         }
         return platform
     }

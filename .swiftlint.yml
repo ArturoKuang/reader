@@ -1,0 +1,45 @@
+# High-signal SwiftLint configuration for Reader.
+# Focuses on bug prevention, memory-safety footguns, and performance clarity
+# without noisy formatting churn.
+only_rules:
+  - duplicate_imports
+  - identical_operands
+  - weak_delegate
+  - class_delegate_protocol
+  - unowned_variable_capture
+  - self_in_property_initialization
+  - unavailable_function
+  - unused_control_flow_label
+  - unused_setter_value
+  - unused_optional_binding
+  - redundant_discardable_let
+  - unneeded_break_in_switch
+  - void_return
+  - empty_count
+  - contains_over_filter_count
+  - contains_over_first_not_nil
+  - first_where
+  - last_where
+  - reduce_boolean
+  - flatmap_over_map_reduce
+  - legacy_cggeometry_functions
+  - legacy_constant
+  - legacy_constructor
+  - legacy_nsgeometry_functions
+  - computed_accessors_order
+  - discouraged_direct_init
+  - ns_number_init_as_function_reference
+  - xctfail_message
+  - strong_iboutlet
+  - valid_ibinspectable
+  - redundant_nil_coalescing
+  - nsobject_prefer_isequal
+  - superfluous_disable_command
+  - fatal_error_message
+  - empty_xctest_method
+  - private_unit_test
+
+included:
+  - Packages/ReaderCore/Sources
+  - Packages/ReaderSync/Sources
+  - App/Reader

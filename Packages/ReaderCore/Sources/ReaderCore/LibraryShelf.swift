@@ -19,10 +19,15 @@ public struct LibraryShelfSummary: Equatable, Sendable {
             guard let entry = entries.first else { continue }
             let statePath = Paths.join(entry.sidecarPath, "state.json")
             let state = (try? fs.read(statePath)).flatMap { try? JSONDecoder().decode(ViewState.self, from: $0) }
-            result[path] = LibraryShelfSummary(
-                vaultBacked: entries.contains { $0.vaultBookFolder != nil },
-                page: state.flatMap { $0.page > 1 ? $0.page : nil }
-            )
+            let vaultBacked = entries.contains { $0.vaultBookFolder != nil }
+                || fs.exists(Paths.join(entry.sidecarPath, ".reader-state.json"))
+            var page = state.flatMap { $0.page > 1 ? $0.page : nil }
+            if page == nil, vaultBacked {
+                let folder = entry.vaultBookFolder ?? entry.sidecarPath
+                let saved = VaultBookSettings.load(bookFolder: folder, fs: fs).view.page
+                if saved > 1 { page = saved }
+            }
+            result[path] = LibraryShelfSummary(vaultBacked: vaultBacked, page: page)
         }
         return result
     }

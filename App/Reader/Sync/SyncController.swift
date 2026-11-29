@@ -5,26 +5,37 @@ import ReaderCore
 import ReaderSync
 import SwiftUI
 
+struct WaitingBookSummary: Identifiable, Equatable {
+    let sha256: String
+    let title: String
+    let filename: String
+    let size: Int
+    var id: String { sha256 }
+}
+
 @MainActor
 final class SyncController: ObservableObject {
     static let shared = SyncController()
 
     @Published private(set) var status = SyncStatusSnapshot(state: .offline, hostCaption: SyncClientConfiguration.productionBaseURL.host ?? "")
     @Published private(set) var devices: [PairedDevice] = []
+    @Published private(set) var openConflicts: [OpenConflict] = []
+    @Published private(set) var waitingBooks: [WaitingBookSummary] = []
     @Published private(set) var issuedQR: IssuedPairingToken?
     @Published private(set) var qrImage: NSImage?
     @Published var confirmRevokeId: String?
-    @Published var showingConflictReview = false
     @Published var lastMessage: String = ""
 
     let engine: SyncEngine?
     private var timer: Timer?
     private var openSessions: [ObjectIdentifier: WeakSession] = [:]
-    private var pendingApply = false
+    private var debouncedSyncTask: Task<Void, Never>?
     private var isSyncing = false
     /// A book changed while a pass was running, so one more pass follows it.
     private var syncAgain = false
-    /// What was last ingested for each open book, so unchanged files are not read again.
+    /// Changed books the next pass must ingest, held so one closed in the meantime is not lost.
+    private var changedSessions: [ObjectIdentifier: ReaderSession] = [:]
+    /// What was last ingested for each open book, so unchanged books are not ingested again.
     private var ingested: [ObjectIdentifier: IngestedBook] = [:]
 
     private struct IngestedBook {
@@ -81,39 +92,52 @@ final class SyncController: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = nil
     }
 
     func register(_ session: ReaderSession) {
-        ingested[ObjectIdentifier(session)] = nil
-        openSessions[ObjectIdentifier(session)] = WeakSession(session: session)
-        let existing = session.onSyncNeeded
-        session.onSyncNeeded = { [weak self, weak session] in
-            existing?()
-            guard let self, let session else { return }
-            Task { @MainActor in
-                await self.sessionDidChange(session)
+        let key = ObjectIdentifier(session)
+        let alreadyRegistered = openSessions[key]?.session != nil
+        ingested[key] = nil
+        openSessions[key] = WeakSession(session: session)
+        if !alreadyRegistered {
+            session.onSyncNeeded = { [weak self, weak session] in
+                guard let self, let session else { return }
+                Task { @MainActor in
+                    self.scheduleDebouncedSync(for: session)
+                }
             }
         }
         Task { await applyPulledRecords(to: session) }
     }
 
     func unregister(_ session: ReaderSession) {
-        openSessions[ObjectIdentifier(session)] = nil
+        openSessions.removeValue(forKey: ObjectIdentifier(session))
         ingested[ObjectIdentifier(session)] = nil
+        session.onSyncNeeded = nil
     }
 
     func refreshStatus() {
         guard let engine else { return }
         status = engine.status()
         devices = engine.devices
-        if showingConflictReview == false, status.state == .conflict, status.conflictCount > 0 {
-            // chip click opens the sheet; don't auto-present
+        openConflicts = engine.conflicts()
+        waitingBooks = engine.waitingBooks().map {
+            WaitingBookSummary(sha256: $0.sha256, title: $0.title, filename: $0.filename, size: $0.size)
         }
     }
 
-    /// Runs one sync pass. A call made while a pass is running returns at once.
+    /// Runs one sync pass. A call made while a pass is running returns at once, and
+    /// another pass follows if a book changed.
     func syncNow() async {
-        guard let engine, !isSyncing else { return }
+        guard let engine else { return }
+        if isSyncing {
+            if !changedSessions.isEmpty { syncAgain = true }
+            return
+        }
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = nil
         isSyncing = true
         defer { isSyncing = false }
         repeat {
@@ -123,12 +147,19 @@ final class SyncController: ObservableObject {
     }
 
     private func runSyncPass(_ engine: SyncEngine) async {
+        // Every open book, plus changed books that were closed before this pass.
+        var sessions = changedSessions
+        changedSessions = [:]
+        for session in liveSessions() {
+            sessions[ObjectIdentifier(session)] = session
+        }
+        let pending = sessions.compactMapValues { pendingIngest(for: $0, engine: engine) }
         do {
-            // Ingest every open book, then push/pull.
-            for session in liveSessions() {
-                try await ingestIfChanged(session, engine: engine)
+            // Ingest what changed, then push/pull.
+            try await engine.sync(snapshots: pending.values.map(\.snapshot))
+            for (id, item) in pending where openSessions[id] != nil {
+                ingested[id] = item.record
             }
-            try await engine.sync()
             lastMessage = ""
             for session in liveSessions() {
                 await applyPulledRecords(to: session)
@@ -202,7 +233,7 @@ final class SyncController: ObservableObject {
         refreshStatus()
     }
 
-    func conflicts() -> [OpenConflict] { engine?.conflicts() ?? [] }
+    func conflicts() -> [OpenConflict] { openConflicts }
 
     func resolve(conflict: OpenConflict, choice: ConflictChoice) async {
         guard let engine else { return }
@@ -218,87 +249,77 @@ final class SyncController: ObservableObject {
             lastMessage = error.localizedDescription
         }
         refreshStatus()
-        if conflicts().isEmpty {
-            showingConflictReview = false
-        }
-    }
-
-    func handleChipClick() {
-        if status.state == .conflict, status.conflictCount > 0 {
-            showingConflictReview = true
-        }
     }
 
     // MARK: - Session
 
-    private func sessionDidChange(_ session: ReaderSession) async {
-        guard let engine else { return }
-        // Ingest now, because the book may be closed before the next pass.
-        do {
-            try await ingestIfChanged(session, engine: engine)
-        } catch let error as SyncAPIError {
-            lastMessage = error.message
-            refreshStatus()
-            return
-        } catch {
-            lastMessage = error.localizedDescription
-            refreshStatus()
-            return
-        }
-        if isSyncing {
-            syncAgain = true
-        } else {
-            await syncNow()
+    private func scheduleDebouncedSync(for session: ReaderSession) {
+        guard engine != nil else { return }
+        changedSessions[ObjectIdentifier(session)] = session
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            // Cleared first, so the pass does not cancel the task it runs in.
+            self.debouncedSyncTask = nil
+            await self.syncNow()
         }
     }
 
-    /// Reads and ingests the book only if its file or annotations changed since last
-    /// time, or the engine still owes the server something from it.
-    private func ingestIfChanged(_ session: ReaderSession, engine: SyncEngine) async throws {
-        // The stamp is taken before the read, so a write in between is seen next time.
-        guard let stamp = BookFileStamp(url: session.bookURL) else { return }
-        var snapshot = snapshot(from: session)
-        let signature = BookIngestSignature(file: stamp, snapshot: snapshot)
-        let id = ObjectIdentifier(session)
-        if let last = ingested[id], last.signature == signature, !engine.needsReingest(sha256: last.sha256) { return }
-        guard let data = try? Data(contentsOf: session.bookURL) else { return }
-        snapshot.fileData = data
-        try await engine.ingest(snapshot)
-        if openSessions[id] != nil {
-            ingested[id] = IngestedBook(signature: signature, sha256: snapshot.sha256)
-        }
+    /// The book's snapshot, if its file or annotations changed since it was last
+    /// ingested, or the engine still owes the server something from it.
+    private func pendingIngest(for session: ReaderSession, engine: SyncEngine) -> (snapshot: BookSyncSnapshot, record: IngestedBook)? {
+        guard let stamp = BookFileStamp(url: session.bookURL), let snapshot = snapshot(from: session) else { return nil }
+        let record = IngestedBook(signature: BookIngestSignature(file: stamp, snapshot: snapshot), sha256: snapshot.sha256)
+        if let last = ingested[ObjectIdentifier(session)], last.signature == record.signature,
+           !engine.needsReingest(sha256: last.sha256) { return nil }
+        return (snapshot, record)
     }
 
     private func liveSessions() -> [ReaderSession] {
-        openSessions.values.compactMap(\.session)
+        var result: [ReaderSession] = []
+        var staleKeys: [ObjectIdentifier] = []
+        for (key, wrapper) in openSessions {
+            if let session = wrapper.session {
+                result.append(session)
+            } else {
+                staleKeys.append(key)
+            }
+        }
+        for key in staleKeys {
+            openSessions.removeValue(forKey: key)
+        }
+        return result
     }
 
-    /// Everything but the file's bytes, which the caller reads only when needed.
-    private func snapshot(from session: ReaderSession) -> BookSyncSnapshot {
+    /// Nil for books that do not sync. Never reads the file's bytes.
+    private func snapshot(from session: ReaderSession) -> BookSyncSnapshot? {
+        guard !session.isMarkdown else { return nil }
         let url = session.bookURL
         let format = session.isPDF ? "pdf" : "epub"
         let docId = session.isPDF ? session.package.notes.frontMatter.pdfID : session.package.notes.frontMatter.epubID
-        let point: (x: Double, y: Double)? = nil
+        let fileSize = session.bookData.count
+        let locator: SyncLocator = session.isPDF
+            ? .pdf(page: session.package.state.page)
+            : .epub(cfi: EPUBPosition.chapterStart(cfi: session.currentEPUBCFI()))
         return BookSyncSnapshot(
             fileURL: url,
-            fileData: Data(),
+            sha256: session.fingerprint,
+            fileSize: fileSize,
             format: format,
             title: url.deletingPathExtension().lastPathComponent,
             docId: docId,
             highlights: session.package.highlights.highlights,
             notes: session.package.notes.notes,
             words: session.package.words.words,
-            isPDF: session.isPDF,
-            page: session.isPDF ? session.package.state.page : nil,
-            pdfPoint: point,
-            cfi: session.isPDF ? nil : EPUBPosition.chapterStart(cfi: session.currentEPUBCFI())
+            locator: locator
         )
     }
 
     private func applyPulledRecords(to session: ReaderSession) async {
-        guard let engine else { return }
+        guard let engine, !session.isMarkdown else { return }
         let fingerprint = session.fingerprint
-        let sha = fingerprint.replacingOccurrences(of: "sha256:", with: "")
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
         // Apply only newly pulled records for this book, skipping any record that is
         // currently locally deleted or dirty in SyncStore so deleted notes cannot resurrect.
@@ -318,33 +339,36 @@ final class SyncController: ObservableObject {
 
     func applyOpeningPosition(to session: ReaderSession) {
         // Positions apply only when a book is opened, never mid-session.
-        guard let engine else { return }
+        guard let engine, !session.isMarkdown else { return }
         let fingerprint = session.fingerprint
-        let sha = fingerprint.replacingOccurrences(of: "sha256:", with: "")
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
         // Highest seq wins; toast if the source is another device and the spot differs.
-        // Stored as applied records of kind position.
-        let positions = engine.appliedRecords.filter { $0.kind == .position && ($0.bookId == bookId || $0.bookId == fingerprint) && !$0.deleted }
+        let positions = engine.positions(forBookIds: [bookId, fingerprint])
         guard let newest = positions.max(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) else { return }
         guard newest.deviceId != engine.macDeviceId else { return }
-        let locator = newest.payload?["locator"] as? [String: Any]
-        if session.isPDF {
-            let page = locator?["page"] as? Int ?? (locator?["page"] as? NSNumber)?.intValue
-            if let page, abs(page - session.package.state.page) > 0 {
+        guard let locator = newest.positionLocator else { return }
+        let device = engine.devices.first { $0.deviceId == newest.deviceId }
+        let deviceLabel = device?.isPhone == true ? "your phone" : (device?.name ?? "another device")
+        switch locator {
+        case .pdf(let page, _) where session.isPDF:
+            if page >= 1, page <= session.pageCount, abs(page - session.package.state.page) > 0 {
                 let previous = session.package.state.page
                 session.package.state.page = page
                 session.page = page
-                let device = engine.devices.first { $0.deviceId == newest.deviceId }
-                let name = device?.kind == "phone" ? "your phone" : (device?.name ?? "another device")
-                session.showToast("Opened where you left off on \(name) · Back to p. \(previous)")
+                session.showToast("Opened where you left off on \(deviceLabel) · Back to p. \(previous)")
             }
-        } else if let cfi = locator?["cfi"] as? String {
-            if !EPUBPosition.sameChapter(cfi, session.currentEPUBCFI()) {
-                // Chapter-only landing in v1; the EPUB view uses state via the session if it already tracks CFI.
-                let device = engine.devices.first { $0.deviceId == newest.deviceId }
-                let name = device?.kind == "phone" ? "your phone" : (device?.name ?? "another device")
-                session.showToast("Opened where you left off on \(name)")
+        case .epub(let cfi, _) where session.isEPUB:
+            if !EPUBPosition.sameChapter(cfi, session.currentEPUBCFI()),
+               let parsed = EPUBCFI(value: cfi),
+               let spine = parsed.spineIndex {
+                let targetPage = min(max(spine + 1, 1), session.pageCount)
+                session.package.state.page = targetPage
+                session.page = targetPage
+                session.showToast("Opened where you left off on \(deviceLabel)")
             }
+        case .pdf, .epub, .other:
+            break
         }
     }
 }

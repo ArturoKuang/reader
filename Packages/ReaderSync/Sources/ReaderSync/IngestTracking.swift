@@ -28,33 +28,29 @@ public struct BookFileStamp: Equatable, Sendable {
 public struct BookIngestSignature: Equatable, Sendable {
     private let file: BookFileStamp
     private let fileURL: URL
+    private let sha256: String
+    private let fileSize: Int
     private let format: String
     private let title: String
     private let docId: String?
     private let highlights: [HighlightEntry]
     private let notes: [NoteEntry]
     private let words: [WordEntry]
-    private let isPDF: Bool
-    private let page: Int?
-    private let pointX: Double?
-    private let pointY: Double?
-    private let cfi: String?
+    private let locator: SyncLocator
 
-    /// `snapshot.fileData` is ignored and may be empty.
+    /// Never reads the book's bytes.
     public init(file: BookFileStamp, snapshot: BookSyncSnapshot) {
         self.file = file
         fileURL = snapshot.fileURL
+        sha256 = snapshot.sha256
+        fileSize = snapshot.fileSize
         format = snapshot.format
         title = snapshot.title
         docId = snapshot.docId
         highlights = snapshot.highlights
         notes = snapshot.notes
         words = snapshot.words
-        isPDF = snapshot.isPDF
-        page = snapshot.page
-        pointX = snapshot.pdfPoint?.x
-        pointY = snapshot.pdfPoint?.y
-        cfi = snapshot.cfi
+        locator = snapshot.locator
     }
 }
 

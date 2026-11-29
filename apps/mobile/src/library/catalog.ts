@@ -1,11 +1,11 @@
 import { progressRatio, type BookProgress } from "./progress";
-import type { BookListItem } from "../sync/wire";
+import type { BookListItem, KnownBookFormat } from "../sync/wire";
 
 export type LibrarySource = "sample" | "synced" | "both";
 
 export interface SampleBookSpec {
   title: string;
-  format: "pdf" | "epub";
+  format: KnownBookFormat;
   fingerprint: string;
   sha256: string;
   size: number;
@@ -17,7 +17,7 @@ export interface SampleBookSpec {
 export interface LibraryBook {
   id: string;
   title: string;
-  format: "pdf" | "epub";
+  format: KnownBookFormat;
   fingerprint: string;
   sha256: string;
   size: number;
@@ -49,8 +49,12 @@ export interface BuildLibraryInput {
   cachedSha: ReadonlySet<string>;
 }
 
-function asFormat(value: string): "pdf" | "epub" {
-  return value.toLowerCase() === "epub" ? "epub" : "pdf";
+/** Parses formats this phone can render; returns null for unknown future formats instead of misclassifying as PDF. */
+export function parseBookFormat(value: string): KnownBookFormat | null {
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "pdf") return "pdf";
+  if (normalized === "epub") return "epub";
+  return null;
 }
 
 function shaOf(fingerprintOrSha: string): string {
@@ -100,7 +104,9 @@ function fromSample(
   };
 }
 
-function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook {
+function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook | null {
+  const format = parseBookFormat(item.format);
+  if (!format) return null;
   const id = item.bookId;
   const sha = shaOf(item.sha256 || id);
   const counts = countsFor(input.counts, id);
@@ -109,7 +115,7 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook {
   return {
     id,
     title: item.title || item.filename || "Untitled",
-    format: asFormat(item.format),
+    format,
     fingerprint: bookIdOf(sha),
     sha256: sha,
     size: item.size,
@@ -148,7 +154,8 @@ export function buildLibrary(input: BuildLibraryInput): LibraryBook[] {
   for (const item of input.remote) {
     const sha = shaOf(item.sha256 || item.bookId);
     if (used.has(item.bookId) || used.has(sha)) continue;
-    books.push(fromRemote(item, input));
+    const mapped = fromRemote(item, input);
+    if (mapped) books.push(mapped);
   }
   return books.sort((left, right) => {
     if (right.lastReadAt !== left.lastReadAt) return right.lastReadAt - left.lastReadAt;

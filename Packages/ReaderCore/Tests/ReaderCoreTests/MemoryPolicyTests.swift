@@ -63,4 +63,17 @@ final class MemoryPolicyTests: XCTestCase {
             "/b/linked.pdf": LibraryShelfSummary(vaultBacked: true, page: nil),
         ])
     }
+
+    func testShelfSummariesFallBackToTheVaultStateFile() throws {
+        let fs = MemoryFileSystem()
+        var view = ViewState.fresh
+        view.page = 4
+        try fs.createDirectory("/b/moved.reader")
+        try fs.write("/b/moved.reader/.reader-state.json", JSONEncoder().encode(VaultBookSettings(view: view)))
+        let entry = LibraryEntry(fingerprint: "moved", pdfID: nil, epubID: nil, title: "moved", bookPath: "/b/moved.pdf", sidecarPath: "/b/moved.reader", placement: .sibling, updated: "")
+
+        let summaries = LibraryShelfSummary.summaries(for: ["/b/moved.pdf"], index: LibraryIndex(documents: [entry]), fs: fs)
+
+        XCTAssertEqual(summaries, ["/b/moved.pdf": LibraryShelfSummary(vaultBacked: true, page: 4)])
+    }
 }

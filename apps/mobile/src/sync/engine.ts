@@ -40,6 +40,19 @@ import type {
 
 const BACKOFF_START_MS = 1_000;
 const BACKOFF_CAP_MS = 30_000;
+const MAX_BATCH_CHANGES = 500;
+const MAX_BATCH_BYTES = 7_500_000;
+const MAX_PULL_PAGES = 500;
+const MAX_FLUSH_ROUNDS = 64;
+const utf8Encoder = new TextEncoder();
+
+function recordKey(bookId: string, kind: ClientKind, id: string): string {
+  return `${bookId}\0${kind}\0${id}`;
+}
+
+function encodedChangeBytes(change: OutboxChange): number {
+  return utf8Encoder.encode(JSON.stringify(toChangeInput(change))).byteLength + 1;
+}
 
 export interface SyncDevice {
   deviceId: string;
@@ -128,6 +141,7 @@ function locatorOf(payload: JsonObject): Locator | null {
  */
 export class SyncEngine {
   private state: PersistedSync = emptyPersisted();
+  private readonly recordIndex = new Map<string, LocalRecord>();
   private flight = 0;
   private active = false;
   private attempts = 0;
@@ -232,7 +246,10 @@ export class SyncEngine {
 
   async start(): Promise<void> {
     const loaded = await this.deps.storage.load();
-    if (loaded) this.state = loaded;
+    if (loaded) {
+      this.state = loaded;
+      this.rebuildRecordIndex();
+    }
     this.deps.session.credential = await this.deps.credentials.get(CREDENTIAL_KEY);
     if (this.state.baseUrl) this.deps.session.baseUrl = this.state.baseUrl;
     this.active = true;
@@ -296,10 +313,43 @@ export class SyncEngine {
   /** Try paused uploads again. A successful upload clears storageFull. */
   async recheckStorage(): Promise<void> {
     if (!this.state.storageFull && this.state.pausedBookIds.length === 0) return;
+    let serverBooks: BookListItem[] | null = null;
     for (const bookId of [...this.state.pausedBookIds]) {
       const bytes = this.pausedBytes.get(bookId);
       const book = this.state.books.find((item) => item.bookId === bookId);
-      if (!bytes || !book) continue;
+      if (!book) continue;
+      if (!bytes) {
+        // After an app restart pausedBytes is empty; check whether the server already has the blob.
+        try {
+          if (serverBooks === null) {
+            serverBooks = (await this.deps.transport.books()).books;
+          }
+          const remote = serverBooks.find((item) => item.bookId === bookId);
+          let alreadyStored =
+            remote !== undefined &&
+            ((remote.sha256 === book.sha256 && remote.hasBlob) ||
+              remote.files.some((file) => file.sha256 === book.sha256 && file.hasBlob));
+          if (!alreadyStored) {
+            try {
+              await this.deps.transport.blob(book.sha256, book.size > 0 ? { start: 0, end: 0 } : undefined);
+              alreadyStored = true;
+            } catch (blobError) {
+              if (blobError instanceof SyncApiError && blobError.status === 404) {
+                alreadyStored = false;
+              } else {
+                throw blobError;
+              }
+            }
+          }
+          if (alreadyStored) {
+            this.clearPaused(bookId);
+          }
+        } catch (error) {
+          if (isRetryable(error)) continue;
+          throw error;
+        }
+        continue;
+      }
       try {
         await this.deps.transport.uploadBlob(book.sha256, bytes);
         this.clearPaused(bookId);
@@ -399,12 +449,11 @@ export class SyncEngine {
   }
 
   async openBook(bookId: string, here?: ReadingPlace): Promise<ResumeOffer | null> {
-    const positions = this.state.positions.filter((position) => position.bookId === bookId && !position.deleted);
-    if (positions.length === 0) {
+    const best = this.latestPosition(bookId);
+    if (!best) {
       this.opened.delete(bookId);
       return null;
     }
-    const best = positions.reduce((left, right) => (left.seq >= right.seq ? left : right));
     const deviceId = typeof best.payload.deviceId === "string" ? best.payload.deviceId : best.deviceId;
     const deviceName = await this.deviceName(deviceId);
     const locator = locatorOf(best.payload);
@@ -421,9 +470,12 @@ export class SyncEngine {
   }
 
   latestPosition(bookId: string): StoredPosition | null {
-    const positions = this.state.positions.filter((position) => position.bookId === bookId && !position.deleted);
-    if (positions.length === 0) return null;
-    return positions.reduce((left, right) => (left.seq >= right.seq ? left : right));
+    let best: StoredPosition | null = null;
+    for (const position of this.state.positions) {
+      if (position.bookId !== bookId || position.deleted) continue;
+      if (!best || position.seq > best.seq) best = position;
+    }
+    return best;
   }
 
   async refreshLibrary(): Promise<BookListItem[]> {
@@ -484,6 +536,7 @@ export class SyncEngine {
     this.deps.session.credential = null;
     await this.deps.credentials.delete(CREDENTIAL_KEY);
     this.state = emptyPersisted();
+    this.recordIndex.clear();
     await this.persist();
     this.emit();
   }
@@ -506,31 +559,34 @@ export class SyncEngine {
 
   async pull(): Promise<void> {
     if (!this.deps.session.credential || !this.deps.session.baseUrl) return;
+    let inFlight = true;
     this.flight += 1;
     this.emit();
     try {
       let since = this.state.cursor;
       const limit = this.deps.pullLimit ?? 1000;
-      for (;;) {
+      for (let pageCount = 0; pageCount < MAX_PULL_PAGES; pageCount += 1) {
         const page = await this.deps.transport.pull(since, limit);
         if (this.state.serverId && page.serverId !== this.state.serverId) {
           this.resetForNewServer(page.serverId);
           await this.persist();
-          this.flight -= 1;
+          inFlight = false;
+          if (this.flight > 0) this.flight -= 1;
           if (!this.flushing) await this.flush();
           return;
         }
         this.applyPulledPage(page);
+        const progressed = this.state.cursor > since || page.changes.length > 0;
         since = this.state.cursor;
         await this.persist();
-        if (!page.hasMore) break;
+        if (!page.hasMore || !progressed) break;
       }
       this.clearFailure();
       await this.refreshLibraryQuiet();
     } catch (error) {
       this.noteFailure(error);
     } finally {
-      if (this.flight > 0) this.flight -= 1;
+      if (inFlight && this.flight > 0) this.flight -= 1;
       this.emit();
     }
   }
@@ -547,24 +603,46 @@ export class SyncEngine {
     await this.flushing;
   }
 
-  private async flushOnce(depth = 0): Promise<void> {
-    if (!this.state.inflight && this.state.pending && this.state.pending.changes.length > 0) {
+  private promotePendingBatch(): void {
+    if (this.state.inflight || !this.state.pending || this.state.pending.changes.length === 0) return;
+    const all = this.state.pending.changes;
+    const taken: OutboxChange[] = [];
+    let bytes = 128;
+    for (const change of all) {
+      const size = encodedChangeBytes(change);
+      if (taken.length > 0 && (taken.length >= MAX_BATCH_CHANGES || bytes + size > MAX_BATCH_BYTES)) break;
+      taken.push(change);
+      bytes += size;
+    }
+    if (taken.length === all.length) {
       this.state.inflight = this.state.pending;
       this.state.pending = null;
+    } else {
+      this.state.inflight = { batchId: this.state.pending.batchId, changes: taken };
+      this.state.pending = { batchId: newId(), changes: all.slice(taken.length) };
+    }
+  }
+
+  private async flushOnce(depth = 0): Promise<void> {
+    if (!this.state.inflight && this.state.pending && this.state.pending.changes.length > 0) {
+      this.promotePendingBatch();
       await this.persist();
     }
     const batch = this.state.inflight;
     if (!batch || batch.changes.length === 0) return;
     if (!this.deps.session.credential || !this.deps.session.baseUrl) return;
+    let inFlight = false;
     try {
       await this.registerBooks(batch);
+      inFlight = true;
       this.flight += 1;
       this.emit();
       const response = await this.deps.transport.push({
         batchId: batch.batchId,
         changes: batch.changes.map(toChangeInput),
       });
-      this.flight -= 1;
+      inFlight = false;
+      if (this.flight > 0) this.flight -= 1;
       this.applyPush(batch, response);
       this.state.inflight = null;
       this.attempts = 0;
@@ -572,12 +650,23 @@ export class SyncEngine {
       await this.persist();
       this.emit();
       await this.pull();
-      if (depth < 4 && (this.state.pending?.changes.length ?? 0) > 0) await this.flushOnce(depth + 1);
+      if (depth + 1 < MAX_FLUSH_ROUNDS && (this.state.pending?.changes.length ?? 0) > 0) {
+        await this.flushOnce(depth + 1);
+      }
     } catch (error) {
-      if (this.flight > 0) this.flight -= 1;
+      if (inFlight && this.flight > 0) this.flight -= 1;
       if (error instanceof SyncApiError && error.code === "use_register" && error.status === 400) {
         if (this.state.inflight) {
-          this.state.pending = this.state.inflight;
+          if (!this.state.pending) {
+            this.state.pending = this.state.inflight;
+          } else {
+            const merged: OutboxBatch = {
+              batchId: this.state.pending.batchId,
+              changes: [...this.state.inflight.changes],
+            };
+            for (const change of this.state.pending.changes) this.coalesce(merged, change);
+            this.state.pending = merged;
+          }
           this.state.inflight = null;
         }
         await this.persist();
@@ -602,42 +691,45 @@ export class SyncEngine {
 
   private applyPush(batch: OutboxBatch, response: PushResponse): void {
     const retry: OutboxChange[] = [];
+    const changeById = new Map(batch.changes.map((item) => [item.changeId, item]));
     for (const result of response.results) {
-      const change = batch.changes.find((item) => item.changeId === result.changeId);
+      const change = changeById.get(result.changeId);
       if (!change) continue;
       const record = this.findRecord(change.bookId, change.kind, change.id);
-      if (result.status === "applied" || result.status === "noop") {
-        if (record && result.version !== undefined) {
-          record.serverVersion = result.version;
-          if (record.generation === change.generation) record.dirty = false;
-          else this.retargetPending(record);
-        }
-        if (change.kind === "position" && record && result.seq !== undefined) {
-          this.upsertPosition({
-            bookId: record.bookId,
-            id: record.id,
-            deviceId: this.deps.device.deviceId,
-            seq: result.seq,
-            version: result.version ?? record.serverVersion,
-            deleted: record.deleted,
-            payload: clone(record.payload),
-          });
-        }
-      } else if (result.status === "conflict") {
-        if (record) record.heldGeneration = record.generation;
-      } else if (result.status === "rejected" && result.error?.code === "unknown_book") {
-        const book = this.state.books.find((item) => item.bookId === change.bookId);
-        if (book) book.registeredForServerId = null;
-        retry.push({ ...change, changeId: newId() });
-      } else if (result.status === "rejected" && result.error?.code === "change_id_reused") {
-        retry.push({ ...change, changeId: newId() });
-      } else if (
-        record &&
-        (result.error?.code === "bad_base" || result.error?.code === "not_owner" || result.error?.code === "bad_request")
-      ) {
-        record.heldGeneration = record.generation;
-      } else if (record) {
-        record.heldGeneration = record.generation;
+      switch (result.status) {
+        case "applied":
+        case "noop":
+          if (record && result.version !== undefined) {
+            record.serverVersion = result.version;
+            if (record.generation === change.generation) record.dirty = false;
+            else this.retargetPending(record);
+          }
+          if (change.kind === "position" && record && result.seq !== undefined) {
+            this.upsertPosition({
+              bookId: record.bookId,
+              id: record.id,
+              deviceId: this.deps.device.deviceId,
+              seq: result.seq,
+              version: result.version ?? record.serverVersion,
+              deleted: record.deleted,
+              payload: clone(record.payload),
+            });
+          }
+          break;
+        case "conflict":
+          if (record) record.heldGeneration = record.generation;
+          break;
+        case "rejected":
+          if (result.error?.code === "unknown_book") {
+            const book = this.state.books.find((item) => item.bookId === change.bookId);
+            if (book) book.registeredForServerId = null;
+            retry.push({ ...change, changeId: newId() });
+          } else if (result.error?.code === "change_id_reused") {
+            retry.push({ ...change, changeId: newId() });
+          } else if (record) {
+            record.heldGeneration = record.generation;
+          }
+          break;
       }
     }
     if (retry.length > 0) {
@@ -671,6 +763,7 @@ export class SyncEngine {
     const book = this.state.books.find((item) => item.bookId === from);
     if (book) book.bookId = to;
     for (const record of this.state.records) if (record.bookId === from) record.bookId = to;
+    this.rebuildRecordIndex();
     for (const position of this.state.positions) if (position.bookId === from) position.bookId = to;
     for (const batch of [this.state.inflight, this.state.pending]) {
       if (!batch) continue;
@@ -700,6 +793,7 @@ export class SyncEngine {
         heldGeneration: null,
       };
       this.state.records.push(record);
+      this.recordIndex.set(recordKey(bookId, kind, id), record);
     } else {
       record.payload = clone(payload);
       record.deleted = deleted;
@@ -783,7 +877,7 @@ export class SyncEngine {
     const local = this.findRecord(envelope.bookId, kind, envelope.id);
     if (local?.dirty) return;
     if (!local) {
-      this.state.records.push({
+      const inserted: LocalRecord = {
         bookId: envelope.bookId,
         kind,
         id: envelope.id,
@@ -793,7 +887,9 @@ export class SyncEngine {
         dirty: false,
         generation: 0,
         heldGeneration: null,
-      });
+      };
+      this.state.records.push(inserted);
+      this.recordIndex.set(recordKey(envelope.bookId, kind, envelope.id), inserted);
       return;
     }
     local.serverVersion = envelope.version;
@@ -911,10 +1007,15 @@ export class SyncEngine {
   private async deviceName(deviceId: string): Promise<string> {
     const cached = this.state.devices.find((device) => device.deviceId === deviceId);
     if (cached) return cached.name;
-    const list = await this.deps.transport.devices();
-    this.state.devices = list.devices;
-    await this.persist();
-    return this.state.devices.find((device) => device.deviceId === deviceId)?.name ?? "another device";
+    if (!this.isPaired()) return "another device";
+    try {
+      const list = await this.deps.transport.devices();
+      this.state.devices = list.devices;
+      await this.persist();
+      return this.state.devices.find((device) => device.deviceId === deviceId)?.name ?? "another device";
+    } catch {
+      return "another device";
+    }
   }
 
   private rememberDevice(device: DeviceInfo): void {
@@ -962,8 +1063,15 @@ export class SyncEngine {
     book.registeredForServerId = this.state.serverId;
   }
 
+  private rebuildRecordIndex(): void {
+    this.recordIndex.clear();
+    for (const record of this.state.records) {
+      this.recordIndex.set(recordKey(record.bookId, record.kind, record.id), record);
+    }
+  }
+
   private findRecord(bookId: string, kind: ClientKind, id: string): LocalRecord | undefined {
-    return this.state.records.find((record) => record.bookId === bookId && record.kind === kind && record.id === id);
+    return this.recordIndex.get(recordKey(bookId, kind, id));
   }
 
   private noteFailure(error: unknown): void {

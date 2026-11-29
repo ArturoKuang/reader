@@ -67,10 +67,7 @@ final class LiveIntegrationTests: XCTestCase {
             highlights: [HighlightEntry(id: highlightId, color: 1, page: 1, quote: "live quote \(unique)", noteID: highlightId)],
             notes: [NoteEntry(id: highlightId, page: 1, quote: "live quote \(unique)", body: "mac first note")],
             words: [WordEntry(id: RecordAdapter.wordId(for: "liveword\(unique.prefix(6))"), word: "liveword\(unique.prefix(6))", definition: "a test word", lookups: [LookupEntry(id: "l_\(unique)", page: 1, quote: "liveword", sentence: "a liveword sentence", date: "2026-11-26")])],
-            isPDF: true,
-            page: 1,
-            pdfPoint: (x: 1, y: 2),
-            cfi: nil
+            locator: .pdf(page: 1, point: PDFPoint(x: 1, y: 2))
         )
 
         try await mac.sync(snapshot: macSnapshot)
@@ -81,8 +78,6 @@ final class LiveIntegrationTests: XCTestCase {
         XCTAssertTrue(head.complete)
 
         try await phone.sync()
-        let pulledNote = phone.store.record(bookId: "sha256:" + macSnapshot.sha256, kind: .note, recordId: highlightId)
-            ?? phone.store.record(bookId: mac.store.bookId(forSha256: macSnapshot.sha256) ?? "", kind: .note, recordId: highlightId)
         // bookId may be sha256:<hex>
         let bookId = mac.store.bookId(forSha256: macSnapshot.sha256)
         XCTAssertNotNil(bookId)
@@ -97,7 +92,7 @@ final class LiveIntegrationTests: XCTestCase {
         let baseVersion = phoneNote?.serverVersion ?? 1
         func editNote(engine: SyncEngine, body: String) {
             let payload = RecordAdapter.notePayload(NoteEntry(id: highlightId, page: 1, quote: "live quote \(unique)", body: body), highlightId: highlightId)
-            let data = try? JSONSupportBox.data(payload)
+            let data = payload.canonicalJSONData()
             engine.store.mergeOutbox(for: (bookId ?? "", .note, highlightId), into: OutboxItem(
                 changeId: newChangeIdBox(),
                 batchId: newBatchIdBox(),
@@ -127,7 +122,7 @@ final class LiveIntegrationTests: XCTestCase {
 
         // Offline edit + reconnect: queue while transport would fail, then push.
         let offlinePayload = RecordAdapter.notePayload(NoteEntry(id: highlightId, page: 1, quote: "live quote \(unique)", body: "offline edit"), highlightId: highlightId)
-        let offlineData = try JSONSerialization.data(withJSONObject: offlinePayload)
+        let offlineData = offlinePayload.canonicalJSONData()
         mac.store.mergeOutbox(for: (bookId ?? "", .note, highlightId), into: OutboxItem(
             changeId: "c_offline_\(unique)",
             batchId: "b_offline_\(unique)",

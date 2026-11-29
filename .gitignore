@@ -13,3 +13,6 @@ Reader.xcodeproj/
 .verify-evidence/
 # xcodebuild -derivedDataPath build (Scripts/check.sh app and local app builds)
 /build/
+
+# Formal verification harness reports
+.formal-reports/

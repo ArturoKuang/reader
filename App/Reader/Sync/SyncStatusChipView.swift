@@ -4,6 +4,7 @@ import ReaderSync
 struct SyncStatusChipView: View {
     @ObservedObject var controller = SyncController.shared
     @State private var popoverVisible = false
+    @State private var showingConflictReview = false
 
     var body: some View {
         Button(action: handleClick) {
@@ -22,7 +23,7 @@ struct SyncStatusChipView: View {
         }
         .buttonStyle(.plain)
         .help(tooltipText)
-        .sheet(isPresented: $controller.showingConflictReview) {
+        .sheet(isPresented: $showingConflictReview) {
             ConflictReviewView()
         }
         .popover(isPresented: $popoverVisible) {
@@ -44,7 +45,9 @@ struct SyncStatusChipView: View {
     private func handleClick() {
         switch controller.status.state {
         case .conflict:
-            controller.handleChipClick()
+            if !controller.openConflicts.isEmpty {
+                showingConflictReview = true
+            }
         case .error:
             popoverVisible = true
             Task { await controller.retry() }
@@ -69,7 +72,7 @@ struct SyncStatusChipView: View {
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
             if controller.status.state == .storageFull {
-                ForEach(controller.engine?.waitingBooks() ?? [], id: \.sha256) { book in
+                ForEach(controller.waitingBooks) { book in
                     Text("\(book.title) — Waiting for space")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -82,7 +85,7 @@ struct SyncStatusChipView: View {
             } else if controller.status.state == .conflict {
                 Button("Review versions") {
                     popoverVisible = false
-                    controller.showingConflictReview = true
+                    showingConflictReview = true
                 }
                 .help("Open conflict review to pick which version to keep")
             } else {

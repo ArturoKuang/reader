@@ -1,4 +1,5 @@
 import Foundation
+import ReaderCore
 
 /// The page-side half of selections, highlights, margin notes, and quote flashes
 /// for EPUB and Markdown. A quote is matched against the text of the whole page, so
@@ -353,4 +354,33 @@ enum WebAnnotationScript {
     .reader-glyph:hover { transform: scale(1.16); background: color-mix(in srgb, var(--hl-color, #888) 40%, transparent); }
     .reader-glyph svg { width: 9px; height: 9px; fill: currentColor; }
     """#
+}
+
+/// The session's annotations as the page-side script takes them.
+extension WebDocumentContainerViewController {
+    func marginNoteScript() -> String {
+        json(session.annotations.filter(\.hasNote).map { item -> [String: Any] in
+            let rgb = HighlightPalette.rgb(item.color)
+            let color = String(format: "#%02X%02X%02X", Int((rgb?.r ?? 0) * 255), Int((rgb?.g ?? 0) * 255), Int((rgb?.b ?? 0) * 255))
+            return ["id": item.id, "quote": item.quote, "body": item.body, "color": color]
+        })
+    }
+
+    /// Each highlight with the text around it, so a quote that repeats paints the right occurrence.
+    func highlightScript() -> String {
+        let bodies = Dictionary(session.notes.map { ($0.id, $0.body) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(session.highlights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // HighlightPaint scopes each mark to its own chapter so a repeated quote paints once.
+        return json(HighlightPaint.marks(for: session.highlights).compactMap { mark -> [String: Any]? in
+            guard !mark.quote.isEmpty, let highlight = byID[mark.id] else { return nil }
+            var object: [String: Any] = [
+                "id": highlight.id, "quote": mark.quote, "color": mark.color,
+                "prefix": mark.prefix, "suffix": mark.suffix, "hasNote": highlight.noteID != nil,
+                "body": highlight.noteID.flatMap { bodies[$0] } ?? "",
+            ]
+            if let chapter = mark.chapter { object["chapter"] = chapter }
+            if let spine = mark.spineIndex { object["spine"] = spine }
+            return object
+        })
+    }
 }

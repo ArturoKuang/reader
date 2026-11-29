@@ -16,11 +16,11 @@ struct AnnotationBrowser: View {
                     .textFieldStyle(.roundedBorder)
                 Menu {
                     Section("Show") {
-                        Button("All") { session.annotationFilter = "all" }
-                        Button("Notes Only") { session.annotationFilter = "notes" }
-                        ForEach(1...6, id: \.self) { color in
-                            Button("\(HighlightCallout.name(for: color).capitalized) (\(session.annotations.filter { $0.color == color && $0.highlight != nil }.count))") {
-                                session.annotationFilter = "\(color)"
+                        Button("All") { session.annotationFilter = .all }
+                        Button("Notes Only") { session.annotationFilter = .notes }
+                        ForEach(HighlightColor.allCases) { swatch in
+                            Button("\(swatch.name) (\(session.annotations.filter { $0.color == swatch.rawValue && $0.highlight != nil }.count))") {
+                                session.annotationFilter = .color(swatch.rawValue)
                             }
                         }
                     }
@@ -42,7 +42,7 @@ struct AnnotationBrowser: View {
             }
             if listed.isEmpty {
                 Group {
-                    if session.annotationQuery.isEmpty && session.annotationFilter == "all" {
+                    if session.annotationQuery.isEmpty && session.annotationFilter == .all {
                         VStack(spacing: 8) {
                             Image(systemName: "highlighter")
                                 .font(.system(size: 28))
@@ -150,9 +150,11 @@ struct AnnotationBrowser: View {
 
     private var filterTitle: String {
         let sort = session.annotationSortRecent ? "Recent" : "Page"
-        if session.annotationFilter == "notes" { return "\(sort) · Notes" }
-        if let color = Int(session.annotationFilter) { return "\(sort) · \(HighlightCallout.name(for: color).capitalized)" }
-        return "\(sort) · All"
+        switch session.annotationFilter {
+        case .all: return "\(sort) · All"
+        case .notes: return "\(sort) · Notes"
+        case .color(let color): return "\(sort) · \(HighlightColor.clamping(color).name)"
+        }
     }
 
     private func row(_ item: Annotation) -> some View {

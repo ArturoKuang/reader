@@ -2,109 +2,94 @@ import Foundation
 import ReaderCore
 
 enum JSONSupport {
+    private static let maxExactDoubleInt: Double = 9_007_199_254_740_992 // 2^53
+
+    static func data(_ object: JSONObject) -> Data {
+        object.canonicalJSONData()
+    }
+
+    static func jsonObject(from data: Data) throws -> JSONObject {
+        guard let object = JSONValue.parseObject(data: data) else {
+            throw SyncAPIError(status: 0, code: .badRequest, message: "expected a JSON object")
+        }
+        return object
+    }
+
+    static func extras(from object: JSONObject) -> JSONObject {
+        object.object("extras") ?? [:]
+    }
+
+    // Legacy Foundation bridge helpers retained for compatibility with untyped Foundation interop.
     static func data(_ object: [String: Any]) throws -> Data {
-        try JSONSerialization.data(withJSONObject: sanitize(object), options: [])
+        try JSONSerialization.data(withJSONObject: sanitize(object), options: [.sortedKeys])
     }
 
     static func object(from data: Data) throws -> [String: Any] {
         let value = try JSONSerialization.jsonObject(with: data)
         guard let object = value as? [String: Any] else {
-            throw SyncAPIError(status: 0, code: "bad_request", message: "expected a JSON object")
+            throw SyncAPIError(status: 0, code: .badRequest, message: "expected a JSON object")
         }
         return object
     }
 
-    static func array(from data: Data) throws -> [Any] {
-        let value = try JSONSerialization.jsonObject(with: data)
-        guard let array = value as? [Any] else {
-            throw SyncAPIError(status: 0, code: "bad_request", message: "expected a JSON array")
-        }
-        return array
-    }
-
-    static func any(from value: JSONValue) -> Any {
-        switch value {
-        case .null: return NSNull()
-        case .bool(let flag): return flag
-        case .number(let number): return number
-        case .string(let string): return string
-        case .array(let items): return items.map(any(from:))
-        case .object(let object):
-            return Dictionary(uniqueKeysWithValues: object.map { ($0.key, any(from: $0.value)) })
-        }
-    }
-
-    static func jsonValue(from any: Any) -> JSONValue {
-        switch any {
-        case is NSNull: return .null
-        case let flag as Bool: return .bool(flag)
-        case let number as Int: return .number(Double(number))
-        case let number as Double: return .number(number)
-        case let number as NSNumber:
-            if CFGetTypeID(number) == CFBooleanGetTypeID() {
-                return .bool(number.boolValue)
-            }
-            return .number(number.doubleValue)
-        case let string as String: return .string(string)
-        case let items as [Any]: return .array(items.map(jsonValue(from:)))
-        case let object as [String: Any]:
-            return .object(object.mapValues(jsonValue(from:)))
-        default:
-            return .string(String(describing: any))
-        }
-    }
-
-    static func extras(from object: [String: Any]) -> [String: JSONValue] {
-        guard let raw = object["extras"] else { return [:] }
-        if let dict = raw as? [String: Any] {
-            return dict.mapValues(jsonValue(from:))
-        }
-        return [:]
-    }
-
     static func int(_ object: [String: Any], _ key: String) -> Int? {
-        if let value = object[key] as? Int { return value }
-        if let value = object[key] as? NSNumber { return value.intValue }
-        if let value = object[key] as? String { return Int(value) }
+        guard let raw = object[key], !(raw is NSNull) else { return nil }
+        if isCFBoolean(raw) { return nil }
+        if let value = raw as? Int { return value }
+        if let value = raw as? NSNumber { return value.intValue }
+        if let value = raw as? String { return Int(value) }
         return nil
     }
 
     static func double(_ object: [String: Any], _ key: String) -> Double? {
-        if let value = object[key] as? Double { return value }
-        if let value = object[key] as? Int { return Double(value) }
-        if let value = object[key] as? NSNumber { return value.doubleValue }
-        return nil
-    }
-
-    static func string(_ object: [String: Any], _ key: String) -> String? {
-        if object[key] is NSNull { return nil }
-        return object[key] as? String
-    }
-
-    static func bool(_ object: [String: Any], _ key: String) -> Bool? {
-        if let value = object[key] as? Bool { return value }
-        if let value = object[key] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
-            return value.boolValue
+        guard let raw = object[key], !(raw is NSNull) else { return nil }
+        if isCFBoolean(raw) { return nil }
+        if let value = raw as? Double { return value.isFinite ? value : nil }
+        if let value = raw as? Int { return Double(value) }
+        if let value = raw as? NSNumber {
+            let d = value.doubleValue
+            return d.isFinite ? d : nil
         }
         return nil
     }
 
+    static func bool(_ object: [String: Any], _ key: String) -> Bool? {
+        guard let raw = object[key], !(raw is NSNull) else { return nil }
+        if let value = raw as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() {
+            return value.boolValue
+        }
+        if let value = raw as? Bool { return value }
+        return nil
+    }
+
+    private static func isCFBoolean(_ value: Any) -> Bool {
+        if value is Bool { return true }
+        if let number = value as? NSNumber {
+            return CFGetTypeID(number) == CFBooleanGetTypeID()
+        }
+        return false
+    }
+
     private static func sanitize(_ value: Any) -> Any {
+        if isCFBoolean(value) {
+            return (value as? Bool) ?? (value as? NSNumber)?.boolValue ?? false
+        }
         switch value {
         case let object as [String: Any]:
             return object.mapValues(sanitize)
         case let items as [Any]:
             return items.map(sanitize)
-        case let number as Double where number.rounded() == number && number >= Double(Int.min) && number <= Double(Int.max):
-            return Int(number)
+        case let number as Double:
+            guard number.isFinite else { return NSNull() }
+            if number.rounded() == number && number >= -maxExactDoubleInt && number <= maxExactDoubleInt {
+                return Int(number)
+            }
+            return number
+        case let number as Float:
+            guard number.isFinite else { return NSNull() }
+            return Double(number)
         default:
             return value
         }
     }
-}
-
-extension Dictionary where Key == String, Value == Any {
-    func string(_ key: String) -> String? { JSONSupport.string(self, key) }
-    func int(_ key: String) -> Int? { JSONSupport.int(self, key) }
-    func bool(_ key: String) -> Bool? { JSONSupport.bool(self, key) }
 }

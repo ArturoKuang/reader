@@ -58,8 +58,8 @@ public enum OwnedBlocks {
                 break
             }
             var body = String(text[contentStart..<end.lowerBound])
-            if body.hasPrefix("\n") { body.removeFirst() }
-            if body.hasSuffix("\n") { body.removeLast() }
+            if body.unicodeScalars.first == "\n" { body.unicodeScalars.removeFirst() }
+            if body.unicodeScalars.last == "\n" { body.unicodeScalars.removeLast() }
             let raw = String(text[begin.lowerBound..<end.upperBound])
             pieces.append(Piece(kind: .owned(id: id), body: body, raw: raw))
             cursor = end.upperBound
@@ -100,9 +100,13 @@ public enum OwnedBlocks {
                 pieces[index] = Piece(kind: .user, body: trimmed, raw: trimmed)
             }
         }
-        if index > 0, index <= pieces.count, case .user = pieces[index - 1].kind,
-           pieces[index - 1].raw.allSatisfy({ $0 == "\n" }) {
-            pieces.remove(at: index - 1)
+        if index > 0, index <= pieces.count, case .user = pieces[index - 1].kind {
+            if pieces[index - 1].raw.allSatisfy({ $0 == "\n" }) {
+                pieces.remove(at: index - 1)
+            } else if pieces[index - 1].raw.hasSuffix("\n\n") {
+                let trimmed = String(pieces[index - 1].raw.dropLast())
+                pieces[index - 1] = Piece(kind: .user, body: trimmed, raw: trimmed)
+            }
         }
         let joined = pieces.map(\.raw).joined()
         if joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

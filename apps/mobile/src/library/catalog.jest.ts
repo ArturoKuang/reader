@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { buildLibrary, formatSize, librarySubtitle } from "./catalog";
+import { buildLibrary, formatSize, librarySubtitle, parseBookFormat } from "./catalog";
 import type { BookListItem } from "../sync/wire";
 
 const PDF = "f4e07738d0e88e10d71d2ea7cadf2ffdca9165c02b117a35fc60bcd4b76ec055";
@@ -77,6 +77,30 @@ describe("buildLibrary", () => {
     expect(librarySubtitle(books[0]!)).toBe("PDF · Waiting for space");
     const downloaded = { ...books[0]!, waitingForSpace: false };
     expect(librarySubtitle(downloaded)).toBe("On Mac mini · PDF · 48 MB · Tap to download");
+  });
+
+  it("ignores unsupported future remote formats instead of misclassifying them as pdf", () => {
+    expect(parseBookFormat("PDF")).toBe("pdf");
+    expect(parseBookFormat("epub")).toBe("epub");
+    expect(parseBookFormat("markdown")).toBeNull();
+    expect(parseBookFormat("djvu")).toBeNull();
+    const books = buildLibrary({
+      samples,
+      remote: [
+        remote({
+          bookId: `sha256:${OTHER}`,
+          sha256: OTHER,
+          title: "Future Note",
+          filename: "note.md",
+          format: "markdown",
+        }),
+      ],
+      pausedBookIds: [],
+      counts: {},
+      progress: {},
+      cachedSha: new Set(),
+    });
+    expect(books.map((book) => book.id)).not.toContain(`sha256:${OTHER}`);
   });
 });
 

@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import ReaderCore
 import ReaderSync
 
@@ -31,21 +32,41 @@ enum AppPaths {
 
 enum SettingsStore {
     static let didChangeNotification = Notification.Name("ReaderSettingsDidChange")
+    private static let lock = NSLock()
+    private static var cached: (path: String, settings: AISettings)?
 
     static func load() -> AISettings {
-        let fs = LocalFileSystem()
-        guard let data = try? fs.read(AppPaths.settingsFile),
-              let settings = try? JSONDecoder().decode(AISettings.self, from: data) else {
-            return .default
+        let path = AppPaths.settingsFile
+        lock.lock()
+        if let entry = cached, entry.path == path {
+            lock.unlock()
+            return entry.settings
         }
-        return settings
+        lock.unlock()
+
+        let fs = LocalFileSystem()
+        let decoded: AISettings
+        if let data = try? fs.read(path),
+           let settings = try? JSONDecoder().decode(AISettings.self, from: data) {
+            decoded = settings
+        } else {
+            decoded = .default
+        }
+        lock.lock()
+        cached = (path, decoded)
+        lock.unlock()
+        return decoded
     }
 
     static func save(_ settings: AISettings) {
+        let path = AppPaths.settingsFile
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(settings) else { return }
-        try? LocalFileSystem().write(AppPaths.settingsFile, data)
+        try? LocalFileSystem().write(path, data)
+        lock.lock()
+        cached = (path, settings)
+        lock.unlock()
         if Thread.isMainThread {
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
         } else {
@@ -189,19 +210,41 @@ enum CLILocator {
     static func loginCommand(_ name: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "command -v \(name)"]
+        process.arguments = ["-lc", "command -v -- \"$1\"", "_", name]
         process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = Pipe()
+        process.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
+            process.terminationHandler = nil
             return nil
         }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var output = Data()
+        let readerGroup = DispatchGroup()
+        readerGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            output = pipe.fileHandleForReading.readDataToEndOfFile()
+            readerGroup.leave()
+        }
+        if done.wait(timeout: .now() + 3) == .timedOut {
+            if process.isRunning {
+                let pid = process.processIdentifier
+                process.terminate()
+                if done.wait(timeout: .now() + 0.5) == .timedOut, pid > 0, process.isRunning {
+                    kill(pid, SIGKILL)
+                }
+            }
+            return nil
+        }
+        _ = readerGroup.wait(timeout: .now() + 1)
+        let path = String(data: output, encoding: .utf8)?
+            .split(whereSeparator: \.isNewline)
+            .last
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
         if let path, path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) {
             return path
         }
@@ -227,19 +270,65 @@ struct SelectionContext: Equatable {
     var rects: [[Double]]
 }
 
+/// Target selected in the Ask AI picker. Eliminates magic `"tutor"` / `""` strings.
+enum AskTarget: Hashable, Sendable {
+    case tutor
+    case provider(ProviderID)
+}
+
+/// Exclusive state of an in-flight or finished word lookup popover.
+/// Prevents impossible combinations such as `busy == true` alongside an error message.
+enum LookupStatus: Equatable {
+    case loading(preliminaryDefinition: String?)
+    case ready(definition: String, explanation: String)
+    case failed(message: String, fallbackDefinition: String?, needsSettings: Bool)
+}
+
+/// Mutually exclusive loaded document payload owned by `ReaderSession`.
+/// Replaces independent `pdfDocument?`, `epub?`, `epubRoot?`, and `markdown?` optionals.
+enum LoadedDocument {
+    case pdf(PDFDocument)
+    case epub(book: EPUBBook, root: URL)
+    case markdown(MarkdownDocumentModel)
+    case failed(kind: BookKind, message: String)
+}
+
+/// Capability protocol shared by all document pane view controllers so split-pane
+/// operations remain polymorphic and extensible to future document renderers.
+protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
+    var publishesPosition: Bool { get set }
+    var ownsFindSession: Bool { get set }
+    var isFindVisible: Bool { get }
+    func setPaneActive(_ active: Bool)
+    func consumePendingJump()
+    func publishCurrentPosition()
+    func currentPosition() -> ReadingPosition
+    func showInPane(_ position: ReadingPosition)
+    func reveal(_ position: ReadingPosition)
+    func setContactSheet(_ visible: Bool)
+    func dismissFind()
+    @discardableResult func dismissLookupIfShown() -> Bool
+    func tearDown()
+    func freezeLayout()
+}
+
+extension ReadingPaneContent {
+    func tearDown() {}
+    func freezeLayout() {}
+}
+
+extension PDFContainerViewController: ReadingPaneContent {}
+extension WebDocumentContainerViewController: ReadingPaneContent {}
+
 struct LookupPresentation: Identifiable, Equatable {
     var id = UUID()
     var word: String
     var partOfSpeech: String
-    var definition: String
-    var explanation: String
     var sentence: String
     var location: String
     var providerLabel: String
     var undo: WordUndo
-    var busy: Bool
-    var errorMessage: String? = nil
-    var hasDictionaryFallback: Bool = false
+    var status: LookupStatus
 }
 
 struct OutlineRow: Identifiable, Equatable {

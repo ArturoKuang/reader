@@ -5,20 +5,6 @@ import SwiftUI
 import QuartzCore
 import WebKit
 
-/// `WKUserContentController` retains its handlers, and the web view the controller owns
-/// retains that. This proxy breaks the cycle back to the view controller.
-final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var target: WKScriptMessageHandler?
-
-    init(target: WKScriptMessageHandler) {
-        self.target = target
-    }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        target?.userContentController(userContentController, didReceive: message)
-    }
-}
-
 /// EPUB and Markdown share this WKWebView. The core package parses both on any platform;
 /// WebKit only displays them. Reflow zoom changes the font size. Two-page mode uses CSS
 /// columns, which is an approximation.
@@ -66,7 +52,11 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     var ttsPendingSection: Int?
     var ttsViewport: (section: Int, offset: Int)?
     private var lastSelectionRect: NSRect?
-    private var lookupPopover: NSPopover?
+    private let lookupPopover = LookupPopoverController()
+    private lazy var cachedSpinePlacements: [SpinePlacement] = {
+        guard let epub = session.epub else { return [] }
+        return SpineChapters.placements(spine: epub.spine, toc: epub.toc)
+    }()
 
     init(session: ReaderSession) {
         self.session = session
@@ -89,8 +79,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     /// is closed or replaced, or its window closes.
     func tearDown() {
         session.unwatchAnnotations(self)
-        lookupPopover?.close()
-        lookupPopover = nil
+        lookupPopover.close()
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         watcher?.stop()
@@ -274,7 +263,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     private func installWebView() {
         detachWebView()
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(WeakScriptMessageHandler(target: self), name: "reader")
+        configuration.userContentController.add(WeakScriptMessageHandler(self), name: "reader")
         let roots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? [])
         configuration.setURLSchemeHandler(LocalAssetSchemeHandler { roots }, forURLScheme: LocalAssetSchemeHandler.scheme)
         let initialFrame = view.bounds.width > 0 && view.bounds.height > 0 ? view.bounds : NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -894,17 +883,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             return
         }
         if body["kind"] as? String == "concept", let id = body["id"] as? String, let concept = session.concepts.first(where: { $0.id == id }) {
-            let alert = NSAlert()
-            alert.messageText = "\(concept.id) \(concept.title)"
-            var detail: [String] = []
-            if let claim = concept.claim { detail.append("Claim: \(claim)") }
-            if let trap = concept.trap { detail.append("Trap: \(trap)") }
-            alert.informativeText = detail.joined(separator: "\n")
-            alert.addButton(withTitle: "Ask tutor about this")
-            alert.addButton(withTitle: "Close")
-            if alert.runModal() == .alertFirstButtonReturn {
-                session.askAboutConcept(concept)
-            }
+            ConceptAlertPresenter.present(concept, session: session)
             return
         }
         guard let text = body["text"] as? String else { return }
@@ -981,7 +960,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             count = markdown.sections.count
             title = markdown.sections[index].title
         } else if let epub = session.epub, epub.spine.indices.contains(index) {
-            let placement = SpineChapters.placements(spine: epub.spine, toc: epub.toc)[index]
+            let placement = cachedSpinePlacements.indices.contains(index) ? cachedSpinePlacements[index] : SpinePlacement(title: epub.spine[index].title, chapter: nil)
             count = epub.spine.count
             title = placement.title.isEmpty ? epub.spine[index].title : placement.title
         } else {
@@ -1018,36 +997,12 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
     @discardableResult
     func dismissLookupIfShown() -> Bool {
-        guard let popover = lookupPopover, popover.isShown else { return false }
-        popover.performClose(nil)
-        lookupPopover = nil
-        session.dismissLookup()
-        return true
+        lookupPopover.dismissIfShown(session: session)
     }
 
     func showLookup() {
-        guard session.lookup != nil, view.window != nil else { return }
-        lookupPopover?.performClose(nil)
-        lookupPopover = nil
-        let host = NSHostingController(rootView: LookupCard(session: session) { [weak self] in
-            self?.lookupPopover?.performClose(nil)
-            self?.lookupPopover = nil
-            self?.session.dismissLookup()
-        })
-        host.sizingOptions = [.preferredContentSize]
-        let popover = NSPopover()
-        popover.contentViewController = host
-        popover.behavior = .transient
-        popover.animates = true
         let targetView = webView ?? view
-        let anchorRect: NSRect
-        if let rect = lastSelectionRect, targetView.bounds.intersects(rect) {
-            anchorRect = rect
-        } else {
-            anchorRect = NSRect(x: targetView.bounds.midX - 1, y: targetView.bounds.midY - 1, width: 2, height: 2)
-        }
-        popover.show(relativeTo: anchorRect, of: targetView, preferredEdge: .maxY)
-        lookupPopover = popover
+        lookupPopover.show(session: session, relativeTo: lastSelectionRect, of: targetView)
     }
 
     /// Where the highlight for `id` is, in the web view's own coordinates. Scrolls it into view when
@@ -1072,34 +1027,8 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         return nil
     }
 
-    private func marginNoteScript() -> String {
-        json(session.annotations.filter(\.hasNote).map { item -> [String: Any] in
-            let rgb = HighlightPalette.rgb(item.color)
-            let color = String(format: "#%02X%02X%02X", Int((rgb?.r ?? 0) * 255), Int((rgb?.g ?? 0) * 255), Int((rgb?.b ?? 0) * 255))
-            return ["id": item.id, "quote": item.quote, "body": item.body, "color": color]
-        })
-    }
-
-    /// Each highlight with the text around it, so a quote that repeats paints the right occurrence.
-    private func highlightScript() -> String {
-        let bodies = Dictionary(session.notes.map { ($0.id, $0.body) }, uniquingKeysWith: { first, _ in first })
-        let byID = Dictionary(session.highlights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        // HighlightPaint scopes each mark to its own chapter so a repeated quote paints once.
-        return json(HighlightPaint.marks(for: session.highlights).compactMap { mark -> [String: Any]? in
-            guard !mark.quote.isEmpty, let highlight = byID[mark.id] else { return nil }
-            var object: [String: Any] = [
-                "id": highlight.id, "quote": mark.quote, "color": mark.color,
-                "prefix": mark.prefix, "suffix": mark.suffix, "hasNote": highlight.noteID != nil,
-                "body": highlight.noteID.flatMap { bodies[$0] } ?? "",
-            ]
-            if let chapter = mark.chapter { object["chapter"] = chapter }
-            if let spine = mark.spineIndex { object["spine"] = spine }
-            return object
-        })
-    }
-
     /// A JSON array literal; JSONSerialization escapes newlines and `</script>` slashes.
-    private func json(_ value: [[String: Any]]) -> String {
+    func json(_ value: [[String: Any]]) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: value) else { return "[]" }
         return String(decoding: data, as: UTF8.self)
     }
@@ -1134,11 +1063,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             if session.continuous || session.isMarkdown { return true }
             return concept.chapter == nil || concept.chapter == chapter
         }
-        let items = visible.map { concept -> String in
-            let terms = concept.findTerms.map { term in
-                let escaped = term.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                return "\"\(escaped)\""
-            }.joined(separator: ",")
+        let payload: [[String: Any]] = visible.map { concept in
             let color: String
             switch MasteryFile.badge(session.mastery[concept.id]) {
             case .notStarted: color = "#8e8e93"
@@ -1146,10 +1071,14 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             case .known: color = "#30d158"
             case .due: color = "#ff9f0a"
             }
-            let chapterField = concept.chapter.map(String.init) ?? ""
-            return "{\"id\":\"\(concept.id)\",\"color\":\"\(color)\",\"chapter\":\"\(chapterField)\",\"terms\":[\(terms)]}"
+            return [
+                "id": concept.id,
+                "color": color,
+                "chapter": concept.chapter.map(String.init) ?? "",
+                "terms": concept.findTerms,
+            ]
         }
-        return "[\(items.joined(separator: ","))]"
+        return json(payload)
     }
 
     private func loadDocument() {
@@ -1253,12 +1182,13 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         }
         let columns = session.twoPages && !session.continuous ? "column-count: 2; column-gap: 32px; height: 100vh;" : ""
         acceptSpineReports = false
-        let placements = SpineChapters.placements(spine: epub.spine, toc: epub.toc)
+        let placements = cachedSpinePlacements
+        let spineIndexByID = Dictionary(epub.spine.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         var body = ""
         for item in items {
-            let index = epub.spine.firstIndex(where: { $0.id == item.id }) ?? 0
+            let index = spineIndexByID[item.id] ?? 0
             let chapter = placements.indices.contains(index) ? placements[index].chapter : nil
-            body += "<section id=\"spine-\(item.id)\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
+            body += "<section id=\"spine-\(escapeHTML(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
         }
         let target = min(max(session.page - 1, 0), max(epub.spine.count - 1, 0))
         applySection(target)
@@ -1293,9 +1223,18 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
     /// What goes inside a spine item's `<section>`: a heading when the chapter has none, then its body.
     func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook) -> String {
-        let html = epub.xhtml(for: item.href) ?? "<p>Missing \(item.href)</p>"
-        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(item.title)</h2>"
+        let html = epub.xhtml(for: item.href) ?? "<p>Missing \(escapeHTML(item.href))</p>"
+        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(escapeHTML(item.title))</h2>"
         return heading + html
+    }
+
+    private func escapeHTML(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
     }
 
     /// Selection, highlights, notes, concepts, and scroll reporting for both document kinds.
@@ -1393,10 +1332,23 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
           window.readerPaintConcepts(concepts);
           window.scrollTo(x, y);
         };
+        let lastScrollKey = "";
+        let scrollRaf = 0;
+        let dismissedBarInBurst = false;
+        let barBurstTimer = 0;
         document.addEventListener("scroll", () => {
-          if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "dismiss-bar"});
-          reportScroll();
-        }, true);
+          if (!dismissedBarInBurst) {
+            dismissedBarInBurst = true;
+            if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "dismiss-bar"});
+          }
+          clearTimeout(barBurstTimer);
+          barBurstTimer = setTimeout(() => { dismissedBarInBurst = false; }, 160);
+          if (scrollRaf) return;
+          scrollRaf = requestAnimationFrame(() => {
+            scrollRaf = 0;
+            reportScroll();
+          });
+        }, { capture: true, passive: true });
         document.addEventListener("mouseup", () => {
           const value = window.readerSelection();
           if (value && window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value);
@@ -1475,38 +1427,64 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         window.readerPaint(\(highlightScript()));
         window.readerMarginNotes(\(marginNoteScript()));
         window.readerPaintConcepts = function(concepts) {
-          concepts.forEach(concept => {
-            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-            const nodes = [];
-            while (walker.nextNode()) nodes.push(walker.currentNode);
-            nodes.forEach(node => {
-              if (!node.nodeValue || !node.parentNode || node.parentNode.closest && node.parentNode.closest(".reader-concept")) return;
-              const section = node.parentElement && node.parentElement.closest && node.parentElement.closest("section[data-chapter]");
-              const sectionChapter = section ? (section.dataset.chapter || "") : "";
-              if (concept.chapter && sectionChapter !== concept.chapter) return;
+          if (!concepts || !concepts.length) {
+            if (window.readerTTSInvalidate) window.readerTTSInvalidate();
+            return;
+          }
+          const byChapter = new Map();
+          const globalConcepts = [];
+          for (const concept of concepts) {
+            if (concept.chapter) {
+              const list = byChapter.get(concept.chapter) || [];
+              list.push(concept);
+              byChapter.set(concept.chapter, list);
+            } else {
+              globalConcepts.push(concept);
+            }
+          }
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          const nodes = [];
+          while (walker.nextNode()) nodes.push(walker.currentNode);
+          for (const initialNode of nodes) {
+            if (!initialNode.nodeValue || !initialNode.parentNode) continue;
+            if (initialNode.parentNode.closest && initialNode.parentNode.closest(".reader-concept")) continue;
+            const section = initialNode.parentElement && initialNode.parentElement.closest && initialNode.parentElement.closest("section[data-chapter]");
+            const sectionChapter = section ? (section.dataset.chapter || "") : "";
+            const chapterConcepts = sectionChapter ? (byChapter.get(sectionChapter) || []) : [];
+            const candidates = chapterConcepts.length ? chapterConcepts.concat(globalConcepts) : globalConcepts;
+            if (!candidates.length) continue;
+            let activeNode = initialNode;
+            for (const concept of candidates) {
+              if (!activeNode || !activeNode.nodeValue || !activeNode.parentNode) break;
+              let matched = false;
               for (const term of concept.terms) {
-                const at = findTerm(node.nodeValue, term);
+                const at = findTerm(activeNode.nodeValue, term);
                 if (at < 0) continue;
                 const span = document.createElement("span");
                 span.className = "reader-concept";
                 span.dataset.id = concept.id;
                 span.style.borderBottomColor = concept.color;
-                span.textContent = node.nodeValue.slice(at, at + term.length);
+                span.textContent = activeNode.nodeValue.slice(at, at + term.length);
                 const badge = document.createElement("sup");
                 badge.className = "reader-badge";
                 badge.dataset.id = concept.id;
                 badge.style.color = concept.color;
                 badge.textContent = concept.id;
-                const text = node.nodeValue;
-                node.parentNode.insertBefore(document.createTextNode(text.slice(0, at)), node);
-                node.parentNode.insertBefore(span, node);
-                node.parentNode.insertBefore(badge, node);
-                node.parentNode.insertBefore(document.createTextNode(text.slice(at + term.length)), node);
-                node.parentNode.removeChild(node);
+                const text = activeNode.nodeValue;
+                const parent = activeNode.parentNode;
+                parent.insertBefore(document.createTextNode(text.slice(0, at)), activeNode);
+                parent.insertBefore(span, activeNode);
+                parent.insertBefore(badge, activeNode);
+                const trailing = document.createTextNode(text.slice(at + term.length));
+                parent.insertBefore(trailing, activeNode);
+                parent.removeChild(activeNode);
+                activeNode = trailing;
+                matched = true;
                 break;
               }
-            });
-          });
+              if (matched) continue;
+            }
+          }
           if (window.readerTTSInvalidate) window.readerTTSInvalidate();
         };
         window.readerPaintConcepts(\(conceptScript()));
