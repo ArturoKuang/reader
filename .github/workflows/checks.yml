@@ -1,7 +1,8 @@
 name: Checks
 
-# Runs every check on pull requests to main, so a PR gets a pass/fail before it merges.
-# It only builds and tests. Packaging, signing, and publishing stay in release-main.yml.
+# Diff-aware PR verification on the self-hosted Mac mini runner (testing spec §11 & §12).
+# Fast checks run in parallel with persistent caches; Xcode/GUI checks run sequentially;
+# performance benchmarks run exclusively at the end. Packaging and publishing stay in release-main.yml.
 on:
   pull_request:
     branches: [main]
@@ -16,54 +17,67 @@ concurrency:
 
 jobs:
   checks:
-    # The self-hosted Mac mini. Fork PRs are skipped here so their code does not run on it.
-    # A fork can edit this file, though, so the real guard is the repo setting
-    # Settings > Actions > General > "Approval for running fork pull request workflows".
+    # Fork PRs are skipped here so untrusted code never executes on the self-hosted Mac mini.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, macmini-ci]
     timeout-minutes: 30
     steps:
-      - name: Checkout
+      - name: 1. Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
+          clean: false
           persist-credentials: false
 
-      - name: Configure toolchain PATH
-        run: echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "26"
-
-      - name: Install xcodegen if missing
-        run: command -v xcodegen >/dev/null || brew install xcodegen
-
-      - name: Show toolchain
+      - name: 2. Setup toolchain & warm runner caches
         run: |
-          sw_vers
-          xcodebuild -version
-          swift --version
-          xcodegen --version
-          node --version
-          python3 --version
+          git clean -fdx -e apps/mobile/node_modules
+          chmod +x Scripts/ci/setup-caches.sh Scripts/check.sh
+          Scripts/ci/setup-caches.sh
+          echo "READER_CHECK_LOG_DIR=${{ runner.temp }}/reader-check" >> "$GITHUB_ENV"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          printf 'macOS %s | %s | Node %s\n' "$(sw_vers -productVersion)" "$(xcodebuild -version | tr '\n' ' ')" "$(node -v)"
 
-      - name: Install mobile dependencies
-        run: npm ci --prefix apps/mobile --no-audit --no-fund
-
-      - name: Install spec validator packages
-        run: |
-          python3 -m venv "$RUNNER_TEMP/spec-venv"
-          "$RUNNER_TEMP/spec-venv/bin/python" -m pip install --quiet --disable-pip-version-check \
-            jsonschema referencing openapi-spec-validator pyyaml
-          echo "READER_SPEC_PYTHON=$RUNNER_TEMP/spec-venv/bin/python" >> "$GITHUB_ENV"
-
-      # Named checks rather than "all": with names, a missing tool fails the run instead of
-      # being reported as SKIP, so a green run means every check really ran.
-      - name: Run checks
+      - name: 3. Plan checks from PR diff
+        id: plan
         env:
-          READER_CHECK_LOG_DIR: ${{ runner.temp }}/reader-check
-        run: Scripts/check.sh core sync mobile spec corpus matrix synce2e bench app apptest
+          READER_DIFF_BASE: ${{ github.event.pull_request.base.sha || '' }}
+        run: |
+          rm -rf "$READER_CHECK_LOG_DIR"
+          mkdir -p "$READER_CHECK_LOG_DIR"
+          Scripts/check.sh --plan-pr
+
+      - name: 4. Fast checks (parallel) · core · sync · mobile · spec · corpus · matrix · synce2e
+        if: steps.plan.outputs.fast_checks != ''
+        run: |
+          # shellcheck disable=SC2086
+          Scripts/check.sh --parallel ${{ steps.plan.outputs.fast_checks }}
+
+      - name: 5. Build macOS app & Release E2E guard (app)
+        if: steps.plan.outputs.run_app == 'true'
+        run: Scripts/check.sh app
+
+      - name: 6. Hosted app integration & deallocation tests (apptest)
+        if: steps.plan.outputs.run_apptest == 'true'
+        run: Scripts/check.sh apptest
+
+      - name: 7. Mac E2E flows & leaks (e2e)
+        if: steps.plan.outputs.run_e2e == 'true'
+        run: Scripts/check.sh e2e
+
+      - name: 8. Core benchmarks · exclusive CPU (bench)
+        if: steps.plan.outputs.run_bench == 'true'
+        env:
+          READER_DIFF_BASE: ${{ github.event.pull_request.base.sha || '' }}
+        run: Scripts/check.sh bench
+
+      - name: 9. App performance timings · exclusive CPU (perf)
+        if: steps.plan.outputs.run_perf == 'true'
+        run: Scripts/check.sh perf
+
+      - name: 10. Publish check summary
+        if: always()
+        run: python3 Scripts/ci/render-summary.py "$READER_CHECK_LOG_DIR" "PR Checks Summary"
 
       - name: Upload performance history
         if: always()
@@ -73,7 +87,7 @@ jobs:
           path: ${{ runner.temp }}/reader-check/perf/
           if-no-files-found: ignore
 
-      - name: Upload check logs
+      - name: Upload failure logs & evidence
         if: failure()
         uses: actions/upload-artifact@v4
         with:

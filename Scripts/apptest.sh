@@ -20,8 +20,15 @@ for tool in xcodegen xcodebuild codesign; do
 done
 
 reader_iso_init apptest
-BUILD_ROOT="${READER_BUILD_DIR:-$ROOT/build}"
-DERIVED="$BUILD_ROOT/apptest"
+if [ -n "${READER_BUILD_DIR:-}" ]; then
+  DERIVED="$READER_BUILD_DIR"
+else
+  DERIVED="$ROOT/build/apptest"
+fi
+XCODE_PKG_ARGS=()
+if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
+  XCODE_PKG_ARGS=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
+fi
 APP_BUNDLE="$DERIVED/Build/Products/Debug/Reader.app"
 cleanup() {
   local rc=$?
@@ -60,6 +67,7 @@ xcodebuild \
   -configuration Debug \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$DERIVED" \
+  ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
   "PRODUCT_BUNDLE_IDENTIFIER=$READER_ISO_BUNDLE_ID" \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \
@@ -85,6 +93,7 @@ xcodebuild \
   -configuration Debug \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$DERIVED" \
+  ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
   "PRODUCT_BUNDLE_IDENTIFIER=$READER_ISO_BUNDLE_ID" \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \

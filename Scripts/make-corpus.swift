@@ -22,12 +22,19 @@ if args.contains("-h") || args.contains("--help") {
 let scriptsDir = URL(fileURLWithPath: #filePath).standardizedFileURL.deletingLastPathComponent()
 let repoRoot = scriptsDir.deletingLastPathComponent()
 
+let scratchPath: String
+if let swiftpmCache = ProcessInfo.processInfo.environment["READER_SWIFTPM_CACHE"], !swiftpmCache.isEmpty {
+    scratchPath = URL(fileURLWithPath: swiftpmCache).appendingPathComponent("CorpusTool").path
+} else {
+    scratchPath = repoRoot.appendingPathComponent("build/corpus-tool").path
+}
+
 let process = Process()
 process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
 process.arguments = [
     "swift", "run",
     "--package-path", scriptsDir.appendingPathComponent("CorpusTool").path,
-    "--scratch-path", repoRoot.appendingPathComponent("build/corpus-tool").path,
+    "--scratch-path", scratchPath,
     "ReaderCorpus", repoRoot.path,
 ] + args
 

@@ -14,7 +14,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORPUS_DIR="${READER_CORPUS_DIR:-$ROOT/build/corpus}"
 BENCH_PKG="$ROOT/Packages/ReaderBench"
-BENCH_SCRATCH="$ROOT/build/bench-build"
+if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
+  BENCH_SCRATCH="$READER_SWIFTPM_CACHE/ReaderBench-release"
+else
+  BENCH_SCRATCH="$ROOT/build/bench-build"
+fi
 
 TIER="L"
 INCLUDE_300MB=0
@@ -70,7 +74,9 @@ fi
 
 if [ "$WANT_CHANGED" = 1 ] && [ "$IS_INFO_ONLY" = 0 ]; then
   BASE=""
-  if git -C "$ROOT" rev-parse --verify origin/main >/dev/null 2>&1; then
+  if [ -n "${READER_DIFF_BASE:-}" ] && git -C "$ROOT" rev-parse --verify "$READER_DIFF_BASE" >/dev/null 2>&1; then
+    BASE="$(git -C "$ROOT" merge-base HEAD "$READER_DIFF_BASE" 2>/dev/null || printf '%s' "$READER_DIFF_BASE")"
+  elif git -C "$ROOT" rev-parse --verify origin/main >/dev/null 2>&1; then
     BASE="$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null || true)"
   elif git -C "$ROOT" rev-parse --verify github/main >/dev/null 2>&1; then
     BASE="$(git -C "$ROOT" merge-base HEAD github/main 2>/dev/null || true)"

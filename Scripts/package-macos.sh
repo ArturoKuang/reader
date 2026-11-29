@@ -31,18 +31,34 @@ trap cleanup EXIT
 
 xcodegen generate
 
-xcodebuild \
-    -project Reader.xcodeproj \
-    -scheme Reader \
-    -configuration Release \
-    -derivedDataPath "$derived_data" \
-    ARCHS="$arch" \
-    ONLY_ACTIVE_ARCH=YES \
-    MARKETING_VERSION="$base_version" \
-    CURRENT_PROJECT_VERSION="$build_number" \
-    CODE_SIGN_STYLE=Manual \
-    CODE_SIGN_IDENTITY="-" \
-    build
+if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
+    xcodebuild \
+        -project Reader.xcodeproj \
+        -scheme Reader \
+        -configuration Release \
+        -derivedDataPath "$derived_data" \
+        -clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR" \
+        ARCHS="$arch" \
+        ONLY_ACTIVE_ARCH=YES \
+        MARKETING_VERSION="$base_version" \
+        CURRENT_PROJECT_VERSION="$build_number" \
+        CODE_SIGN_STYLE=Manual \
+        CODE_SIGN_IDENTITY="-" \
+        build
+else
+    xcodebuild \
+        -project Reader.xcodeproj \
+        -scheme Reader \
+        -configuration Release \
+        -derivedDataPath "$derived_data" \
+        ARCHS="$arch" \
+        ONLY_ACTIVE_ARCH=YES \
+        MARKETING_VERSION="$base_version" \
+        CURRENT_PROJECT_VERSION="$build_number" \
+        CODE_SIGN_STYLE=Manual \
+        CODE_SIGN_IDENTITY="-" \
+        build
+fi
 
 built_app="$derived_data/Build/Products/Release/Reader.app"
 if [ ! -d "$built_app" ]; then

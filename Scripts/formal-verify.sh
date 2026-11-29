@@ -12,6 +12,7 @@ cd "$ROOT"
 
 MODE="standard"
 SINGLE_MODEL=""
+ONLY_STAGE=""
 SKIP_CODE=0
 SKIP_STATIC=0
 REPORT_DIR="${FORMAL_REPORT_DIR:-$ROOT/.formal-reports}"
@@ -24,6 +25,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --model)
       SINGLE_MODEL="$2"
+      shift 2
+      ;;
+    --stage)
+      ONLY_STAGE="$2"
       shift 2
       ;;
     --skip-code)
@@ -40,7 +45,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./Scripts/formal-verify.sh [--mode standard|deep] [--model <Name>] [--skip-code] [--skip-static] [--report-dir DIR]
+Usage: ./Scripts/formal-verify.sh [--mode standard|deep] [--model <Name>] [--stage g0|g1|g2|g3] [--skip-code] [--skip-static] [--report-dir DIR]
 EOF
       exit 0
       ;;
@@ -55,6 +60,14 @@ if [[ "$MODE" != "standard" && "$MODE" != "deep" ]]; then
   echo "Invalid --mode: $MODE (expected standard or deep)" >&2
   exit 2
 fi
+if [[ -n "$ONLY_STAGE" && "$ONLY_STAGE" != "g0" && "$ONLY_STAGE" != "g1" && "$ONLY_STAGE" != "g2" && "$ONLY_STAGE" != "g3" ]]; then
+  echo "Invalid --stage: $ONLY_STAGE (expected g0, g1, g2, or g3)" >&2
+  exit 2
+fi
+
+want_stage() {
+  [[ -z "$ONLY_STAGE" || "$ONLY_STAGE" == "$1" ]]
+}
 
 mkdir -p "$REPORT_DIR"
 
@@ -116,23 +129,34 @@ cleanup() {
 trap cleanup EXIT
 
 OVERALL_FAIL=0
+G0_STATUS_FILE="$REPORT_DIR/.g0-status"
+G1_STATUS_FILE="$REPORT_DIR/.g1-status"
+G1_RESULTS_JSON="$REPORT_DIR/.g1-results.json"
+G2_STATUS_FILE="$REPORT_DIR/.g2-status"
+G2_DETAIL_FILE="$REPORT_DIR/.g2-detail"
 
 # G0: Static Analysis & Code Quality Ratchet
 G0_STATUS="skipped"
-if [[ "$SKIP_STATIC" -eq 0 ]]; then
-  if "$ROOT/Scripts/static-analysis.sh"; then
-    G0_STATUS="pass"
-  else
-    G0_STATUS="fail"
-    OVERALL_FAIL=1
+if want_stage g0; then
+  if [[ "$SKIP_STATIC" -eq 0 ]]; then
+    if "$ROOT/Scripts/static-analysis.sh"; then
+      G0_STATUS="pass"
+    else
+      G0_STATUS="fail"
+      OVERALL_FAIL=1
+    fi
   fi
+  printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
+elif [[ -f "$G0_STATUS_FILE" ]]; then
+  G0_STATUS="$(cat "$G0_STATUS_FILE")"
 fi
 
 # G1: TLA+ / TLC Model Checking + Mandatory Canary Kill Proofs
-echo "==> G1: TLA+/TLC model checking (mode=$MODE, workers=$TLC_WORKERS, heap=$TLC_XMX, meta=$META_BASE)"
-G1_RESULTS_JSON="$REPORT_DIR/.g1-results.json"
-G1_STATUS="pass"
-if ! python3 - "$ROOT" "$JAVA_BIN" "$TLA_JAR" "$TLC_WORKERS" "$TLC_XMX" "$SCRATCH_META" "$MODE" "$SINGLE_MODEL" "$G1_RESULTS_JSON" <<'PY'
+G1_STATUS="skipped"
+if want_stage g1; then
+  echo "==> G1: TLA+/TLC model checking (mode=$MODE, workers=$TLC_WORKERS, heap=$TLC_XMX, meta=$META_BASE)"
+  G1_STATUS="pass"
+  if ! python3 - "$ROOT" "$JAVA_BIN" "$TLA_JAR" "$TLC_WORKERS" "$TLC_XMX" "$SCRATCH_META" "$MODE" "$SINGLE_MODEL" "$G1_RESULTS_JSON" <<'PY'
 import json
 import pathlib
 import re
@@ -256,59 +280,85 @@ out_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 if failed:
     sys.exit(1)
 PY
-then
-  G1_STATUS="fail"
-  OVERALL_FAIL=1
+  then
+    G1_STATUS="fail"
+    OVERALL_FAIL=1
+  fi
+  printf '%s' "$G1_STATUS" > "$G1_STATUS_FILE"
+elif [[ -f "$G1_STATUS_FILE" ]]; then
+  G1_STATUS="$(cat "$G1_STATUS_FILE")"
 fi
 
 # G2: Swift & Mobile TypeScript Formal Harnesses
 G2_STATUS="skipped"
 G2_DETAIL="skipped via --skip-code"
-if [[ "$SKIP_CODE" -eq 0 ]]; then
-  echo "==> G2: Swift ReaderCore/ReaderSync & mobile TypeScript formal conformance harnesses"
-  if [[ "$MODE" == "deep" ]]; then
-    export FORMAL_CASES="${FORMAL_CASES:-2500}"
-  else
-    export FORMAL_CASES="${FORMAL_CASES:-200}"
-  fi
-  export FORMAL_SEED="${FORMAL_SEED:-1337}"
-  echo "  Settings: FORMAL_CASES=$FORMAL_CASES FORMAL_SEED=$FORMAL_SEED"
-
-  G2_FAIL=0
-  CORE_NOTE="ReaderCore PASS"
-  if ! (cd "$ROOT/Packages/ReaderCore" && swift test); then
-    CORE_NOTE="ReaderCore FAIL"
-    G2_FAIL=1
-  fi
-  SYNC_NOTE="ReaderSync PASS"
-  if ! (cd "$ROOT/Packages/ReaderSync" && swift test); then
-    SYNC_NOTE="ReaderSync FAIL"
-    G2_FAIL=1
-  fi
-
-  MOBILE_NOTE="mobile skipped locally"
-  if [[ -d "$ROOT/apps/mobile/node_modules" ]]; then
-    if (cd "$ROOT/apps/mobile" && npm run test:formal); then
-      MOBILE_NOTE="mobile PASS"
+if want_stage g2; then
+  if [[ "$SKIP_CODE" -eq 0 ]]; then
+    echo "==> G2: Swift ReaderCore/ReaderSync & mobile TypeScript formal conformance harnesses"
+    if [[ "$MODE" == "deep" ]]; then
+      export FORMAL_CASES="${FORMAL_CASES:-2500}"
     else
-      MOBILE_NOTE="mobile FAIL"
+      export FORMAL_CASES="${FORMAL_CASES:-200}"
+    fi
+    export FORMAL_SEED="${FORMAL_SEED:-1337}"
+    echo "  Settings: FORMAL_CASES=$FORMAL_CASES FORMAL_SEED=$FORMAL_SEED"
+
+    G2_FAIL=0
+    CORE_ARGS=()
+    SYNC_ARGS=()
+    if [[ -n "${READER_SWIFTPM_CACHE:-}" ]]; then
+      CORE_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderCore")
+      SYNC_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync")
+    fi
+    CORE_NOTE="ReaderCore PASS"
+    if ! swift test --package-path "$ROOT/Packages/ReaderCore" ${CORE_ARGS[@]+"${CORE_ARGS[@]}"}; then
+      CORE_NOTE="ReaderCore FAIL"
       G2_FAIL=1
     fi
-  elif [[ "${CI:-}" == "true" ]]; then
-    echo "FAIL: apps/mobile/node_modules missing in CI" >&2
-    MOBILE_NOTE="mobile MISSING in CI"
-    G2_FAIL=1
-  else
-    echo "  [WARN] apps/mobile/node_modules not present locally; skipping mobile test:formal"
-  fi
+    SYNC_NOTE="ReaderSync PASS"
+    if ! swift test --package-path "$ROOT/Packages/ReaderSync" ${SYNC_ARGS[@]+"${SYNC_ARGS[@]}"}; then
+      SYNC_NOTE="ReaderSync FAIL"
+      G2_FAIL=1
+    fi
 
-  G2_DETAIL="${CORE_NOTE}, ${SYNC_NOTE}, ${MOBILE_NOTE} (FORMAL_CASES=$FORMAL_CASES, seed=$FORMAL_SEED)"
-  if [[ "$G2_FAIL" -eq 0 ]]; then
-    G2_STATUS="pass"
-  else
-    G2_STATUS="fail"
-    OVERALL_FAIL=1
+    MOBILE_NOTE="mobile skipped locally"
+    if [[ -d "$ROOT/apps/mobile/node_modules" ]]; then
+      if (cd "$ROOT/apps/mobile" && npm run test:formal); then
+        MOBILE_NOTE="mobile PASS"
+      else
+        MOBILE_NOTE="mobile FAIL"
+        G2_FAIL=1
+      fi
+    elif [[ "${CI:-}" == "true" ]]; then
+      echo "FAIL: apps/mobile/node_modules missing in CI" >&2
+      MOBILE_NOTE="mobile MISSING in CI"
+      G2_FAIL=1
+    else
+      echo "  [WARN] apps/mobile/node_modules not present locally; skipping mobile test:formal"
+    fi
+
+    G2_DETAIL="${CORE_NOTE}, ${SYNC_NOTE}, ${MOBILE_NOTE} (FORMAL_CASES=$FORMAL_CASES, seed=$FORMAL_SEED)"
+    if [[ "$G2_FAIL" -eq 0 ]]; then
+      G2_STATUS="pass"
+    else
+      G2_STATUS="fail"
+      OVERALL_FAIL=1
+    fi
   fi
+  printf '%s' "$G2_STATUS" > "$G2_STATUS_FILE"
+  printf '%s' "$G2_DETAIL" > "$G2_DETAIL_FILE"
+else
+  [[ -f "$G2_STATUS_FILE" ]] && G2_STATUS="$(cat "$G2_STATUS_FILE")"
+  [[ -f "$G2_DETAIL_FILE" ]] && G2_DETAIL="$(cat "$G2_DETAIL_FILE")"
+fi
+
+if [[ -n "$ONLY_STAGE" && "$ONLY_STAGE" != "g3" ]]; then
+  if [[ "$OVERALL_FAIL" -ne 0 ]]; then
+    echo "==> Formal verification stage $ONLY_STAGE FAILED." >&2
+    exit 1
+  fi
+  echo "==> Formal verification stage $ONLY_STAGE PASSED."
+  exit 0
 fi
 
 # G3: Anti-cheat guard + drift check
@@ -319,6 +369,9 @@ if ! "$ROOT/Scripts/verify-harness-guard.sh"; then
   OVERALL_FAIL=1
 fi
 DRIFT_JSON="$("$ROOT/Scripts/check-formal-drift.sh" --json)"
+if [[ ! -f "$G1_RESULTS_JSON" ]]; then
+  printf '[]\n' > "$G1_RESULTS_JSON"
+fi
 
 # Generate formal-report.json and formal-report.md
 python3 - "$ROOT" "$REPORT_DIR" "$MODE" "$G0_STATUS" "$G1_STATUS" "$G2_STATUS" "$G2_DETAIL" "$G3_STATUS" "$G1_RESULTS_JSON" "$DRIFT_JSON" "$ACTUAL_SHA" <<'PY'
@@ -414,7 +467,7 @@ if summary_file:
 
 print(f"==> Reports written to {md_path} and {json_path}")
 PY
-rm -f "$G1_RESULTS_JSON"
+rm -f "$G1_RESULTS_JSON" "$G0_STATUS_FILE" "$G1_STATUS_FILE" "$G2_STATUS_FILE" "$G2_DETAIL_FILE"
 if [[ "$OVERALL_FAIL" -ne 0 ]]; then
   echo "==> Reader formal verification FAILED (see $REPORT_DIR/formal-report.md)." >&2
   exit 1
