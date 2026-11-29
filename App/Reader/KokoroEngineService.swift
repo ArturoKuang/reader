@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ReaderCore
 import ReaderKokoro
 
@@ -39,16 +40,20 @@ struct KokoroSynthesizedClip: Sendable {
     }
 }
 
-/// Errors classified so `TTSEngine` can skip unpronounceable punctuation segments
+/// Errors classified so `TTSEngine` can skip a segment that cannot be spoken
 /// without aborting the entire playback session.
 enum KokoroServiceError: LocalizedError {
     case unpronounceableText(String)
+    /// The model could not be downloaded, loaded, or initialized.
     case modelUnavailable(String)
+    /// The model is loaded but one clip failed at every speed attempt.
+    case synthesisFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .unpronounceableText(let detail): return detail
         case .modelUnavailable(let detail): return detail
+        case .synthesisFailed(let detail): return detail
         }
     }
 }
@@ -57,6 +62,7 @@ enum KokoroServiceError: LocalizedError {
 /// across all open Reader windows.
 actor KokoroEngineService {
     static let shared = KokoroEngineService()
+    private static let log = Logger(subsystem: "com.reader.Reader", category: "kokoro")
 
     nonisolated static var modelsDirectory: URL {
         let url = URL(fileURLWithPath: AppPaths.support, isDirectory: true)
@@ -171,43 +177,54 @@ actor KokoroEngineService {
         let mgr = try await ensureReady(voiceID: resolvedVoice)
         try Task.checkCancellation()
 
-        let speedPlan = KokoroSpeedPlan(rate: rate)
-        do {
-            let result = try await mgr.synthesizeDetailed(
-                text: sliceText,
-                voice: resolvedVoice,
-                speed: speedPlan.kokoroSpeed
-            )
+        var failureDetail = "Speech synthesis failed"
+        for speedPlan in KokoroSpeedPlan.attempts(rate: rate) {
             try Task.checkCancellation()
-            let timings = KokoroWordAligner.align(
-                sliceText: sliceText,
-                sliceUTF16Offset: sliceUTF16Offset,
-                rawAudioDuration: result.durationSeconds,
-                inputIds: result.inputIds,
-                predictedDurations: result.predictedDurations,
-                normalizedText: result.normalizedText
-            )
-            // FluidAudio ANE-v3 fast vocoder (<=200 frames) renders ~3.5 dB hotter than the base chain.
-            // Attenuate fast-vocoder clips by -3.5 dB so short and long sentences play at uniform volume.
-            let samples: [Float]
-            if result.usedFastVocoder {
-                let gain: Float = 0.6683439
-                samples = result.samples.map { $0 * gain }
-            } else {
-                samples = result.samples
+            do {
+                let result = try await mgr.synthesizeDetailed(
+                    text: sliceText,
+                    voice: resolvedVoice,
+                    speed: speedPlan.kokoroSpeed
+                )
+                try Task.checkCancellation()
+                let timings = KokoroWordAligner.align(
+                    sliceText: sliceText,
+                    sliceUTF16Offset: sliceUTF16Offset,
+                    rawAudioDuration: result.durationSeconds,
+                    inputIds: result.inputIds,
+                    predictedDurations: result.predictedDurations,
+                    normalizedText: result.normalizedText
+                )
+                // FluidAudio ANE-v3 fast vocoder (<=200 frames) renders ~3.5 dB hotter than the base chain.
+                // Attenuate fast-vocoder clips by -3.5 dB so short and long sentences play at uniform volume.
+                let samples: [Float]
+                if result.usedFastVocoder {
+                    let gain: Float = 0.6683439
+                    samples = result.samples.map { $0 * gain }
+                } else {
+                    samples = result.samples
+                }
+                return KokoroSynthesizedClip(
+                    samples: samples,
+                    sampleRate: result.sampleRate,
+                    speedPlan: speedPlan,
+                    timings: timings
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if let aneError = error as? KokoroAneError,
+                   case .inputProcessingFailed(let detail) = aneError {
+                    throw KokoroServiceError.unpronounceableText(detail)
+                }
+                try Task.checkCancellation()
+                failureDetail = error.localizedDescription
+                Self.log.error(
+                    "Synthesis failed at model speed \(speedPlan.kokoroSpeed): \(failureDetail, privacy: .public)"
+                )
             }
-            return KokoroSynthesizedClip(
-                samples: samples,
-                sampleRate: result.sampleRate,
-                speedPlan: speedPlan,
-                timings: timings
-            )
-        } catch let error as KokoroAneError {
-            if case .inputProcessingFailed(let detail) = error {
-                throw KokoroServiceError.unpronounceableText(detail)
-            }
-            throw error
         }
+        throw KokoroServiceError.synthesisFailed(failureDetail)
     }
 
     private func updateStatus(_ next: KokoroModelStatus) {

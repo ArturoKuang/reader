@@ -34,6 +34,34 @@ final class KokoroTTSTests: XCTestCase {
         XCTAssertEqual(triple.timePitchRate, 1.5, accuracy: 0.0001)
     }
 
+    func testSpeedPlanAttemptsGetStrictlySlowerAndKeepTheUserRate() {
+        let expected: [(rate: Double, native: [Float])] = [
+            (0.5, [0.5]),
+            (1.0, [1.0, 0.5]),
+            (1.5, [1.5, 1.0, 0.5]),
+            (2.0, [2.0, 1.0, 0.5]),
+            (2.5, [2.0, 1.0, 0.5]),
+            (3.0, [2.0, 1.0, 0.5]),
+        ]
+        for (rate, native) in expected {
+            let plans = KokoroSpeedPlan.attempts(rate: rate)
+            XCTAssertEqual(plans.map(\.kokoroSpeed), native, "rate \(rate)")
+            XCTAssertEqual(plans.first, KokoroSpeedPlan(rate: rate), "rate \(rate)")
+            for (faster, slower) in zip(plans, plans.dropFirst()) {
+                XCTAssertGreaterThan(faster.kokoroSpeed, slower.kokoroSpeed, "rate \(rate)")
+            }
+            for plan in plans {
+                XCTAssertEqual(plan.userRate, rate, accuracy: 0.0001)
+                XCTAssertEqual(Double(plan.kokoroSpeed * plan.timePitchRate), rate, accuracy: 0.0001)
+            }
+        }
+    }
+
+    func testSpeedPlanAttemptsClampOutOfRangeRates() {
+        XCTAssertEqual(KokoroSpeedPlan.attempts(rate: 10), KokoroSpeedPlan.attempts(rate: 3.0))
+        XCTAssertEqual(KokoroSpeedPlan.attempts(rate: 0.1), KokoroSpeedPlan.attempts(rate: 0.5))
+    }
+
     func testAlignerExactOneToOneWordSpansAndMultiChunkBosEos() {
         let ids: [Int32] = [0, 50, 51, 16, 60, 61, 0, 0, 70, 71, 0]
         let durs: [Int32] = [2, 4, 4, 2, 6, 4, 2, 2, 6, 6, 2]
