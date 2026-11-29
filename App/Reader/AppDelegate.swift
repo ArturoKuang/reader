@@ -44,15 +44,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "reader" {
             guard let link = Self.readerLink(from: url) else { continue }
-            let book = URL(fileURLWithPath: link.path).standardizedFileURL
-            if let document = Self.openDocument(at: book) {
+            if let document = Self.openDocument(matching: link) {
                 document.showWindows()
                 document.reveal(link)
                 continue
             }
-            ReaderDocument.queue(link)
+            guard let book = Self.resolveBookURL(for: link) else { continue }
+            var resolvedLink = link
+            resolvedLink.path = book.path
+            ReaderDocument.queue(resolvedLink)
             NSDocumentController.shared.openDocument(withContentsOf: book, display: true) { document, _, _ in
-                (document as? ReaderDocument)?.reveal(link)
+                (document as? ReaderDocument)?.reveal(resolvedLink)
             }
         }
     }
@@ -63,14 +65,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
-    private static func openDocument(at book: URL) -> ReaderDocument? {
-        let path = book.standardizedFileURL.resolvingSymlinksInPath().path
-        return NSDocumentController.shared.documents.compactMap { $0 as? ReaderDocument }.first { document in
+    /// SYNC_SPEC §10 D8: Resolve reader:// links by fingerprint first, then path.
+    private static func openDocument(matching link: ReaderLink) -> ReaderDocument? {
+        let openDocs = NSDocumentController.shared.documents.compactMap { $0 as? ReaderDocument }
+        if let fp = link.fingerprint, !fp.isEmpty {
+            if let byFP = openDocs.first(where: { $0.session?.fingerprint == fp }) {
+                return byFP
+            }
+        }
+        guard !link.path.isEmpty else { return nil }
+        let path = URL(fileURLWithPath: link.path).standardizedFileURL.resolvingSymlinksInPath().path
+        return openDocs.first { document in
             let candidates = [document.fileURL?.path, document.session?.bookURL.path].compactMap { $0 }
             return candidates.contains { candidate in
                 URL(fileURLWithPath: candidate).standardizedFileURL.resolvingSymlinksInPath().path == path
             }
         }
+    }
+
+    private static func resolveBookURL(for link: ReaderLink) -> URL? {
+        let fm = FileManager.default
+        if let fp = link.fingerprint, !fp.isEmpty {
+            let index = LibraryIndex.load(from: AppPaths.indexFile, fs: LocalFileSystem())
+            if let entry = index.documents.first(where: { $0.fingerprint == fp }), fm.fileExists(atPath: entry.bookPath) {
+                return URL(fileURLWithPath: entry.bookPath).standardizedFileURL
+            }
+        }
+        guard !link.path.isEmpty else { return nil }
+        return URL(fileURLWithPath: link.path).standardizedFileURL
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -449,6 +471,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 enum WordLibrary {
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter
+    }()
+
     static func export(csv: Bool) -> (String, [String]) {
         let fs = LocalFileSystem()
         let index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
@@ -461,15 +490,12 @@ enum WordLibrary {
             }
             books.append(ExportBook(title: entry.title, words: words(in: entry.sidecarPath, fs: fs)))
         }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        let date = formatter.string(from: Date())
+        let date = dayFormatter.string(from: Date())
         let text = csv ? WordExport.csv(books: books) : WordExport.markdown(books: books, date: date)
         return (text, missing)
     }
 
-    private static func words(in directory: String, fs: FileSystem) -> [WordEntry] {
+    static func words(in directory: String, fs: FileSystem = LocalFileSystem()) -> [WordEntry] {
         if let package = try? SidecarPackage.read(from: directory, fs: fs), !package.words.words.isEmpty {
             return package.words.words
         }
@@ -483,7 +509,7 @@ enum WordLibrary {
                     word: entry.word,
                     definition: entry.meaning,
                     explanation: entry.plainLanguage,
-                    lookups: [LookupEntry(id: "l_\(entry.id)", section: entry.chapter.map { "Chapter \($0)" }, quote: entry.word, sentence: entry.bookContext, date: entry.added)]
+                    lookups: [LookupEntry(id: "l_\(entry.id)", page: entry.page, section: entry.chapter.map { "Chapter \($0)" }, quote: entry.word, sentence: entry.bookContext, date: entry.added)]
                 )
             }
         }
