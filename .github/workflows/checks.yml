@@ -31,7 +31,7 @@ jobs:
 
       - name: 2. Setup toolchain & warm runner caches
         run: |
-          git clean -fdx -e apps/mobile/node_modules
+          git clean -ffdx -e apps/mobile/node_modules
           chmod +x Scripts/ci/setup-caches.sh Scripts/check.sh
           Scripts/ci/setup-caches.sh
           echo "READER_CHECK_LOG_DIR=${{ runner.temp }}/reader-check" >> "$GITHUB_ENV"

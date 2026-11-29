@@ -49,7 +49,7 @@ jobs:
 
       - name: 2. Setup toolchain & warm runner caches
         run: |
-          git clean -fdx -e apps/mobile/node_modules
+          git clean -ffdx -e apps/mobile/node_modules
           chmod +x Scripts/ci/setup-caches.sh Scripts/formal-verify.sh Scripts/static-analysis.sh Scripts/code-quality.sh Scripts/verify-harness-guard.sh Scripts/check-formal-drift.sh
           Scripts/ci/setup-caches.sh --skip-spec
           echo "FORMAL_REPORT_DIR=${{ runner.temp }}/formal-reports" >> "$GITHUB_ENV"
