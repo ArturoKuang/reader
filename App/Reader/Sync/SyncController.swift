@@ -21,6 +21,16 @@ final class SyncController: ObservableObject {
     private var timer: Timer?
     private var openSessions: [ObjectIdentifier: WeakSession] = [:]
     private var pendingApply = false
+    private var isSyncing = false
+    /// A book changed while a pass was running, so one more pass follows it.
+    private var syncAgain = false
+    /// What was last ingested for each open book, so unchanged files are not read again.
+    private var ingested: [ObjectIdentifier: IngestedBook] = [:]
+
+    private struct IngestedBook {
+        var signature: BookIngestSignature
+        var sha256: String
+    }
 
     private struct WeakSession {
         weak var session: ReaderSession?
@@ -74,6 +84,7 @@ final class SyncController: ObservableObject {
     }
 
     func register(_ session: ReaderSession) {
+        ingested[ObjectIdentifier(session)] = nil
         openSessions[ObjectIdentifier(session)] = WeakSession(session: session)
         let existing = session.onSyncNeeded
         session.onSyncNeeded = { [weak self, weak session] in
@@ -88,6 +99,7 @@ final class SyncController: ObservableObject {
 
     func unregister(_ session: ReaderSession) {
         openSessions[ObjectIdentifier(session)] = nil
+        ingested[ObjectIdentifier(session)] = nil
     }
 
     func refreshStatus() {
@@ -99,14 +111,22 @@ final class SyncController: ObservableObject {
         }
     }
 
+    /// Runs one sync pass. A call made while a pass is running returns at once.
     func syncNow() async {
-        guard let engine else { return }
+        guard let engine, !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+        repeat {
+            syncAgain = false
+            await runSyncPass(engine)
+        } while syncAgain
+    }
+
+    private func runSyncPass(_ engine: SyncEngine) async {
         do {
             // Ingest every open book, then push/pull.
             for session in liveSessions() {
-                if let snapshot = snapshot(from: session) {
-                    try await engine.ingest(snapshot)
-                }
+                try await ingestIfChanged(session, engine: engine)
             }
             try await engine.sync()
             lastMessage = ""
@@ -212,32 +232,56 @@ final class SyncController: ObservableObject {
     // MARK: - Session
 
     private func sessionDidChange(_ session: ReaderSession) async {
-        guard let engine, let snapshot = snapshot(from: session) else { return }
+        guard let engine else { return }
+        // Ingest now, because the book may be closed before the next pass.
         do {
-            try await engine.ingest(snapshot)
-            try await engine.sync()
-            lastMessage = ""
+            try await ingestIfChanged(session, engine: engine)
         } catch let error as SyncAPIError {
             lastMessage = error.message
+            refreshStatus()
+            return
         } catch {
             lastMessage = error.localizedDescription
+            refreshStatus()
+            return
         }
-        refreshStatus()
+        if isSyncing {
+            syncAgain = true
+        } else {
+            await syncNow()
+        }
+    }
+
+    /// Reads and ingests the book only if its file or annotations changed since last
+    /// time, or the engine still owes the server something from it.
+    private func ingestIfChanged(_ session: ReaderSession, engine: SyncEngine) async throws {
+        // The stamp is taken before the read, so a write in between is seen next time.
+        guard let stamp = BookFileStamp(url: session.bookURL) else { return }
+        var snapshot = snapshot(from: session)
+        let signature = BookIngestSignature(file: stamp, snapshot: snapshot)
+        let id = ObjectIdentifier(session)
+        if let last = ingested[id], last.signature == signature, !engine.needsReingest(sha256: last.sha256) { return }
+        guard let data = try? Data(contentsOf: session.bookURL) else { return }
+        snapshot.fileData = data
+        try await engine.ingest(snapshot)
+        if openSessions[id] != nil {
+            ingested[id] = IngestedBook(signature: signature, sha256: snapshot.sha256)
+        }
     }
 
     private func liveSessions() -> [ReaderSession] {
         openSessions.values.compactMap(\.session)
     }
 
-    private func snapshot(from session: ReaderSession) -> BookSyncSnapshot? {
+    /// Everything but the file's bytes, which the caller reads only when needed.
+    private func snapshot(from session: ReaderSession) -> BookSyncSnapshot {
         let url = session.bookURL
-        guard let data = try? Data(contentsOf: url) else { return nil }
         let format = session.isPDF ? "pdf" : "epub"
         let docId = session.isPDF ? session.package.notes.frontMatter.pdfID : session.package.notes.frontMatter.epubID
         let point: (x: Double, y: Double)? = nil
         return BookSyncSnapshot(
             fileURL: url,
-            fileData: data,
+            fileData: Data(),
             format: format,
             title: url.deletingPathExtension().lastPathComponent,
             docId: docId,

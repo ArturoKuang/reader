@@ -7,6 +7,9 @@ import SwiftUI
 struct WelcomeView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @State private var selection: String?
+    @State private var shelf: [String: LibraryShelfSummary] = [:]
+    /// Bumped when a window becomes key, so progress and covers are read again.
+    @State private var refresh = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -24,7 +27,7 @@ struct WelcomeView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 16)], spacing: 16) {
                     ForEach(urls.prefix(12), id: \.path) { url in
-                        WelcomeTile(url: url, selected: selection == url.path)
+                        WelcomeTile(url: url, summary: shelf[url.path], refresh: refresh, selected: selection == url.path)
                             .onTapGesture { selection = url.path }
                             .focusable()
                             .onKeyPress(keys: [.return], phases: .down) { _ in
@@ -42,6 +45,10 @@ struct WelcomeView: View {
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .task(id: refresh) { await loadShelf() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            refresh &+= 1
+        }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -56,6 +63,16 @@ struct WelcomeView: View {
 
     private func openRecent(_ url: URL) {
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
+    }
+
+    private func loadShelf() async {
+        let paths = NSDocumentController.shared.recentDocumentURLs.prefix(12).map(\.path)
+        let indexFile = AppPaths.indexFile
+        let loaded = await Task.detached(priority: .userInitiated) {
+            let fs = LocalFileSystem()
+            return LibraryShelfSummary.summaries(for: paths, index: LibraryIndex.load(from: indexFile, fs: fs), fs: fs)
+        }.value
+        if !Task.isCancelled { shelf = loaded }
     }
 }
 
@@ -136,7 +153,10 @@ private struct WelcomeUpdateBanner: View {
 
 private struct WelcomeTile: View {
     var url: URL
+    var summary: LibraryShelfSummary?
+    var refresh: Int
     var selected: Bool
+    @State private var cover: NSImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -144,15 +164,15 @@ private struct WelcomeTile: View {
                 tileImage
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .background(Color(nsColor: .textBackgroundColor))
-                if vaultBacked {
+                if summary?.vaultBacked == true {
                     Image(systemName: "link")
                         .font(.caption)
                         .padding(4)
                 }
             }
             Text(url.deletingPathExtension().lastPathComponent).font(.callout).lineLimit(2)
-            if let progress {
-                Text(progress).font(.caption).foregroundStyle(.secondary)
+            if let page = summary?.page {
+                Text("Page \(page)").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(8)
@@ -167,25 +187,38 @@ private struct WelcomeTile: View {
     }
 
     @ViewBuilder private var tileImage: some View {
-        if url.pathExtension.lowercased() == "pdf", let page = PDFDocument(url: url)?.page(at: 0) {
-            let image = page.thumbnail(of: NSSize(width: 160, height: 200), for: .mediaBox)
-            Image(nsImage: image).resizable().scaledToFit()
-        } else {
-            Image(systemName: BookKind.from(path: url.path) == .markdown ? "doc.richtext" : "book.closed").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 88)
+        Group {
+            if let cover {
+                Image(nsImage: cover).resizable().scaledToFit()
+            } else {
+                Image(systemName: BookKind.from(path: url.path) == .markdown ? "doc.richtext" : "book.closed").font(.largeTitle).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 88)
+            }
         }
+        .task(id: "\(refresh)|\(url.path)") { loadCover() }
     }
 
-    private var vaultBacked: Bool {
-        let index = LibraryIndex.load(from: AppPaths.indexFile, fs: LocalFileSystem())
-        return index.documents.contains { $0.bookPath == url.path && $0.vaultBookFolder != nil }
-    }
-
-    private var progress: String? {
-        let index = LibraryIndex.load(from: AppPaths.indexFile, fs: LocalFileSystem())
-        guard let entry = index.documents.first(where: { $0.bookPath == url.path }) else { return nil }
-        let statePath = Paths.join(entry.sidecarPath, "state.json")
-        guard let data = try? LocalFileSystem().read(statePath), let state = try? JSONDecoder().decode(ViewState.self, from: data), state.page > 1 else { return nil }
-        return "Page \(state.page)"
+    /// Shows the PDF's first page, rendering it off the main thread if it is not cached.
+    private func loadCover() {
+        guard url.pathExtension.lowercased() == "pdf", let stamp = BookFileStamp(url: url) else { return }
+        let spec = ThumbnailSpec(
+            documentID: "welcome|\(url.path)|\(stamp.size)|\(stamp.modified.timeIntervalSince1970)",
+            pageIndex: 0, rotation: 0, pointWidth: 160, pointHeight: 200,
+            scale: Double(NSScreen.main?.backingScaleFactor ?? 2)
+        )
+        if let stored = ThumbnailRenderer.shared.cachedImage(for: spec.cacheKey) {
+            cover = stored
+            return
+        }
+        let bookURL = url
+        // Not withdrawn when the tile goes away: the result is cached for the next showing.
+        _ = ThumbnailRenderer.shared.request(key: spec.cacheKey, cost: spec.byteCost, render: {
+            guard let document = PDFDocument(url: bookURL), let page = document.page(at: 0) else { return nil }
+            return withExtendedLifetime(document) {
+                page.thumbnail(of: NSSize(width: spec.pixelWidth, height: spec.pixelHeight), for: .mediaBox)
+            }
+        }, completion: { image in
+            if let image { cover = image }
+        })
     }
 }
 
@@ -321,7 +354,7 @@ struct SidebarView: View {
                 if let document = session.pdfDocument {
                     ForEach(0..<document.pageCount, id: \.self) { index in
                         VStack(spacing: 6) {
-                            PageThumb(document: document, index: index)
+                            PageThumb(document: document, documentID: session.fingerprint, index: index)
                                 .frame(maxWidth: .infinity)
                                 .aspectRatio(pageAspect(document, index), contentMode: .fit)
                                 .background(Color.white)
@@ -643,21 +676,61 @@ struct SidebarView: View {
 
 struct PageThumb: NSViewRepresentable {
     var document: PDFDocument
+    /// Stable across reloads of the same book, such as its fingerprint.
+    var documentID: String
     var index: Int
 
     func makeNSView(context: Context) -> ThumbView { ThumbView() }
     func updateNSView(_ view: ThumbView, context: Context) {
-        view.page = document.page(at: index)
-        view.needsDisplay = true
+        view.show(document.page(at: index), documentID: documentID, index: index)
     }
 }
 
 final class ThumbView: NSView {
-    var page: PDFPage? {
-        didSet { cached = nil; needsDisplay = true }
-    }
+    private var page: PDFPage?
+    private var documentID = ""
+    private var index = 0
+    /// The image on screen, kept only while the view is in a window.
     private var cached: NSImage?
-    private static let cache = NSCache<NSString, NSImage>()
+    private var cachedKey: String?
+    private var ticket: ThumbnailRenderer.Ticket?
+    private var requestedKey: String?
+
+    func show(_ page: PDFPage?, documentID: String, index: Int) {
+        if documentID != self.documentID || index != self.index {
+            releaseImage()
+        }
+        self.page = page
+        self.documentID = documentID
+        self.index = index
+        needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            releaseImage()
+        } else {
+            needsDisplay = true
+        }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
+    private func releaseImage() {
+        cancelRequest()
+        cached = nil
+        cachedKey = nil
+    }
+
+    private func cancelRequest() {
+        if let ticket { ThumbnailRenderer.shared.cancel(ticket) }
+        ticket = nil
+        requestedKey = nil
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
@@ -665,9 +738,11 @@ final class ThumbView: NSView {
         guard let page else { return }
         let pageBox = page.bounds(for: .mediaBox)
         guard pageBox.width > 0, pageBox.height > 0 else { return }
-        let aspect = pageBox.width / pageBox.height
+        let quarterTurned = abs(page.rotation) % 180 == 90
+        let aspect = quarterTurned ? pageBox.height / pageBox.width : pageBox.width / pageBox.height
         var target = bounds.insetBy(dx: 4, dy: 4)
-        if target.width / max(target.height, 1) > aspect {
+        guard target.width > 0, target.height > 0 else { return }
+        if target.width / target.height > aspect {
             let width = target.height * aspect
             target.origin.x += (target.width - width) / 2
             target.size.width = width
@@ -676,26 +751,46 @@ final class ThumbView: NSView {
             target.origin.y += (target.height - height) / 2
             target.size.height = height
         }
-        let key = "\(ObjectIdentifier(page).hashValue)-\(Int(target.width))x\(Int(target.height))" as NSString
-        if let cached, cached.size == target.size {
-            cached.draw(in: target)
-            return
-        }
-        if let stored = Self.cache.object(forKey: key) {
-            cached = stored
-            stored.draw(in: target)
-            return
-        }
-        let size = target.size
-        let renderedPage = page
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let image = renderedPage.thumbnail(of: size, for: PDFDisplayBox.mediaBox)
-            Self.cache.setObject(image, forKey: key)
-            DispatchQueue.main.async {
-                self?.cached = image
-                self?.needsDisplay = true
+        let spec = ThumbnailSpec(
+            documentID: documentID, pageIndex: index, rotation: page.rotation,
+            pointWidth: Double(target.width), pointHeight: Double(target.height),
+            scale: Double(window?.backingScaleFactor ?? 2)
+        )
+        let key = spec.cacheKey
+        if cachedKey != key {
+            if let stored = ThumbnailRenderer.shared.cachedImage(for: key) {
+                cancelRequest()
+                cached = stored
+                cachedKey = key
+            } else if window != nil {
+                requestRender(page, spec: spec)
             }
         }
+        // While a new size renders, the previous one is scaled into place.
+        cached?.draw(in: target)
+    }
+
+    private func requestRender(_ page: PDFPage, spec: ThumbnailSpec) {
+        let key = spec.cacheKey
+        guard requestedKey != key else { return }
+        cancelRequest()
+        requestedKey = key
+        // A page only holds its document weakly, and cannot draw without it.
+        let document = page.document
+        ticket = ThumbnailRenderer.shared.request(key: key, cost: spec.byteCost, render: {
+            withExtendedLifetime(document) {
+                page.thumbnail(of: NSSize(width: spec.pixelWidth, height: spec.pixelHeight), for: .mediaBox)
+            }
+        }, completion: { [weak self] image in
+            guard let self, self.requestedKey == key else { return }
+            self.ticket = nil
+            // A failed render keeps `requestedKey`, so drawing does not retry it in a loop.
+            guard let image else { return }
+            self.requestedKey = nil
+            self.cached = image
+            self.cachedKey = key
+            self.needsDisplay = true
+        })
     }
 }
 
@@ -709,7 +804,7 @@ struct ContactSheetView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 16)], spacing: 16) {
                 ForEach(0..<document.pageCount, id: \.self) { index in
                     VStack {
-                        PageThumb(document: document, index: index)
+                        PageThumb(document: document, documentID: session.fingerprint, index: index)
                             .aspectRatio(pageAspect(index), contentMode: .fit)
                             .frame(height: 180)
                         Text("\(index + 1)").font(.caption)

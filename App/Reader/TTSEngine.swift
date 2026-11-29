@@ -236,6 +236,8 @@ final class TTSEngine {
         clearPrefetchCache()
         if audioEngine.isRunning { audioEngine.stop() }
         isLoading = false
+        let svc = service
+        Task { await svc.scheduleIdleUnload() }
         guard state.isPresented else { return }
         bridge?.clearTTSHighlight()
         bridge?.setTTSBottomInset(0)

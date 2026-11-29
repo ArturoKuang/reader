@@ -389,7 +389,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         dismissSelectionBar()
         storeWindowFrame()
         flushPendingEdits()
-        webController?.tearDown()
+        for pane in readingPanes {
+            pane.web?.tearDown()
+        }
     }
 
     /// Saves the open note, view state, and anything still scheduled, before returning.
@@ -1175,6 +1177,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         guard paneHost.closeActive() else { return }
         readingPanes.remove(at: index)
         releaseIfUnused(closing)
+        retire(closing)
         activateCurrentPane()
     }
 
@@ -1265,6 +1268,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 readingPanes[index] = pane
                 paneHost.replace(at: index, with: pane.viewController)
                 releaseIfUnused(old)
+                retire(old)
             }
             show(position, in: readingPanes[index])
             return
@@ -1295,6 +1299,15 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             document.removeWindowController(self)
         }
         document.saveForPaneClose()
+    }
+
+    /// Frees what a pane removed from this window still holds.
+    private func retire(_ pane: ReadingPane) {
+        if let bridge = tts.bridge, bridge === (pane.pdf as TTSDocumentBridge?) || bridge === (pane.web as TTSDocumentBridge?) {
+            tts.stop()
+            tts.bridge = nil
+        }
+        pane.web?.tearDown()
     }
 
     private func adoptActiveDocument() {

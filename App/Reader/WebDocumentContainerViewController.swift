@@ -5,6 +5,20 @@ import SwiftUI
 import QuartzCore
 import WebKit
 
+/// `WKUserContentController` retains its handlers, and the web view the controller owns
+/// retains that. This proxy breaks the cycle back to the view controller.
+final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
 /// EPUB and Markdown share this WKWebView. The core package parses both on any platform;
 /// WebKit only displays them. Reflow zoom changes the font size. Two-page mode uses CSS
 /// columns, which is an approximation.
@@ -71,8 +85,14 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
 
-    /// Releases the file watcher, observers, key monitor, and web view when the window closes.
+    /// Releases the file watcher, observers, key monitor, and web view when the pane
+    /// is closed or replaced, or its window closes.
     func tearDown() {
+        session.unwatchAnnotations(self)
+        lookupPopover?.close()
+        lookupPopover = nil
+        contactHost?.view.removeFromSuperview()
+        contactHost = nil
         watcher?.stop()
         watcher = nil
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
@@ -254,7 +274,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     private func installWebView() {
         detachWebView()
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.add(self, name: "reader")
+        configuration.userContentController.add(WeakScriptMessageHandler(target: self), name: "reader")
         let roots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? [])
         configuration.setURLSchemeHandler(LocalAssetSchemeHandler { roots }, forURLScheme: LocalAssetSchemeHandler.scheme)
         let initialFrame = view.bounds.width > 0 && view.bounds.height > 0 ? view.bounds : NSRect(x: 0, y: 0, width: 800, height: 600)
