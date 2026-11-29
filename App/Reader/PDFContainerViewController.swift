@@ -25,6 +25,9 @@ final class PDFContainerViewController: NSViewController {
     var ttsProgrammaticUntil = Date.distantPast
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     var ttsFollowPlanner = TTSFollowPlanner()
+    var ttsScrollSpring = TTSScrollSpring()
+    var ttsScrollLastTick: CFTimeInterval = 0
+    var ttsScrollExpectedY: CGFloat = 0
     var ttsScrollTimer: Timer?
     private weak var observedClip: NSClipView?
     private var observesScrolling = false

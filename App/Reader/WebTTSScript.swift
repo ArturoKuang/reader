@@ -1,4 +1,5 @@
 import Foundation
+import ReaderCore
 
 /// The page-side half of Read Aloud for EPUB and Markdown.
 ///
@@ -25,10 +26,29 @@ enum WebTTSScript {
     :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(136, 152, 255, 0.14); --tts-word-bg: rgba(136, 152, 255, 0.34); }
     """#
 
-    /// The script text, with the highlight CSS embedded.
+    /// Shared eye-level follow & spring parameters sourced directly from `ReaderCore`.
+    private struct FollowConfig: Encodable {
+        let eyeLevelFraction = TTSFollowPlanner.eyeLevelFraction
+        let minTopMargin = TTSFollowPlanner.minTopMargin
+        let settleTolerance = TTSFollowPlanner.settleTolerance
+        let sameLineOverlapFactor = TTSFollowLine.sameLineOverlapFactor
+        let followOmega = TTSScrollSpring.followOmega
+        let recenterOmega = TTSScrollSpring.recenterOmega
+        let maxAnimatedViewportMultiple = TTSScrollSpring.maxAnimatedViewportMultiple
+        let minAnimatedJumpFloor = TTSScrollSpring.minAnimatedJumpFloor
+        let positionTolerance = TTSScrollSpring.positionTolerance
+        let velocityTolerance = TTSScrollSpring.velocityTolerance
+        let minStepDT = TTSScrollSpring.minStepDT
+        let maxStepDT = TTSScrollSpring.maxStepDT
+    }
+
+    /// The script text, with the highlight CSS and follow-scroll parameters embedded.
     static var source: String {
-        let data = (try? JSONEncoder().encode(css)) ?? Data("\"\"".utf8)
-        return body.replacingOccurrences(of: "style.textContent = TTS_CSS;", with: "style.textContent = " + String(decoding: data, as: UTF8.self) + ";")
+        let cssData = (try? JSONEncoder().encode(css)) ?? Data("\"\"".utf8)
+        let configData = (try? JSONEncoder().encode(FollowConfig())) ?? Data("{}".utf8)
+        return body
+            .replacingOccurrences(of: "style.textContent = TTS_CSS;", with: "style.textContent = " + String(decoding: cssData, as: UTF8.self) + ";")
+            .replacingOccurrences(of: "const FOLLOW = TTS_FOLLOW_CONFIG;", with: "const FOLLOW = " + String(decoding: configData, as: UTF8.self) + ";")
     }
 
     private static let body = #"""
@@ -48,6 +68,7 @@ enum WebTTSScript {
       // The line follow-text last decided about, so a line is scrolled to once.
       let handledLine = null;
       let bottomInset = 0;
+      let scrollSpring = null;
 
       window.__readerTTSActive = false;
       window.__readerTTSProgrammaticUntil = 0;
@@ -179,9 +200,11 @@ enum WebTTSScript {
 
       function lineRect(range) {
         if (!range) return null;
+        for (const rect of range.getClientRects()) {
+          if (rect.width > 0 && rect.height > 0) return rect;
+        }
         const box = range.getBoundingClientRect();
-        if (box && (box.width || box.height)) return box;
-        return range.getClientRects()[0] || null;
+        return box && (box.width > 0 || box.height > 0) ? box : null;
       }
 
       // The bounding box of a long sentence is taller than a line, so use its first one.
@@ -195,9 +218,84 @@ enum WebTTSScript {
         return a.sentRange ? (a.sentRange.getClientRects()[0] || lineRect(a.sentRange)) : null;
       }
 
-      // Mirrors TTSFollowPlanner in ReaderCore: "follow" scrolls once per line and only
-      // outside the center deadzone, "recenter" always centers, "none" never scrolls.
-      const DEADZONE = 0.12, SETTLE = 2;
+      // Mirrors TTSFollowPlanner and TTSScrollSpring in ReaderCore: words on the same line
+      // stay completely still; each new line glides smoothly to the upper-third eye-level
+      // anchor of the unobstructed reading area via a velocity-continuous critically-damped spring.
+      const FOLLOW = TTS_FOLLOW_CONFIG;
+
+      function stopSpring() {
+        if (!scrollSpring) return;
+        if (scrollSpring.rafId) cancelAnimationFrame(scrollSpring.rafId);
+        scrollSpring = null;
+      }
+
+      function stepSpring(now) {
+        const s = scrollSpring;
+        if (!s) return;
+        s.rafId = 0;
+        // Something external moved the viewport (e.g. scrollbar drag): stop and yield to the reader.
+        if (Math.abs(window.scrollY - s.expectedY) > 2.5) {
+          stopSpring();
+          window.__readerTTSProgrammaticUntil = 0;
+          userScrolled();
+          return;
+        }
+        const dt = Math.min(Math.max((now - s.lastTime) / 1000, FOLLOW.minStepDT), FOLLOW.maxStepDT);
+        s.lastTime = now;
+        const displacement = s.pos - s.target;
+        const decay = Math.exp(-s.omega * dt);
+        const combined = s.vel + s.omega * displacement;
+        const nextPos = s.target + decay * (displacement + combined * dt);
+        const nextVel = decay * (s.vel - s.omega * combined * dt);
+        const settled = Math.abs(nextPos - s.target) <= FOLLOW.positionTolerance
+          && Math.abs(nextVel) <= FOLLOW.velocityTolerance;
+        s.pos = settled ? s.target : nextPos;
+        s.vel = settled ? 0 : nextVel;
+        window.__readerTTSProgrammaticUntil = performance.now() + 180;
+        window.scrollTo({ top: s.pos, left: s.left, behavior: "auto" });
+        s.expectedY = window.scrollY;
+        if (settled) {
+          scrollSpring = null;
+        } else {
+          s.rafId = requestAnimationFrame(stepSpring);
+        }
+      }
+
+      function glideTo(top, left, intent, smooth, height) {
+        const current = window.scrollY;
+        const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const maxJump = Math.max(height * FOLLOW.maxAnimatedViewportMultiple, FOLLOW.minAnimatedJumpFloor);
+        const shouldGlide = smooth && !reduceMotion && Math.abs(top - current) <= maxJump;
+        if (!shouldGlide) {
+          stopSpring();
+          window.__readerTTSProgrammaticUntil = performance.now() + 180;
+          window.scrollTo({ top, left, behavior: "auto" });
+          return;
+        }
+        const omega = intent === "recenter" ? FOLLOW.recenterOmega : FOLLOW.followOmega;
+        // Retarget an active glide in place so velocity stays continuous across rapid lines.
+        if (scrollSpring && Math.abs(current - scrollSpring.expectedY) <= 2.5) {
+          if (scrollSpring.vel * (top - scrollSpring.pos) < 0) scrollSpring.vel = 0;
+          scrollSpring.target = top;
+          scrollSpring.left = left;
+          scrollSpring.omega = omega;
+          window.__readerTTSProgrammaticUntil = performance.now() + 180;
+          return;
+        }
+        stopSpring();
+        window.__readerTTSProgrammaticUntil = performance.now() + 180;
+        scrollSpring = {
+          pos: current,
+          vel: 0,
+          target: top,
+          left,
+          omega,
+          lastTime: performance.now(),
+          expectedY: current,
+          rafId: 0
+        };
+        scrollSpring.rafId = requestAnimationFrame(stepSpring);
+      }
 
       function reveal(a, intent, smooth) {
         if (!a || (intent !== "follow" && intent !== "recenter")) return false;
@@ -205,7 +303,7 @@ enum WebTTSScript {
         if (!rect) return false;
         const line = { section: a.section, mid: window.scrollY + rect.top + rect.height / 2, height: rect.height };
         if (intent === "follow" && handledLine && handledLine.section === line.section
-            && Math.abs(handledLine.mid - line.mid) <= Math.max(handledLine.height, line.height) * 0.5) return true;
+            && Math.abs(handledLine.mid - line.mid) <= (handledLine.height + line.height) * FOLLOW.sameLineOverlapFactor) return true;
         handledLine = line;
 
         const doc = document.scrollingElement || document.documentElement;
@@ -215,13 +313,12 @@ enum WebTTSScript {
         // Two-page EPUB flows into columns one screen tall, so a visible line stays where it is.
         const columns = getComputedStyle(document.body).columnCount !== "auto";
         const visible = rect.top >= 0 && rect.bottom <= height - bottomInset;
-        const fromCenter = line.mid - (window.scrollY + height * 0.5);
-        const rest = columns ? visible : intent === "follow" && Math.abs(fromCenter) <= height * DEADZONE;
+        const usable = height - bottomInset > 0 ? height - bottomInset : height;
+        const anchorY = Math.max(usable * FOLLOW.eyeLevelFraction, FOLLOW.minTopMargin + line.height * 0.5);
         const maxY = Math.max(0, doc.scrollHeight - height);
-        const top = rest ? window.scrollY : Math.min(maxY, Math.max(0, line.mid - height * 0.5));
-        if (Math.abs(top - window.scrollY) <= SETTLE && Math.abs(left - window.scrollX) <= SETTLE) return true;
-        window.__readerTTSProgrammaticUntil = performance.now() + 600;
-        window.scrollTo({ top, left, behavior: smooth ? "smooth" : "auto" });
+        const top = (columns && visible) ? window.scrollY : Math.min(maxY, Math.max(0, line.mid - anchorY));
+        if (Math.abs(top - window.scrollY) <= FOLLOW.settleTolerance && Math.abs(left - window.scrollX) <= FOLLOW.settleTolerance) return true;
+        glideTo(top, left, intent, smooth, height);
         return true;
       }
 
@@ -314,6 +411,7 @@ enum WebTTSScript {
       };
 
       window.readerTTSClear = function () {
+        stopSpring();
         last = null;
         active = null;
         handledLine = null;
@@ -338,6 +436,7 @@ enum WebTTSScript {
 
       window.readerTTSSetBottomInset = function (px) {
         window.__readerTTSActive = px > 0;
+        if (px <= 0) stopSpring();
         bottomInset = Math.max(0, px);
         document.body.style.paddingBottom = px > 0 ? (px + 40) + "px" : "";
         scheduleRepaint();
@@ -443,8 +542,7 @@ enum WebTTSScript {
         };
       };
 
-      // Scrolls the user does themselves detach follow-text. The bridge's own smooth
-      // scroll sets a window; scroll events inside it keep extending it until it settles.
+      // Scrolls the user does themselves cancel any active glide and detach follow-text.
       let lastPost = 0;
       function userScrolled() {
         if (!window.__readerTTSActive) return;
@@ -453,17 +551,26 @@ enum WebTTSScript {
         lastPost = now;
         post({ kind: "tts-manual-scroll" });
       }
-      window.addEventListener("wheel", userScrolled, { passive: true });
-      window.addEventListener("touchmove", userScrolled, { passive: true });
+      function userGestureScroll() {
+        stopSpring();
+        window.__readerTTSProgrammaticUntil = 0;
+        userScrolled();
+      }
+      const SCROLL_KEYS = new Set(["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"]);
+      window.addEventListener("wheel", userGestureScroll, { passive: true });
+      window.addEventListener("touchmove", userGestureScroll, { passive: true });
+      window.addEventListener("keydown", event => {
+        if (!window.__readerTTSActive || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (SCROLL_KEYS.has(event.key)) userGestureScroll();
+      }, { passive: true });
       window.addEventListener("scroll", () => {
         const now = performance.now();
-        if (now <= window.__readerTTSProgrammaticUntil) {
-          window.__readerTTSProgrammaticUntil = Math.max(window.__readerTTSProgrammaticUntil, now + 120);
-          return;
-        }
+        if (scrollSpring || now <= window.__readerTTSProgrammaticUntil) return;
+        stopSpring();
         userScrolled();
       }, { passive: true });
       window.addEventListener("resize", () => {
+        stopSpring();
         window.__readerTTSProgrammaticUntil = Math.max(window.__readerTTSProgrammaticUntil, performance.now() + 300);
         scheduleRepaint();
       });
