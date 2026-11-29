@@ -7,7 +7,7 @@ import ReaderCore
 final class VaultCoordinator {
     let location: VaultLocation
     private(set) var settings: VaultBookSettings
-    private let fs = LocalFileSystem()
+    private let fs: FileSystem
     private var watcher: VaultFolderWatcher?
     private var flushTimer: Timer?
     /// Each vault file as Reader last read or wrote it: the base of the next merge.
@@ -19,9 +19,10 @@ final class VaultCoordinator {
     /// Non-nil while Reader's own write may still be echoing through the watcher.
     private var ownWrite: UUID?
 
-    init(location: VaultLocation, settings: VaultBookSettings) {
+    init(location: VaultLocation, settings: VaultBookSettings, fs: FileSystem = AppEnvironment.current.fs) {
         self.location = location
         self.settings = settings
+        self.fs = fs
     }
 
     deinit {
@@ -30,7 +31,7 @@ final class VaultCoordinator {
     }
 
     static func make(bookPath: String, linkedFolder: String? = nil) -> (coordinator: VaultCoordinator?, notice: String?) {
-        let fs = LocalFileSystem()
+        let fs = AppEnvironment.current.fs
         let location: VaultLocation
         switch VaultFinder.resolve(bookPath: bookPath, linkedFolder: linkedFolder, fs: fs) {
         case .vault(let found):

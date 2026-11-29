@@ -382,7 +382,7 @@ extension ReaderWindowController {
         if session.vaultEnabled {
             session.onVaultSave?()
         }
-        let fs = LocalFileSystem()
+        let fs = AppEnvironment.current.fs
         let notesDir = Paths.join(folder, session.vaultNotesFolder.isEmpty ? "notes" : session.vaultNotesFolder)
         let item = id.flatMap { value in session.annotations.first { $0.id == value || $0.highlight?.id == value || $0.note?.id == value } }
         let blockID = item?.id ?? id
@@ -473,7 +473,7 @@ extension ReaderWindowController {
         if session.vaultEnabled {
             session.onVaultSave?()
         }
-        let fs = LocalFileSystem()
+        let fs = AppEnvironment.current.fs
         let settings = VaultBookSettings(
             notesFolder: session.vaultNotesFolder,
             vocabularyFile: session.vaultVocabularyFile.isEmpty ? nil : session.vaultVocabularyFile
@@ -565,7 +565,7 @@ extension ReaderWindowController {
         panel.prompt = "Link"
         panel.begin { [weak self] response in
             guard let self, response == .OK, let url = panel.url else { return }
-            let fs = LocalFileSystem()
+            let fs = AppEnvironment.current.fs
             switch VaultFinder.resolve(bookPath: self.session.bookURL.path, linkedFolder: url.path, fs: fs) {
             case .vault(let location):
                 self.session.package.state.vaultBookFolder = location.bookFolder
@@ -582,17 +582,18 @@ extension ReaderWindowController {
     }
 
     private func storeVaultLink(_ folder: String?) {
-        let fs = LocalFileSystem()
-        var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
+        let env = AppEnvironment.current
+        let fs = env.fs
+        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         if let row = index.documents.firstIndex(where: { $0.bookPath == session.bookURL.path }) {
             index.documents[row].vaultBookFolder = folder
-            try? index.save(to: AppPaths.indexFile, fs: fs)
+            try? index.save(to: env.paths.indexFile, fs: fs)
         }
     }
 
     private func mergeSidecarIntoVault(_ location: VaultLocation) {
         session.flushNoteBodies()
-        let fs = LocalFileSystem()
+        let fs = AppEnvironment.current.fs
         let directory = VaultPaths.notesDirectory(bookFolder: location.bookFolder, settings: VaultBookSettings.load(bookFolder: location.bookFolder, fs: fs))
         try? fs.createDirectory(directory)
         let name = ChapterFiles.notesFile(chapter: ChapterFiles.number(in: session.sectionTitle), bookTitle: session.bookURL.deletingPathExtension().lastPathComponent)
@@ -629,6 +630,7 @@ extension ReaderWindowController {
     }
 
     func showTipStrip() {
+        guard AppEnvironment.current.showsFirstRunTips else { return }
         guard !UserDefaults.standard.bool(forKey: "reader.didShowTips"), let content = window?.contentView else { return }
         UserDefaults.standard.set(true, forKey: "reader.didShowTips")
         let label = NSTextField(labelWithString: "Select text to highlight · ⇧⌘N adds a note · ⌥⌘4 shows them all")

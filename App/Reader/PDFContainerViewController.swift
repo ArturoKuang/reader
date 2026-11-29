@@ -42,6 +42,7 @@ final class PDFContainerViewController: NSViewController {
 
     private var didRestorePosition = false
     private var didFinishOpeningLayout = false
+    private var didEmitFirstDrawn = false
     private var applyingJump = false
     private var stickJump: PDFJump?
     /// 1-based page from a mark/link reveal. Kept until PDFKit reports that page
@@ -137,6 +138,7 @@ final class PDFContainerViewController: NSViewController {
         pdfView.onReadAloud = { [weak self] point in self?.readAloud(at: point) }
         NotificationCenter.default.addObserver(self, selector: #selector(visiblePagesChanged), name: .PDFViewVisiblePagesChanged, object: pdfView)
         pdfView.beginFind = { [weak self] in self?.toggleFind() }
+        pdfView.onPageDrawn = { [weak self] in self?.emitFirstDrawnIfNeeded() }
         session.watchAnnotations(self) { [weak self] in
             self?.refreshAnnotations()
         }
@@ -157,6 +159,34 @@ final class PDFContainerViewController: NSViewController {
         placePDFBelowToolbar()
         applyFittingScale()
         ttsOverlay.needsDisplay = true
+        scheduleFirstDrawnCheckIfNeeded()
+    }
+
+    private func scheduleFirstDrawnCheckIfNeeded() {
+        guard !didEmitFirstDrawn,
+              view.window != nil,
+              pdfView.document != nil,
+              pdfView.bounds.width > 0,
+              !pdfView.visiblePages.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.emitFirstDrawnIfNeeded()
+        }
+    }
+
+    private func emitFirstDrawnIfNeeded() {
+        guard !didEmitFirstDrawn,
+              pdfView.document != nil,
+              !pdfView.visiblePages.isEmpty else { return }
+        didEmitFirstDrawn = true
+        ReaderSignals.emit(
+            ReaderSignals.pageFirstDrawn,
+            object: self,
+            document: session.bookURL.path,
+            info: [
+                "kind": "pdf",
+                "page": "\(displayedPageNumber())",
+            ]
+        )
     }
 
     /// The PDF scroll view fills the full-height pane, which runs under the toolbar.
@@ -709,6 +739,16 @@ final class PDFContainerViewController: NSViewController {
             }
         }
         overlay.needsLayout = true
+        ReaderSignals.emit(
+            ReaderSignals.annotationsPainted,
+            object: self,
+            document: session.bookURL.path,
+            info: [
+                "kind": "pdf",
+                "highlights": "\(session.highlights.count)",
+                "notes": "\(session.notes.count)",
+            ]
+        )
     }
 
     private func applyDisplayedRotations() {
@@ -1015,6 +1055,7 @@ final class ReaderPDFView: PDFView {
     /// "Read Aloud from Here", with the clicked point in view coordinates.
     var onReadAloud: ((NSPoint) -> Void)?
     var beginFind: (() -> Void)?
+    var onPageDrawn: (() -> Void)?
 
     override func mouseDown(with event: NSEvent) {
         mouseDownPoint = convert(event.locationInWindow, from: nil)
@@ -1109,8 +1150,20 @@ final class ReaderPDFView: PDFView {
         }
     }
 
+    override func draw(_ page: PDFPage, to context: CGContext) {
+        super.draw(page, to: context)
+        if onPageDrawn != nil {
+            DispatchQueue.main.async { [weak self] in
+                self?.onPageDrawn?()
+            }
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if document != nil, !visiblePages.isEmpty {
+            onPageDrawn?()
+        }
     }
 }
 

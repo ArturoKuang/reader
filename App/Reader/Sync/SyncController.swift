@@ -48,13 +48,34 @@ final class SyncController: ObservableObject {
     }
 
     private init() {
-        let support = URL(fileURLWithPath: AppPaths.support).appendingPathComponent("Sync", isDirectory: true)
-        let defaults = UserDefaults.standard
-        let urlString = defaults.string(forKey: "reader.sync.baseURL") ?? SyncClientConfiguration.productionBaseURL.absoluteString
-        let baseURL = URL(string: urlString) ?? SyncClientConfiguration.productionBaseURL
-        var loopback = defaults.string(forKey: "reader.sync.loopbackLogin")
-        if loopback == nil, let host = baseURL.host, host == "127.0.0.1" || host == "localhost" {
-            loopback = "arturo@local"
+        let env = AppEnvironment.current
+        switch env.sync {
+        case .disabled:
+            engine = nil
+            return
+        case .live, .testServer:
+            break
+        }
+        let support = URL(fileURLWithPath: env.ensureDirectory(env.paths.support)).appendingPathComponent("Sync", isDirectory: true)
+        let baseURL: URL
+        var loopback: String?
+        switch env.sync {
+        case .testServer(let testURL):
+            baseURL = testURL
+            if let host = testURL.host, host == "127.0.0.1" || host == "localhost" {
+                loopback = "arturo@local"
+            }
+        case .live:
+            let defaults = UserDefaults.standard
+            let urlString = defaults.string(forKey: "reader.sync.baseURL") ?? SyncClientConfiguration.productionBaseURL.absoluteString
+            baseURL = URL(string: urlString) ?? SyncClientConfiguration.productionBaseURL
+            loopback = defaults.string(forKey: "reader.sync.loopbackLogin")
+            if loopback == nil, let host = baseURL.host, host == "127.0.0.1" || host == "localhost" {
+                loopback = "arturo@local"
+            }
+        case .disabled:
+            engine = nil
+            return
         }
         let configuration = SyncClientConfiguration(
             baseURL: baseURL,
@@ -66,7 +87,7 @@ final class SyncController: ObservableObject {
             engine = try SyncEngine(
                 directory: support,
                 configuration: configuration,
-                credentials: SecretStore.shared
+                credentials: env.secrets
             )
             engine?.vaultWriter = VaultRecordProjector.shared
         } catch {
@@ -79,6 +100,7 @@ final class SyncController: ObservableObject {
     var macDeviceId: String { engine?.macDeviceId ?? "" }
 
     func start() {
+        guard AppEnvironment.current.sync != .disabled, engine != nil else { return }
         refreshStatus()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in

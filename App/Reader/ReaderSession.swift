@@ -158,8 +158,8 @@ final class ReaderSession: ObservableObject {
     var lastLookupSelection: SelectionContext?
     var lastLookupTerm: String?
     var lookupGeneration = 0
-    var runner = ProcessCommandRunner()
-    var lookupRunner = ProcessCommandRunner()
+    var runner: CommandRunning = AppEnvironment.current.makeCommandRunner()
+    var lookupRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var activeAskTask: Task<Void, Never>?
     var lastAnnotationHit: String?
     var settingsObserver: NSObjectProtocol?
@@ -207,13 +207,14 @@ final class ReaderSession: ObservableObject {
         self.pageCount = 1
         self.sectionTitle = ""
         self.outline = []
-        let loadedSettings = SettingsStore.load()
+        let env = AppEnvironment.current
+        let loadedSettings = env.settings.load()
         self.settings = loadedSettings
         self.provider = loadedSettings.defaultProvider
         self.askTarget = .provider(loadedSettings.defaultProvider)
         self.loadedDocument = .failed(kind: self.bookKind, message: "")
-        let fs = LocalFileSystem()
-        globalHub.ensureLoaded(applicationSupport: AppPaths.support, fs: fs)
+        let fs = env.fs
+        globalHub.ensureLoaded(applicationSupport: env.ensureDirectory(env.paths.support), fs: fs)
         self.globalMarks = globalHub.marks
         self.settingsObserver = NotificationCenter.default.addObserver(
             forName: SettingsStore.didChangeNotification,
@@ -222,7 +223,7 @@ final class ReaderSession: ObservableObject {
         ) { [weak self] _ in
             guard let self else { return }
             let previousDefault = self.settings.defaultProvider
-            let refreshed = SettingsStore.load()
+            let refreshed = AppEnvironment.current.settings.load()
             self.settings = refreshed
             if self.provider == previousDefault {
                 self.provider = refreshed.defaultProvider
@@ -395,9 +396,10 @@ final class ReaderSession: ObservableObject {
         outline = book.toc.enumerated().map { index, item in
             OutlineRow(id: "toc-\(index)", title: item.title, page: nil, cfi: item.href, depth: item.depth)
         }
-        let rootPath = Paths.join(AppPaths.caches, fingerprint.replacingOccurrences(of: ":", with: "-"))
+        let env = AppEnvironment.current
+        let rootPath = Paths.join(env.ensureDirectory(env.paths.caches), fingerprint.replacingOccurrences(of: ":", with: "-"))
         let markerPath = Paths.join(rootPath, ".extracted")
-        let fs = LocalFileSystem()
+        let fs = env.fs
         if !fs.exists(markerPath) {
             if (try? ZipArchive.extract(bookData, to: rootPath, fs: fs)) != nil {
                 try? fs.writeString(markerPath, "1")
@@ -435,15 +437,40 @@ final class ReaderSession: ObservableObject {
     }
 
     private func prepareBookText() {
+        let env = AppEnvironment.current
+        let documentPath = bookURL.path
         // Markdown parses quickly and changes on disk, so its text is never cached.
-        if isMarkdown { return }
-        if let cached = BookTextCache.load(caches: AppPaths.caches, fingerprint: fingerprint, fs: LocalFileSystem()) {
+        if isMarkdown {
+            ReaderSignals.emit(
+                ReaderSignals.bookTextReady,
+                object: self,
+                document: documentPath,
+                info: [
+                    "kind": bookKind.rawValue,
+                    "source": "parsed",
+                    "pages": "\(bookText?.pages.count ?? 0)",
+                ]
+            )
+            return
+        }
+        let caches = env.ensureDirectory(env.paths.caches)
+        if let cached = BookTextCache.load(caches: caches, fingerprint: fingerprint, fs: env.fs) {
             bookText = cached
+            ReaderSignals.emit(
+                ReaderSignals.bookTextReady,
+                object: self,
+                document: documentPath,
+                info: [
+                    "kind": bookKind.rawValue,
+                    "source": "cache",
+                    "pages": "\(cached.pages.count)",
+                ]
+            )
             return
         }
         let title = bookURL.deletingPathExtension().lastPathComponent
         let capturedFingerprint = fingerprint
-        let caches = AppPaths.caches
+        let fs = env.fs
         if isPDF {
             let data = bookData
             let capturedOutline = outline
@@ -458,16 +485,37 @@ final class ReaderSession: ObservableObject {
                     pages.append(BookPage(marker: "p. \(index + 1)", section: sections[index], text: string, page: index + 1))
                 }
                 let text = BookText(title: title, pages: pages)
-                try? BookTextCache.save(text, caches: caches, fingerprint: capturedFingerprint, fs: LocalFileSystem())
+                try? BookTextCache.save(text, caches: caches, fingerprint: capturedFingerprint, fs: fs)
                 await MainActor.run { [weak self] in
-                    self?.bookText = text
+                    guard let self else { return }
+                    self.bookText = text
+                    ReaderSignals.emit(
+                        ReaderSignals.bookTextReady,
+                        object: self,
+                        document: documentPath,
+                        info: [
+                            "kind": "pdf",
+                            "source": "extracted",
+                            "pages": "\(text.pages.count)",
+                        ]
+                    )
                 }
                 return text
             }
         } else if let epub {
             let text = epub.bookText()
             bookText = text
-            try? BookTextCache.save(text, caches: caches, fingerprint: capturedFingerprint, fs: LocalFileSystem())
+            try? BookTextCache.save(text, caches: caches, fingerprint: capturedFingerprint, fs: fs)
+            ReaderSignals.emit(
+                ReaderSignals.bookTextReady,
+                object: self,
+                document: documentPath,
+                info: [
+                    "kind": "epub",
+                    "source": "extracted",
+                    "pages": "\(text.pages.count)",
+                ]
+            )
         }
     }
 

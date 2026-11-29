@@ -5,7 +5,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject private var updater = AppUpdater.shared
-    @State private var settings = SettingsStore.load()
+    @State private var settings = AppEnvironment.current.settings.load()
     // Read when the AI tab appears, not when the view is built.
     @State private var openAIKey = ""
     @State private var anthropicKey = ""
@@ -124,6 +124,7 @@ struct SettingsView: View {
             .formStyle(.grouped)
             .onAppear {
                 loadKeysIfNeeded()
+                guard AppEnvironment.current.allowsCLIDiscovery else { return }
                 let fm = FileManager.default
                 let needsDetect = (settings.claudeCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
                     || (settings.codexCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
@@ -214,6 +215,10 @@ struct SettingsView: View {
     }
 
     private func detectInstalledCLIs(manual: Bool) {
+        guard AppEnvironment.current.allowsCLIDiscovery else {
+            if manual { keyStatus = "CLI discovery is disabled in test mode." }
+            return
+        }
         detectingCLIs = true
         Task.detached(priority: .userInitiated) {
             let claude = CLILocator.locate("claude")
@@ -270,10 +275,11 @@ struct SettingsView: View {
             resolved.codexCLIPath = CLILocator.resolvedPath(override: resolved.codexCLIPath, name: "codex")
             resolved.geminiCLIPath = CLILocator.resolvedPath(override: resolved.geminiCLIPath, name: "gemini")
             let finalResolved = resolved
-            let router = AIRouter(settings: finalResolved, openAIKey: openAI, anthropicKey: anthropic, transport: URLSessionTransport(), runner: ProcessCommandRunner())
+            let env = AppEnvironment.current
+            let router = AIRouter(settings: finalResolved, openAIKey: openAI, anthropicKey: anthropic, transport: env.http, runner: env.makeCommandRunner())
             do {
                 let book = BookText(title: "Test", pages: [BookPage(marker: "p. 1", text: "Hello.", page: 1)])
-                _ = try await router.answer(book: book, focus: nil, purpose: .ask("Reply with one word."), provider: provider, cliDirectory: tmpDir, fs: LocalFileSystem())
+                _ = try await router.answer(book: book, focus: nil, purpose: .ask("Reply with one word."), provider: provider, cliDirectory: tmpDir, fs: env.fs)
                 await MainActor.run {
                     settings = finalResolved
                     keyStatus = "Ready (\(provider.label))"
@@ -374,8 +380,9 @@ struct VaultLibrarySettings: View {
             }
         }
         .onAppear {
-            let fs = LocalFileSystem()
-            books = LibraryIndex.load(from: AppPaths.indexFile, fs: fs).documents.filter { entry in
+            let env = AppEnvironment.current
+            let fs = env.fs
+            books = LibraryIndex.load(from: env.paths.indexFile, fs: fs).documents.filter { entry in
                 entry.vaultBookFolder != nil || fs.exists(Paths.join(entry.sidecarPath, ".reader-state.json"))
             }
         }
@@ -393,7 +400,7 @@ private struct VaultBookRow: View {
             Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Toggle("Save notes here", isOn: $enabled)
                 .onChange(of: enabled) { _, value in
-                    let fs = LocalFileSystem()
+                    let fs = AppEnvironment.current.fs
                     var settings = VaultBookSettings.load(bookFolder: folder, fs: fs)
                     settings.enabled = value
                     try? settings.save(bookFolder: folder, fs: fs)
@@ -402,7 +409,7 @@ private struct VaultBookRow: View {
                 .buttonStyle(.borderless)
         }
         .onAppear {
-            enabled = VaultBookSettings.load(bookFolder: folder, fs: LocalFileSystem()).enabled
+            enabled = VaultBookSettings.load(bookFolder: folder, fs: AppEnvironment.current.fs).enabled
         }
     }
 }

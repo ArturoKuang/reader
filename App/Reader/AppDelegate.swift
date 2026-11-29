@@ -18,14 +18,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        SyncController.shared.start()
-        Task { @MainActor in
-            self.bindUpdater()
+        let env = AppEnvironment.current
+        if env.sync != .disabled {
+            SyncController.shared.start()
         }
-        if NSDocumentController.shared.documents.isEmpty {
+        if env.updater == .live {
+            Task { @MainActor in
+                self.bindUpdater()
+            }
+        }
+        if env.showsWelcomeOnEmptyLaunch, NSDocumentController.shared.documents.isEmpty {
             showWelcome(nil)
         }
-        SettingsStore.autoConfigureCLIsInBackground()
+        if env.allowsCLIDiscovery {
+            SettingsStore.autoConfigureCLIsInBackground()
+        }
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
@@ -35,9 +42,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for case let document as ReaderDocument in NSDocumentController.shared.documents {
             document.flushForTermination()
         }
+        let env = AppEnvironment.current
         MainActor.assumeIsolated {
-            SyncController.shared.stop()
-            AppUpdater.shared.applyStagedUpdateOnQuitIfNeeded()
+            if env.sync != .disabled {
+                SyncController.shared.stop()
+            }
+            if env.updater == .live {
+                AppUpdater.shared.applyStagedUpdateOnQuitIfNeeded()
+            }
         }
     }
 
@@ -86,7 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func resolveBookURL(for link: ReaderLink) -> URL? {
         let fm = FileManager.default
         if let fp = link.fingerprint, !fp.isEmpty {
-            let index = LibraryIndex.load(from: AppPaths.indexFile, fs: LocalFileSystem())
+            let env = AppEnvironment.current
+            let index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
             if let entry = index.documents.first(where: { $0.fingerprint == fp }), fm.fileExists(atPath: entry.bookPath) {
                 return URL(fileURLWithPath: entry.bookPath).standardizedFileURL
             }
@@ -130,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func checkForUpdates(_ sender: Any?) {
+        guard AppEnvironment.current.updater == .live else { return }
         Task { @MainActor in
             let updater = AppUpdater.shared
             showUpdateWindow(activateApp: true)
@@ -174,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func installUpdate(_ release: UpdateRelease) {
+        guard AppEnvironment.current.updater == .live else { return }
         AppUpdater.shared.installUpdate(
             release,
             beforeExit: { [weak self] in
@@ -219,7 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showWords(_ sender: Any?) {
-        let books = LibraryIndex.load(from: AppPaths.indexFile, fs: LocalFileSystem()).documents
+        let env = AppEnvironment.current
+        let books = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs).documents
         let host = NSHostingController(rootView: WordsBrowser(books: books))
         let window = NSWindow(contentViewController: host)
         window.title = "Words"
@@ -478,8 +494,9 @@ enum WordLibrary {
     }()
 
     static func export(csv: Bool) -> (String, [String]) {
-        let fs = LocalFileSystem()
-        let index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
+        let env = AppEnvironment.current
+        let fs = env.fs
+        let index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         var books: [ExportBook] = []
         var missing: [String] = []
         for entry in index.documents {
@@ -489,12 +506,12 @@ enum WordLibrary {
             }
             books.append(ExportBook(title: entry.title, words: words(in: entry.sidecarPath, fs: fs)))
         }
-        let date = dayFormatter.string(from: Date())
+        let date = dayFormatter.string(from: env.clock.now())
         let text = csv ? WordExport.csv(books: books) : WordExport.markdown(books: books, date: date)
         return (text, missing)
     }
 
-    static func words(in directory: String, fs: FileSystem = LocalFileSystem()) -> [WordEntry] {
+    static func words(in directory: String, fs: FileSystem = AppEnvironment.current.fs) -> [WordEntry] {
         if let package = try? SidecarPackage.read(from: directory, fs: fs), !package.words.words.isEmpty {
             return package.words.words
         }

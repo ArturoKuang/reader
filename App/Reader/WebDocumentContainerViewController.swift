@@ -19,6 +19,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     private var fontScale: Double = 1
     private var contactHost: NSHostingController<WebContactSheet>?
     var spineLoaded = false
+    private var didEmitFirstDrawn = false
     private var displayedSpineIndex = 0
     private var loadedLayout: PageLayout?
     private var watcher: MarkdownFileWatcher?
@@ -141,7 +142,19 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         installWebView()
         session.watchAnnotations(self) { [weak self] in
             guard let self else { return }
-            self.webView?.evaluateJavaScript("window.readerPaint && window.readerPaint(\(self.highlightScript())); window.readerMarginNotes && window.readerMarginNotes(\(self.marginNoteScript()));")
+            self.webView?.evaluateJavaScript("window.readerPaint && window.readerPaint(\(self.highlightScript())); window.readerMarginNotes && window.readerMarginNotes(\(self.marginNoteScript()));") { [weak self] _, _ in
+                guard let self else { return }
+                ReaderSignals.emit(
+                    ReaderSignals.annotationsPainted,
+                    object: self,
+                    document: self.session.bookURL.path,
+                    info: [
+                        "kind": self.session.bookKind.rawValue,
+                        "highlights": "\(self.session.highlights.count)",
+                        "notes": "\(self.session.notes.count)",
+                    ]
+                )
+            }
         }
         setPaneActive(publishesPosition)
         if session.isMarkdown {
@@ -603,6 +616,28 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         cancelLoadTimeout()
         pendingHiddenRecoveryReason = nil
         spineLoaded = true
+        if !didEmitFirstDrawn {
+            didEmitFirstDrawn = true
+            ReaderSignals.emit(
+                ReaderSignals.pageFirstDrawn,
+                object: self,
+                document: session.bookURL.path,
+                info: [
+                    "kind": session.bookKind.rawValue,
+                    "page": "\(session.page)",
+                ]
+            )
+        }
+        ReaderSignals.emit(
+            ReaderSignals.annotationsPainted,
+            object: self,
+            document: session.bookURL.path,
+            info: [
+                "kind": session.bookKind.rawValue,
+                "highlights": "\(session.highlights.count)",
+                "notes": "\(session.notes.count)",
+            ]
+        )
         // Picks up anything chosen while the page was loading, before scrolling measures it.
         applyLiveStyle()
         resumeTTSAfterLoad()
@@ -827,7 +862,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     }
 
     private func openWikiLink(target: String, heading: String?) {
-        let resolution = MarkdownWikiLinkResolver.resolve(target: target, heading: heading, currentFilePath: session.bookURL.path, vaultRoot: session.vaultRoot, fs: LocalFileSystem())
+        let resolution = MarkdownWikiLinkResolver.resolve(target: target, heading: heading, currentFilePath: session.bookURL.path, vaultRoot: session.vaultRoot, fs: AppEnvironment.current.fs)
         switch resolution {
         case .localHeading(let anchor):
             scrollToAnchor(anchor)
@@ -1120,7 +1155,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
         window.readerStyle(null, null, \(session.twoPages), \(javaScriptString(highlightCSS())));
         """
-        let html = MarkdownHTMLRenderer.renderDocumentHTML(model, options: markdownOptions(), injectedScript: script, fs: LocalFileSystem())
+        let html = MarkdownHTMLRenderer.renderDocumentHTML(model, options: markdownOptions(), injectedScript: script, fs: AppEnvironment.current.fs)
         if isViewVisibleOnScreen {
             scheduleLoadTimeout(generation: generation, delay: 6.0, allowProgressGrace: true)
         }
@@ -1135,7 +1170,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         if ttsBottomInset > 0 { onTTSContentInvalidated?() }
         guard hasLoadedDocument else { return }
         guard spineLoaded, let model = session.markdown else { return loadDocument() }
-        let article = MarkdownHTMLRenderer.renderArticleHTML(model, options: markdownOptions(), fs: LocalFileSystem())
+        let article = MarkdownHTMLRenderer.renderArticleHTML(model, options: markdownOptions(), fs: AppEnvironment.current.fs)
         call("window.readerReplaceArticle(article, JSON.parse(highlights), JSON.parse(notes))", [
             "article": article, "highlights": highlightScript(), "notes": marginNoteScript(),
         ])
