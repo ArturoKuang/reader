@@ -29,6 +29,8 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     private var chapterScroll: Double = 0
     private var pendingChapterScroll: Double?
     private var pendingFlash: String?
+    /// A `#fragment` to scroll to once the spine item it links into has loaded.
+    private var pendingFragment: (index: Int, id: String)?
     private var lastFindQuery = ""
     private var findCommitted = false
     private var didFindQuery = false
@@ -327,11 +329,14 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
     /// Reloads only when the layout needs different content in the page.
     func applyDisplayMode() {
+        guardTTSProgrammaticScroll()
         if hasLoadedDocument, loadedLayout != pageLayout {
             recoveryAttempts = 0
+            aimTTSReloadAtVoice()
             loadDocument()
         }
         applyLiveStyle()
+        if spineLoaded { followTTSAfterRestyle() }
     }
 
     func setContactSheet(_ visible: Bool) {
@@ -536,11 +541,13 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             completion()
             return
         }
-        webView.evaluateJavaScript("window.readerSelection && window.readerSelection()") { [weak self] result, _ in
+        webView.evaluateJavaScript("window.readerSelection && window.readerSelection()") { [weak self] result, error in
             DispatchQueue.main.async {
                 if let self, let object = result as? [String: Any], let text = object["text"] as? String, !text.isEmpty {
                     if let index = self.integer(object["index"]) { self.applySection(index) }
                     self.session.selection = self.selectionContext(object, text: text)
+                } else if error == nil {
+                    self?.session.selection = nil
                 }
                 completion()
             }
@@ -640,7 +647,12 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         )
         // Picks up anything chosen while the page was loading, before scrolling measures it.
         applyLiveStyle()
-        resumeTTSAfterLoad()
+        // A jump the reader asked for outranks following the voice.
+        if session.pendingMarkReveal != nil || session.pendingReaderLink != nil || session.pendingAnchor != nil {
+            userNavigatedDuringTTS()
+        }
+        let voiceOwnsView = resumeTTSAfterLoad()
+        guardTTSProgrammaticScroll()
         if let pending = session.pendingMarkReveal {
             session.pendingMarkReveal = nil
             pendingChapterScroll = pending.scrollY
@@ -651,7 +663,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             }
         } else if session.pendingReaderLink != nil || session.pendingAnchor != nil {
             consumePendingJump()
-        } else if pendingChapterScroll == nil {
+        } else if pendingChapterScroll == nil, !voiceOwnsView {
             scrollToCurrentSection()
         }
         if isViewVisibleOnScreen {
@@ -659,6 +671,10 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         }
         if pendingChapterScroll != nil, let epub = session.epub, epub.spine.indices.contains(chapterIndex) {
             scrollToSpine(epub.spine[chapterIndex].id)
+        }
+        if let fragment = pendingFragment {
+            pendingFragment = nil
+            if loadedSpineIndices.contains(fragment.index) { scrollToFragment(fragment.id, inSpine: fragment.index) }
         }
         let generation = loadGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak webView] in
@@ -847,14 +863,51 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             guard BookKind.from(path: url.path) != nil else { return session.showToast("Can't open \(url.lastPathComponent)") }
             openWikiLink(target: relativeTarget(url.path), heading: url.fragment)
         case "file":
-            // An EPUB link to another chapter.
-            if let index = session.epub?.spine.firstIndex(where: { url.path.hasSuffix("/" + $0.href) }) {
-                userNavigatedDuringTTS()
-                showSection(index: index)
-            }
+            // An EPUB link to a chapter, possibly the one on screen.
+            if let index = spineIndex(linkedBy: url) { followSpineLink(to: index, fragment: url.fragment) }
         default:
             break
         }
+    }
+
+    /// Links resolve against the extraction root rather than the chapter's folder, so match on
+    /// the longest run of trailing path components. Ties go to the chapter nearest the one shown.
+    private func spineIndex(linkedBy url: URL) -> Int? {
+        guard let epub = session.epub else { return nil }
+        let target = Array(url.standardizedFileURL.pathComponents.reversed())
+        let matches = epub.spine.enumerated().compactMap { index, item -> (index: Int, shared: Int)? in
+            let href = item.href.removingPercentEncoding ?? item.href
+            let parts = Paths.normalize(href).split(separator: "/").map(String.init).reversed()
+            let shared = zip(parts, target).prefix { $0 == $1 }.count
+            return shared > 0 ? (index, shared) : nil
+        }
+        return matches.max { a, b in
+            (a.shared, -abs(a.index - displayedSpineIndex)) < (b.shared, -abs(b.index - displayedSpineIndex))
+        }?.index
+    }
+
+    private func followSpineLink(to index: Int, fragment: String?) {
+        userNavigatedDuringTTS()
+        let id = fragment.map { $0.removingPercentEncoding ?? $0 } ?? ""
+        if spineLoaded, loadedSpineIndices.contains(index) {
+            applySection(index)
+            scrollToFragment(id, inSpine: index)
+        } else {
+            pendingFragment = id.isEmpty ? nil : (index, id)
+            showSection(index: index)
+        }
+    }
+
+    /// Ids repeat across chapters, so look inside the linked one. No fragment means its start.
+    private func scrollToFragment(_ id: String, inSpine index: Int) {
+        call("""
+        const section = document.querySelector('section[data-index="' + index + '"]');
+        if (!section) return;
+        const name = CSS.escape(id);
+        const target = (id && section.querySelector('[id="' + name + '"], a[name="' + name + '"]')) || section;
+        for (let el = target; el; el = el.parentElement) if (el.tagName.toLowerCase() === "details") el.open = true;
+        target.scrollIntoView({block: "start"});
+        """, ["index": index, "id": id])
     }
 
     private func relativeTarget(_ path: String) -> String {
@@ -905,6 +958,14 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         guard let body = message.body as? [String: Any] else { return }
         if body["kind"] as? String == "tts-manual-scroll" {
             userNavigatedDuringTTS()
+            return
+        }
+        if body["kind"] as? String == "tts-click-seek" {
+            seekReadAloud(toClick: body)
+            return
+        }
+        if body["kind"] as? String == "selection-cleared" {
+            session.selection = nil
             return
         }
         if body["kind"] as? String == "dismiss-bar" {
@@ -1244,13 +1305,19 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     /// What goes inside a spine item's `<section>`: a heading when the chapter has none, then its body.
     func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook) -> String {
         let html = epub.xhtml(for: item.href) ?? "<p>Missing \(MarkdownHTMLRenderer.escape(item.href))</p>"
-        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(MarkdownHTMLRenderer.escape(item.title))</h2>"
-        return heading + html
+        guard !EPUBHeading.hasHeading(xhtml: html) else { return html }
+        // A cover or illustration page, or a file the contents never name, gets a heading to
+        // look at that Read Aloud skips.
+        let content = html.range(of: "<body", options: .caseInsensitive).map { String(html[$0.lowerBound...]) } ?? html
+        let visualOnly = item.title.isEmpty || item.title == item.href || XHTMLText.plain(content).isEmpty
+        let exclusion = visualOnly ? " data-tts-exclude=\"true\"" : ""
+        return "<h2\(exclusion)>\(MarkdownHTMLRenderer.escape(item.title))</h2>" + html
     }
 
     /// Selection, highlights, notes, and scroll reporting for both document kinds.
     private func readerScript() -> String {
         return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + """
+        window.__readerTTSComputedVisibility = \(pageLayout == .wholeDocument);
         const sections = [...document.querySelectorAll("section[id^='spine-']")];
         if (sections.length) {
           const observer = new IntersectionObserver(entries => {
@@ -1346,7 +1413,8 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         let dismissedBarInBurst = false;
         let barBurstTimer = 0;
         document.addEventListener("scroll", () => {
-          if (!dismissedBarInBurst) {
+          // Follow-text scrolling must not take the bar away while it is being clicked.
+          if (!dismissedBarInBurst && !(performance.now() < window.__readerTTSProgrammaticUntil)) {
             dismissedBarInBurst = true;
             if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "dismiss-bar"});
           }
@@ -1360,7 +1428,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         }, { capture: true, passive: true });
         document.addEventListener("mouseup", () => {
           const value = window.readerSelection();
-          if (value && window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value);
+          if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value || {kind: "selection-cleared"});
         });
         window.readerFind = function(query, forward, fresh) {
           if (!query) return false;

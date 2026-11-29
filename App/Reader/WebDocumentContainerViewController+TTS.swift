@@ -72,6 +72,8 @@ struct TTSWebHighlight: Equatable {
 extension WebDocumentContainerViewController: TTSDocumentBridge {
     // MARK: Plan
 
+    var isTTSDocumentLoading: Bool { !spineLoaded }
+
     func buildTTSChapters(completion: @escaping ([TTSChapterPlan]) -> Void) {
         guard let webView, spineLoaded else { return completion([]) }
         let titles = ttsSectionTitles()
@@ -135,8 +137,12 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                 guard start + length > viewport.offset else { continue }
                 // Begin at a word, not in the middle of one.
                 let inside = max(viewport.offset - start, 0)
-                let word = segment.wordRanges.first { $0.end > inside }?.location ?? 0
-                return (chapterIndex, segmentIndex, inside == 0 ? 0 : word)
+                if inside == 0 { return (chapterIndex, segmentIndex, 0) }
+                if let word = segment.wordRanges.first(where: { $0.end > inside }) {
+                    return (chapterIndex, segmentIndex, word.location)
+                }
+                // Only punctuation is left: the next sentence, or this one's last word at the very end.
+                last = (chapterIndex, segmentIndex, segment.wordRanges.last?.location ?? 0)
             }
         }
         // Past the end of the text, the last sentence is the nearest one.
@@ -215,25 +221,51 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         onManualScrollDuringTTS?()
     }
 
-    /// A new page replaces the old one's TTS state, so put it back. It scrolls only
-    /// when the voice asked for this load.
-    func resumeTTSAfterLoad() {
+    /// A new page replaces the old one's TTS state, so put it back. It scrolls when the
+    /// voice asked for this load or the view is following the text. True when the voice
+    /// decides where the new page sits, so the caller must not scroll it elsewhere.
+    func resumeTTSAfterLoad() -> Bool {
         let pending = ttsPendingScroll
         ttsPendingScroll = nil
-        guard ttsBottomInset > 0 else { return }
+        guard ttsBottomInset > 0 else { return false }
         webView?.evaluateJavaScript("window.readerTTSSetBottomInset(\(Double(ttsBottomInset)))")
-        if let highlight = ttsActiveHighlight {
-            paint(highlight, intent: pending?.intent ?? .none)
-        }
+        guard let highlight = ttsActiveHighlight else { return false }
+        let follows = ttsFollowsText
+        paint(highlight, intent: follows ? .recenter : pending?.intent ?? .none)
+        return follows
+    }
+
+    private var ttsFollowsText: Bool {
+        guard ttsBottomInset > 0, let window = view.window?.windowController as? ReaderWindowController else { return false }
+        return window.tts.state.autoScrollEnabled
+    }
+
+    /// Scrolling that the app is about to do must not read as the reader leaving the voice.
+    func guardTTSProgrammaticScroll() {
+        guard ttsBottomInset > 0 else { return }
+        webView?.evaluateJavaScript("window.__readerTTSProgrammaticUntil = performance.now() + 800")
+    }
+
+    /// Before a layout change reloads the page: load the spine item the voice is in.
+    func aimTTSReloadAtVoice() {
+        guard ttsFollowsText, let section = ttsActiveHighlight?.section else { return }
+        ttsPendingScroll = TTSPendingScroll(section: section, intent: .recenter)
+    }
+
+    /// After an in-place restyle moved the text.
+    func followTTSAfterRestyle() {
+        if ttsFollowsText { scrollToActiveTTSHighlight(animated: false) }
     }
 
     func clearTTSHighlight() {
         ttsActiveHighlight = nil
         ttsPendingScroll = nil
         webView?.evaluateJavaScript("window.readerTTSClear && window.readerTTSClear()")
+        clearTTSSelection()
     }
 
     func clearTTSSelection() {
+        session.selection = nil
         webView?.evaluateJavaScript("window.getSelection().removeAllRanges()")
     }
 
@@ -278,18 +310,30 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                 }
                 return
             }
-            let position = self.ttsPosition(object["position"])
-            let text = object["text"] as? String ?? ""
-            let section = self.integer(object["sectionIndex"])
-            let quote = TTSQuoteAnchor(
-                text: text, prefix: object["prefix"] as? String ?? "", suffix: object["suffix"] as? String ?? "",
-                pageOrSection: section
-            )
-            let anchor: TTSStartAnchor = section.map {
-                .position(pageOrSection: $0, utf16Offset: position?.utf16Offset, fallback: quote)
-            } ?? .quote(quote)
-            window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
+            self.startReading(atPageHit: object, in: window)
         }
+    }
+
+    /// A plain click on the page while this pane is being read.
+    func seekReadAloud(toClick hit: [String: Any]) {
+        guard ttsBottomInset > 0, let window = view.window?.windowController as? ReaderWindowController else { return }
+        clearTTSSelection()
+        startReading(atPageHit: hit, in: window)
+    }
+
+    /// Starts at the position `readerTTSOffsetAt` found, with the word there as the fallback.
+    private func startReading(atPageHit object: [String: Any], in window: ReaderWindowController) {
+        let position = ttsPosition(object["position"])
+        let text = object["text"] as? String ?? ""
+        let section = integer(object["sectionIndex"])
+        let quote = TTSQuoteAnchor(
+            text: text, prefix: object["prefix"] as? String ?? "", suffix: object["suffix"] as? String ?? "",
+            pageOrSection: section
+        )
+        let anchor: TTSStartAnchor = section.map {
+            .position(pageOrSection: $0, utf16Offset: position?.utf16Offset, fallback: quote)
+        } ?? .quote(quote)
+        window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
     }
 
     /// A `{ sectionIndex, offset }` the page worked out from its section table.
