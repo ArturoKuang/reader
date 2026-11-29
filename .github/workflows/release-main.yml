@@ -146,9 +146,20 @@ jobs:
           READER_BUILT_AT: ${{ steps.meta.outputs.built_at }}
           READER_BASE_VERSION: ${{ steps.meta.outputs.base_version }}
           READER_CODESIGN_IDENTITY: ${{ vars.READER_CODESIGN_IDENTITY || '-' }}
+          READER_CODESIGN_KEYCHAIN: ${{ vars.READER_CODESIGN_KEYCHAIN }}
+          READER_CODESIGN_KEYCHAIN_PASSWORD: ${{ secrets.READER_CODESIGN_KEYCHAIN_PASSWORD }}
           READER_DIST_DIR: ${{ runner.temp }}/release-dist
         run: |
           chmod +x Scripts/package-macos.sh Scripts/sign-manifest.swift Scripts/install-macos-app.sh
+          if [ "$READER_CODESIGN_IDENTITY" != "-" ] && [ -n "$READER_CODESIGN_KEYCHAIN_PASSWORD" ]; then
+            keychain_path="${READER_CODESIGN_KEYCHAIN:-$HOME/Library/Keychains/reader-codesign.keychain-db}"
+            export READER_CODESIGN_KEYCHAIN="$keychain_path"
+            trap 'security lock-keychain "$keychain_path" >/dev/null 2>&1 || true' EXIT
+            security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db" "$keychain_path"
+            security unlock-keychain -p "$READER_CODESIGN_KEYCHAIN_PASSWORD" "$keychain_path"
+          else
+            unset READER_CODESIGN_KEYCHAIN
+          fi
           ./Scripts/package-macos.sh
 
       - name: Build and sign release manifest
