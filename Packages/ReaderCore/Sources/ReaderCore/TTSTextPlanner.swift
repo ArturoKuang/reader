@@ -491,4 +491,66 @@ public enum TTSTextPlanner {
         guard count > 0 else { return nil }
         return (chapter, min(max(previousSegment, 0), count - 1))
     }
+
+    // MARK: - Playback Cursor & Lookahead
+
+    /// The first position at or after `(chapter, segment, utf16Offset)` whose remaining text
+    /// contains at least one letter or number, snapped to a composed character boundary.
+    public static func nextSpeakablePosition(
+        chapter: Int,
+        segment: Int,
+        utf16Offset: Int,
+        in chapters: [TTSChapterPlan]
+    ) -> (chapter: Int, segment: Int, offset: Int)? {
+        var chapter = max(chapter, 0)
+        var segment = max(segment, 0)
+        var offset = max(utf16Offset, 0)
+        while chapter < chapters.count {
+            let segments = chapters[chapter].segments
+            while segment < segments.count {
+                let text = segments[segment].text as NSString
+                if offset < text.length {
+                    let start = text.rangeOfComposedCharacterSequence(at: offset).location
+                    let remaining = text.substring(from: start)
+                    if remaining.contains(where: { $0.isLetter || $0.isNumber }) {
+                        return (chapter, segment, start)
+                    }
+                }
+                segment += 1
+                offset = 0
+            }
+            chapter += 1
+            segment = 0
+            offset = 0
+        }
+        return nil
+    }
+
+    /// Up to `count` speakable segments immediately following `(chapter, segment)`.
+    public static func lookaheadTargets(
+        afterChapter chapter: Int,
+        segment: Int,
+        count: Int = 2,
+        in chapters: [TTSChapterPlan]
+    ) -> [(chapter: Int, segment: Int, offset: Int, text: String)] {
+        var targets: [(chapter: Int, segment: Int, offset: Int, text: String)] = []
+        var cursorChapter = chapter
+        var cursorSegment = segment
+        for _ in 0..<max(count, 0) {
+            guard chapters.indices.contains(cursorChapter),
+                  chapters[cursorChapter].segments.indices.contains(cursorSegment) else { break }
+            let endOffset = chapters[cursorChapter].segments[cursorSegment].utf16Length
+            guard let next = nextSpeakablePosition(
+                chapter: cursorChapter,
+                segment: cursorSegment,
+                utf16Offset: endOffset,
+                in: chapters
+            ) else { break }
+            let text = (chapters[next.chapter].segments[next.segment].text as NSString).substring(from: next.offset)
+            targets.append((next.chapter, next.segment, next.offset, text))
+            cursorChapter = next.chapter
+            cursorSegment = next.segment
+        }
+        return targets
+    }
 }

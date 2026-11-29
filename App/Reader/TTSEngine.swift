@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 import ReaderCore
 
@@ -25,9 +24,9 @@ struct TTSEngineState: Equatable {
     var progress: Double { duration > 0 ? min(max(elapsed / duration, 0), 1) : 0 }
 }
 
-/// Drives on-device Kokoro-82M synthesis (`KokoroEngineService`) and `AVAudioEngine`
-/// playback through a document's chapter plans with gapless lookahead prefetching
-/// and latency-compensated, sample-accurate word highlighting.
+/// Drives on-device Kokoro-82M synthesis (`KokoroEngineService`) and audio playback
+/// through a document's chapter plans with gapless lookahead prefetching and
+/// latency-compensated, sample-accurate word highlighting.
 @MainActor
 final class TTSEngine {
     static let bottomInset: CGFloat = 136
@@ -49,43 +48,21 @@ final class TTSEngine {
     /// True while the player is open or still preparing to open.
     var isActive: Bool { state.isPresented || isLoading }
 
-    private struct PrefetchKey: Hashable, Sendable {
-        let chapter: Int
-        let segment: Int
-        let offset: Int
-        let voiceID: String
-        let rateHundredths: Int
-    }
-
     private let loadSettings: () -> AISettings
     private let saveSettings: (AISettings) -> Void
     private let volume: Float
     private let service: KokoroEngineService
+    private let audioPlayer: TTSAudioPlayer
+    private let prefetcher = TTSPrefetchController()
 
-    private let audioEngine = AVAudioEngine()
-    private let playerNode = AVAudioPlayerNode()
-    private let timePitch = AVAudioUnitTimePitch()
-    private var audioGraphAttached = false
-    private var configuredSampleRate: Int?
-    private var configChangeObserver: NSObjectProtocol?
     private var statusObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
-
-    private var playbackToken: UInt64 = 0
-    private var prefetchGeneration: UInt64 = 0
     private var activeSynthesisTask: Task<Void, Never>?
-    private var prefetchDriverTask: Task<Void, Never>?
-    private var activePrefetchKey: PrefetchKey?
-    private var activePrefetchTask: Task<KokoroSynthesizedClip, Error>?
-    private var prefetchCache: [PrefetchKey: KokoroSynthesizedClip] = [:]
-    private var prefetchOrder: [PrefetchKey] = []
 
     private var currentClip: KokoroSynthesizedClip?
     private var currentSliceStartOffset = 0
     private var activeTimingIndex: Int?
     private var wordRange: NSRange?
-    private var hasScheduledBuffer = false
-    private var isBufferPaused = false
     private var finishedWhilePaused = false
     private var needsSynthesisOnResume = false
     private var hasEmittedFirstAudio = false
@@ -105,15 +82,10 @@ final class TTSEngine {
         self.saveSettings = saveSettings
         self.volume = volume
         self.service = service
+        self.audioPlayer = TTSAudioPlayer(volume: volume)
 
-        configChangeObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange,
-            object: audioEngine,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.handleAudioConfigurationChange()
-            }
+        audioPlayer.onConfigurationChange = { [weak self] in
+            self?.handleAudioConfigurationChange()
         }
 
         statusObserver = NotificationCenter.default.addObserver(
@@ -141,13 +113,8 @@ final class TTSEngine {
     deinit {
         syncTimer?.invalidate()
         activeSynthesisTask?.cancel()
-        prefetchDriverTask?.cancel()
-        activePrefetchTask?.cancel()
-        if let configChangeObserver { NotificationCenter.default.removeObserver(configChangeObserver) }
         if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
-        playerNode.stop()
-        audioEngine.stop()
     }
 
     // MARK: - Session
@@ -188,7 +155,7 @@ final class TTSEngine {
         }
         let settings = loadSettings()
         chapters = plans
-        clearPrefetchCache()
+        prefetcher.clearAll()
         let resolvedVoice = KokoroVoiceCatalog.resolve(settings.ttsVoiceIdentifier).id
         state = TTSEngineState(
             isPresented: true,
@@ -227,8 +194,8 @@ final class TTSEngine {
     func stop() {
         cancelSpeech(cancelPrefetch: true)
         stopSyncTimer()
-        clearPrefetchCache()
-        if audioEngine.isRunning { audioEngine.stop() }
+        prefetcher.clearAll()
+        audioPlayer.stopEngine()
         hasEmittedFirstAudio = false
         isLoading = false
         let svc = service
@@ -268,9 +235,8 @@ final class TTSEngine {
             publish()
             return
         }
-        if hasScheduledBuffer {
-            playerNode.pause()
-            isBufferPaused = true
+        if audioPlayer.hasScheduledBuffer {
+            audioPlayer.pause()
         } else {
             cancelSpeech(cancelPrefetch: true)
             needsSynthesisOnResume = true
@@ -296,11 +262,9 @@ final class TTSEngine {
             publish()
             return
         }
-        if hasScheduledBuffer, isBufferPaused, !needsSynthesisOnResume, currentClip != nil {
+        if audioPlayer.hasScheduledBuffer, audioPlayer.isBufferPaused, !needsSynthesisOnResume, currentClip != nil {
             do {
-                if !audioEngine.isRunning { try audioEngine.start() }
-                playerNode.play()
-                isBufferPaused = false
+                try audioPlayer.resume()
                 state.status = .playing
                 startSyncTimer()
                 publish()
@@ -351,7 +315,7 @@ final class TTSEngine {
         guard rate != state.rate else { return }
         refreshFromPlaybackClock(forceHighlight: false)
         state.rate = rate
-        clearPrefetchCache()
+        prefetcher.clearAll()
         persist { $0.ttsRateMultiplier = rate }
         restartAtCurrentWord()
     }
@@ -360,7 +324,7 @@ final class TTSEngine {
         let resolved = KokoroVoiceCatalog.resolve(identifier).id
         guard resolved != state.voiceIdentifier else { return }
         state.voiceIdentifier = resolved
-        clearPrefetchCache()
+        prefetcher.clearAll()
         persist { $0.ttsVoiceIdentifier = resolved }
         restartAtCurrentWord()
     }
@@ -380,7 +344,7 @@ final class TTSEngine {
             changed = true
         }
         guard changed else { return }
-        clearPrefetchCache()
+        prefetcher.clearAll()
         restartAtCurrentWord()
     }
 
@@ -428,90 +392,27 @@ final class TTSEngine {
         KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
     }
 
-    private func prefetchKey(chapter: Int, segment: Int, offset: Int) -> PrefetchKey {
-        PrefetchKey(
-            chapter: chapter,
-            segment: segment,
-            offset: offset,
-            voiceID: activeVoiceID,
-            rateHundredths: Int((state.rate * 100).rounded())
-        )
-    }
-
-    private func cancelPrefetchTasks() {
-        prefetchGeneration &+= 1
-        prefetchDriverTask?.cancel()
-        prefetchDriverTask = nil
-        activePrefetchTask?.cancel()
-        activePrefetchTask = nil
-        activePrefetchKey = nil
-    }
-
     private func cancelSpeech(cancelPrefetch: Bool) {
         generation &+= 1
-        playbackToken &+= 1
         activeSynthesisTask?.cancel()
         activeSynthesisTask = nil
         if cancelPrefetch {
-            cancelPrefetchTasks()
+            prefetcher.cancelTasks()
         }
         systemVoiceTTS?.stop()
-        playerNode.stop()
+        audioPlayer.stopBuffer()
         currentClip = nil
         activeTimingIndex = nil
-        hasScheduledBuffer = false
-        isBufferPaused = false
         finishedWhilePaused = false
         state.statusDetail = nil
-    }
-
-    private func clearPrefetchCache() {
-        cancelPrefetchTasks()
-        prefetchCache.removeAll()
-        prefetchOrder.removeAll()
-    }
-
-    private func storePrefetch(_ clip: KokoroSynthesizedClip, for key: PrefetchKey) {
-        if prefetchCache[key] == nil {
-            prefetchOrder.append(key)
-        }
-        prefetchCache[key] = clip
-        while prefetchOrder.count > 4 {
-            let evicted = prefetchOrder.removeFirst()
-            prefetchCache.removeValue(forKey: evicted)
-        }
-    }
-
-    /// The first position at or after the request that still has something to say.
-    private func speakablePosition(chapter: Int, segment: Int, offset: Int) -> (chapter: Int, segment: Int, offset: Int)? {
-        var chapter = max(chapter, 0)
-        var segment = max(segment, 0)
-        var offset = max(offset, 0)
-        while chapter < chapters.count {
-            let segments = chapters[chapter].segments
-            while segment < segments.count {
-                let text = segments[segment].text as NSString
-                if offset < text.length {
-                    let start = text.rangeOfComposedCharacterSequence(at: offset).location
-                    let remaining = text.substring(from: start)
-                    if remaining.contains(where: { $0.isLetter || $0.isNumber }) {
-                        return (chapter, segment, start)
-                    }
-                }
-                segment += 1
-                offset = 0
-            }
-            chapter += 1
-            segment = 0
-            offset = 0
-        }
-        return nil
     }
 
     private func move(chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool, cause: TTSRepaintCause) {
         guard state.isPresented else { return }
         cancelSpeech(cancelPrefetch: !preservePrefetch)
-        guard let position = speakablePosition(chapter: chapter, segment: segment, offset: offset) else {
+        guard let position = TTSTextPlanner.nextSpeakablePosition(
+            chapter: chapter, segment: segment, utf16Offset: offset, in: chapters
+        ) else {
             finishAtEnd()
             return
         }
@@ -551,27 +452,19 @@ final class TTSEngine {
             speakWithSystemVoice(sliceText: sliceText, sliceOffset: sliceOffset, generation: gen)
             return
         }
-        let key = prefetchKey(chapter: chapter, segment: segment, offset: sliceOffset)
+        let key = TTSPrefetchController.Key(
+            chapter: chapter, segment: segment, offset: sliceOffset,
+            voiceID: activeVoiceID, rate: state.rate
+        )
 
         // 1. Instant hit from completed lookahead cache.
-        if let cached = prefetchCache.removeValue(forKey: key) {
-            prefetchOrder.removeAll { $0 == key }
+        if let cached = prefetcher.takeCached(for: key) {
             playClip(cached, generation: gen)
             return
         }
 
         // 2. Join already-running prefetch for this exact key instead of discarding partial work.
-        let joinedTask: Task<KokoroSynthesizedClip, Error>?
-        if activePrefetchKey == key, let inFlight = activePrefetchTask {
-            joinedTask = inFlight
-            activePrefetchKey = nil
-            activePrefetchTask = nil
-        } else {
-            // Unrelated prefetch shouldn't delay the active segment.
-            cancelPrefetchTasks()
-            joinedTask = nil
-        }
-
+        let joinedTask = prefetcher.joinOrCancelInFlight(for: key)
         let voiceID = activeVoiceID
         let rate = state.rate
         let svc = service
@@ -673,7 +566,7 @@ final class TTSEngine {
     }
 
     private func syncStatusDetailIfPreparing() {
-        guard state.isPresented, state.status == .playing, activeSynthesisTask != nil, !hasScheduledBuffer else { return }
+        guard state.isPresented, state.status == .playing, activeSynthesisTask != nil, !audioPlayer.hasScheduledBuffer else { return }
         let gen = generation
         let svc = service
         Task { [weak self] in
@@ -681,7 +574,7 @@ final class TTSEngine {
             await MainActor.run { [weak self] in
                 guard let self, self.generation == gen, self.state.isPresented,
                       self.state.status == .playing, self.activeSynthesisTask != nil,
-                      !self.hasScheduledBuffer else { return }
+                      !self.audioPlayer.hasScheduledBuffer else { return }
                 if case .preparing(let message) = current {
                     self.state.statusDetail = message
                     self.publish()
@@ -690,31 +583,7 @@ final class TTSEngine {
         }
     }
 
-    // MARK: - AVAudioEngine Playback
-
-    private func ensureAudioGraph(sampleRate: Int) throws -> AVAudioFormat {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1) else {
-            throw KokoroServiceError.synthesisFailed("Invalid audio sample rate \(sampleRate)")
-        }
-        if !audioGraphAttached {
-            audioEngine.attach(playerNode)
-            audioEngine.attach(timePitch)
-            audioGraphAttached = true
-        }
-        if configuredSampleRate != sampleRate {
-            if audioEngine.isRunning { audioEngine.stop() }
-            audioEngine.disconnectNodeOutput(playerNode)
-            audioEngine.disconnectNodeOutput(timePitch)
-            audioEngine.connect(playerNode, to: timePitch, format: format)
-            audioEngine.connect(timePitch, to: audioEngine.mainMixerNode, format: format)
-            configuredSampleRate = sampleRate
-            audioEngine.prepare()
-        }
-        if !audioEngine.isRunning {
-            try audioEngine.start()
-        }
-        return format
-    }
+    // MARK: - Clip Playback
 
     private func playClip(_ clip: KokoroSynthesizedClip, generation gen: UInt64) {
         guard gen == generation, state.isPresented, state.status == .playing else { return }
@@ -726,36 +595,18 @@ final class TTSEngine {
         }
 
         do {
-            let format = try ensureAudioGraph(sampleRate: clip.sampleRate)
-            guard let buffer = AVAudioPCMBuffer(
-                pcmFormat: format,
-                frameCapacity: AVAudioFrameCount(clip.samples.count)
-            ) else {
-                handleSynthesisFailure("Read Aloud paused: Could not allocate audio buffer")
-                return
-            }
-            buffer.frameLength = AVAudioFrameCount(clip.samples.count)
-            if let channel = buffer.floatChannelData?[0] {
-                clip.samples.withUnsafeBufferPointer { source in
-                    if let base = source.baseAddress {
-                        channel.update(from: base, count: source.count)
-                    }
+            try audioPlayer.play(clip: clip) { [weak self] in
+                guard let self, gen == self.generation, self.state.isPresented else { return }
+                if self.state.status == .playing {
+                    self.advanceAfterCurrentSegment()
+                } else if self.state.status == .paused {
+                    self.audioPlayer.markBufferFinishedWhilePaused()
+                    self.finishedWhilePaused = true
                 }
             }
-
-            timePitch.pitch = 0
-            timePitch.rate = clip.speedPlan.timePitchRate
-            timePitch.bypass = !clip.speedPlan.needsTimePitch
-            playerNode.volume = volume
-
-            playbackToken &+= 1
-            let token = playbackToken
-            playerNode.stop()
-
+            emitFirstAudioIfNeeded(engine: "kokoro")
             currentClip = clip
             activeTimingIndex = nil
-            hasScheduledBuffer = true
-            isBufferPaused = false
             finishedWhilePaused = false
             needsSynthesisOnResume = false
 
@@ -765,26 +616,6 @@ final class TTSEngine {
                 wordRange = firstWord.utf16Range.nsRange
                 highlight(.advance)
             }
-
-            playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self,
-                              gen == self.generation,
-                              token == self.playbackToken,
-                              self.state.isPresented else { return }
-                        if self.state.status == .playing {
-                            self.advanceAfterCurrentSegment()
-                        } else if self.state.status == .paused {
-                            self.hasScheduledBuffer = false
-                            self.isBufferPaused = false
-                            self.finishedWhilePaused = true
-                        }
-                    }
-                }
-            }
-            playerNode.play()
-            emitFirstAudioIfNeeded(engine: "kokoro")
             consecutiveSynthesisFailures = 0
             startSyncTimer()
             publish()
@@ -806,124 +637,22 @@ final class TTSEngine {
 
     private func schedulePrefetch(afterChapter chapter: Int, segment: Int) {
         guard state.isPresented, state.status == .playing else { return }
-
-        var targets: [(chapter: Int, segment: Int, offset: Int, text: String, key: PrefetchKey)] = []
-        var cursorChapter = chapter
-        var cursorSegment = segment
-        for _ in 0..<2 {
-            guard chapters.indices.contains(cursorChapter),
-                  chapters[cursorChapter].segments.indices.contains(cursorSegment) else { break }
-            let endOffset = chapters[cursorChapter].segments[cursorSegment].utf16Length
-            guard let next = speakablePosition(chapter: cursorChapter, segment: cursorSegment, offset: endOffset) else { break }
-            let key = prefetchKey(chapter: next.chapter, segment: next.segment, offset: next.offset)
-            let text = (chapters[next.chapter].segments[next.segment].text as NSString).substring(from: next.offset)
-            targets.append((next.chapter, next.segment, next.offset, text, key))
-            cursorChapter = next.chapter
-            cursorSegment = next.segment
-        }
-
-        let desiredKeys = Set(targets.map(\.key))
-        // Keep any in-flight prefetch if it matches one of our desired lookahead segments.
-        let preservedKey: PrefetchKey?
-        let preservedTask: Task<KokoroSynthesizedClip, Error>?
-        if let activeKey = activePrefetchKey, desiredKeys.contains(activeKey), let activeTask = activePrefetchTask {
-            preservedKey = activeKey
-            preservedTask = activeTask
-            prefetchDriverTask?.cancel()
-            prefetchDriverTask = nil
-        } else {
-            preservedKey = nil
-            preservedTask = nil
-            cancelPrefetchTasks()
-        }
-
-        let pendingTargets = targets.filter { prefetchCache[$0.key] == nil }
-        guard !pendingTargets.isEmpty else { return }
-
-        prefetchGeneration &+= 1
-        let prefetchGen = prefetchGeneration
-        let voiceID = activeVoiceID
-        let rate = state.rate
-        let svc = service
-
-        prefetchDriverTask = Task { [weak self] in
-            // Finish any preserved in-flight prefetch first so its work is stored and never wasted.
-            if let preservedKey, let preservedTask {
-                if let clip = try? await preservedTask.value, !Task.isCancelled {
-                    await MainActor.run { [weak self] in
-                        guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return }
-                        if self.activePrefetchKey == preservedKey {
-                            self.activePrefetchKey = nil
-                            self.activePrefetchTask = nil
-                        }
-                        self.storePrefetch(clip, for: preservedKey)
-                    }
-                }
-            }
-
-            for target in pendingTargets {
-                guard !Task.isCancelled else { return }
-                if target.key == preservedKey { continue }
-
-                let alreadyCached = await MainActor.run { [weak self] () -> Bool in
-                    guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return true }
-                    return self.prefetchCache[target.key] != nil
-                }
-                if alreadyCached { continue }
-
-                let synthTask = Task<KokoroSynthesizedClip, Error> {
-                    try await svc.synthesize(
-                        sliceText: target.text,
-                        sliceUTF16Offset: target.offset,
-                        voiceID: voiceID,
-                        rate: rate
-                    )
-                }
-
-                let registered = await MainActor.run { [weak self] () -> Bool in
-                    guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return false }
-                    self.activePrefetchKey = target.key
-                    self.activePrefetchTask = synthTask
-                    return true
-                }
-                guard registered else {
-                    synthTask.cancel()
-                    return
-                }
-
-                do {
-                    let clip = try await synthTask.value
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run { [weak self] in
-                        guard let self, self.prefetchGeneration == prefetchGen, self.state.isPresented else { return }
-                        if self.activePrefetchKey == target.key {
-                            self.activePrefetchKey = nil
-                            self.activePrefetchTask = nil
-                        }
-                        self.storePrefetch(clip, for: target.key)
-                    }
-                } catch {
-                    await MainActor.run { [weak self] in
-                        guard let self else { return }
-                        if self.activePrefetchKey == target.key {
-                            self.activePrefetchKey = nil
-                            self.activePrefetchTask = nil
-                        }
-                    }
-                    if Task.isCancelled { return }
-                }
-            }
-        }
+        prefetcher.scheduleLookahead(
+            afterChapter: chapter,
+            segment: segment,
+            chapters: chapters,
+            voiceID: activeVoiceID,
+            rate: state.rate,
+            service: service,
+            isStillActive: { [weak self] in self?.state.isPresented ?? false }
+        )
     }
 
     private func handleAudioConfigurationChange() {
-        configuredSampleRate = nil
         // If we are still downloading or synthesizing the first clip, let synthesis finish
         // and connect cleanly to the new output route when playClip runs.
-        guard hasScheduledBuffer || currentClip != nil else { return }
-        playbackToken &+= 1
-        hasScheduledBuffer = false
-        isBufferPaused = false
+        guard audioPlayer.hasScheduledBuffer || currentClip != nil else { return }
+        audioPlayer.invalidateForRouteChange()
         needsSynthesisOnResume = true
         stopSyncTimer()
         guard state.isPresented, state.status == .playing else { return }
@@ -931,20 +660,6 @@ final class TTSEngine {
     }
 
     // MARK: - Word Highlight & Elapsed Time Sync
-
-    private func currentBufferPlaybackTime() -> TimeInterval? {
-        guard hasScheduledBuffer,
-              let nodeTime = playerNode.lastRenderTime,
-              nodeTime.isSampleTimeValid,
-              let playerTime = playerNode.playerTime(forNodeTime: nodeTime),
-              playerTime.isSampleTimeValid,
-              playerTime.sampleRate > 0 else { return nil }
-        let rawSec = Double(playerTime.sampleTime) / playerTime.sampleRate
-        let outputLatency = max(0, audioEngine.outputNode.presentationLatency)
-        let pitchLatency = timePitch.bypass ? 0 : max(0, timePitch.latency)
-        let rateScale = timePitch.bypass ? 1.0 : Double(timePitch.rate)
-        return max(0, rawSec - (outputLatency + pitchLatency) * rateScale)
-    }
 
     private func startSyncTimer() {
         guard syncTimer == nil else { return }
@@ -968,7 +683,7 @@ final class TTSEngine {
               let clip = currentClip,
               chapters.indices.contains(chapterIndex),
               chapters[chapterIndex].segments.indices.contains(segmentIndex),
-              let playbackSec = currentBufferPlaybackTime() else { return }
+              let playbackSec = audioPlayer.currentPlaybackTime() else { return }
 
         var shouldPublish = false
         if let idx = KokoroWordAligner.activeWordIndex(at: playbackSec, in: clip.timings, leadSeconds: 0),
