@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "ReaderSync", targets: ["ReaderSync"]),
+        .executable(name: "ReaderSyncDriver", targets: ["ReaderSyncDriver"]),
     ],
     dependencies: [
         .package(path: "../ReaderCore"),
@@ -20,6 +21,11 @@ let package = Package(
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
+        ),
+        .executableTarget(
+            name: "ReaderSyncDriver",
+            dependencies: ["ReaderSync", "ReaderCore"],
+            path: "Sources/ReaderSyncDriver"
         ),
         .testTarget(
             name: "ReaderSyncTests",

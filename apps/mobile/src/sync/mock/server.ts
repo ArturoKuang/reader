@@ -1,6 +1,6 @@
 /**
- * In-process sync server for spec rev 3.
- * The phone client talks to it through `fetch`. Nothing here is the Mac app.
+ * In-process sync server for TailDrive rev 3.2 (spec rev 3).
+ * Used both in-process by mobile tests (`fetch`) and over HTTP by `scripts/fake-sync-server.ts`.
  */
 
 import { isHighlightColor } from "../../contract/types";
@@ -37,11 +37,42 @@ interface StoredDevice {
   platform: string;
   kind: DeviceKind;
   credential: string;
+  createdAt: string;
+  lastSeenAt: string | null;
+  revoked: boolean;
+}
+
+/** What the HTTP fake knows about a request that `fetch` cannot. */
+export interface RequestPeer {
+  /** The request came from 127.0.0.1, so it may issue pairing tokens without a credential. */
+  loopback: boolean;
+}
+
+export interface SeedBook {
+  sha256: string;
+  bytes: Uint8Array;
+  title: string;
+  filename: string;
+  format: string;
+  docId?: string;
+}
+
+export interface MockSyncServerOptions {
+  serverId?: string;
+  now?: () => string;
+  /** Base URL advertised in issued v=2 pairing QR codes (e.g. `http://127.0.0.1:12345/v1/reader`). */
+  baseUrl?: string;
+  /**
+   * Older phone-only tests expect highlight payloads to reject `noteId`.
+   * TailDrive rev 3.2 and `highlight.schema.json` allow `noteId`, which the Mac client sends.
+   * Defaults to `true` for existing phone unit tests; the HTTP fake sets `false`.
+   */
+  rejectHighlightNoteId?: boolean;
 }
 
 interface VersionSnap {
   deleted: boolean;
-  payload: JsonObject;
+  payload: JsonObject | null;
 }
 
 interface StoredRecord {
@@ -54,7 +85,7 @@ interface StoredRecord {
   payload: JsonObject;
   deviceId: string;
   changeId: string;
-  clientTime: string;
+  clientTime: string | null;
   seq: number;
   history: Map<number, VersionSnap>;
   conflict: OpenConflict | null;
@@ -82,11 +113,20 @@ interface StoredBatch {
   response: PushResponse;
 }
 
+interface StoredResolution {
+  changeId: string;
+  response: { status: "applied"; version: number; seq: number };
+}
+
 function stripReaderPrefix(pathname: string): string {
   const prefix = "/v1/reader";
   if (pathname === prefix) return "/";
   if (pathname.startsWith(`${prefix}/`)) return pathname.slice(prefix.length);
   return pathname;
+}
+
+function encodeQrUrl(value: string): string {
+  return encodeURIComponent(value).replace(/%3A/gi, ":").replace(/%2F/gi, "/");
 }
 
 /** Kind is part of the key, so a note and its highlight may share an id. */
@@ -98,15 +138,23 @@ function unknownKeys(value: object, allowed: readonly string[]): string[] {
   return Object.keys(value).filter((key) => !allowed.includes(key));
 }
 
-type ParsedChange = Omit<ChangeInput, "kind"> & { kind: ClientKind | "book" };
+type ParsedChange = Omit<ChangeInput, "kind" | "clientTime" | "payload"> & {
+  kind: ClientKind | "book";
+  clientTime: string | null;
+  payload: JsonObject | null;
+};
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const TOKEN_KEYS = ["kind"] as const;
+const RESOLVE_KEYS = ["changeId", "baseVersion", "deleted", "payload"] as const;
+
 export class MockSyncServer {
   serverId: string;
   serverVersion = "0.0.0-mock";
+  baseUrl?: string;
   seq = 0;
   /** When true, fetch fails before the handler runs. */
   offline = false;
@@ -122,34 +170,82 @@ export class MockSyncServer {
 
   private devices = new Map<string, StoredDevice>();
   private credentials = new Map<string, StoredDevice>();
-  private tokens = new Map<string, { deviceId?: string }>();
+  private tokens = new Map<string, { deviceId?: string; kind?: DeviceKind }>();
+  private issuedTokens = 0;
   private books = new Map<string, StoredBook>();
   private blobs = new Map<string, Uint8Array>();
+  private partialBlobs = new Map<string, Uint8Array>();
   private records = new Map<string, StoredRecord>();
   private batches = new Map<string, StoredBatch>();
   private changes = new Map<string, StoredChange>();
   private resolvedConflicts = new Set<string>();
+  private resolvedResponses = new Map<string, StoredResolution>();
   private nowIso: () => string;
+  private rejectHighlightNoteId: boolean;
 
-  constructor(options?: { serverId?: string; now?: () => string }) {
+  constructor(options?: MockSyncServerOptions) {
     this.serverId = options?.serverId ?? "srv_mock";
     this.nowIso = options?.now ?? (() => new Date(0).toISOString());
+    this.baseUrl = options?.baseUrl;
+    this.rejectHighlightNoteId = options?.rejectHighlightNoteId ?? true;
   }
 
   pairDevice(input: { deviceId: string; name: string; platform: string; kind: DeviceKind }): string {
     const credential = `cred_${input.deviceId}_${this.credentials.size + 1}`;
-    const device: StoredDevice = { ...input, credential };
+    const device: StoredDevice = {
+      ...input,
+      credential,
+      createdAt: this.nowIso(),
+      lastSeenAt: null,
+      revoked: false,
+    };
     this.devices.set(input.deviceId, device);
     this.credentials.set(credential, device);
     return credential;
   }
 
-  issueToken(token: string): void {
-    this.tokens.set(token, {});
+  /** A token without a kind pairs by platform, as older tests expect. */
+  issueToken(token: string, kind?: DeviceKind): void {
+    this.tokens.set(token, { kind });
   }
 
   putBlob(sha256: string, bytes: Uint8Array): void {
     this.blobs.set(sha256, bytes);
+    this.partialBlobs.delete(sha256);
+  }
+
+  seedBook(seed: SeedBook): { status: "existing" | "attached" | "created"; bookId: string } {
+    this.putBlob(seed.sha256, seed.bytes);
+    const seedDevice: StoredDevice = {
+      deviceId: "seed",
+      name: "Seed",
+      platform: "macos",
+      kind: "mac",
+      credential: "",
+      createdAt: this.nowIso(),
+      lastSeenAt: null,
+      revoked: false,
+    };
+    const result = this.registerBookRecord(seedDevice, {
+      sha256: seed.sha256,
+      size: seed.bytes.byteLength,
+      format: seed.format,
+      title: seed.title,
+      filename: seed.filename,
+      docId: seed.docId,
+    });
+    return { status: result.status, bookId: result.bookId };
+  }
+
+  stats(): { serverId: string; seq: number; books: number; devices: number; records: number; blobs: number } {
+    return {
+      serverId: this.serverId,
+      seq: this.seq,
+      books: this.books.size,
+      devices: this.devices.size,
+      records: this.records.size,
+      blobs: this.blobs.size,
+    };
   }
 
   forgetBook(bookId: string): void {
@@ -164,12 +260,12 @@ export class MockSyncServer {
     return this.records.get(recordKey(bookId, kind, id));
   }
 
-  async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  async fetch(input: RequestInfo | URL, init?: RequestInit, peer?: RequestPeer): Promise<Response> {
     if (this.offline) throw new TypeError("network unavailable");
     const request = new Request(input, init);
     const url = new URL(request.url);
     this.seenRequests.push({ method: request.method, path: url.pathname + url.search, host: url.host });
-    const response = await this.route(request, url);
+    const response = await this.route(request, url, peer);
     if (this.loseResponses > 0) {
       this.loseResponses -= 1;
       throw new TypeError("socket reset after the server applied the request");
@@ -177,15 +273,21 @@ export class MockSyncServer {
     return response;
   }
 
-  private async route(request: Request, url: URL): Promise<Response> {
+  private async route(request: Request, url: URL, peer?: RequestPeer): Promise<Response> {
     const path = stripReaderPrefix(url.pathname);
     if (request.method === "GET" && path === "/v1/health") return this.json(this.health());
+    if (request.method === "POST" && path === "/v1/pairing/tokens") {
+      return this.createPairingToken(request, url, peer);
+    }
     if (request.method === "POST" && path === "/v1/pairing/redeem") {
-      return this.redeem(await this.readJson(request));
+      const parsed = await this.readJsonSafe(request);
+      if ("error" in parsed) return this.fail(400, "bad_request", parsed.error);
+      return this.redeem(parsed.value);
     }
 
     const device = this.authenticate(request);
     if (!device) return this.fail(401, "unauthorized", "missing or unknown credential");
+    device.lastSeenAt = this.nowIso();
 
     if (request.method === "GET" && path === "/v1/devices") {
       return this.json({
@@ -194,12 +296,21 @@ export class MockSyncServer {
           name: item.name,
           platform: item.platform,
           kind: item.kind,
+          createdAt: item.createdAt,
+          lastSeenAt: item.lastSeenAt,
+          revoked: item.revoked,
         })),
       });
     }
+    const revokeMatch = path.match(/^\/v1\/devices\/([^/]+)$/);
+    if (request.method === "DELETE" && revokeMatch) {
+      return this.revokeDevice(device, decodeURIComponent(revokeMatch[1]));
+    }
     if (request.method === "GET" && path === "/v1/books") return this.json({ books: this.bookList() });
     if (request.method === "POST" && (path === "/v1/books/register" || path === "/v1/books")) {
-      return this.registerBook(device, await this.readJson(request));
+      const parsed = await this.readJsonSafe(request);
+      if ("error" in parsed) return this.fail(400, "bad_request", parsed.error);
+      return this.registerBook(device, parsed.value);
     }
     if (request.method === "POST" && path === "/v1/changes") {
       const raw = await request.text();
@@ -216,19 +327,126 @@ export class MockSyncServer {
     if (request.method === "GET" && path === "/v1/conflicts") return this.listConflicts(url);
     const resolve = path.match(/^\/v1\/conflicts\/([^/]+)\/resolve$/);
     if (request.method === "POST" && resolve) {
-      return this.resolveConflict(device, decodeURIComponent(resolve[1]));
+      const parsed = await this.readJsonSafe(request);
+      if ("error" in parsed) return this.fail(400, "bad_request", parsed.error);
+      return this.resolveConflict(device, decodeURIComponent(resolve[1]), parsed.value);
     }
     const blob = path.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
+    if (request.method === "HEAD" && blob) return this.headBlob(blob[1]);
     if (request.method === "PUT" && blob) return this.writeBlob(blob[1], request);
     if (request.method === "GET" && blob) return this.readBlob(blob[1], request);
     return this.fail(404, "not_found", `no route ${request.method} ${path}`);
   }
 
+  private async createPairingToken(request: Request, url: URL, peer?: RequestPeer): Promise<Response> {
+    const authHeader = request.headers.get("authorization");
+    if (authHeader) {
+      const device = this.authenticate(request);
+      if (!device) return this.fail(401, "unauthorized", "missing or unknown credential");
+      if (device.kind !== "mac") {
+        return this.fail(403, "forbidden", "only mac devices may issue pairing tokens");
+      }
+      device.lastSeenAt = this.nowIso();
+    } else if (!peer?.loopback) {
+      return this.fail(401, "unauthorized", "pairing token issuance requires a mac credential or loopback peer");
+    }
+
+    const parsed = await this.readJsonSafe(request);
+    if ("error" in parsed) return this.fail(400, "bad_request", parsed.error);
+    const body = parsed.value;
+    if (!isObject(body)) return this.fail(400, "bad_request", "token body must be an object");
+    const extra = unknownKeys(body, TOKEN_KEYS);
+    if (extra.length > 0) return this.fail(400, "bad_request", `unknown field ${extra[0]}`);
+    const kind = body.kind;
+    if (kind !== "mac" && kind !== "phone") {
+      return this.fail(400, "bad_request", "kind must be mac or phone");
+    }
+
+    this.issuedTokens += 1;
+    const token = `tok_${this.serverId}_${this.issuedTokens}`;
+    this.issueToken(token, kind);
+
+    const nowMs = Date.parse(this.nowIso());
+    const expiresAt = new Date((Number.isFinite(nowMs) ? nowMs : Date.now()) + 10 * 60 * 1000).toISOString();
+    const qrBase = this.baseUrl ?? (url.pathname.startsWith("/v1/reader") ? `${url.origin}/v1/reader` : url.origin);
+    const qr = `readersync://pair?v=2&url=${encodeQrUrl(qrBase)}&token=${encodeURIComponent(token)}&server=${encodeURIComponent(this.serverId)}`;
+    return this.json({ token, expiresAt, qr });
+  }
+
+  private revokeDevice(actor: StoredDevice, deviceId: string): Response {
+    if (actor.kind !== "mac") {
+      return this.fail(403, "forbidden", "only mac devices may revoke devices");
+    }
+    const target = this.devices.get(deviceId);
+    if (!target) return this.fail(404, "not_found", "unknown device");
+    if (!target.revoked) {
+      target.revoked = true;
+      this.credentials.delete(target.credential);
+    }
+    return new Response(null, { status: 204 });
+  }
+
+  private headBlob(sha256: string): Response {
+    const complete = this.blobs.get(sha256);
+    if (complete) {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "content-length": String(complete.byteLength),
+          etag: `"${sha256}"`,
+          "accept-ranges": "bytes",
+        },
+      });
+    }
+    const partial = this.partialBlobs.get(sha256);
+    const offset = partial ? partial.byteLength : 0;
+    return new Response(null, {
+      status: 404,
+      headers: {
+        "upload-offset": String(offset),
+      },
+    });
+  }
+
   private async writeBlob(sha256: string, request: Request): Promise<Response> {
     if (this.diskFull) return this.fail(507, this.fullCode, "the Mac mini has no room for this book");
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    this.blobs.set(sha256, bytes);
-    return this.json({ ok: true, sha256 });
+    if (this.blobs.has(sha256)) {
+      return this.json({ ok: true, sha256 }, 200);
+    }
+    const chunk = new Uint8Array(await request.arrayBuffer());
+    const contentRange = request.headers.get("content-range");
+    if (contentRange) {
+      const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange.trim());
+      if (!match) return this.fail(400, "bad_request", "invalid Content-Range header");
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      const total = Number(match[3]);
+      const existing = this.partialBlobs.get(sha256) ?? new Uint8Array(0);
+      if (start !== existing.byteLength) {
+        return this.fail(409, "upload_offset_mismatch", "upload offset mismatch", {
+          "upload-offset": String(existing.byteLength),
+        });
+      }
+      if (end - start + 1 !== chunk.byteLength || end >= total) {
+        return this.fail(400, "bad_request", "Content-Range length mismatch");
+      }
+      const combined = new Uint8Array(existing.byteLength + chunk.byteLength);
+      combined.set(existing, 0);
+      combined.set(chunk, existing.byteLength);
+      if (combined.byteLength < total) {
+        this.partialBlobs.set(sha256, combined);
+        return new Response(null, {
+          status: 202,
+          headers: { "upload-offset": String(combined.byteLength) },
+        });
+      }
+      this.partialBlobs.delete(sha256);
+      this.blobs.set(sha256, combined);
+      return this.json({ ok: true, sha256 }, 201);
+    }
+    this.partialBlobs.delete(sha256);
+    this.blobs.set(sha256, chunk);
+    return this.json({ ok: true, sha256 }, 201);
   }
 
   private health(): HealthResponse {
@@ -245,13 +463,19 @@ export class MockSyncServer {
     const header = request.headers.get("authorization") ?? "";
     const match = /^Bearer (.+)$/.exec(header);
     if (!match) return null;
-    return this.credentials.get(match[1]) ?? null;
+    const device = this.credentials.get(match[1]) ?? null;
+    if (!device || device.revoked) return null;
+    return device;
   }
 
-  private async readJson(request: Request): Promise<unknown> {
+  private async readJsonSafe(request: Request): Promise<{ value: unknown } | { error: string }> {
     const text = await request.text();
-    if (text.length === 0) return {};
-    return JSON.parse(text) as unknown;
+    if (text.length === 0) return { value: {} };
+    try {
+      return { value: JSON.parse(text) as unknown };
+    } catch {
+      return { error: "body is not JSON" };
+    }
   }
 
   private redeem(body: unknown): Response {
@@ -268,7 +492,7 @@ export class MockSyncServer {
       typeof deviceId !== "string" ||
       typeof name !== "string" ||
       typeof platform !== "string" ||
-      typeof appVersion !== "string"
+      (appVersion !== undefined && typeof appVersion !== "string")
     ) {
       return this.fail(400, "bad_request", "redeem fields must be strings");
     }
@@ -279,7 +503,7 @@ export class MockSyncServer {
     }
     const existing = this.devices.get(deviceId);
     if (existing) this.credentials.delete(existing.credential);
-    const kind: DeviceKind = platform === "mac" ? "mac" : "phone";
+    const kind: DeviceKind = issued.kind ?? (platform === "mac" || platform === "macos" ? "mac" : "phone");
     const credential = this.pairDevice({ deviceId, name, platform, kind });
     issued.deviceId = deviceId;
     const saved = this.devices.get(deviceId);
@@ -306,40 +530,71 @@ export class MockSyncServer {
     if (typeof format !== "string" || typeof title !== "string" || typeof filename !== "string") {
       return this.fail(400, "bad_request", "format, title, and filename are required");
     }
-    if (docId !== undefined && typeof docId !== "string") return this.fail(400, "bad_request", "docId must be a string");
-
-    const bySha = [...this.books.values()].find((book) => book.files.some((file) => file.sha256 === sha256));
-    if (bySha) return this.json({ status: "existing", bookId: bySha.bookId, book: this.projectBook(bySha) });
-
-    const byDoc = docId ? [...this.books.values()].find((book) => book.docId === docId) : undefined;
-    if (byDoc) {
-      byDoc.files.push({ sha256, size, addedAt: this.nowIso() });
-      byDoc.currentSha256 = sha256;
-      byDoc.title = title;
-      byDoc.filename = filename;
-      byDoc.format = format;
-      this.bumpBookRecord(device, byDoc);
-      return this.json({ status: "attached", bookId: byDoc.bookId, book: this.projectBook(byDoc) });
+    if (docId !== undefined && docId !== null && typeof docId !== "string") {
+      return this.fail(400, "bad_request", "docId must be a string or null");
     }
 
-    const bookId = `sha256:${sha256}`;
-    const created: StoredBook = {
-      bookId,
+    const result = this.registerBookRecord(device, {
+      sha256,
+      size,
+      format,
       title,
       filename,
-      format,
-      docId: typeof docId === "string" ? docId : undefined,
-      currentSha256: sha256,
-      files: [{ sha256, size, addedAt: this.nowIso() }],
+      docId: typeof docId === "string" && docId.length > 0 ? docId : undefined,
+    });
+    return this.json(result);
+  }
+
+  private registerBookRecord(
+    device: StoredDevice,
+    input: { sha256: string; size: number; format: string; title: string; filename: string; docId?: string },
+  ): { status: "existing" | "attached" | "created"; bookId: string; book: Envelope } {
+    const bySha = [...this.books.values()].find((book) => book.files.some((file) => file.sha256 === input.sha256));
+    if (bySha) {
+      const rec = this.records.get(recordKey(bySha.bookId, "book", bySha.bookId));
+      return {
+        status: "existing",
+        bookId: bySha.bookId,
+        book: rec ? this.envelope(rec) : this.syntheticBookEnvelope(device, bySha),
+      };
+    }
+
+    const byDoc = input.docId
+      ? [...this.books.values()].find((book) => book.docId === input.docId && book.format === input.format)
+      : undefined;
+    if (byDoc) {
+      byDoc.files.push({ sha256: input.sha256, size: input.size, addedAt: this.nowIso() });
+      byDoc.currentSha256 = input.sha256;
+      byDoc.title = input.title;
+      byDoc.filename = input.filename;
+      byDoc.format = input.format;
+      const stored = this.bumpBookRecord(device, byDoc);
+      return { status: "attached", bookId: byDoc.bookId, book: this.envelope(stored) };
+    }
+
+    const bookId = `sha256:${input.sha256}`;
+    const created: StoredBook = {
+      bookId,
+      title: input.title,
+      filename: input.filename,
+      format: input.format,
+      docId: input.docId,
+      currentSha256: input.sha256,
+      files: [{ sha256: input.sha256, size: input.size, addedAt: this.nowIso() }],
       version: 0,
       seq: 0,
     };
     this.books.set(bookId, created);
-    this.bumpBookRecord(device, created);
-    return this.json({ status: "created", bookId, book: this.projectBook(created) });
+    const stored = this.bumpBookRecord(device, created);
+    return { status: "created", bookId, book: this.envelope(stored) };
   }
 
-  private bumpBookRecord(device: StoredDevice, book: StoredBook): void {
+  private syntheticBookEnvelope(device: StoredDevice, book: StoredBook): Envelope {
+    const stored = this.bumpBookRecord(device, book);
+    return this.envelope(stored);
+  }
+
+  private bumpBookRecord(device: StoredDevice, book: StoredBook): StoredRecord {
     this.seq += 1;
     book.version += 1;
     book.seq = this.seq;
@@ -372,6 +627,7 @@ export class MockSyncServer {
     };
     history.set(stored.version, { deleted: false, payload: clone(stored.payload) });
     this.records.set(key, stored);
+    return stored;
   }
 
   private bookList(): BookListItem[] {
@@ -380,12 +636,11 @@ export class MockSyncServer {
 
   private projectBook(book: StoredBook): BookListItem {
     const current = book.files.find((file) => file.sha256 === book.currentSha256) ?? book.files[book.files.length - 1];
-    return {
+    const item: BookListItem = {
       bookId: book.bookId,
       title: book.title,
       filename: book.filename,
       format: book.format,
-      docId: book.docId,
       sha256: book.currentSha256,
       size: current?.size ?? 0,
       hasBlob: this.blobs.has(book.currentSha256),
@@ -397,6 +652,8 @@ export class MockSyncServer {
       version: book.version,
       seq: book.seq,
     };
+    if (book.docId !== undefined) item.docId = book.docId;
+    return item;
   }
 
   private push(device: StoredDevice, body: unknown): Response {
@@ -423,7 +680,7 @@ export class MockSyncServer {
     if (parsed.some((change) => change.kind === "book")) {
       return this.fail(400, "use_register", "register books with POST /v1/books");
     }
-    const request: PushRequest = { batchId: body.batchId, changes: parsed as ChangeInput[] };
+    const request: PushRequest = { batchId: body.batchId, changes: parsed as unknown as ChangeInput[] };
     const canonical = canonicalJson(request);
     this.pushes.push(clone(request));
     const stored = this.batches.get(request.batchId);
@@ -476,11 +733,28 @@ export class MockSyncServer {
       return { error: true, status: 400, code: "bad_request", message: "baseVersion must be a non-negative integer" };
     }
     if (typeof deleted !== "boolean") return { error: true, status: 400, code: "bad_request", message: "deleted must be boolean" };
-    if (typeof clientTime !== "string") return { error: true, status: 400, code: "bad_request", message: "clientTime must be a string" };
-    if (!isObject(payload)) return { error: true, status: 400, code: "bad_request", message: "payload must be an object" };
-    if (!isObject(payload.extras)) return { error: true, status: 400, code: "bad_request", message: "payload.extras is required" };
-    if (utf8Size(JSON.stringify(payload)) > LIMITS.maxPayloadBytes) {
-      return { error: true, status: 413, code: "too_large", message: "payload exceeds 1 MiB" };
+    if (clientTime !== undefined && clientTime !== null && typeof clientTime !== "string") {
+      return { error: true, status: 400, code: "bad_request", message: "clientTime must be a string or null" };
+    }
+    let normalizedPayload: JsonObject | null;
+    if (deleted) {
+      if (payload === null) {
+        normalizedPayload = null;
+      } else if (isObject(payload)) {
+        if (utf8Size(JSON.stringify(payload)) > LIMITS.maxPayloadBytes) {
+          return { error: true, status: 413, code: "too_large", message: "payload exceeds 1 MiB" };
+        }
+        normalizedPayload = payload as JsonObject;
+      } else {
+        return { error: true, status: 400, code: "bad_request", message: "deleted payload must be an object or null" };
+      }
+    } else {
+      if (!isObject(payload)) return { error: true, status: 400, code: "bad_request", message: "payload must be an object" };
+      if (!isObject(payload.extras)) return { error: true, status: 400, code: "bad_request", message: "payload.extras is required" };
+      if (utf8Size(JSON.stringify(payload)) > LIMITS.maxPayloadBytes) {
+        return { error: true, status: 413, code: "too_large", message: "payload exceeds 1 MiB" };
+      }
+      normalizedPayload = payload as JsonObject;
     }
     return {
       changeId,
@@ -489,8 +763,8 @@ export class MockSyncServer {
       id,
       baseVersion,
       deleted,
-      clientTime,
-      payload: payload as JsonObject,
+      clientTime: typeof clientTime === "string" ? clientTime : null,
+      payload: normalizedPayload,
     };
   }
 
@@ -519,7 +793,13 @@ export class MockSyncServer {
   private applyPosition(device: StoredDevice, change: ParsedChange): ChangeResult {
     if (change.deleted) return this.rejected(change.changeId, "bad_request", "positions are not deleted");
     const payloadError = this.validatePosition(device, change);
-    if (payloadError) return this.rejected(change.changeId, payloadError === "not_owner" ? "not_owner" : "bad_request", payloadError === "not_owner" ? "only the owning device may write this position" : payloadError);
+    if (payloadError) {
+      return this.rejected(
+        change.changeId,
+        payloadError === "not_owner" ? "not_owner" : "bad_request",
+        payloadError === "not_owner" ? "only the owning device may write this position" : payloadError,
+      );
+    }
     const head = this.records.get(recordKey(change.bookId, "position", change.id));
     if (head && sameRecord(change, head)) return this.noop(change.changeId, head);
     const version = head ? head.version + 1 : 1;
@@ -529,6 +809,7 @@ export class MockSyncServer {
   private validatePosition(device: StoredDevice, change: ParsedChange): string | null {
     const expected = `p_${change.bookId}_${device.deviceId}`;
     const payload = change.payload;
+    if (!payload) return "position payload is required";
     if (change.id !== expected || payload.bookId !== change.bookId || payload.deviceId !== device.deviceId) {
       return "not_owner";
     }
@@ -558,16 +839,24 @@ export class MockSyncServer {
   }
 
   private validatePayload(change: ParsedChange): string | null {
+    if (change.deleted) return null;
+    const payload = change.payload;
+    if (!payload) return "non-deleted change requires a payload";
     if (change.kind === "word") {
-      const word = change.payload.word;
+      const word = payload.word;
       if (typeof word !== "string") return "word payload needs word";
       if (change.id !== `w_${normalizeWord(word)}`) return "word id must be w_ plus normalizeWord(word)";
-      if ("lookups" in change.payload) return "word payload must not include lookups";
+      if ("lookups" in payload) return "word payload must not include lookups";
     }
     if (change.kind === "highlight") {
-      const color = change.payload.color;
+      const color = payload.color;
       if (typeof color !== "number" || !isHighlightColor(color)) return "highlight color must be 1 through 6";
-      if ("noteId" in change.payload) return "highlight payload must not include noteId";
+      if (this.rejectHighlightNoteId && "noteId" in payload) {
+        return "highlight payload must not include noteId";
+      }
+      if (!this.rejectHighlightNoteId && "noteId" in payload && payload.noteId !== null && typeof payload.noteId !== "string") {
+        return "highlight noteId must be a string or null";
+      }
     }
     return null;
   }
@@ -582,7 +871,7 @@ export class MockSyncServer {
       version,
       baseVersion: change.baseVersion,
       deleted: change.deleted,
-      payload: clone(change.payload),
+      payload: (change.payload === null ? null : clone(change.payload)) as unknown as JsonObject,
       deviceId: device.deviceId,
       changeId: change.changeId,
       clientTime: change.clientTime,
@@ -590,7 +879,7 @@ export class MockSyncServer {
       history,
       conflict: null,
     };
-    history.set(version, { deleted: stored.deleted, payload: clone(stored.payload) });
+    history.set(version, { deleted: stored.deleted, payload: stored.payload === null ? null : clone(stored.payload) });
     this.records.set(recordKey(change.bookId, change.kind, change.id), stored);
     this.appliedChanges.push(clone(change));
     return { changeId: change.changeId, status: "applied", version, seq: this.seq };
@@ -607,8 +896,8 @@ export class MockSyncServer {
       deviceId: device.deviceId,
       version: null,
       deleted: change.deleted,
-      payload: clone(change.payload),
-      clientTime: change.clientTime,
+      payload: (change.payload === null ? null : clone(change.payload)) as unknown as JsonObject,
+      clientTime: (change.clientTime ?? null) as unknown as string,
     };
     if (!head.conflict) {
       const baseSnap = head.history.get(change.baseVersion) ?? null;
@@ -617,8 +906,8 @@ export class MockSyncServer {
         deviceId: head.deviceId,
         version: head.version,
         deleted: head.deleted,
-        payload: clone(head.payload),
-        clientTime: head.clientTime,
+        payload: (head.payload === null ? null : clone(head.payload)) as unknown as JsonObject,
+        clientTime: (head.clientTime ?? null) as unknown as string,
       };
       head.conflict = {
         conflictId: `c_${this.seq}`,
@@ -626,7 +915,12 @@ export class MockSyncServer {
         kind: head.kind,
         id: head.id,
         baseVersion: change.baseVersion,
-        base: baseSnap ? { deleted: baseSnap.deleted, payload: clone(baseSnap.payload) } : null,
+        base: baseSnap
+          ? {
+              deleted: baseSnap.deleted,
+              payload: (baseSnap.payload === null ? null : clone(baseSnap.payload)) as unknown as JsonObject,
+            }
+          : null,
         sides: [headSide, incoming],
         openedSeq: this.seq,
       };
@@ -676,9 +970,9 @@ export class MockSyncServer {
       deleted: record.deleted,
       deviceId: record.deviceId,
       changeId: record.changeId,
-      clientTime: record.clientTime,
+      clientTime: (record.clientTime ?? null) as unknown as string,
       seq: record.seq,
-      payload: clone(record.payload),
+      payload: (record.payload === null ? null : clone(record.payload)) as unknown as JsonObject,
     };
     if (record.conflict) envelope.conflict = clone(record.conflict);
     return envelope;
@@ -694,10 +988,70 @@ export class MockSyncServer {
     return this.json({ conflicts });
   }
 
-  private resolveConflict(device: StoredDevice, conflictId: string): Response {
+  private resolveConflict(device: StoredDevice, conflictId: string, body: unknown): Response {
     if (device.kind !== "mac") {
       return this.fail(403, "forbidden", "the phone displays conflicts; Reader on the Mac resolves them");
     }
+
+    const hasResolvePayload = isObject(body) && "changeId" in body;
+    if (hasResolvePayload) {
+      const extra = unknownKeys(body, RESOLVE_KEYS);
+      if (extra.length > 0) return this.fail(400, "bad_request", `unknown field ${extra[0]}`);
+      const { changeId, baseVersion, deleted, payload } = body;
+      if (typeof changeId !== "string" || invalidRecordId(changeId)) {
+        return this.fail(400, "bad_request", "changeId is invalid");
+      }
+      if (typeof baseVersion !== "number" || !Number.isInteger(baseVersion) || baseVersion < 1) {
+        return this.fail(400, "bad_request", "baseVersion must be an integer >= 1");
+      }
+      if (typeof deleted !== "boolean") {
+        return this.fail(400, "bad_request", "deleted must be boolean");
+      }
+      if (!deleted && !isObject(payload)) {
+        return this.fail(400, "bad_request", "payload must be an object when deleted is false");
+      }
+      if (deleted && payload !== null && !isObject(payload)) {
+        return this.fail(400, "bad_request", "payload must be an object or null");
+      }
+
+      const previous = this.resolvedResponses.get(conflictId);
+      if (previous) {
+        if (previous.changeId === changeId) {
+          return this.json(clone(previous.response));
+        }
+        return this.fail(409, "already_resolved", "conflict is already resolved");
+      }
+      if (this.resolvedConflicts.has(conflictId)) {
+        return this.fail(409, "already_resolved", "conflict is already resolved");
+      }
+
+      const owner = [...this.records.values()].find((record) => record.conflict?.conflictId === conflictId);
+      if (!owner || !owner.conflict) return this.fail(404, "not_found", "unknown conflict");
+      if (baseVersion !== owner.version) {
+        return this.fail(409, "stale_base", `expected baseVersion ${owner.version}, got ${baseVersion}`);
+      }
+
+      this.seq += 1;
+      owner.version += 1;
+      owner.baseVersion = baseVersion;
+      owner.deleted = deleted;
+      owner.payload = (payload === null ? null : clone(payload as JsonObject)) as unknown as JsonObject;
+      owner.deviceId = device.deviceId;
+      owner.changeId = changeId;
+      owner.clientTime = this.nowIso();
+      owner.seq = this.seq;
+      owner.conflict = null;
+      owner.history.set(owner.version, {
+        deleted: owner.deleted,
+        payload: owner.payload === null ? null : clone(owner.payload),
+      });
+
+      const response = { status: "applied" as const, version: owner.version, seq: this.seq };
+      this.resolvedConflicts.add(conflictId);
+      this.resolvedResponses.set(conflictId, { changeId, response });
+      return this.json(response);
+    }
+
     if (this.resolvedConflicts.has(conflictId)) {
       return this.fail(409, "already_resolved", "conflict is already resolved");
     }
@@ -707,7 +1061,7 @@ export class MockSyncServer {
     owner.conflict = null;
     this.seq += 1;
     owner.seq = this.seq;
-    return this.json({ ok: true, conflictId, seq: this.seq });
+    return this.json({ ok: true, status: "applied", conflictId, version: owner.version, seq: this.seq });
   }
 
   private readBlob(sha256: string, request: Request): Response {
