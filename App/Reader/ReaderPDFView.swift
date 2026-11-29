@@ -19,18 +19,55 @@ final class ReaderPDFView: PDFView {
     var onReadAloud: ((NSPoint) -> Void)?
     var beginFind: (() -> Void)?
     var onPageDrawn: (() -> Void)?
+    /// While Read Aloud is open on this pane, a plain click seeks instead of selecting.
+    var isTTSActive: (() -> Bool)?
+    var onTTSMouseDown: (() -> Void)?
+    var onTTSClickSeek: ((NSPoint) -> Void)?
+    var containsSelectionAt: ((NSPoint) -> Bool)?
+    private static let ttsClickSlop: CGFloat = 6
+    /// Recorded on mouse down, because following a link changes what is under the pointer.
+    private var pressedOnLink = false
 
     override func mouseDown(with event: NSEvent) {
-        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        mouseDownPoint = point
+        pressedOnLink = areaOfInterest(for: point).contains(.linkArea)
+        if isTTSActive?() == true {
+            // First, so the page cannot scroll underneath the pointer.
+            onTTSMouseDown?()
+            // PDFKit would extend a retained selection anchor into a whole passage.
+            let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
+            if event.clickCount == 1, modifiers.isEmpty || modifiers == .shift { clearSelection() }
+        }
         super.mouseDown(with: event)
+        // PDFKit on macOS 15+ tracks drags/clicks modally inside super.mouseDown and consumes
+        // leftMouseUp without calling mouseUp(with:). Finish the gesture here when that happened.
+        if mouseDownPoint != nil,
+           let ending = window?.currentEvent ?? NSApp.currentEvent,
+           ending.type == .leftMouseUp {
+            finishPrimaryMouseRelease(with: ending)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
+        finishPrimaryMouseRelease(with: event)
+    }
+
+    private func finishPrimaryMouseRelease(with event: NSEvent) {
+        guard let start = mouseDownPoint else { return }
+        mouseDownPoint = nil
         let point = convert(event.locationInWindow, from: nil)
-        defer { mouseDownPoint = nil }
+        let listening = isTTSActive?() == true
         // A drag that selected text is a selection, even when it began or ended on a highlight.
-        let dragged = mouseDownPoint.map { hypot(point.x - $0.x, point.y - $0.y) > Self.clickSlop } ?? false
+        let slop = listening ? Self.ttsClickSlop : Self.clickSlop
+        let dragged = hypot(point.x - start.x, point.y - start.y) > slop
+        if listening, !dragged, !pressedOnLink, event.clickCount == 1 {
+            clearSelection()
+            session?.selection = nil
+            onTTSClickSeek?(point)
+            return
+        }
         let selecting = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if !dragged, !selecting, let id = highlightIDAt?(point) {
             onOpenHighlight?(id, event.modifierFlags.contains(.option))
@@ -52,9 +89,11 @@ final class ReaderPDFView: PDFView {
         let menu = NSMenu()
         let point = convert(event.locationInWindow, from: nil)
         if highlightIDAt?(point) != nil { return nil }
-        prepareSelection?()
-        guard let session, let text = session.selection?.text, !text.isEmpty else {
-            // No selection: read from the word under the pointer.
+        // A selection somewhere else on screen does not belong to this click.
+        let onSelection = containsSelectionAt?(point) == true
+        if onSelection { prepareSelection?() }
+        guard onSelection, let session, let text = session.selection?.text, !text.isEmpty else {
+            // No selection here: read from the word under the pointer.
             let base = super.menu(for: event) ?? NSMenu()
             if !base.items.isEmpty { base.addItem(.separator()) }
             base.addItem(readAloudItem(at: point))

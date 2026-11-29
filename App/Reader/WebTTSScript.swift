@@ -26,36 +26,19 @@ enum WebTTSScript {
     :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(136, 152, 255, 0.14); --tts-word-bg: rgba(136, 152, 255, 0.34); }
     """#
 
-    /// Shared eye-level follow & spring parameters sourced directly from `ReaderCore`.
-    private struct FollowConfig: Encodable {
-        let eyeLevelFraction = TTSFollowPlanner.eyeLevelFraction
-        let minTopMargin = TTSFollowPlanner.minTopMargin
-        let settleTolerance = TTSFollowPlanner.settleTolerance
-        let sameLineOverlapFactor = TTSFollowLine.sameLineOverlapFactor
-        let followOmega = TTSScrollSpring.followOmega
-        let recenterOmega = TTSScrollSpring.recenterOmega
-        let maxAnimatedViewportMultiple = TTSScrollSpring.maxAnimatedViewportMultiple
-        let minAnimatedJumpFloor = TTSScrollSpring.minAnimatedJumpFloor
-        let positionTolerance = TTSScrollSpring.positionTolerance
-        let velocityTolerance = TTSScrollSpring.velocityTolerance
-        let minStepDT = TTSScrollSpring.minStepDT
-        let maxStepDT = TTSScrollSpring.maxStepDT
-    }
-
-    /// The script text, with the highlight CSS and follow-scroll parameters embedded.
+    /// The script text, with the highlight CSS and the follow-scroll spring embedded.
     static var source: String {
         let cssData = (try? JSONEncoder().encode(css)) ?? Data("\"\"".utf8)
-        let configData = (try? JSONEncoder().encode(FollowConfig())) ?? Data("{}".utf8)
         return body
             .replacingOccurrences(of: "style.textContent = TTS_CSS;", with: "style.textContent = " + String(decoding: cssData, as: UTF8.self) + ";")
-            .replacingOccurrences(of: "const FOLLOW = TTS_FOLLOW_CONFIG;", with: "const FOLLOW = " + String(decoding: configData, as: UTF8.self) + ";")
+            .replacingOccurrences(of: "TTS_SCROLL_SPRING", with: springSource)
     }
 
     private static let body = #"""
     (function () {
       if (window.readerTTSExtractSections) return;
 
-      const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-copy-btn, .reader-copy, script, style, noscript, template, title';
+      const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-copy-btn, .reader-copy, script, style, noscript, template, title, [hidden], [aria-hidden="true"], svg, rt, rp, [epub\\:type~="noteref"], [epub\\:type~="pagebreak"], [epub\\:type~="footnote"]';
       const BLOCKS = new Set(["address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul"]);
       const SECTIONS = "section[data-tts-section], section[id^='spine-']";
 
@@ -68,7 +51,9 @@ enum WebTTSScript {
       // The line follow-text last decided about, so a line is scrolled to once.
       let handledLine = null;
       let bottomInset = 0;
-      let scrollSpring = null;
+      // How each element was read when Swift planned the text, so that opening a
+      // <details> mid-session does not shift offsets. Replaced on every new plan.
+      let decisions = new WeakMap();
 
       window.__readerTTSActive = false;
       window.__readerTTSProgrammaticUntil = 0;
@@ -96,37 +81,66 @@ enum WebTTSScript {
 
       function sections() { return [...document.querySelectorAll(SECTIONS)]; }
 
+      // "skip", "summary" (a collapsed <details>), or "walk". Stylesheets are consulted only
+      // when the whole document is in this page: single and two-page EPUB also plan
+      // detached markup, which has no styles, and the two must produce the same text.
+      function modeOf(el) {
+        let mode = decisions.get(el);
+        if (mode !== undefined) return mode;
+        const hidden = style => !!style && (style.display === "none" || style.visibility === "hidden");
+        if (hidden(el.style) || (window.__readerTTSComputedVisibility && el.isConnected && hidden(getComputedStyle(el)))) mode = "skip";
+        else mode = el.localName === "details" && !el.open ? "summary" : "walk";
+        decisions.set(el, mode);
+        return mode;
+      }
+
+      function spokenMath(math) {
+        const spoken = math.getAttribute("data-tts-spoken");
+        if (spoken !== null) return spoken;
+        // Annotations repeat the formula as TeX or content MathML.
+        const copy = math.cloneNode(true);
+        copy.querySelectorAll("annotation, annotation-xml").forEach(node => node.remove());
+        return (copy.textContent || "").replace(/\s+/g, " ").trim();
+      }
+
       // Block edges and <br> become one newline; the planner ends a sentence at each.
-      function walk(root, items) {
-        for (let child = root.firstChild; child; child = child.nextSibling) {
-          if (child.nodeType === 3) { items.push({ node: child }); continue; }
-          if (child.nodeType !== 1 || child.matches(EXCLUDE)) continue;
-          const name = child.localName;
-          if (name === "br") { items.push({ brk: true }); continue; }
-          if (name === "math") {
-            const spoken = child.hasAttribute("data-tts-spoken") ? child.getAttribute("data-tts-spoken") : (child.textContent || "").replace(/\s+/g, " ").trim();
-            const display = child.getAttribute("display") === "block";
-            if (display) items.push({ brk: true });
-            items.push({ node: child, spoken });
-            if (display) items.push({ brk: true });
-            continue;
-          }
-          const block = BLOCKS.has(name);
-          if (block) items.push({ brk: true });
-          walk(child, items);
-          if (block) items.push({ brk: true });
+      function walk(root, items, pre) {
+        for (let child = root.firstChild; child; child = child.nextSibling) visit(child, items, pre);
+      }
+
+      function visit(child, items, pre) {
+        if (child.nodeType === 3) { items.push({ node: child, pre }); return; }
+        if (child.nodeType !== 1 || child.matches(EXCLUDE)) return;
+        const mode = modeOf(child);
+        if (mode === "skip") return;
+        const name = child.localName;
+        if (name === "br") { items.push({ brk: true }); return; }
+        if (name === "math") {
+          const display = child.getAttribute("display") === "block";
+          if (display) items.push({ brk: true });
+          items.push({ node: child, spoken: spokenMath(child) });
+          if (display) items.push({ brk: true });
+          return;
         }
+        const block = BLOCKS.has(name);
+        if (block) items.push({ brk: true });
+        if (mode === "summary") {
+          [...child.children].filter(el => el.localName === "summary").forEach(el => visit(el, items, pre));
+        } else walk(child, items, pre || name === "pre");
+        if (block) items.push({ brk: true });
       }
 
       function build(root) {
         const items = [];
-        walk(root, items);
+        walk(root, items, false);
         let text = "";
         const table = [];
         for (const item of items) {
           if (item.brk) { if (text.length && !text.endsWith("\n")) text += "\n"; continue; }
-          // Source line wraps are spaces, not sentence ends. Same length, so offsets stay 1:1.
-          const value = item.spoken !== undefined ? item.spoken : (item.node.nodeValue || "").replace(/[\r\n]/g, " ");
+          // Source line wraps are spaces, not sentence ends, except in <pre>, where each line
+          // is its own. Both keep the length, so offsets stay 1:1 with the node.
+          let value = item.spoken;
+          if (value === undefined) value = item.pre ? item.node.nodeValue || "" : (item.node.nodeValue || "").replace(/[\r\n]/g, " ");
           if (!value) continue;
           table.push({ node: item.node, start: text.length, end: text.length + value.length, atomic: item.spoken !== undefined });
           text += value;
@@ -151,6 +165,7 @@ enum WebTTSScript {
       }
 
       window.readerTTSExtractSections = function (extra) {
+        decisions = new WeakMap();
         const out = new Map();
         for (const el of sections()) {
           const index = sectionIndex(el);
@@ -218,91 +233,39 @@ enum WebTTSScript {
         return a.sentRange ? (a.sentRange.getClientRects()[0] || lineRect(a.sentRange)) : null;
       }
 
-      // Mirrors TTSFollowPlanner and TTSScrollSpring in ReaderCore: words on the same line
-      // stay completely still; each new line glides smoothly to the upper-third eye-level
-      // anchor of the unobstructed reading area via a velocity-continuous critically-damped spring.
-      const FOLLOW = TTS_FOLLOW_CONFIG;
+      TTS_SCROLL_SPRING
 
-      function stopSpring() {
-        if (!scrollSpring) return;
-        if (scrollSpring.rafId) cancelAnimationFrame(scrollSpring.rafId);
-        scrollSpring = null;
-      }
+      function parentOf(node) { return node.nodeType === 1 ? node : node.parentElement; }
 
-      function stepSpring(now) {
-        const s = scrollSpring;
-        if (!s) return;
-        s.rafId = 0;
-        // Something external moved the viewport (e.g. scrollbar drag): stop and yield to the reader.
-        if (Math.abs(window.scrollY - s.expectedY) > 2.5) {
-          stopSpring();
-          window.__readerTTSProgrammaticUntil = 0;
-          userScrolled();
-          return;
+      // Brings `rect` into view inside wide tables and code blocks that scroll sideways.
+      function revealInContainers(range, rect) {
+        let moved = false, left = rect.left, right = rect.right;
+        for (let el = parentOf(range.startContainer); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+          if (el.scrollWidth <= el.clientWidth + 1 || !/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+          const edge = el.getBoundingClientRect().left + el.clientLeft;
+          if (left >= edge && right <= edge + el.clientWidth) continue;
+          window.__readerTTSProgrammaticUntil = performance.now() + 600;
+          const before = el.scrollLeft;
+          el.scrollLeft += left - edge - 24;
+          left -= el.scrollLeft - before;
+          right -= el.scrollLeft - before;
+          moved = true;
         }
-        const dt = Math.min(Math.max((now - s.lastTime) / 1000, FOLLOW.minStepDT), FOLLOW.maxStepDT);
-        s.lastTime = now;
-        const displacement = s.pos - s.target;
-        const decay = Math.exp(-s.omega * dt);
-        const combined = s.vel + s.omega * displacement;
-        const nextPos = s.target + decay * (displacement + combined * dt);
-        const nextVel = decay * (s.vel - s.omega * combined * dt);
-        const settled = Math.abs(nextPos - s.target) <= FOLLOW.positionTolerance
-          && Math.abs(nextVel) <= FOLLOW.velocityTolerance;
-        s.pos = settled ? s.target : nextPos;
-        s.vel = settled ? 0 : nextVel;
-        window.__readerTTSProgrammaticUntil = performance.now() + 180;
-        window.scrollTo({ top: s.pos, left: s.left, behavior: "auto" });
-        s.expectedY = window.scrollY;
-        if (settled) {
-          scrollSpring = null;
-        } else {
-          s.rafId = requestAnimationFrame(stepSpring);
-        }
-      }
-
-      function glideTo(top, left, intent, smooth, height) {
-        const current = window.scrollY;
-        const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const maxJump = Math.max(height * FOLLOW.maxAnimatedViewportMultiple, FOLLOW.minAnimatedJumpFloor);
-        const shouldGlide = smooth && !reduceMotion && Math.abs(top - current) <= maxJump;
-        if (!shouldGlide) {
-          stopSpring();
-          window.__readerTTSProgrammaticUntil = performance.now() + 180;
-          window.scrollTo({ top, left, behavior: "auto" });
-          return;
-        }
-        const omega = intent === "recenter" ? FOLLOW.recenterOmega : FOLLOW.followOmega;
-        // Retarget an active glide in place so velocity stays continuous across rapid lines.
-        if (scrollSpring && Math.abs(current - scrollSpring.expectedY) <= 2.5) {
-          if (scrollSpring.vel * (top - scrollSpring.pos) < 0) scrollSpring.vel = 0;
-          scrollSpring.target = top;
-          scrollSpring.left = left;
-          scrollSpring.omega = omega;
-          window.__readerTTSProgrammaticUntil = performance.now() + 180;
-          return;
-        }
-        stopSpring();
-        window.__readerTTSProgrammaticUntil = performance.now() + 180;
-        scrollSpring = {
-          pos: current,
-          vel: 0,
-          target: top,
-          left,
-          omega,
-          lastTime: performance.now(),
-          expectedY: current,
-          rafId: 0
-        };
-        scrollSpring.rafId = requestAnimationFrame(stepSpring);
+        return moved;
       }
 
       function reveal(a, intent, smooth) {
         if (!a || (intent !== "follow" && intent !== "recenter")) return false;
-        const rect = anchorRect(a, intent);
+        // Text must not move underneath a held mouse button.
+        if (intent === "follow" && window.__readerTTSPointerDown) return true;
+        let rect = anchorRect(a, intent);
         if (!rect) return false;
+        const range = a.wordRange || a.sentRange;
+        if (range && revealInContainers(range, rect)) rect = anchorRect(a, intent) || rect;
         const line = { section: a.section, mid: window.scrollY + rect.top + rect.height / 2, height: rect.height };
+        // A line at the same height in an off-screen column is a different line.
         if (intent === "follow" && handledLine && handledLine.section === line.section
+            && rect.left >= 0 && rect.right <= window.innerWidth
             && Math.abs(handledLine.mid - line.mid) <= (handledLine.height + line.height) * FOLLOW.sameLineOverlapFactor) return true;
         handledLine = line;
 
@@ -311,7 +274,8 @@ enum WebTTSScript {
         const offX = doc.scrollWidth > window.innerWidth + 4 && (rect.left < 0 || rect.right > window.innerWidth);
         const left = offX ? Math.max(0, window.scrollX + rect.left - 24) : window.scrollX;
         // Two-page EPUB flows into columns one screen tall, so a visible line stays where it is.
-        const columns = getComputedStyle(document.body).columnCount !== "auto";
+        const md = document.getElementById("reader-md-article");
+        const columns = [document.body, md].some(el => el && getComputedStyle(el).columnCount !== "auto");
         const visible = rect.top >= 0 && rect.bottom <= height - bottomInset;
         const usable = height - bottomInset > 0 ? height - bottomInset : height;
         const anchorY = Math.max(usable * FOLLOW.eyeLevelFraction, FOLLOW.minTopMargin + line.height * 0.5);
@@ -322,24 +286,48 @@ enum WebTTSScript {
         return true;
       }
 
+      // The part of `rect` that its clipping or scrolling ancestors leave visible, or null.
+      function clip(rect, node, boxes) {
+        let left = rect.left, right = rect.right;
+        for (let el = parentOf(node); el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+          let box = boxes.get(el);
+          if (box === undefined) {
+            box = null;
+            if (el.clientWidth && getComputedStyle(el).overflowX !== "visible") {
+              const edge = el.getBoundingClientRect().left + el.clientLeft;
+              box = { left: edge, right: edge + el.clientWidth };
+            }
+            boxes.set(el, box);
+          }
+          if (box) { left = Math.max(left, box.left); right = Math.min(right, box.right); }
+        }
+        return right > left ? { left, top: rect.top, width: right - left, height: rect.height } : null;
+      }
+
       // One rect per run of text. A range's own rects would also include those of the
       // elements it spans, which doubles the tint.
-      function textRects(range) {
+      function textRects(range, boxes) {
         const root = range.commonAncestorContainer;
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
         const rects = [];
+        const add = (list, node) => {
+          for (const rect of list) {
+            const visible = rect.width > 0 && rect.height > 0 ? clip(rect, node, boxes) : null;
+            if (visible) rects.push(visible);
+          }
+        };
         let node = root;
         while (node) {
           let skip = false;
           if (node.nodeType === 1 && node !== root && node.matches(EXCLUDE)) skip = true;
           else if (node.nodeType === 1 && node.localName === "math") {
-            if (range.intersectsNode(node)) rects.push(...node.getClientRects());
+            if (range.intersectsNode(node)) add(node.getClientRects(), node);
             skip = true;
           } else if (node.nodeType === 3 && range.intersectsNode(node)) {
             const part = document.createRange();
             part.setStart(node, node === range.startContainer ? range.startOffset : 0);
             part.setEnd(node, node === range.endContainer ? range.endOffset : node.nodeValue.length);
-            if (!part.collapsed) rects.push(...part.getClientRects());
+            if (!part.collapsed) add(part.getClientRects(), node);
           }
           if (skip) {
             // Past this subtree: the next sibling of it or of an ancestor.
@@ -347,7 +335,7 @@ enum WebTTSScript {
             node = walker.currentNode === root ? null : walker.currentNode;
           } else node = walker.nextNode();
         }
-        return rects.filter(rect => rect.width > 0 && rect.height > 0);
+        return rects;
       }
 
       // Replaces every painted rect, so nothing from an earlier position can remain.
@@ -365,9 +353,10 @@ enum WebTTSScript {
         if (!a) return;
         // Measured from the layer itself, whatever the page makes its containing block.
         const origin = layer.getBoundingClientRect();
+        const boxes = new Map();
         for (const [range, className] of [[a.sentRange, "sentence"], [a.wordRange, "word"]]) {
           if (!range) continue;
-          for (const rect of textRects(range)) {
+          for (const rect of textRects(range, boxes)) {
             const box = document.createElement("div");
             box.className = className;
             box.style.cssText = "left:" + (rect.left - origin.left) + "px;top:" + (rect.top - origin.top) + "px;width:" + rect.width + "px;height:" + rect.height + "px";
@@ -427,6 +416,8 @@ enum WebTTSScript {
       window.readerTTSReset = function () {
         window.readerTTSClear();
         cache.clear();
+        planned.clear();
+        decisions = new WeakMap();
       };
 
       window.readerTTSScrollToActive = function (animated) {
@@ -438,21 +429,37 @@ enum WebTTSScript {
         window.__readerTTSActive = px > 0;
         if (px <= 0) stopSpring();
         bottomInset = Math.max(0, px);
-        document.body.style.paddingBottom = px > 0 ? (px + 40) + "px" : "";
+        const style = document.body.style;
+        const computed = getComputedStyle(document.body);
+        // Two-page EPUB columns are one screen tall, so the padding has to come out of that
+        // height (below the top margin) to keep every line above the player.
+        const columns = computed.columnCount !== "auto";
+        style.boxSizing = px > 0 && columns ? "border-box" : "";
+        const padding = columns ? px + 8 + (parseFloat(computed.marginTop) || 0) : px + 40;
+        style.paddingBottom = px > 0 ? padding + "px" : "";
         scheduleRepaint();
       };
+
+      const isHigh = code => code >= 0xD800 && code <= 0xDBFF;
+      const isLow = code => code >= 0xDC00 && code <= 0xDFFF;
+      // `offset`, moved back if it falls between the two halves of a surrogate pair.
+      const wholeCharacter = (value, offset) => offset > 0 && isLow(value.charCodeAt(offset)) && isHigh(value.charCodeAt(offset - 1)) ? offset - 1 : offset;
 
       // The first text on screen, as a section index and an offset into that section's text.
       window.readerTTSViewportStart = function () {
         const probe = 8;
-        const bottomOf = (node, atomic, from) => {
+        // Below the top edge and not scrolled off to the left, as earlier columns are.
+        const reached = rect => rect.bottom > probe && rect.right > 0;
+        const onScreen = rect => reached(rect) && rect.left < window.innerWidth;
+        const characterRect = (node, at) => {
+          const value = node.nodeValue, from = wholeCharacter(value, at);
           const range = document.createRange();
-          if (atomic) range.selectNode(node); else { range.setStart(node, from); range.setEnd(node, Math.min(from + 1, node.nodeValue.length)); }
-          const rects = range.getClientRects();
-          return rects.length ? rects[0].bottom : null;
+          range.setStart(node, from);
+          range.setEnd(node, Math.min(from + (isHigh(value.charCodeAt(from)) ? 2 : 1), value.length));
+          return range.getClientRects()[0] || null;
         };
         for (const el of sections()) {
-          if (el.getBoundingClientRect().bottom <= probe) continue;
+          if (!reached(el.getBoundingClientRect())) continue;
           const index = sectionIndex(el);
           const data = dataFor(index);
           if (!data) continue;
@@ -461,17 +468,16 @@ enum WebTTSScript {
             if (!value.trim()) continue;
             const range = document.createRange();
             if (entry.atomic) range.selectNode(entry.node); else range.selectNodeContents(entry.node);
-            const box = range.getBoundingClientRect();
-            if (!(box.bottom > probe)) continue;
+            if (!onScreen(range.getBoundingClientRect())) continue;
             if (entry.atomic) return { sectionIndex: index, offset: entry.start };
-            // Inside a node that wraps, find the first character below the top edge.
+            // Inside a node that wraps, find the first character that is not above or left.
             let lo = 0, hi = value.length;
             while (lo < hi) {
               const mid = (lo + hi) >> 1;
-              const bottom = bottomOf(entry.node, false, mid);
-              if (bottom === null || bottom > probe) hi = mid; else lo = mid + 1;
+              const rect = characterRect(entry.node, mid);
+              if (!rect || reached(rect)) hi = mid; else lo = mid + 1;
             }
-            return { sectionIndex: index, offset: entry.start + Math.min(lo, value.length - 1) };
+            return { sectionIndex: index, offset: entry.start + wholeCharacter(value, Math.min(lo, value.length - 1)) };
           }
         }
         return null;
@@ -510,8 +516,9 @@ enum WebTTSScript {
         return [...range.getClientRects()].some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
       }
 
-      // What is under a point, for "Read Aloud from Here": whether it is inside the live
-      // selection, its exact position, and the word there with its surroundings as a fallback.
+      // What is under a point, for "Read Aloud from Here" and click-to-seek: whether it is
+      // inside the live selection, its exact position, and the word there with its
+      // surroundings as a fallback. `hit` is false for the blank space the caret snaps from.
       window.readerTTSOffsetAt = function (x, y) {
         const selection = window.getSelection();
         if (selection && selection.rangeCount && !selection.isCollapsed && selection.toString().trim()
@@ -524,25 +531,37 @@ enum WebTTSScript {
         // The caret snaps to the nearer edge, so a click on the right half of a word's
         // last letter lands after the word. Step back onto the letter under the pointer.
         if (value && offset > 0) {
+          const before = wholeCharacter(value, offset - 1);
           const letter = document.createRange();
-          letter.setStart(node, offset - 1);
+          letter.setStart(node, before);
           letter.setEnd(node, offset);
-          if (covers(letter, x, y)) offset -= 1;
+          if (covers(letter, x, y)) offset = before;
         }
+        offset = wholeCharacter(value, offset);
         const position = positionOf(node, offset);
-        const host = node.nodeType === 1 ? node : node.parentElement;
+        const host = parentOf(node);
         const section = host && host.closest ? host.closest(SECTIONS) : null;
         const sectionNumber = position ? position.sectionIndex : (section ? sectionIndex(section) : null);
+        let hit = false;
+        if (value && host && !host.closest(EXCLUDE)) {
+          const whole = document.createRange();
+          whole.selectNodeContents(node);
+          hit = [...whole.getClientRects()].some(r => x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4);
+        }
+        // Capped, because text without spaces (such as Chinese) would take the whole paragraph.
         let from = offset, to = offset;
-        while (from > 0 && !/\s/.test(value[from - 1])) from -= 1;
-        while (to < value.length && !/\s/.test(value[to])) to += 1;
+        while (from > Math.max(0, offset - 24) && !/\s/.test(value[from - 1])) from -= 1;
+        while (to < Math.min(value.length, offset + 24) && !/\s/.test(value[to])) to += 1;
+        from = wholeCharacter(value, from);
+        if (wholeCharacter(value, to) !== to) to += 1;
         return {
-          inSelection: false, position, sectionIndex: sectionNumber,
-          text: value.slice(from, to), prefix: value.slice(Math.max(0, from - 40), from), suffix: value.slice(to, to + 40)
+          inSelection: false, hit, position, sectionIndex: sectionNumber, text: value.slice(from, to),
+          prefix: value.slice(wholeCharacter(value, Math.max(0, from - 40)), from),
+          suffix: value.slice(to, wholeCharacter(value, Math.min(value.length, to + 40)))
         };
       };
 
-      // Scrolls the user does themselves cancel any active glide and detach follow-text.
+      // Scrolls the user does themselves detach follow-text (see the spring for which ones).
       let lastPost = 0;
       function userScrolled() {
         if (!window.__readerTTSActive) return;
@@ -551,24 +570,6 @@ enum WebTTSScript {
         lastPost = now;
         post({ kind: "tts-manual-scroll" });
       }
-      function userGestureScroll() {
-        stopSpring();
-        window.__readerTTSProgrammaticUntil = 0;
-        userScrolled();
-      }
-      const SCROLL_KEYS = new Set(["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"]);
-      window.addEventListener("wheel", userGestureScroll, { passive: true });
-      window.addEventListener("touchmove", userGestureScroll, { passive: true });
-      window.addEventListener("keydown", event => {
-        if (!window.__readerTTSActive || event.metaKey || event.ctrlKey || event.altKey) return;
-        if (SCROLL_KEYS.has(event.key)) userGestureScroll();
-      }, { passive: true });
-      window.addEventListener("scroll", () => {
-        const now = performance.now();
-        if (scrollSpring || now <= window.__readerTTSProgrammaticUntil) return;
-        stopSpring();
-        userScrolled();
-      }, { passive: true });
       window.addEventListener("resize", () => {
         stopSpring();
         window.__readerTTSProgrammaticUntil = Math.max(window.__readerTTSProgrammaticUntil, performance.now() + 300);

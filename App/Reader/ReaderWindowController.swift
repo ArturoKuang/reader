@@ -269,6 +269,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 return nil
             }
             let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+            // A focused button takes Space itself (Full Keyboard Access).
+            if event.keyCode == 49, plain, self.isControlFocused { return event }
+            self.noteNavigationKey(event)
             // Space belongs to the player only while it is open; otherwise it scrolls.
             if event.keyCode == 49, plain, self.isTTSPresented, !self.isTextInputFocused {
                 if !event.isARepeat { self.tts.togglePlayPause() }
@@ -451,6 +454,19 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     func reveal(_ position: ReadingPosition) {
         activePaneController?.reveal(position)
+    }
+
+    private var isControlFocused: Bool {
+        guard let focused = window?.firstResponder as? NSView else { return false }
+        return focused is NSButton || (focused is NSControl && focused.isDescendant(of: ttsPlayer.view))
+    }
+
+    /// Arrow, Page Up/Down, Home, and End scroll a PDF without a live-scroll notification.
+    private func noteNavigationKey(_ event: NSEvent) {
+        let navigationKeys: Set<UInt16> = [115, 116, 119, 121, 123, 124, 125, 126]
+        guard navigationKeys.contains(event.keyCode), let pdf = pdfController,
+              let focused = window?.firstResponder as? NSView, focused.isDescendant(of: pdf.pdfView) else { return }
+        pdf.noteUserNavigation()
     }
 
     private var isTextInputFocused: Bool {

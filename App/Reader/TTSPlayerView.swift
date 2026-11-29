@@ -172,6 +172,9 @@ final class TTSPlayerView: NSView {
         needsLayout = true
     }
 
+    /// Drops a drag that will never see its mouse up, so the slider cannot stay frozen.
+    func cancelScrubbing() { scrubber.cancelDrag() }
+
     func apply(theme: TTSPlayerTheme) {
         self.theme = theme
         let palette = theme.palette
@@ -314,6 +317,7 @@ final class TTSPlayerHost {
             pane?.layoutSubtreeIfNeeded()
             animate(duration: 0.18, timing: .easeOut, alpha: 1, offset: -20)
         } else {
+            view.cancelScrubbing()
             animate(duration: 0.14, timing: .easeIn, alpha: 0, offset: -12) { [weak self] in
                 guard let self, !self.isVisible else { return }
                 self.view.removeFromSuperview()
@@ -448,6 +452,12 @@ private final class TTSPillButton: NSControl {
         needsDisplay = true
     }
 
+    /// Space presses the focused button under Full Keyboard Access.
+    override func keyDown(with event: NSEvent) {
+        guard event.keyCode == 49 else { return super.keyDown(with: event) }
+        if !event.isARepeat { sendAction(action, to: target) }
+    }
+
     override func mouseUp(with event: NSEvent) {
         pressed = false
         needsDisplay = true
@@ -506,6 +516,12 @@ private final class TTSScrubberControl: NSControl {
     private func nudge(_ delta: Double) -> Bool {
         onCommit?(min(max(fraction + delta, 0), 1), chapterIndex)
         return true
+    }
+
+    /// Ends a drag without committing it.
+    func cancelDrag() {
+        isDragging = false
+        needsDisplay = true
     }
 
     private let largestThumb: CGFloat = 13

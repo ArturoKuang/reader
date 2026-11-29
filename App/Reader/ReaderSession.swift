@@ -525,7 +525,9 @@ final class ReaderSession: ObservableObject {
         func walk(_ outline: PDFOutline, depth: Int) {
             for index in 0..<outline.numberOfChildren {
                 guard let child = outline.child(at: index) else { continue }
-                let page = child.destination?.page.flatMap { document?.index(for: $0) }.map { $0 + 1 }
+                // Many outlines point through a go-to action instead of a destination.
+                let target = child.destination?.page ?? (child.action as? PDFActionGoTo)?.destination.page
+                let page = target.flatMap { document?.index(for: $0) }.map { $0 + 1 }
                 rows.append(OutlineRow(id: "o-\(rows.count)", title: child.label ?? "Untitled", page: page, depth: depth))
                 walk(child, depth: depth + 1)
             }

@@ -141,23 +141,31 @@ extension PDFContainerViewController {
         let index = document.index(for: page)
         guard index != NSNotFound else { return }
         let number = index + 1
-        let section = session.outline.last { ($0.page ?? 0) <= number }?.title
-        session.updatePage(number, count: document.pageCount, section: section)
+        session.updatePage(number, count: document.pageCount, section: session.outline.outlineTitle(atPage: number))
         session.rememberZoom(Double(pdfView.scaleFactor), fit: lockedFit ?? session.fitMode)
         session.rememberScroll(currentPosition())
     }
 
-    func nextPage() { pdfView.goToNextPage(nil) }
-    func previousPage() { pdfView.goToPreviousPage(nil) }
+    func nextPage() {
+        noteUserNavigation()
+        pdfView.goToNextPage(nil)
+    }
+
+    func previousPage() {
+        noteUserNavigation()
+        pdfView.goToPreviousPage(nil)
+    }
 
     func goBack() -> Bool {
         guard pdfView.canGoBack else { return false }
+        noteUserNavigation()
         pdfView.goBack(nil)
         return true
     }
 
     func goForward() -> Bool {
         guard pdfView.canGoForward else { return false }
+        noteUserNavigation()
         pdfView.goForward(nil)
         return true
     }
@@ -191,6 +199,7 @@ extension PDFContainerViewController {
         guard let document = pdfView.document else { return }
         let index = min(max((position.page ?? 1) - 1, 0), max(document.pageCount - 1, 0))
         guard let page = document.page(at: index) else { return }
+        noteUserNavigation()
         if let zoom = position.zoom {
             pdfView.autoScales = false
             pdfView.scaleFactor = zoom
@@ -266,6 +275,7 @@ extension PDFContainerViewController {
         guard let page = document.page(at: index) else { return }
         applyingJump = true
         defer { applyingJump = false }
+        noteUserNavigation()
         if let rect = PDFStoredRects.union(jump.rects, minExtent: 0.5) {
             pdfView.go(to: rect, on: page)
             if flash { flashRect(rect, on: page) }
@@ -277,8 +287,7 @@ extension PDFContainerViewController {
             reveal(ReadingPosition(page: document.index(for: page) + 1, scrollY: jump.scrollY, pdfY: jump.pdfY))
         }
         let number = document.index(for: page) + 1
-        let section = session.outline.last { ($0.page ?? 0) <= number }?.title
-        session.updatePage(number, count: document.pageCount, section: section)
+        session.updatePage(number, count: document.pageCount, section: session.outline.outlineTitle(atPage: number))
         if didFinishOpeningLayout {
             stickJump = nil
         }

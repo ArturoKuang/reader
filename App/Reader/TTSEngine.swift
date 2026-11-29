@@ -5,6 +5,8 @@ import ReaderCore
 extension Notification.Name {
     /// The player or Settings changed the saved speed or voice.
     static let ttsSettingsDidChange = Notification.Name("reader.ttsSettingsDidChange")
+    /// An engine is about to speak; every other one stops, so only one voice is heard.
+    static let readerTTSWillStart = Notification.Name("reader.ttsWillStart")
 }
 
 /// Everything the player shows.
@@ -73,6 +75,7 @@ final class TTSEngine {
     private var configChangeObserver: NSObjectProtocol?
     private var statusObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
+    private var willStartObserver: NSObjectProtocol?
 
     private var playbackToken: UInt64 = 0
     private var prefetchGeneration: UInt64 = 0
@@ -98,6 +101,9 @@ final class TTSEngine {
     private var needsSynthesisOnResume = false
     private var hasEmittedFirstAudio = false
     private var systemVoiceTTS: SystemVoiceTTS?
+    /// Set while the document is still locating the visible text to start from.
+    /// Pause, speed, and voice changes keep it; anything that cancels speech drops it.
+    private var pendingViewportStart: UInt64?
     private var syncTimer: Timer?
     /// Segments, by chapter, from a multi-segment page that failed. Each is synthesized
     /// alone, so that only the unreadable one is skipped.
@@ -148,6 +154,17 @@ final class TTSEngine {
                 self.applyExternalSettingsChange()
             }
         }
+
+        willStartObserver = NotificationCenter.default.addObserver(
+            forName: .readerTTSWillStart,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self, (notification.object as AnyObject?) !== self, self.isActive else { return }
+                self.stop()
+            }
+        }
     }
 
     deinit {
@@ -158,6 +175,7 @@ final class TTSEngine {
         if let configChangeObserver { NotificationCenter.default.removeObserver(configChangeObserver) }
         if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        if let willStartObserver { NotificationCenter.default.removeObserver(willStartObserver) }
         playerNode.stop()
         audioEngine.stop()
     }
@@ -167,6 +185,7 @@ final class TTSEngine {
     /// Opens the player at `anchor`, or jumps there if it is already open.
     func open(from anchor: TTSStartAnchor) {
         if state.isPresented {
+            announceStart()
             start(from: anchor, refreshViewport: true)
             return
         }
@@ -174,6 +193,7 @@ final class TTSEngine {
             onToast?("Read Aloud isn't available for this document yet")
             return
         }
+        announceStart()
         // Start warming the cached Core ML model in parallel while chapters are extracted.
         if AppEnvironment.current.tts != .systemOnly {
             let preferredVoice = loadSettings().ttsVoiceIdentifier
@@ -192,9 +212,15 @@ final class TTSEngine {
         }
     }
 
+    private func announceStart() {
+        NotificationCenter.default.post(name: .readerTTSWillStart, object: self)
+    }
+
     private func present(_ plans: [TTSChapterPlan], from anchor: TTSStartAnchor) {
         guard plans.contains(where: { !$0.segments.isEmpty }) else {
-            onToast?("No readable text in this document")
+            onToast?(bridge?.isTTSDocumentLoading == true
+                ? "Document is still loading"
+                : "No readable text in this document")
             publish()
             return
         }
@@ -230,9 +256,15 @@ final class TTSEngine {
         stopSyncTimer()
         needsSynthesisOnResume = true
         let request = generation
+        pendingViewportStart = request
+        state.status = .playing
+        publish()
         bridge.resolveCurrentTTSViewportStart(in: chapters) { [weak self] top in
-            guard let self, self.generation == request, self.state.isPresented else { return }
-            self.speakFrom(chapterIndex: top.chapterIndex, segmentIndex: top.segmentIndex, utf16Offset: top.utf16Offset)
+            guard let self, self.pendingViewportStart == request, self.state.isPresented else { return }
+            self.move(
+                chapter: top.chapterIndex, segment: top.segmentIndex, offset: top.utf16Offset,
+                play: self.state.status == .playing, preservePrefetch: false, cause: .jump
+            )
         }
     }
 
@@ -273,6 +305,11 @@ final class TTSEngine {
 
     func pause() {
         guard state.isPresented, state.status == .playing else { return }
+        if pendingViewportStart != nil {
+            state.status = .paused
+            publish()
+            return
+        }
         refreshFromPlaybackClock(forceHighlight: false, cause: nil)
         state.status = .paused
         state.statusDetail = nil
@@ -294,8 +331,14 @@ final class TTSEngine {
 
     func resume() {
         guard state.isPresented, state.status == .paused else { return }
+        announceStart()
         // A passage selected while paused would look like a second spoken highlight.
         bridge?.clearTTSSelection()
+        if pendingViewportStart != nil {
+            state.status = .playing
+            publish()
+            return
+        }
         if reachedEnd {
             speakFrom(chapterIndex: chapterIndex, segmentIndex: 0, utf16Offset: 0)
             return
@@ -408,7 +451,8 @@ final class TTSEngine {
     }
 
     private func restartAtCurrentWord() {
-        guard state.isPresented, !reachedEnd else {
+        // A pending start picks up the new speed or voice when it lands.
+        guard state.isPresented, !reachedEnd, pendingViewportStart == nil else {
             publish()
             return
         }
@@ -506,6 +550,7 @@ final class TTSEngine {
         hasScheduledBuffer = false
         isBufferPaused = false
         finishedWhilePaused = false
+        pendingViewportStart = nil
         state.statusDetail = nil
     }
 

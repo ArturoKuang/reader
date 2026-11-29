@@ -336,6 +336,55 @@ enum WebAnnotationScript {
         return { text, index, tts, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, prefix, suffix, sentence, cfi: section && section.dataset.anchor ? "mdloc(s=" + index + ",a=" + section.dataset.anchor + ",o=" + offset + ",e=" + (offset + text.length) + ")" : "epubcfi(/6/" + ((index + 1) * 2) + "!/4,/1:" + start + ",/1:" + (start + text.length) + ")" };
       };
     })();
+
+    // While Read Aloud is open, a plain click moves the voice there; a drag still selects.
+    (function () {
+      if (window.__readerTTSPointerInstalled) return;
+      window.__readerTTSPointerInstalled = true;
+      const CONTROLS = "a, button, input, textarea, select, summary, .reader-glyph, .reader-note-pill, .reader-copy, .reader-copy-btn";
+      const SLOP = 6;
+      let down = null, swallowClick = false;
+      const release = () => { window.__readerTTSPointerDown = false; };
+      window.addEventListener("mousedown", event => {
+        down = null;
+        swallowClick = false;
+        if (!window.__readerTTSActive || event.button !== 0 || event.ctrlKey) return;
+        down = { x: event.clientX, y: event.clientY };
+        window.__readerTTSPointerDown = true;
+        // Stops a follow-scroll glide where it is.
+        if (window.readerTTSStopScroll) window.readerTTSStopScroll();
+      }, true);
+      // A release outside the page or into a menu sends no mouseup here.
+      window.addEventListener("blur", release);
+      window.addEventListener("contextmenu", release, true);
+      window.addEventListener("mousemove", event => { if (!(event.buttons & 1)) release(); }, true);
+      // Runs before the document's mouseup, which then finds no selection to show a bar for.
+      window.addEventListener("mouseup", event => {
+        if (event.button !== 0) return;
+        const start = down;
+        down = null;
+        release();
+        if (!start || !window.__readerTTSActive || !window.readerTTSOffsetAt) return;
+        if (event.detail !== 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > SLOP) return;
+        const target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
+        if (!target || target.closest(CONTROLS)) return;
+        // A click inside the selection collapses it only after this event.
+        window.getSelection().removeAllRanges();
+        const found = window.readerTTSOffsetAt(event.clientX, event.clientY);
+        if (!found || !found.hit || !found.text.trim()) return;
+        // A highlight under the pointer must not also open its note.
+        swallowClick = true;
+        window.webkit.messageHandlers.reader.postMessage({
+          kind: "tts-click-seek", position: found.position, sectionIndex: found.sectionIndex,
+          text: found.text, prefix: found.prefix, suffix: found.suffix
+        });
+      }, true);
+      window.addEventListener("click", event => {
+        if (swallowClick) event.stopPropagation();
+        swallowClick = false;
+      }, true);
+    })();
     """#
 
     /// Highlight hover and the inline note pill. Shared by the EPUB page and the Markdown page.

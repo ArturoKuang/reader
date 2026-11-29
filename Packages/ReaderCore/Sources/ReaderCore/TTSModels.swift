@@ -120,7 +120,10 @@ public struct TTSChapterPlan: Equatable, Sendable {
 
     /// Word or phrase match restricted to this chapter.
     public func locate(quote: String, prefix: String = "", suffix: String = "") -> TTSStartMatch? {
-        TTSTextPlanner.findStartSegment(matchingQuote: quote, prefix: prefix, suffix: suffix, preferredPageOrSection: nil, in: [self])
+        var match = TTSTextPlanner.findStartSegment(matchingQuote: quote, prefix: prefix, suffix: suffix, in: [self])
+        // The search saw a one-chapter array; report this chapter's own position.
+        match?.target.chapterIndex = chapterIndex
+        return match
     }
 
     public func locate(baseTime: TimeInterval) -> (segmentIndex: Int, wordUTF16Offset: Int) {

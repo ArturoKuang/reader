@@ -733,6 +733,62 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(CodexCommand.resolveSolModel(home: "/home", fs: fs), "gpt-6.2-sol")
     }
 
+    func testEPUBNavUsesTheContentsListAndFirstEntryPerFile() throws {
+        for type in [#"epub:type="toc""#, "epub:type='frontmatter TOC'"] {
+            let book = try EPUBBook(data: navEPUB(nav: """
+            <nav epub:type="landmarks"><ol><li><a href="../Text/ch1.xhtml">Start of Content</a></li></ol></nav>
+            <nav epub:type="page-list"><ol><li><a href="../Text/ch1.xhtml#p1">1</a></li></ol></nav>
+            <nav \(type)><ol>
+            <li><a href="../Text/ch1.xhtml">Chapter 1</a></li>
+            <li><a href="../Text/ch1.xhtml#s4">1.4 Conclusion</a></li>
+            <li><a href="../Text/./ch2.xhtml#top">Chapter 2</a></li>
+            <li><a href="../Text/ch2.xhtml#end">2.9 Summary</a></li>
+            </ol></nav>
+            """))
+            XCTAssertEqual(book.toc.map(\.title), ["Chapter 1", "1.4 Conclusion", "Chapter 2", "2.9 Summary"])
+            let placed = SpineChapters.placements(spine: book.spine, toc: book.toc)
+            XCTAssertEqual(placed.map(\.title), ["Chapter 1", "Chapter 2"])
+            XCTAssertEqual(placed.map(\.chapter), [1, 2])
+            XCTAssertEqual(book.spine.map(\.title), ["Chapter 1", "Chapter 2"])
+        }
+    }
+
+    func testEPUBNavWithoutATypedContentsListUsesTheFirstNav() throws {
+        let book = try EPUBBook(data: navEPUB(nav: """
+        <nav><ol><li><a href="../Text/ch1.xhtml">First</a></li></ol></nav>
+        <nav><ol><li><a href="../Text/ch2.xhtml">Second</a></li></ol></nav>
+        """))
+        XCTAssertEqual(book.toc.map(\.title), ["First"])
+    }
+
+    func testSpineTitlesPreferTheEntryForTheWholeFile() {
+        let spine = [EPUBSpineItem(id: "c", href: "ch1.xhtml", mediaType: "application/xhtml+xml", title: "")]
+        let toc = [
+            EPUBTOCItem(title: "1.1 Opening", href: "Text/../ch1.xhtml#s1", depth: 0),
+            EPUBTOCItem(title: "Chapter 1", href: "Text/../ch1.xhtml", depth: 0),
+            EPUBTOCItem(title: "Chapter 1 again", href: "ch1.xhtml", depth: 0),
+        ]
+        XCTAssertEqual(SpineChapters.placements(spine: spine, toc: toc).map(\.title), ["Chapter 1"])
+    }
+
+    /// Two chapters in `Text/`, with the navigation file in a sibling folder.
+    private func navEPUB(nav: String) throws -> Data {
+        func file(_ name: String, _ text: String) -> ZipEntry { ZipEntry(name: name, data: Data(text.utf8)) }
+        return try ZipArchive.write([
+            file("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"c.opf\"/></rootfiles></container>"),
+            file("c.opf", """
+            <package><metadata><dc:title>Book</dc:title></metadata><manifest>
+            <item id="nav" href="Nav/nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+            <item id="a" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+            <item id="b" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+            </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>
+            """),
+            file("Nav/nav.xhtml", "<html><body>\(nav)</body></html>"),
+            file("Text/ch1.xhtml", "<html><body><p>One.</p></body></html>"),
+            file("Text/ch2.xhtml", "<html><body><p>Two.</p></body></html>"),
+        ], compressed: false)
+    }
+
     private func sampleEPUB() throws -> Data {
         let container = """
         <?xml version="1.0"?>

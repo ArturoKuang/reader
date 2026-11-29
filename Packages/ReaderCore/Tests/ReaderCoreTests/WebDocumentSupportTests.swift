@@ -96,4 +96,51 @@ final class WebDocumentSupportTests: XCTestCase {
         // Rects <= 1px are rejected.
         XCTAssertNil(WebBridgeMessage.parseRect(["x": 0.0, "y": 0.0, "width": 1.0, "height": 10.0]))
     }
+
+    func testWebBridgeMessageParsesClickSeekAndClearedSelection() {
+        XCTAssertEqual(WebBridgeMessage.parse(["kind": "selection-cleared"]), .selectionCleared)
+        XCTAssertEqual(
+            WebBridgeMessage.parse([
+                "kind": "tts-click-seek", "position": ["sectionIndex": 2, "offset": 17], "sectionIndex": 2,
+                "text": "word", "prefix": "a ", "suffix": " b",
+            ]),
+            .ttsClickSeek(WebTTSHit(
+                position: TTSTextPosition(pageOrSection: 2, utf16Offset: 17), sectionIndex: 2,
+                text: "word", prefix: "a ", suffix: " b"
+            ))
+        )
+        // Without a position the word itself is still a usable fallback.
+        XCTAssertEqual(
+            WebBridgeMessage.parse(["kind": "tts-click-seek", "text": "word"]),
+            .ttsClickSeek(WebTTSHit(text: "word"))
+        )
+    }
+
+    func testSpineSectionHeadingIsSkippedByReadAloudOnlyForUnnamedOrEmptyItems() throws {
+        func file(_ name: String, _ text: String) -> ZipEntry { ZipEntry(name: name, data: Data(text.utf8)) }
+        let book = try EPUBBook(data: ZipArchive.write([
+            file("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"c.opf\"/></rootfiles></container>"),
+            file("c.opf", """
+            <package><metadata><dc:title>Book</dc:title></metadata><manifest>
+            <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+            <item id="a" href="named.xhtml" media-type="application/xhtml+xml"/>
+            <item id="b" href="cover.xhtml" media-type="application/xhtml+xml"/>
+            <item id="c" href="unnamed.xhtml" media-type="application/xhtml+xml"/>
+            </manifest><spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>
+            """),
+            file("nav.xhtml", """
+            <html><body><nav epub:type="toc"><ol>
+            <li><a href="named.xhtml">Named</a></li><li><a href="cover.xhtml">Cover</a></li>
+            </ol></nav></body></html>
+            """),
+            file("named.xhtml", "<html><body><p>Some text.</p></body></html>"),
+            file("cover.xhtml", "<html><head><title>Cover</title></head><body><img src=\"c.png\"/></body></html>"),
+            file("unnamed.xhtml", "<html><body><p>More text.</p></body></html>"),
+        ], compressed: false))
+        let headings = book.spine.map { item in
+            let html = WebHTMLBuilder.spineSectionHTML(item, in: book)
+            return String(html[..<(html.range(of: ">")?.upperBound ?? html.endIndex)])
+        }
+        XCTAssertEqual(headings, ["<h2>", "<h2 data-tts-exclude=\"true\">", "<h2 data-tts-exclude=\"true\">"])
+    }
 }

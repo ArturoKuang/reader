@@ -23,6 +23,10 @@ final class PDFContainerViewController: NSViewController {
     /// The player is open, so scrolls the user makes detach follow-text.
     var ttsSessionActive = false
     var ttsProgrammaticUntil = Date.distantPast
+    /// True only while the bridge is inside its own synchronous scroll call.
+    var isProgrammaticScrolling = false
+    /// Kept so a rebuilt scroll view gets the player's padding back.
+    var ttsBottomInset: CGFloat = 0
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     var ttsFollowPlanner = TTSFollowPlanner()
     var ttsScrollSpring = TTSScrollSpring()
@@ -131,7 +135,8 @@ final class PDFContainerViewController: NSViewController {
             },
             onShowFindCount: { [weak self] index, total in
                 (self?.view.window?.windowController as? ReaderWindowController)?.showFindCount(index, of: total)
-            }
+            },
+            onShowMatch: { [weak self] in self?.noteUserNavigation() }
         )
         finder.observeDocument(pdfView.document)
         findController = finder
@@ -153,6 +158,17 @@ final class PDFContainerViewController: NSViewController {
         pdfView.session = session
         pdfView.prepareSelection = { [weak self] in self?.captureSelection(showBar: false) }
         pdfView.onReadAloud = { [weak self] point in self?.readAloud(at: point) }
+        pdfView.isTTSActive = { [weak self] in self?.ttsSessionActive ?? false }
+        pdfView.onTTSMouseDown = { [weak self] in
+            self?.cancelTTSScrollAnimation()
+            self?.dismissSelectionBar()
+        }
+        pdfView.onTTSClickSeek = { [weak self] point in
+            self?.dismissSelectionBar()
+            // A click on blank paper must not restart from the top of the view.
+            self?.readAloud(at: point, fallingBackToViewport: false)
+        }
+        pdfView.containsSelectionAt = { [weak self] point in self?.selectionContains(point) ?? false }
         NotificationCenter.default.addObserver(self, selector: #selector(visiblePagesChanged), name: .PDFViewVisiblePagesChanged, object: pdfView)
         pdfView.beginFind = { [weak self] in self?.toggleFind() }
         pdfView.onPageDrawn = { [weak self] in self?.emitFirstDrawnIfNeeded() }
@@ -219,7 +235,9 @@ final class PDFContainerViewController: NSViewController {
 
     /// PDFKit can rebuild its scroll views, so this follows the current one.
     private func observeScrollClip() {
-        guard observesScrolling, let clip = enclosingScrollClip(in: pdfView), clip !== observedClip else { return }
+        guard observesScrolling, let clip = enclosingScrollClip(in: pdfView) else { return }
+        if ttsBottomInset > 0 { applyTTSBottomInset(to: clip) }
+        guard clip !== observedClip else { return }
         let center = NotificationCenter.default
         if let old = observedClip {
             center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
@@ -557,8 +575,7 @@ final class PDFContainerViewController: NSViewController {
                 return
             }
         }
-        let section = session.outline.last { ($0.page ?? 0) <= number }?.title
-        session.updatePage(number, count: document.pageCount, section: section)
+        session.updatePage(number, count: document.pageCount, section: session.outline.outlineTitle(atPage: number))
         session.rememberScroll(currentPosition())
         overlay.needsLayout = true
     }
@@ -566,9 +583,13 @@ final class PDFContainerViewController: NSViewController {
     @objc private func scrolled() {
         if publishesPosition { session.rememberScroll(currentPosition()) }
         overlay.needsLayout = true
-        (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
+        dismissSelectionBar()
         ttsOverlay.needsDisplay = true
         reportUserScrollIfNeeded()
+    }
+
+    private func dismissSelectionBar() {
+        (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
     }
 
     /// Trackpad and wheel gestures are always the user's, even inside the bridge's own scroll window.

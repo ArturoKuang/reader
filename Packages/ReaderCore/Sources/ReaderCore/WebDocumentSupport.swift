@@ -123,8 +123,13 @@ public enum WebHTMLBuilder {
     /// What goes inside a spine item's `<section>`: a heading when the chapter has none, then its body.
     public static func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook) -> String {
         let html = epub.xhtml(for: item.href) ?? "<p>Missing \(MarkdownHTMLRenderer.escape(item.href))</p>"
-        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(MarkdownHTMLRenderer.escape(item.title))</h2>"
-        return heading + html
+        guard !EPUBHeading.hasHeading(xhtml: html) else { return html }
+        // A cover or illustration page, or a file the contents never name, gets a heading to
+        // look at that Read Aloud skips.
+        let content = html.range(of: "<body", options: .caseInsensitive).map { String(html[$0.lowerBound...]) } ?? html
+        let visualOnly = item.title.isEmpty || item.title == item.href || XHTMLText.plain(content).isEmpty
+        let exclusion = visualOnly ? " data-tts-exclude=\"true\"" : ""
+        return "<h2\(exclusion)>\(MarkdownHTMLRenderer.escape(item.title))</h2>" + html
     }
 
     public static func epubDocumentHTML(
@@ -213,9 +218,30 @@ public struct WebSelectionPayload: Equatable, Sendable {
     }
 }
 
+/// The text under a point, as `readerTTSOffsetAt` reports it: where Read Aloud should start.
+public struct WebTTSHit: Equatable, Sendable {
+    public var position: TTSTextPosition?
+    public var sectionIndex: Int?
+    public var text: String
+    public var prefix: String
+    public var suffix: String
+
+    public init(position: TTSTextPosition? = nil, sectionIndex: Int? = nil, text: String, prefix: String = "", suffix: String = "") {
+        self.position = position
+        self.sectionIndex = sectionIndex
+        self.text = text
+        self.prefix = prefix
+        self.suffix = suffix
+    }
+}
+
 /// Typed representation of messages posted from the web view via `webkit.messageHandlers.reader`.
 public enum WebBridgeMessage: Equatable, Sendable {
     case ttsManualScroll
+    /// A plain click on the page while it is being read aloud.
+    case ttsClickSeek(WebTTSHit)
+    /// A mouseup that left no selection.
+    case selectionCleared
     case dismissBar
     case copy(code: String)
     case openAnnotation(id: String, option: Bool)
@@ -229,6 +255,10 @@ public enum WebBridgeMessage: Equatable, Sendable {
             switch kind {
             case "tts-manual-scroll":
                 return .ttsManualScroll
+            case "tts-click-seek":
+                return .ttsClickSeek(parseTTSHit(body))
+            case "selection-cleared":
+                return .selectionCleared
             case "dismiss-bar":
                 return .dismissBar
             case "copy":
@@ -263,6 +293,16 @@ public enum WebBridgeMessage: Equatable, Sendable {
             sentence: object["sentence"] as? String ?? text,
             ttsStart: parseTTSPosition(object["tts"]),
             rect: parseRect(object["rect"])
+        )
+    }
+
+    public static func parseTTSHit(_ object: [String: Any]) -> WebTTSHit {
+        WebTTSHit(
+            position: parseTTSPosition(object["position"]),
+            sectionIndex: parseInt(object["sectionIndex"]),
+            text: object["text"] as? String ?? "",
+            prefix: object["prefix"] as? String ?? "",
+            suffix: object["suffix"] as? String ?? ""
         )
     }
 

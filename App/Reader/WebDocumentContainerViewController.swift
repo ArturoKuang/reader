@@ -27,6 +27,8 @@ final class WebDocumentContainerViewController: NSViewController {
     var chapterIndex = 0
     var chapterScroll: Double = 0
     var pendingChapterScroll: Double?
+    /// A `#fragment` to scroll to once the spine item it links into has loaded.
+    var pendingFragment: (index: Int, id: String)?
     private var lastFindQuery = ""
     private var findCommitted = false
     private var didFindQuery = false
@@ -277,11 +279,14 @@ final class WebDocumentContainerViewController: NSViewController {
 
     /// Reloads only when the layout needs different content in the page.
     func applyDisplayMode() {
+        guardTTSProgrammaticScroll()
         if hasLoadedDocument, loadedLayout != pageLayout {
             healthMonitor.resetRecoveryAttempts()
+            aimTTSReloadAtVoice()
             loadDocument()
         }
         applyLiveStyle()
+        if spineLoaded { followTTSAfterRestyle() }
     }
 
     func setContactSheet(_ visible: Bool) {
@@ -494,12 +499,14 @@ final class WebDocumentContainerViewController: NSViewController {
             completion()
             return
         }
-        webView.evaluateJavaScript("window.readerSelection && window.readerSelection()") { [weak self] result, _ in
+        webView.evaluateJavaScript("window.readerSelection && window.readerSelection()") { [weak self] result, error in
             DispatchQueue.main.async {
                 if let self, let object = result as? [String: Any],
                    let payload = WebBridgeMessage.parseSelection(object), !payload.text.isEmpty {
                     if let index = payload.index { self.applySection(index) }
                     self.session.selection = self.selectionContext(from: payload)
+                } else if error == nil {
+                    self?.session.selection = nil
                 }
                 completion()
             }

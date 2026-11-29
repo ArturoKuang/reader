@@ -3,6 +3,18 @@ import XCTest
 @testable import ReaderCore
 
 final class WordResolutionTests: XCTestCase {
+    func testOutlineTitleIgnoresRowsWithoutAPage() {
+        let outline = [
+            OutlineRow(id: "a", title: "Intro", page: 1, depth: 0),
+            OutlineRow(id: "b", title: "Part", page: nil, depth: 0),
+            OutlineRow(id: "c", title: "Chapter 2", page: 5, depth: 1),
+        ]
+        XCTAssertEqual(outline.outlineTitle(atPage: 3), "Intro")
+        XCTAssertEqual(outline.outlineTitle(atPage: 5), "Chapter 2")
+        XCTAssertNil([OutlineRow(id: "b", title: "Part", page: nil, depth: 0)].outlineTitle(atPage: 1))
+        XCTAssertNil(outline.outlineTitle(atPage: 0))
+    }
+
     func testEffectiveDefinitionPrefersNonPlaceholderDefinition() {
         let withDef = WordEntry(id: "w_a", word: "alpha", definition: "  first letter  ", explanation: "fallback")
         XCTAssertEqual(WordStore.effectiveDefinition(for: withDef), "first letter")

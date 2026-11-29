@@ -7,11 +7,13 @@ enum WebDocumentScript {
     static func source(
         highlightsJSON: String,
         marginNotesJSON: String,
-        theme: String
+        theme: String,
+        computedVisibility: Bool
     ) -> String {
         let annotationCSS = WebHTMLBuilder.javaScriptString(WebAnnotationScript.css)
         let themeLiteral = WebHTMLBuilder.javaScriptString(theme)
         return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + """
+        window.__readerTTSComputedVisibility = \(computedVisibility);
         const sections = [...document.querySelectorAll("section[id^='spine-']")];
         if (sections.length) {
           const observer = new IntersectionObserver(entries => {
@@ -107,7 +109,8 @@ enum WebDocumentScript {
         let dismissedBarInBurst = false;
         let barBurstTimer = 0;
         document.addEventListener("scroll", () => {
-          if (!dismissedBarInBurst) {
+          // Follow-text scrolling must not take the bar away while it is being clicked.
+          if (!dismissedBarInBurst && !(performance.now() < window.__readerTTSProgrammaticUntil)) {
             dismissedBarInBurst = true;
             if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "dismiss-bar"});
           }
@@ -121,7 +124,7 @@ enum WebDocumentScript {
         }, { capture: true, passive: true });
         document.addEventListener("mouseup", () => {
           const value = window.readerSelection();
-          if (value && window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value);
+          if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value || {kind: "selection-cleared"});
         });
         window.readerFind = function(query, forward, fresh) {
           if (!query) return false;

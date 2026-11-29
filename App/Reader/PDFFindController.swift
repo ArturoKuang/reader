@@ -11,6 +11,7 @@ final class PDFFindController {
     private let isSessionOwner: () -> Bool
     private let onClaimSession: () -> Void
     private let onShowFindCount: (_ index: Int, _ total: Int) -> Void
+    private let onShowMatch: () -> Void
 
     private var matches: [PDFSelection] = []
     private var pendingSearchHits: [SearchHit] = []
@@ -26,7 +27,8 @@ final class PDFFindController {
         findBar: NSSearchField,
         isSessionOwner: @escaping () -> Bool,
         onClaimSession: @escaping () -> Void,
-        onShowFindCount: @escaping (_ index: Int, _ total: Int) -> Void
+        onShowFindCount: @escaping (_ index: Int, _ total: Int) -> Void,
+        onShowMatch: @escaping () -> Void
     ) {
         self.session = session
         self.pdfView = pdfView
@@ -34,6 +36,7 @@ final class PDFFindController {
         self.isSessionOwner = isSessionOwner
         self.onClaimSession = onClaimSession
         self.onShowFindCount = onShowFindCount
+        self.onShowMatch = onShowMatch
     }
 
     deinit {
@@ -136,7 +139,7 @@ final class PDFFindController {
         let copy = selection.copy() as? PDFSelection
         copy?.extendForLineBoundaries()
         let snippet = copy?.string ?? selection.string ?? session.findQuery
-        let section = session.outline.last { ($0.page ?? 0) <= page }?.title ?? ""
+        let section = session.outline.outlineTitle(atPage: page) ?? ""
         return SearchHit(id: index, page: page, snippet: snippet, section: section)
     }
 
@@ -164,6 +167,7 @@ final class PDFFindController {
 
     private func showCurrentMatch() {
         guard matches.indices.contains(matchIndex), let pdfView else { return }
+        onShowMatch()
         session.searchIndex = matchIndex
         let selection = matches[matchIndex]
         pdfView.setCurrentSelection(selection, animate: true)

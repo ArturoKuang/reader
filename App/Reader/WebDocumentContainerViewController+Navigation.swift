@@ -32,7 +32,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         )
         // Picks up anything chosen while the page was loading, before scrolling measures it.
         applyLiveStyle()
-        resumeTTSAfterLoad()
+        // A jump the reader asked for outranks following the voice.
+        if session.pendingMarkReveal != nil || session.pendingReaderLink != nil || session.pendingAnchor != nil {
+            userNavigatedDuringTTS()
+        }
+        let voiceOwnsView = resumeTTSAfterLoad()
+        guardTTSProgrammaticScroll()
         if let pending = session.pendingMarkReveal {
             session.pendingMarkReveal = nil
             pendingChapterScroll = pending.scrollY
@@ -43,12 +48,16 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             }
         } else if session.pendingReaderLink != nil || session.pendingAnchor != nil {
             consumePendingJump()
-        } else if pendingChapterScroll == nil {
+        } else if pendingChapterScroll == nil, !voiceOwnsView {
             scrollToCurrentSection()
         }
         healthMonitor.didFinishNavigation()
         if pendingChapterScroll != nil, let epub = session.epub, epub.spine.indices.contains(chapterIndex) {
             scrollToSpine(epub.spine[chapterIndex].id)
+        }
+        if let fragment = pendingFragment {
+            pendingFragment = nil
+            if loadedSpineIndices.contains(fragment.index) { scrollToFragment(fragment.id, inSpine: fragment.index) }
         }
         let generation = healthMonitor.loadGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self, weak webView] in
@@ -103,14 +112,51 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             guard BookKind.from(path: url.path) != nil else { return session.showToast("Can't open \(url.lastPathComponent)") }
             openWikiLink(target: relativeTarget(url.path), heading: url.fragment)
         case "file":
-            // An EPUB link to another chapter.
-            if let index = session.epub?.spine.firstIndex(where: { url.path.hasSuffix("/" + $0.href) }) {
-                userNavigatedDuringTTS()
-                showSection(index: index)
-            }
+            // An EPUB link to a chapter, possibly the one on screen.
+            if let index = spineIndex(linkedBy: url) { followSpineLink(to: index, fragment: url.fragment) }
         default:
             break
         }
+    }
+
+    /// Links resolve against the extraction root rather than the chapter's folder, so match on
+    /// the longest run of trailing path components. Ties go to the chapter nearest the one shown.
+    private func spineIndex(linkedBy url: URL) -> Int? {
+        guard let epub = session.epub else { return nil }
+        let target = Array(url.standardizedFileURL.pathComponents.reversed())
+        let matches = epub.spine.enumerated().compactMap { index, item -> (index: Int, shared: Int)? in
+            let href = item.href.removingPercentEncoding ?? item.href
+            let parts = Paths.normalize(href).split(separator: "/").map(String.init).reversed()
+            let shared = zip(parts, target).prefix { $0 == $1 }.count
+            return shared > 0 ? (index, shared) : nil
+        }
+        return matches.max { a, b in
+            (a.shared, -abs(a.index - displayedSpineIndex)) < (b.shared, -abs(b.index - displayedSpineIndex))
+        }?.index
+    }
+
+    private func followSpineLink(to index: Int, fragment: String?) {
+        userNavigatedDuringTTS()
+        let id = fragment.map { $0.removingPercentEncoding ?? $0 } ?? ""
+        if spineLoaded, loadedSpineIndices.contains(index) {
+            applySection(index)
+            scrollToFragment(id, inSpine: index)
+        } else {
+            pendingFragment = id.isEmpty ? nil : (index, id)
+            showSection(index: index)
+        }
+    }
+
+    /// Ids repeat across chapters, so look inside the linked one. No fragment means its start.
+    private func scrollToFragment(_ id: String, inSpine index: Int) {
+        call("""
+        const section = document.querySelector('section[data-index="' + index + '"]');
+        if (!section) return;
+        const name = CSS.escape(id);
+        const target = (id && section.querySelector('[id="' + name + '"], a[name="' + name + '"]')) || section;
+        for (let el = target; el; el = el.parentElement) if (el.tagName.toLowerCase() === "details") el.open = true;
+        target.scrollIntoView({block: "start"});
+        """, ["index": index, "id": id])
     }
 
     private func relativeTarget(_ path: String) -> String {
@@ -145,6 +191,10 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         switch parsed {
         case .ttsManualScroll:
             userNavigatedDuringTTS()
+        case .ttsClickSeek(let hit):
+            seekReadAloud(toClick: hit)
+        case .selectionCleared:
+            session.selection = nil
         case .dismissBar:
             (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
         case .copy(let code):
@@ -273,7 +323,8 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         WebDocumentScript.source(
             highlightsJSON: highlightScript(),
             marginNotesJSON: marginNoteScript(),
-            theme: session.package.state.epubTheme
+            theme: session.package.state.epubTheme,
+            computedVisibility: pageLayout == .wholeDocument
         )
     }
 
