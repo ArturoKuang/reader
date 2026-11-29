@@ -28,14 +28,17 @@ struct VaultBookSettingsForm: View {
                     .truncationMode(.middle)
             }
             Toggle("Write notes into this vault", isOn: $session.vaultEnabled)
+                .accessibilityIdentifier(AccessibilityID.vaultEnabledToggle)
                 .onChange(of: session.vaultEnabled) { _, _ in session.onSaveVaultState?() }
             LabeledContent("Notes folder") {
                 TextField("notes", text: $notesDraft)
+                    .accessibilityIdentifier(AccessibilityID.vaultNotesFolderField)
                     .focused($field, equals: .notes)
                     .onSubmit { commitNotes() }
             }
             LabeledContent("Vocabulary file") {
                 TextField("Automatic", text: $vocabDraft)
+                    .accessibilityIdentifier(AccessibilityID.vaultVocabularyFileField)
                     .focused($field, equals: .vocab)
                     .onSubmit { commitVocabulary() }
             }
@@ -50,11 +53,13 @@ struct VaultBookSettingsForm: View {
                     commitVocabulary()
                     done()
                 }
+                .accessibilityIdentifier(AccessibilityID.vaultSettingsDoneButton)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .frame(width: 400)
+        .accessibilityIdentifier(AccessibilityID.vaultSettingsSheet)
         .onAppear {
             notesDraft = session.vaultNotesFolder
             vocabDraft = session.vaultVocabularyFile

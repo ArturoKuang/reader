@@ -111,9 +111,16 @@ final class TTSPlayerView: NSView {
         controls.forEach(content.addSubview)
 
         closeButton.describe("Close Read Aloud (Esc)")
+        closeButton.setAccessibilityIdentifier(AccessibilityID.ttsCloseButton)
         backButton.describe("Back 15 seconds")
+        backButton.setAccessibilityIdentifier(AccessibilityID.ttsBackButton)
+        playButton.setAccessibilityIdentifier(AccessibilityID.ttsPlayPauseButton)
         forwardButton.describe("Forward 15 seconds")
+        forwardButton.setAccessibilityIdentifier(AccessibilityID.ttsForwardButton)
         speedButton.describe("Playback speed & voice")
+        speedButton.setAccessibilityIdentifier(AccessibilityID.ttsSpeedVoiceButton)
+        followButton.setAccessibilityIdentifier(AccessibilityID.ttsFollowButton)
+        scrubber.setAccessibilityIdentifier(AccessibilityID.ttsScrubber)
 
         for button in [closeButton, backButton, playButton, forwardButton, speedButton, followButton] {
             button.target = self
@@ -134,6 +141,7 @@ final class TTSPlayerView: NSView {
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
+        setAccessibilityIdentifier(AccessibilityID.ttsPlayer)
         setAccessibilityLabel("Read Aloud player")
         apply(theme: .light)
         render(state)

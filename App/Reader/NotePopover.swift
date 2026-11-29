@@ -116,6 +116,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
 
     private func build() -> NSView {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 196))
+        root.setAccessibilityIdentifier(AccessibilityID.notePopover)
+        root.setAccessibilityLabel("Note editor")
         colors.orientation = .horizontal
         colors.spacing = 4
         colors.translatesAutoresizingMaskIntoConstraints = false
@@ -130,7 +132,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             }
             let name = HighlightCallout.name(for: index).capitalized
             swatch.toolTip = "Highlight \(name)"
-            swatch.setAccessibilityLabel(name)
+            swatch.setAccessibilityIdentifier(AccessibilityID.noteColor(index))
+            swatch.setAccessibilityLabel("Highlight \(name)")
             swatch.target = self
             swatch.action = #selector(recolor(_:))
             swatches.append(swatch)
@@ -159,6 +162,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 304, height: CGFloat.greatestFiniteMagnitude)
         textView.frame = NSRect(x: 0, y: 0, width: 304, height: 72)
+        textView.setAccessibilityIdentifier(AccessibilityID.notePopoverEditor)
+        textView.setAccessibilityLabel("Note text")
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = textView
@@ -172,13 +177,15 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         saved.textColor = .secondaryLabelColor
         saved.translatesAutoresizingMaskIntoConstraints = false
         saved.isHidden = true
+        saved.setAccessibilityIdentifier(AccessibilityID.notePopoverSavedLabel)
         let more = NSButton()
         more.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Note actions")
         more.toolTip = "Note Actions (Copy Link, Reveal in Obsidian, Remove)"
         more.bezelStyle = .inline
         more.isBordered = false
         more.contentTintColor = .secondaryLabelColor
-        more.toolTip = "Note Actions"
+        more.setAccessibilityIdentifier(AccessibilityID.notePopoverMoreButton)
+        more.setAccessibilityLabel("Note Actions")
         more.target = self
         more.action = #selector(showMenu(_:))
         more.translatesAutoresizingMaskIntoConstraints = false

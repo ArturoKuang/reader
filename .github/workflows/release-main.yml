@@ -150,7 +150,7 @@ jobs:
           READER_CODESIGN_KEYCHAIN_PASSWORD: ${{ secrets.READER_CODESIGN_KEYCHAIN_PASSWORD }}
           READER_DIST_DIR: ${{ runner.temp }}/release-dist
         run: |
-          chmod +x Scripts/package-macos.sh Scripts/sign-manifest.swift Scripts/install-macos-app.sh
+          chmod +x Scripts/package-macos.sh Scripts/sign-manifest.swift Scripts/install-macos-app.sh Scripts/check-release-driver.sh
           if [ "$READER_CODESIGN_IDENTITY" != "-" ] && [ -n "$READER_CODESIGN_KEYCHAIN_PASSWORD" ]; then
             keychain_path="${READER_CODESIGN_KEYCHAIN:-$HOME/Library/Keychains/reader-codesign.keychain-db}"
             export READER_CODESIGN_KEYCHAIN="$keychain_path"
@@ -161,6 +161,10 @@ jobs:
             unset READER_CODESIGN_KEYCHAIN
           fi
           ./Scripts/package-macos.sh
+
+      - name: Verify Release binary excludes E2E driver
+        run: |
+          ./Scripts/check-release-driver.sh "${{ runner.temp }}/release-dist/Reader.app"
 
       - name: Build and sign release manifest
         env:

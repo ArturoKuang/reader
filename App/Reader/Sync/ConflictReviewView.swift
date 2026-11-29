@@ -20,6 +20,7 @@ struct ConflictReviewView: View {
         }
         .frame(minWidth: 640, idealWidth: 640, maxWidth: 640, minHeight: 320, idealHeight: 520, maxHeight: 540)
         .background(.background)
+        .accessibilityIdentifier(AccessibilityID.conflictReviewSheet)
         .onChange(of: conflicts.count) { _, newCount in
             if newCount > 0 {
                 index = min(index, newCount - 1)
@@ -43,6 +44,7 @@ struct ConflictReviewView: View {
                 .multilineTextAlignment(.center)
             Button("Done") { dismiss() }
                 .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(AccessibilityID.conflictDoneButton)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -73,6 +75,7 @@ struct ConflictReviewView: View {
                                     mergeDraft = ConflictResolution.defaultCombinedBody(conflict: current, macDeviceIds: macIds)
                                     editingMerge = true
                                 }
+                                .accessibilityIdentifier(AccessibilityID.conflictCombineButton)
                             }
                         }
                     } else if canCombine {
@@ -93,6 +96,7 @@ struct ConflictReviewView: View {
                                     }
                                 }
                                 .keyboardShortcut(.defaultAction)
+                                .accessibilityIdentifier(AccessibilityID.conflictSaveCombinedButton)
                                 Button("Cancel") { editingMerge = false }
                             }
                         }
@@ -190,6 +194,7 @@ struct ConflictReviewView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(isMac ? Color.accentColor : Color.secondary)
+            .accessibilityIdentifier(isMac ? AccessibilityID.conflictKeepMacButton : AccessibilityID.conflictKeepPhoneButton)
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 180, alignment: .top)

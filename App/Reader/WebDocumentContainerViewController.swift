@@ -288,6 +288,8 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         webView.onReadAloudFromHere = { [weak self] point in self?.readAloudFromContextMenu(at: point) }
         webView.session = session
         webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.setAccessibilityIdentifier(AccessibilityID.readerSurface)
+        webView.setAccessibilityLabel("Document content")
         webView.underPageBackgroundColor = pageBackgroundColor()
         webView.isHidden = contactHost != nil
         self.webView = webView

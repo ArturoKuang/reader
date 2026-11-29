@@ -14,7 +14,7 @@
 #   matrix  verify pairwise coverage in testdata/matrix.json    (~1 s)
 #   synce2e fake HTTP sync server + Mac/Phone two-client tests  (~15 s)
 #   bench   ReaderBench unit tests + core regression benchmarks (~30 s)
-#   app     xcodegen + Debug xcodebuild of Reader.app           (~40 s clean; first run fetches FluidAudio)
+#   app     xcodegen + Debug/Release xcodebuild + Release E2E driver proof (~60 s clean)
 #   apptest hosted XCTest integration + deallocation suite      (~60 s)
 #
 # Full logs go to $READER_CHECK_LOG_DIR (default $TMPDIR/reader-check). Only failures print.
@@ -66,7 +66,7 @@ auto_select() {
       Packages/ReaderBench/*|perf/*|Scripts/bench.sh|Scripts/perf.sh) add bench ;;
       App/ReaderAppTests/*|Scripts/apptest.sh) add apptest ;;
       App/Reader/*|project.yml) add app apptest ;;
-      Packages/ReaderKokoro/*|App/*) add app ;;
+      Packages/ReaderKokoro/*|App/*|Scripts/check-release-driver.sh) add app ;;
       apps/mobile/src/sync/*|apps/mobile/scripts/fake-sync-server.ts|apps/mobile/scripts/synce2e-scenario.ts) add mobile synce2e ;;
       apps/mobile/*) add mobile ;;
       docs/sync-design/spec/*) add spec synce2e ;;
@@ -177,7 +177,11 @@ check_app() {
   xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet || return 1
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/build" \
-    CODE_SIGN_IDENTITY=- build
+    CODE_SIGN_IDENTITY=- build || return 1
+  xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Release \
+    -destination 'platform=macOS,arch=arm64' -derivedDataPath "$ROOT/build" \
+    CODE_SIGN_IDENTITY=- build || return 1
+  "$ROOT/Scripts/check-release-driver.sh" "$ROOT/build/Build/Products/Release/Reader.app"
 }
 
 check_apptest() {
