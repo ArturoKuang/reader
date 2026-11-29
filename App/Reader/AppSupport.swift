@@ -291,14 +291,6 @@ struct LookupPresentation: Identifiable, Equatable {
     var status: LookupStatus
 }
 
-struct OutlineRow: Identifiable, Equatable {
-    var id: String
-    var title: String
-    var page: Int?
-    var cfi: String?
-    var depth: Int
-}
-
 struct SearchHit: Identifiable, Equatable {
     var id: Int
     var page: Int
