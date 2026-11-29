@@ -6,7 +6,7 @@ The app is not sandboxed. It is meant to be signed with a Developer ID and notar
 
 ## Build and run on a Mac
 
-You need Xcode 15 or later (macOS 14 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+You need Xcode 26 or later (Swift 6.2; Reader runs on macOS 15 or later, Apple silicon) and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```bash
 brew install xcodegen

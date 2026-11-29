@@ -7,6 +7,15 @@ on:
       - "**/*.md"
       - "spec/**"
       - "apps/mobile/**"
+      # Test-only paths (testing spec §12). None of them is compiled into Reader.app.
+      - "testdata/**"
+      - "Tests/**"
+      - "perf/**"
+      - "App/ReaderAppTests/**"
+      - "Packages/ReaderTestSupport/**"
+      - "Packages/ReaderE2E/**"
+      - "Packages/ReaderBench/**"
+      - ".github/workflows/full.yml"
   workflow_dispatch:
 
 permissions:
