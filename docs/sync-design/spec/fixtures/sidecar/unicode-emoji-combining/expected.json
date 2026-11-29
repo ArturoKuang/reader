@@ -1,0 +1,136 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Polyglot.epub",
+      "fingerprint": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "epubId": "urn:uuid:12345678-1234-4321-8765-abcdef012345"
+    },
+    "entries": [
+      {
+        "id": "n_uni1",
+        "quote": "NFD café 👨‍👩‍👧‍👦 👍🏽 🇯🇵 𝄞 Ẓ́",
+        "prefix": "NFC café vs ",
+        "suffix": " שָׁלוֹם مَرْحَبًا 漢字",
+        "ai": false,
+        "scope": "passage",
+        "body": "Preserves NFC café and NFD café without folding, plus 👩‍🔬 and λόγος.",
+        "extras": {},
+        "cfi": "epubcfi(/6/2!/4/2/1:0,/1:20)",
+        "section": "Ch. 1 · Café"
+      }
+    ],
+    "warnings": []
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Polyglot.epub",
+      "fingerprint": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "epubId": "urn:uuid:12345678-1234-4321-8765-abcdef012345"
+    },
+    "entries": [
+      {
+        "id": "h_nfc",
+        "color": 3,
+        "quote": "café 👨‍👩‍👧‍👦",
+        "prefix": "at the ",
+        "suffix": " table",
+        "rects": [],
+        "extras": {},
+        "cfi": "epubcfi(/6/2!/4/2/1:0,/1:8)",
+        "section": "Ch. 1 · Café"
+      },
+      {
+        "id": "h_nfd",
+        "color": 4,
+        "quote": "café 👩‍🔬 Ẓ́",
+        "prefix": "at the ",
+        "suffix": " bench",
+        "rects": [],
+        "extras": {},
+        "cfi": "epubcfi(/6/2!/4/2/1:20,/1:29)",
+        "section": "Ch. 1 · Café"
+      }
+    ],
+    "warnings": []
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Polyglot.epub",
+      "fingerprint": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "epubId": "urn:uuid:12345678-1234-4321-8765-abcdef012345"
+    },
+    "entries": [
+      {
+        "id": "w_café",
+        "word": "café",
+        "definition": "A small restaurant serving coffee (NFC U+00E9).",
+        "learned": false,
+        "lookups": [
+          {
+            "id": "l_nfc",
+            "quote": "café",
+            "prefix": "meet at the ",
+            "suffix": " 👨‍👩‍👧‍👦.",
+            "sentence": "meet at the café 👨‍👩‍👧‍👦.",
+            "date": "2026-11-15",
+            "extras": {},
+            "page": 1,
+            "section": "Ch. 1"
+          }
+        ],
+        "extras": {}
+      },
+      {
+        "id": "w_café",
+        "word": "café",
+        "definition": "Same spelling encoded as NFD (e + U+0301).",
+        "learned": true,
+        "lookups": [
+          {
+            "id": "l_nfd",
+            "quote": "café",
+            "prefix": "meet at the ",
+            "suffix": " 👍🏽.",
+            "sentence": "meet at the café 👍🏽.",
+            "date": "2026-11-15",
+            "extras": {},
+            "page": 2,
+            "section": "Ch. 1"
+          }
+        ],
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Polyglot.epub",
+      "fingerprint": "sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "epubId": "urn:uuid:12345678-1234-4321-8765-abcdef012345"
+    },
+    "entries": [
+      {
+        "id": "m_uni",
+        "symbol": "u",
+        "scope": "local",
+        "position": {
+          "cfi": "epubcfi(/6/2!/4/2/1:0)",
+          "section": "Ch. 1 · Café",
+          "quote": "ΟΔΟΣ · λόγος · café · 🇯🇵 · 𝄞"
+        },
+        "setAt": "2026-11-15T00:00:00Z",
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  }
+}

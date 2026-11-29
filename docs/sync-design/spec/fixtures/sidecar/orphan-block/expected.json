@@ -1,0 +1,109 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Orphans.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "n_keep",
+        "quote": "anchored note",
+        "prefix": "pre ",
+        "suffix": " suf",
+        "ai": false,
+        "scope": "passage",
+        "body": "Kept note body.",
+        "extras": {},
+        "page": 5,
+        "section": "Ch. 1"
+      }
+    ],
+    "warnings": [
+      "Ignored a note block with no reader anchor."
+    ]
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Orphans.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "h_keep",
+        "color": 2,
+        "quote": "anchored highlight",
+        "prefix": "",
+        "suffix": "",
+        "rects": [],
+        "extras": {},
+        "page": 4,
+        "section": "Ch. 1"
+      }
+    ],
+    "warnings": [
+      "Ignored a highlight block with no reader anchor."
+    ]
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Orphans.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "w_anchored",
+        "word": "anchored",
+        "definition": "Secured firmly in place.",
+        "learned": false,
+        "lookups": [
+          {
+            "id": "l_keep",
+            "quote": "anchored",
+            "prefix": "an ",
+            "suffix": " sighting.",
+            "sentence": "an anchored sighting.",
+            "date": "2026-11-15",
+            "extras": {},
+            "page": 4,
+            "section": "Ch. 1"
+          }
+        ],
+        "extras": {}
+      }
+    ],
+    "warnings": [
+      "Ignored unanchored: the entry has no reader anchor.",
+      "Ignored a word sighting with no reader anchor: - p. 9 · Ch. 2 · 2026-11-16 · \"an orphan sighting with no comment.\""
+    ]
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Orphans.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "m_keep",
+        "symbol": "a",
+        "scope": "local",
+        "position": {
+          "page": 4,
+          "quote": "anchored mark"
+        },
+        "setAt": "2026-11-15T00:00:00Z",
+        "extras": {}
+      }
+    ],
+    "warnings": [
+      "Ignored a mark block with no reader anchor."
+    ]
+  }
+}

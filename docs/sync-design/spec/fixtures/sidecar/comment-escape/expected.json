@@ -1,0 +1,109 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Escapes.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "n_esc1",
+        "quote": "a --> b --- c ---- \"quoted\" \\ \t\u0007",
+        "prefix": "before -- ",
+        "suffix": " -- end",
+        "ai": false,
+        "scope": "passage",
+        "body": "Body with literal --> and -- stays untouched.",
+        "extras": {
+          "x--key": "val-->ok"
+        },
+        "page": 7,
+        "section": "Section -- A"
+      }
+    ],
+    "warnings": []
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Escapes.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "h_esc1",
+        "color": 2,
+        "quote": "close comment --> safely",
+        "prefix": "pre--",
+        "suffix": "--suf",
+        "rects": [
+          [
+            72,
+            0.333333333333,
+            188.3,
+            0.0000123
+          ]
+        ],
+        "extras": {},
+        "page": 7
+      }
+    ],
+    "warnings": []
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Escapes.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "w_dash-word",
+        "word": "dash-word",
+        "definition": "A term tested with double dashes.",
+        "learned": false,
+        "lookups": [
+          {
+            "id": "l_esc1",
+            "quote": "dash-word",
+            "prefix": "a -- ",
+            "suffix": " --> b",
+            "sentence": "a -- dash-word --> b",
+            "date": "2026-11-15",
+            "extras": {},
+            "page": 7
+          }
+        ],
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Escapes.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "m_d",
+        "symbol": "d",
+        "scope": "local",
+        "position": {
+          "page": 7,
+          "scrollY": 0.333333333333,
+          "zoom": 0.0000123,
+          "quote": "mark --> escape"
+        },
+        "setAt": "2026-11-15T00:00:00Z",
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  }
+}

@@ -113,7 +113,7 @@ public enum JSONValue: Equatable, Sendable {
         case .array(let array):
             return "[" + array.map { encode($0, escapeCommentDashes: escapeCommentDashes, nonFiniteAsNull: nonFiniteAsNull) }.joined(separator: ",") + "]"
         case .object(let object):
-            let pairs = object.keys.sorted().map { key in
+            let pairs = object.keys.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }.map { key in
                 "\"" + escape(key, escapeCommentDashes: escapeCommentDashes) + "\":" + encode(object[key] ?? .null, escapeCommentDashes: escapeCommentDashes, nonFiniteAsNull: nonFiniteAsNull)
             }
             return "{" + pairs.joined(separator: ",") + "}"
@@ -125,7 +125,7 @@ public enum JSONValue: Equatable, Sendable {
         if number.rounded() == number, abs(number) <= maxExactDoubleInt {
             return String(Int(number))
         }
-        var text = String(format: "%.12g", locale: posixLocale, number)
+        var text = String(format: "%.12g", locale: posixLocale, number).lowercased()
         if text.contains(",") { text = text.replacingOccurrences(of: ",", with: ".") }
         return text
     }

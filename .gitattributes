@@ -1,0 +1,2 @@
+# Preserve exact bytes (including CRLF inputs and canonical empty headers) in shared fixtures.
+docs/sync-design/spec/fixtures/sidecar/** -text -whitespace

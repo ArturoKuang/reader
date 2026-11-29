@@ -1,0 +1,148 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Extras.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "n_ext1",
+        "quote": "unknown keys stay",
+        "prefix": "",
+        "suffix": "",
+        "ai": false,
+        "scope": "passage",
+        "body": "Round-trip extras on note.",
+        "extras": {
+          "😀_astral": "emoji",
+          "_bmp": "pua",
+          "a_ascii": 1,
+          "flag": false,
+          "nested": {
+            "ratio": 0.333333333333,
+            "arr": [
+              1,
+              true,
+              null,
+              "x"
+            ]
+          },
+          "nothing": null
+        },
+        "page": 3
+      }
+    ],
+    "warnings": []
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Extras.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "h_ext1",
+        "color": 5,
+        "quote": "highlight with extras",
+        "prefix": "",
+        "suffix": "",
+        "rects": [],
+        "extras": {
+          "😀_astral": false,
+          "_bmp": true,
+          "customList": [
+            "alpha",
+            2,
+            null
+          ],
+          "customObj": {
+            "b": 2,
+            "a": 1
+          }
+        },
+        "page": 3
+      }
+    ],
+    "warnings": []
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Extras.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "w_lexicon",
+        "word": "lexicon",
+        "definition": "The vocabulary of a language or branch of knowledge.",
+        "learned": true,
+        "lookups": [
+          {
+            "id": "l_ext1",
+            "quote": "lexicon",
+            "prefix": "a rich ",
+            "suffix": " of terms.",
+            "sentence": "a rich lexicon of terms.",
+            "date": "2026-11-15",
+            "extras": {
+              "😀_lookupKey": "ok",
+              "_lookupKey": null,
+              "lookupExtra": [
+                10,
+                20.5
+              ]
+            },
+            "page": 3
+          }
+        ],
+        "extras": {
+          "😀_wordKey": "kept",
+          "metaExtra": {
+            "tags": [
+              "core",
+              "v2"
+            ],
+            "score": 0.75
+          }
+        }
+      }
+    ],
+    "warnings": []
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Extras.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "m_ext1",
+        "symbol": "k",
+        "scope": "local",
+        "position": {
+          "page": 3,
+          "quote": "mark with extras"
+        },
+        "setAt": "2026-11-15T12:00:00Z",
+        "extras": {
+          "😀_astral": "second",
+          "_bmp": "first",
+          "futureFlag": true,
+          "futureMeta": {
+            "weight": 1.5,
+            "source": "ios"
+          }
+        }
+      }
+    ],
+    "warnings": []
+  }
+}

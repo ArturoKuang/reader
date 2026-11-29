@@ -1,0 +1,79 @@
+{
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Palette.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "h_c1",
+        "color": 1,
+        "quote": "yellow swatch",
+        "prefix": "first ",
+        "suffix": ".",
+        "rects": [],
+        "extras": {},
+        "page": 1,
+        "section": "Swatches"
+      },
+      {
+        "id": "h_c2",
+        "color": 2,
+        "quote": "green swatch",
+        "prefix": "second ",
+        "suffix": ".",
+        "rects": [],
+        "extras": {},
+        "page": 1,
+        "section": "Swatches"
+      },
+      {
+        "id": "h_c3",
+        "color": 3,
+        "quote": "blue swatch",
+        "prefix": "third ",
+        "suffix": ".",
+        "rects": [],
+        "extras": {},
+        "page": 1,
+        "section": "Swatches"
+      },
+      {
+        "id": "h_c4",
+        "color": 4,
+        "quote": "pink swatch",
+        "prefix": "fourth ",
+        "suffix": ".",
+        "rects": [],
+        "extras": {},
+        "page": 1,
+        "section": "Swatches"
+      },
+      {
+        "id": "h_c5",
+        "color": 5,
+        "quote": "purple swatch",
+        "prefix": "fifth ",
+        "suffix": ".",
+        "rects": [],
+        "extras": {},
+        "page": 1,
+        "section": "Swatches"
+      },
+      {
+        "id": "h_c6",
+        "color": 6,
+        "quote": "orange swatch",
+        "prefix": "sixth ",
+        "suffix": ".",
+        "rects": [],
+        "extras": {},
+        "page": 1,
+        "section": "Swatches"
+      }
+    ],
+    "warnings": []
+  }
+}

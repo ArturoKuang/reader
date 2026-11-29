@@ -48,9 +48,9 @@ Scripts/check.sh core app   # only these
 
 | Check | Runs | Picked by changes under |
 | --- | --- | --- |
-| `core` | `swift test` in `Packages/ReaderCore` | `Packages/ReaderCore/`, `spec/` |
-| `sync` | `swift test` in `Packages/ReaderSync` | `Packages/ReaderCore/`, `Packages/ReaderSync/` |
-| `mobile` | `npm run typecheck`, `npm test`, `npm run lint` in `apps/mobile` | `apps/mobile/`, `spec/` |
+| `core` | `swift test` in `Packages/ReaderCore` | `Packages/ReaderCore/`, `spec/`, `docs/sync-design/spec/fixtures/` |
+| `sync` | `swift test` in `Packages/ReaderSync` | `Packages/ReaderCore/`, `Packages/ReaderSync/`, `docs/sync-design/spec/fixtures/` |
+| `mobile` | `npm run typecheck`, `npm test`, `npm run lint` in `apps/mobile` | `apps/mobile/`, `spec/`, `docs/sync-design/spec/fixtures/` |
 | `spec` | `validate.py`, plus "committed schemas equal `make_schemas.py` output" | `docs/sync-design/` |
 | `corpus` | `Scripts/make-corpus.swift --check` + `swift test` in `Packages/ReaderTestSupport` | `testdata/`, `Scripts/make-corpus.swift`, `Scripts/CorpusTool/`, `Packages/ReaderTestSupport/` |
 | `app` | `xcodegen generate` + Debug `xcodebuild` into `build/` (~40 s clean) | `App/`, `project.yml`, any Swift package |

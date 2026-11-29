@@ -610,6 +610,7 @@ public struct MarkEntry: Equatable, Sendable, Identifiable {
     public var bookPath: String?
     public var documentTitle: String?
     public var setAt: String
+    public var extras: [String: JSONValue]
 
     public init(
         id: String,
@@ -619,7 +620,8 @@ public struct MarkEntry: Equatable, Sendable, Identifiable {
         bookFingerprint: String? = nil,
         bookPath: String? = nil,
         documentTitle: String? = nil,
-        setAt: String
+        setAt: String,
+        extras: [String: JSONValue] = [:]
     ) {
         self.id = id
         self.symbol = symbol
@@ -629,6 +631,7 @@ public struct MarkEntry: Equatable, Sendable, Identifiable {
         self.bookPath = bookPath
         self.documentTitle = documentTitle
         self.setAt = setAt
+        self.extras = extras
     }
 }
 

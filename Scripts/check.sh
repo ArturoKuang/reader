@@ -53,6 +53,7 @@ auto_select() {
     [ -n "$f" ] || continue
     case "$f" in
       testdata/*|Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
+      docs/sync-design/spec/fixtures/*) add core sync mobile spec ;;
       *.md) ;;
       Packages/ReaderCore/*) add core sync app ;;
       Packages/ReaderSync/*) add sync app ;;

@@ -1,0 +1,101 @@
+{
+  "notes": {
+    "frontMatter": {
+      "kind": "notes",
+      "version": 1,
+      "document": "Windows.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "n_crlf",
+        "quote": "line one\nline two",
+        "prefix": "pre ",
+        "suffix": " suf",
+        "ai": false,
+        "scope": "passage",
+        "body": "Paragraph one.\nParagraph two.",
+        "extras": {},
+        "page": 2,
+        "section": "Intro"
+      }
+    ],
+    "warnings": []
+  },
+  "highlights": {
+    "frontMatter": {
+      "kind": "highlights",
+      "version": 1,
+      "document": "Windows.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "h_crlf",
+        "color": 1,
+        "quote": "crlf highlight",
+        "prefix": "",
+        "suffix": "",
+        "rects": [],
+        "extras": {},
+        "page": 2,
+        "section": "Intro"
+      }
+    ],
+    "warnings": []
+  },
+  "words": {
+    "frontMatter": {
+      "kind": "words",
+      "version": 1,
+      "document": "Windows.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "w_carriage",
+        "word": "carriage",
+        "definition": "A return to the start of a line.",
+        "learned": false,
+        "lookups": [
+          {
+            "id": "l_crlf",
+            "quote": "carriage",
+            "prefix": "a ",
+            "suffix": " return.",
+            "sentence": "a carriage return.",
+            "date": "2026-11-15",
+            "extras": {},
+            "page": 2,
+            "section": "Intro"
+          }
+        ],
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  },
+  "marks": {
+    "frontMatter": {
+      "kind": "marks",
+      "version": 1,
+      "document": "Windows.pdf",
+      "fingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    },
+    "entries": [
+      {
+        "id": "m_crlf",
+        "symbol": "w",
+        "scope": "local",
+        "position": {
+          "page": 2,
+          "section": "Intro",
+          "quote": "crlf mark"
+        },
+        "setAt": "2026-11-15T00:00:00Z",
+        "extras": {}
+      }
+    ],
+    "warnings": []
+  }
+}
