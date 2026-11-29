@@ -23,8 +23,9 @@ npm ci
 npm test
 npm run typecheck
 npm run lint
-npm run web
 ```
+
+Supported platforms are iOS (iPhone and iPad) and Android. The Expo web target is out of scope and intentionally excluded from `app.json` `platforms`.
 
 From the repo root, `Scripts/check.sh mobile` runs typecheck, tests, and lint together.
 

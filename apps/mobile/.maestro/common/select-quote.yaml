@@ -1,0 +1,14 @@
+# Shared subflow: select text by quote through the __DEV__-only deep link (spec §7.7).
+# Matches the Mac `selectQuote` vocabulary with zero screen-percentage coordinates.
+# Required env: QUOTE (URL-encoded quote string)
+# Optional env: OCCURRENCE (1-based, default "1")
+appId: ${APP_ID}
+env:
+  APP_ID: com.reader
+  OCCURRENCE: "1"
+---
+- openLink: "readersync://test/select?quote=${QUOTE}&occurrence=${OCCURRENCE}"
+- extendedWaitUntil:
+    visible:
+      id: highlight-sheet
+    timeout: 10000

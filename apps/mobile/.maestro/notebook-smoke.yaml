@@ -4,7 +4,12 @@
 # Opens the per-book notebook from the Reader top bar.
 # Selectors: library-pdf, reader-surface, reader-notebook, notebook-screen,
 # notebook-tab-highlights, notebook-back, reader-library.
-appId: com.reader
+appId: ${APP_ID}
+tags:
+  - smoke
+  - full
+env:
+  APP_ID: com.reader
 ---
 - launchApp
 - assertVisible:

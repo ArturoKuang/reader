@@ -51,6 +51,9 @@ interface CliConfig {
   schemasDir: string;
   seedPaths: string[];
   seedManifests: string[];
+  seedPlatform: string | null;
+  seedTier: string | null;
+  skipBroken: boolean;
 }
 
 function defaultSchemasDir(): string {
@@ -64,6 +67,9 @@ function parseArgs(argv: string[]): CliConfig {
   let schemasDir = process.env.FAKE_SCHEMAS_DIR ?? defaultSchemasDir();
   const seedPaths: string[] = [];
   const seedManifests: string[] = [];
+  let seedPlatform: string | null = process.env.FAKE_SEED_PLATFORM ?? null;
+  let seedTier: string | null = process.env.FAKE_SEED_TIER ?? null;
+  let skipBroken = process.env.FAKE_SKIP_BROKEN === "1" || process.env.FAKE_SKIP_BROKEN === "true";
 
   if (process.env.FAKE_SEED_BOOKS) {
     for (const entry of process.env.FAKE_SEED_BOOKS.split(/[,:\n]/)) {
@@ -86,9 +92,15 @@ function parseArgs(argv: string[]): CliConfig {
       seedPaths.push(argv[++i]);
     } else if (arg === "--seed-manifest" && i + 1 < argv.length) {
       seedManifests.push(argv[++i]);
+    } else if (arg === "--seed-platform" && i + 1 < argv.length) {
+      seedPlatform = argv[++i];
+    } else if (arg === "--seed-tier" && i + 1 < argv.length) {
+      seedTier = argv[++i];
+    } else if (arg === "--skip-broken") {
+      skipBroken = true;
     } else if (arg === "--help" || arg === "-h") {
       process.stderr.write(
-        "Usage: fake-sync-server.ts [--port N] [--server-id ID] [--validate] [--seed FILE ...] [--seed-manifest MANIFEST]\n",
+        "Usage: fake-sync-server.ts [--port N] [--server-id ID] [--validate] [--seed FILE ...] [--seed-manifest MANIFEST] [--seed-platform phone|mac] [--seed-tier S|M|L] [--skip-broken]\n",
       );
       process.exit(0);
     } else {
@@ -99,7 +111,7 @@ function parseArgs(argv: string[]): CliConfig {
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`Invalid port: ${port}`);
   }
-  return { port, serverId, validate, schemasDir, seedPaths, seedManifests };
+  return { port, serverId, validate, schemasDir, seedPaths, seedManifests, seedPlatform, seedTier, skipBroken };
 }
 
 function isLoopbackAddress(address: string | undefined): boolean {
@@ -131,7 +143,11 @@ function seedFileInto(mock: MockSyncServer, filePath: string, overrides?: { form
   return result.bookId;
 }
 
-function seedManifestInto(mock: MockSyncServer, manifestPath: string): void {
+function seedManifestInto(
+  mock: MockSyncServer,
+  manifestPath: string,
+  filter?: { platform?: string | null; tier?: string | null; skipBroken?: boolean },
+): void {
   const resolved = path.resolve(manifestPath);
   const dir = path.dirname(resolved);
   const raw = JSON.parse(fs.readFileSync(resolved, "utf8")) as unknown;
@@ -142,8 +158,21 @@ function seedManifestInto(mock: MockSyncServer, manifestPath: string): void {
       : [];
   for (const item of entries) {
     if (typeof item !== "object" || item === null) continue;
-    const entry = item as { file?: unknown; format?: unknown; id?: unknown; title?: unknown };
+    const entry = item as {
+      file?: unknown;
+      format?: unknown;
+      id?: unknown;
+      title?: unknown;
+      platforms?: unknown;
+      tier?: unknown;
+      expect?: { opens?: unknown };
+    };
     if (typeof entry.file !== "string") continue;
+    if (filter?.platform) {
+      if (!Array.isArray(entry.platforms) || !entry.platforms.includes(filter.platform)) continue;
+    }
+    if (filter?.tier && entry.tier !== filter.tier) continue;
+    if (filter?.skipBroken && entry.expect && entry.expect.opens === false) continue;
     const format = entry.format === "pdf" || entry.format === "epub" ? entry.format : inferFormat(entry.file);
     if (format !== "pdf" && format !== "epub") continue;
     const full = path.resolve(dir, entry.file);
@@ -187,7 +216,11 @@ async function main(): Promise<void> {
   });
 
   for (const manifest of config.seedManifests) {
-    seedManifestInto(mock, manifest);
+    seedManifestInto(mock, manifest, {
+      platform: config.seedPlatform,
+      tier: config.seedTier,
+      skipBroken: config.skipBroken,
+    });
   }
   for (const filePath of config.seedPaths) {
     seedFileInto(mock, filePath);

@@ -110,33 +110,44 @@ function escapeAttrValue(value) {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(String(value));
   return String(value).replace(/["\\\\]/g, "\\\\$&");
 }
-function findQuote(text, quote, prefix, suffix) {
-  if (!quote) return null;
+function perfNow() {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+function findQuoteOccurrences(text, quote, prefix, suffix) {
+  if (!quote) return [];
   const hasContext = !!(prefix || suffix);
   function scan(requireContext) {
+    const matches = [];
     let from = 0;
     const step = Math.max(quote.length, 1);
     while (from <= text.length) {
       const index = text.indexOf(quote, from);
-      if (index < 0) return null;
-      if (!hasContext) return index;
-      const prefixOk = !prefix || (index >= prefix.length && text.slice(index - prefix.length, index) === prefix);
-      const afterStart = index + quote.length;
-      const suffixOk = !suffix || text.slice(afterStart, afterStart + suffix.length) === suffix;
-      if (requireContext) {
-        if (prefixOk && suffixOk) return index;
-      } else if (!prefixOk || !suffixOk) {
-        return index;
+      if (index < 0) break;
+      if (!hasContext) {
+        matches.push(index);
+      } else {
+        const prefixOk = !prefix || (index >= prefix.length && text.slice(index - prefix.length, index) === prefix);
+        const afterStart = index + quote.length;
+        const suffixOk = !suffix || text.slice(afterStart, afterStart + suffix.length) === suffix;
+        if (requireContext) {
+          if (prefixOk && suffixOk) matches.push(index);
+        } else if (!prefixOk || !suffixOk) {
+          matches.push(index);
+        }
       }
       from = index + step;
     }
-    return null;
+    return matches;
   }
   if (hasContext) {
     const exact = scan(true);
-    if (exact !== null) return exact;
+    if (exact.length > 0) return exact;
   }
   return scan(false);
+}
+function findQuote(text, quote, prefix, suffix) {
+  const matches = findQuoteOccurrences(text, quote, prefix, suffix);
+  return matches.length > 0 ? matches[0] : null;
 }
 function isWordChar(ch) {
   return /[0-9A-Za-z]/.test(ch) || ch === "'" || ch === "\\u2019" || ch === "-";
@@ -452,7 +463,31 @@ function gotoPdf(page) {
   if (target) target.element.scrollIntoView();
   emitPdfLocation(true);
 }
+function selectQuotePdf(request) {
+  const quote = typeof request.quote === "string" ? request.quote : "";
+  if (!quote.trim()) return;
+  const prefix = typeof request.prefix === "string" ? request.prefix : "";
+  const suffix = typeof request.suffix === "string" ? request.suffix : "";
+  const target = Number.isInteger(request.occurrence) && request.occurrence > 0 ? request.occurrence : 1;
+  let seen = 0;
+  for (const page of pages) {
+    const matches = findQuoteOccurrences(page.text, quote, prefix, suffix);
+    if (seen + matches.length < target) {
+      seen += matches.length;
+      continue;
+    }
+    const index = matches[target - seen - 1];
+    const range = rangeFromIndexes(page.textLayer, index, index + quote.length);
+    if (!range) break;
+    page.element.scrollIntoView();
+    emitPdfLocation(true);
+    selectionFrom(range);
+    return;
+  }
+  emit({ type: "error", message: "select-quote: quote not found" });
+}
 async function openPdf(base64, workerSource, startPage) {
+  const openStartedAt = perfNow();
   if (workerObjectUrl) {
     URL.revokeObjectURL(workerObjectUrl);
     workerObjectUrl = null;
@@ -470,6 +505,7 @@ async function openPdf(base64, workerSource, startPage) {
   pages.length = 0;
   const slices = [];
   const width = Math.max(document.documentElement.clientWidth - 24, 280);
+  let firstRenderReported = false;
   for (let number = 1; number <= pdf.numPages; number += 1) {
     const pdfPage = await pdf.getPage(number);
     const unscaled = pdfPage.getViewport({ scale: 1, rotation: 0 });
@@ -501,6 +537,16 @@ async function openPdf(base64, workerSource, startPage) {
     const text = plainText(textLayer);
     pages.push({ pageNumber: number, element, textLayer, viewport, text });
     slices.push({ page: number, section: "Page " + number, text });
+    if (!firstRenderReported) {
+      firstRenderReported = true;
+      emit({
+        type: "perf",
+        mark: "open-to-first-render",
+        format: "pdf",
+        durationMs: Math.max(0, perfNow() - openStartedAt),
+        pageCount: pdf.numPages,
+      });
+    }
   }
   emit({ type: "corpus", slices });
   if (!pdfListenersBound) {
@@ -522,6 +568,7 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "paint") paint(message.highlight);
     else if (message.type === "remove") removeHighlight(message.id);
     else if (message.type === "locate") emit(locate(Object.assign({ reason: "request" }, message)));
+    else if (message.type === "select-quote") selectQuotePdf(message);
     else if (message.type === "goto" && message.page) gotoPdf(message.page);
   } catch (error) {
     emit({ type: "error", message: String(error && error.message || error) });
@@ -707,7 +754,45 @@ async function gotoEpub(cfi) {
   if (!cfi || typeof view.goTo !== "function") return;
   await view.goTo(cfi);
 }
+async function selectQuoteEpub(request) {
+  const quote = typeof request.quote === "string" ? request.quote : "";
+  if (!quote.trim()) return;
+  const prefix = typeof request.prefix === "string" ? request.prefix : "";
+  const suffix = typeof request.suffix === "string" ? request.suffix : "";
+  const target = Number.isInteger(request.occurrence) && request.occurrence > 0 ? request.occurrence : 1;
+  const docs = sections.length ? sections : await sectionDocs();
+  let seen = 0;
+  for (const item of docs) {
+    const matches = findQuoteOccurrences(item.text, quote, prefix, suffix);
+    if (seen + matches.length < target) {
+      seen += matches.length;
+      continue;
+    }
+    const index = matches[target - seen - 1];
+    const range = rangeFromIndexes(item.doc.body, index, index + quote.length);
+    const cfi = range ? view.getCFI(item.index, range) : undefined;
+    if (cfi && typeof view.goTo === "function") {
+      try {
+        await view.goTo(cfi);
+      } catch (error) {
+        /* Keep emitting selection even if goTo rejects on a fixed/detached view. */
+      }
+    }
+    emit({
+      type: "selection",
+      quote,
+      before: item.text.slice(0, index),
+      after: item.text.slice(index + quote.length),
+      cfi,
+      section: item.section,
+      rects: [],
+    });
+    return;
+  }
+  emit({ type: "error", message: "select-quote: quote not found" });
+}
 async function openEpub(base64, startCfi) {
+  const openStartedAt = perfNow();
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -718,6 +803,13 @@ async function openEpub(base64, startCfi) {
     view.addEventListener("relocate", (event) => emitEpubLocation(event.detail));
   }
   await view.init({ lastLocation: startCfi, showTextStart: !startCfi });
+  emit({
+    type: "perf",
+    mark: "open-to-first-render",
+    format: "epub",
+    durationMs: Math.max(0, perfNow() - openStartedAt),
+    sectionCount: view.book && view.book.sections ? view.book.sections.length : undefined,
+  });
   sections = await sectionDocs();
   emit({
     type: "corpus",
@@ -738,6 +830,7 @@ window.__hostMessage = async (raw) => {
       if (current && current.cfi) view.deleteAnnotation({ value: current.cfi }).catch(() => {});
     }
     else if (message.type === "locate") emit(await locate(Object.assign({ reason: "request" }, message)));
+    else if (message.type === "select-quote") await selectQuoteEpub(message);
     else if (message.type === "goto" && message.cfi) await gotoEpub(message.cfi);
   } catch (error) {
     emit({ type: "error", message: String(error && error.message || error) });

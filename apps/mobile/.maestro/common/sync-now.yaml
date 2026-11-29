@@ -1,0 +1,17 @@
+# Shared subflow: open the sync sheet, trigger Sync now, and dismiss the sheet.
+appId: ${APP_ID}
+env:
+  APP_ID: com.reader
+---
+- tapOn:
+    id: sync-status-chip
+- extendedWaitUntil:
+    visible:
+      id: sync-sheet
+    timeout: 10000
+- tapOn:
+    id: sync-now
+- tapOn:
+    id: sync-sheet-backdrop
+- assertNotVisible:
+    id: sync-sheet

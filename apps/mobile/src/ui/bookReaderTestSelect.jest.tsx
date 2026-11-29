@@ -1,0 +1,219 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { act, render, screen, waitFor } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+import { Linking } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import type { LibraryBook } from "../library/catalog";
+import { clearViewerPerfMarks, recentViewerPerfMarks } from "../reader/perfMarks";
+import { BookReader } from "./BookReader";
+
+const injectedScripts: string[] = [];
+let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
+
+jest.mock("react-native-webview", () => {
+  const React = jest.requireActual<typeof import("react")>("react");
+  const { View } = jest.requireActual<typeof import("react-native")>("react-native");
+  const MockWebView = React.forwardRef(function MockWebView(
+    props: { testID?: string; onMessage?: (event: { nativeEvent: { data: string } }) => void },
+    ref: React.ForwardedRef<{ injectJavaScript: (script: string) => void }>,
+  ) {
+    webOnMessage = props.onMessage ?? null;
+    React.useImperativeHandle(ref, () => ({
+      injectJavaScript: (script: string) => {
+        injectedScripts.push(script);
+      },
+    }));
+    return React.createElement(View, { testID: props.testID });
+  });
+  return { __esModule: true, default: MockWebView };
+});
+
+jest.mock("expo-crypto", () => ({
+  getRandomBytes: (count: number) => new Uint8Array(count).fill(7),
+}));
+
+jest.mock("expo-file-system", () => ({
+  File: class MockFile {
+    async text() {
+      return "/* worker */";
+    }
+  },
+}));
+
+jest.mock("../reader/installViewer", () => ({
+  viewerRoot: async () => ({ uri: "file:///mock/viewer/" }),
+}));
+
+jest.mock("@react-native-async-storage/async-storage", () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => undefined),
+  },
+}));
+
+jest.mock("../sync/SyncProvider", () => ({
+  useSync: () => null,
+}));
+
+const sampleBook: LibraryBook = {
+  id: "library-pdf",
+  title: "Moby-Dick (Sample)",
+  format: "pdf",
+  fingerprint: "sha256:sample",
+  sha256: "aa".repeat(32),
+  size: 1024,
+  filename: "ishmael.pdf",
+  source: "sample",
+  cached: true,
+  waitingForSpace: false,
+  highlightCount: 0,
+  noteCount: 0,
+  progress: null,
+  lastReadAt: 0,
+};
+
+function wrap(node: ReactElement) {
+  return (
+    <SafeAreaProvider
+      initialMetrics={{
+        frame: { x: 0, y: 0, width: 390, height: 844 },
+        insets: { top: 47, left: 0, right: 0, bottom: 34 },
+      }}
+    >
+      {node}
+    </SafeAreaProvider>
+  );
+}
+
+describe("BookReader debug test/select deep link & perf mark handling", () => {
+  const originalDev = (globalThis as { __DEV__?: boolean }).__DEV__;
+
+  beforeEach(() => {
+    injectedScripts.length = 0;
+    webOnMessage = null;
+    clearViewerPerfMarks();
+  });
+
+  afterEach(() => {
+    (globalThis as { __DEV__?: boolean }).__DEV__ = originalDev;
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+  });
+
+  it("handles readersync://test/select in __DEV__, opens the real highlight sheet, and records perf marks", async () => {
+    (globalThis as { __DEV__?: boolean }).__DEV__ = true;
+    let urlHandler: ((event: { url: string }) => void) | null = null;
+    const removeSpy = jest.fn();
+    jest.spyOn(Linking, "addEventListener").mockImplementation((_type, handler) => {
+      urlHandler = handler as (event: { url: string }) => void;
+      return { remove: removeSpy } as ReturnType<typeof Linking.addEventListener>;
+    });
+
+    const rendered = await render(
+      wrap(
+        <BookReader
+          book={sampleBook}
+          loadBase64={async () => "JVBERi0xLjQK"}
+          onBack={() => undefined}
+          onOpenNotebook={() => undefined}
+        />,
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    expect(urlHandler).not.toBeNull();
+
+    // Send a deep link before corpus arrives — it must queue and dispatch once corpus arrives.
+    await act(async () => {
+      urlHandler?.({ url: "readersync://test/select?quote=Ishmael&occurrence=2&prefix=Call%20me%20" });
+    });
+    expect(injectedScripts.some((script) => script.includes("select-quote"))).toBe(false);
+
+    // Emit viewer perf mark + corpus ready.
+    await act(async () => {
+      webOnMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            type: "perf",
+            mark: "open-to-first-render",
+            format: "pdf",
+            durationMs: 18.4,
+            pageCount: 2,
+          }),
+        },
+      });
+      webOnMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            type: "corpus",
+            slices: [{ page: 1, section: "Page 1", text: "Call me Ishmael." }],
+          }),
+        },
+      });
+    });
+
+    const selectScript = injectedScripts.find((script) => script.includes("select-quote"));
+    expect(selectScript).toBeDefined();
+    expect(selectScript).toContain("Ishmael");
+    expect(selectScript).toContain('\\"occurrence\\":2');
+
+    expect(recentViewerPerfMarks()).toHaveLength(1);
+    expect(recentViewerPerfMarks()[0]).toMatchObject({
+      mark: "open-to-first-render",
+      format: "pdf",
+      bookId: "library-pdf",
+      durationMs: 18.4,
+      pageCount: 2,
+    });
+
+    // Simulate viewer responding with the selection event — real highlight sheet must appear.
+    await act(async () => {
+      webOnMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            type: "selection",
+            quote: "Ishmael",
+            before: "Call me ",
+            after: ".",
+            page: 1,
+            section: "Page 1",
+            rects: [[10, 20, 60, 32]],
+          }),
+        },
+      });
+    });
+
+    await waitFor(() => expect(screen.getByTestId("highlight-sheet")).toBeTruthy());
+    for (let color = 1; color <= 6; color += 1) {
+      expect(screen.getByTestId(`highlight-color-${color}`)).toBeTruthy();
+    }
+    expect(screen.getByTestId("highlight-note-input")).toBeTruthy();
+    expect(screen.getByTestId("save-note")).toBeTruthy();
+    expect(screen.getByTestId("remove-highlight")).toBeTruthy();
+
+    await rendered.unmount();
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores readersync://test/select completely in Release builds (!__DEV__)", async () => {
+    (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+    const addListenerSpy = jest.spyOn(Linking, "addEventListener");
+
+    const rendered = await render(
+      wrap(
+        <BookReader
+          book={sampleBook}
+          loadBase64={async () => "JVBERi0xLjQK"}
+          onBack={() => undefined}
+          onOpenNotebook={() => undefined}
+        />,
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    expect(addListenerSpy).not.toHaveBeenCalled();
+
+    await rendered.unmount();
+  });
+});

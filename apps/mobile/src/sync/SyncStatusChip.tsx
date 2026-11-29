@@ -189,6 +189,7 @@ export function SyncChrome({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={chip.storageFull.action}
+                  testID="sync-storage-check-again"
                   onPress={() => onCheckAgain?.()}
                 >
                   <Text>{chip.storageFull.action}</Text>

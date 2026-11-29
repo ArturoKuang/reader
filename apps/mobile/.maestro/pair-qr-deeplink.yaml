@@ -1,0 +1,21 @@
+# Pair the phone by opening a v=2 QR pairing deep link (spec §7.7).
+appId: ${APP_ID}
+tags:
+  - full
+  - sync
+env:
+  APP_ID: com.reader
+  EXPECTED_BOOK_TITLE: pdf-text-10p
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: sync-status-chip
+- assertVisible: "Not paired"
+- runFlow:
+    file: common/pair-server.yaml
+    env:
+      PAIR_URL: ${PAIR_URL}
+- extendedWaitUntil:
+    visible: ${EXPECTED_BOOK_TITLE}
+    timeout: 20000

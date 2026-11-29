@@ -53,12 +53,13 @@ Scripts/check.sh core app   # only these
 | `mobile` | `npm run typecheck`, `npm test`, `npm run lint` in `apps/mobile` | `apps/mobile/`, `spec/`, `docs/sync-design/spec/fixtures/` |
 | `spec` | `validate.py`, plus "committed schemas equal `make_schemas.py` output" | `docs/sync-design/` |
 | `corpus` | `Scripts/make-corpus.swift --check` + `swift test` in `Packages/ReaderTestSupport` | `testdata/`, `Scripts/make-corpus.swift`, `Scripts/CorpusTool/`, `Packages/ReaderTestSupport/` |
+| `matrix` | `Scripts/matrix-plan.py --check` (pairwise coverage in `testdata/matrix.json`) | `testdata/matrix.json`, `Scripts/matrix-plan.py` |
 | `synce2e` | `Scripts/synce2e.sh` (HTTP fake server with `FAKE_VALIDATE=1`, `FakeServerIntegrationTests`, real Swift↔Phone two-client flow) | `Packages/ReaderSync/`, `apps/mobile/src/sync/`, `apps/mobile/scripts/fake-sync-server.ts`, `docs/sync-design/spec/` |
 | `app` | `xcodegen generate` + Debug `xcodebuild` into `build/` (~40 s clean) | `App/`, `project.yml`, any Swift package |
 
 It prints one line per check and only the error lines of a failure. Full logs go to `$TMPDIR/reader-check/`. A check whose tools are missing shows `SKIP … not verified`. That is not a pass, so say so in your report.
 
-**CI:** every pull request to `main` runs all seven checks (the same as `Scripts/check.sh all`) in `.github/workflows/checks.yml` on the self-hosted Mac mini runner. CI names the checks (`Scripts/check.sh core sync mobile spec corpus synce2e app`), so a missing tool fails the run instead of being skipped. Wait for it to pass before merging. Fork PRs don't run it. That workflow never packages, signs, or publishes: releases happen only in `release-main.yml`.
+**CI:** every pull request to `main` runs all eight checks (the same as `Scripts/check.sh all`) in `.github/workflows/checks.yml` on the self-hosted Mac mini runner. CI names the checks (`Scripts/check.sh core sync mobile spec corpus matrix synce2e app`), so a missing tool fails the run instead of being skipped. Wait for it to pass before merging. Fork PRs don't run it. That workflow never packages, signs, or publishes: releases happen only in `release-main.yml`.
 
 **Formal verification, static analysis & hooks:** `.github/workflows/formal-verify.yml` (also a prerequisite gate on `release-main.yml`) runs `./Scripts/formal-verify.sh` on `macmini-ci`: G0 static analysis + architectural/code-quality ratchet (`.ci/quality-ratchet.json`), G1 TLA+/TLC models + negative canary kill proofs (`formal/tla/`), G2 Swift/mobile formal conformance harnesses, and G3 anti-cheat & sync-commit drift checks (`formal/manifest.json`). Install local pre-commit/pre-push hooks once with `./Scripts/install-hooks.sh`, and read `.cursor/skills/formal-verify-reader/SKILL.md` whenever changing sync, vault owned blocks, or updater code.
 

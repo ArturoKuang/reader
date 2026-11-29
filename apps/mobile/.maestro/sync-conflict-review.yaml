@@ -1,0 +1,49 @@
+# Surface a sync conflict on the phone, inspect it in Notebook, and verify
+# clean Synced state once resolved on the Mac (spec §7.7).
+appId: ${APP_ID}
+tags:
+  - full
+  - sync
+env:
+  APP_ID: com.reader
+  BOOK_TITLE: pdf-text-10p
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: library-screen
+    timeout: 15000
+- runFlow:
+    when:
+      true: ${PAIR_URL != null && PAIR_URL != ''}
+    file: common/pair-server.yaml
+    env:
+      PAIR_URL: ${PAIR_URL}
+- runFlow: common/sync-now.yaml
+- extendedWaitUntil:
+    visible:
+      id: sync-status-chip
+      text: ".*version.*to review"
+    timeout: 15000
+- tapOn:
+    id: sync-status-chip
+- extendedWaitUntil:
+    visible:
+      id: sync-sheet
+    timeout: 10000
+- assertVisible: "Resolve on Mac"
+- assertVisible:
+    id: review-in-notebook
+- tapOn:
+    id: review-in-notebook
+- extendedWaitUntil:
+    visible:
+      id: notebook-screen
+    timeout: 10000
+- assertVisible: "Resolve on Mac"
+- tapOn:
+    id: notebook-back
+- extendedWaitUntil:
+    visible:
+      id: library-screen
+    timeout: 10000

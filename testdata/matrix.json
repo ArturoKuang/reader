@@ -1,0 +1,607 @@
+{
+  "schemaVersion": 1,
+  "tier": "full",
+  "outOfScope": [
+    "web"
+  ],
+  "dimensions": {
+    "mac": {
+      "os": [
+        "macOS-15",
+        "macOS-26"
+      ],
+      "machine": [
+        "mac-mini",
+        "m1-8gb"
+      ],
+      "displayScale": [
+        "retina",
+        "non-retina"
+      ],
+      "appearance": [
+        "light",
+        "dark"
+      ],
+      "reduceMotion": [
+        false,
+        true
+      ],
+      "format": [
+        "pdf",
+        "epub",
+        "markdown",
+        "reader"
+      ],
+      "storage": [
+        "sidecar",
+        "fallback",
+        "vault"
+      ]
+    },
+    "android": {
+      "apiLevel": [
+        "api-oldest",
+        "api-newest"
+      ],
+      "formFactor": [
+        "phone",
+        "tablet"
+      ],
+      "memoryClass": [
+        "standard",
+        "low-4gb"
+      ],
+      "format": [
+        "pdf",
+        "epub"
+      ]
+    },
+    "ios": {
+      "osVersion": [
+        "ios-oldest",
+        "ios-newest"
+      ],
+      "formFactor": [
+        "iphone",
+        "ipad"
+      ],
+      "format": [
+        "pdf",
+        "epub"
+      ]
+    }
+  },
+  "cells": [
+    {
+      "id": "mac-01",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "mac-mini",
+      "displayScale": "retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "pdf",
+      "storage": "sidecar"
+    },
+    {
+      "id": "mac-02",
+      "platform": "mac",
+      "os": "macOS-26",
+      "machine": "m1-8gb",
+      "displayScale": "non-retina",
+      "appearance": "dark",
+      "reduceMotion": true,
+      "format": "pdf",
+      "storage": "fallback"
+    },
+    {
+      "id": "mac-03",
+      "platform": "mac",
+      "os": "macOS-26",
+      "machine": "mac-mini",
+      "displayScale": "non-retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "pdf",
+      "storage": "vault"
+    },
+    {
+      "id": "mac-04",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "m1-8gb",
+      "displayScale": "retina",
+      "appearance": "dark",
+      "reduceMotion": true,
+      "format": "epub",
+      "storage": "sidecar"
+    },
+    {
+      "id": "mac-05",
+      "platform": "mac",
+      "os": "macOS-26",
+      "machine": "mac-mini",
+      "displayScale": "retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "epub",
+      "storage": "fallback"
+    },
+    {
+      "id": "mac-06",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "mac-mini",
+      "displayScale": "retina",
+      "appearance": "dark",
+      "reduceMotion": true,
+      "format": "epub",
+      "storage": "vault"
+    },
+    {
+      "id": "mac-07",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "m1-8gb",
+      "displayScale": "non-retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "markdown",
+      "storage": "sidecar"
+    },
+    {
+      "id": "mac-08",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "mac-mini",
+      "displayScale": "retina",
+      "appearance": "dark",
+      "reduceMotion": false,
+      "format": "markdown",
+      "storage": "fallback"
+    },
+    {
+      "id": "mac-09",
+      "platform": "mac",
+      "os": "macOS-26",
+      "machine": "m1-8gb",
+      "displayScale": "retina",
+      "appearance": "light",
+      "reduceMotion": true,
+      "format": "markdown",
+      "storage": "vault"
+    },
+    {
+      "id": "mac-10",
+      "platform": "mac",
+      "os": "macOS-26",
+      "machine": "mac-mini",
+      "displayScale": "retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "reader",
+      "storage": "sidecar"
+    },
+    {
+      "id": "mac-11",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "m1-8gb",
+      "displayScale": "non-retina",
+      "appearance": "dark",
+      "reduceMotion": true,
+      "format": "reader",
+      "storage": "fallback"
+    },
+    {
+      "id": "mac-12",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "mac-mini",
+      "displayScale": "retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "reader",
+      "storage": "vault"
+    },
+    {
+      "id": "mac-13",
+      "platform": "mac",
+      "os": "macOS-15",
+      "machine": "mac-mini",
+      "displayScale": "non-retina",
+      "appearance": "light",
+      "reduceMotion": false,
+      "format": "epub",
+      "storage": "sidecar"
+    }
+  ],
+  "tiers": {
+    "pr": {
+      "mac": [
+        {
+          "id": "pr-mac-01",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "pdf",
+          "storage": "sidecar"
+        },
+        {
+          "id": "pr-mac-02",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "pdf",
+          "storage": "fallback"
+        },
+        {
+          "id": "pr-mac-03",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "pdf",
+          "storage": "vault"
+        },
+        {
+          "id": "pr-mac-04",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "epub",
+          "storage": "sidecar"
+        },
+        {
+          "id": "pr-mac-05",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "epub",
+          "storage": "fallback"
+        },
+        {
+          "id": "pr-mac-06",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "epub",
+          "storage": "vault"
+        },
+        {
+          "id": "pr-mac-07",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "markdown",
+          "storage": "sidecar"
+        },
+        {
+          "id": "pr-mac-08",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "markdown",
+          "storage": "fallback"
+        },
+        {
+          "id": "pr-mac-09",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "markdown",
+          "storage": "vault"
+        },
+        {
+          "id": "pr-mac-10",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "reader",
+          "storage": "sidecar"
+        },
+        {
+          "id": "pr-mac-11",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "reader",
+          "storage": "fallback"
+        },
+        {
+          "id": "pr-mac-12",
+          "platform": "mac",
+          "os": "macOS-current",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "reader",
+          "storage": "vault"
+        }
+      ]
+    },
+    "full": {
+      "mac": [
+        {
+          "id": "mac-01",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "pdf",
+          "storage": "sidecar"
+        },
+        {
+          "id": "mac-02",
+          "platform": "mac",
+          "os": "macOS-26",
+          "machine": "m1-8gb",
+          "displayScale": "non-retina",
+          "appearance": "dark",
+          "reduceMotion": true,
+          "format": "pdf",
+          "storage": "fallback"
+        },
+        {
+          "id": "mac-03",
+          "platform": "mac",
+          "os": "macOS-26",
+          "machine": "mac-mini",
+          "displayScale": "non-retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "pdf",
+          "storage": "vault"
+        },
+        {
+          "id": "mac-04",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "m1-8gb",
+          "displayScale": "retina",
+          "appearance": "dark",
+          "reduceMotion": true,
+          "format": "epub",
+          "storage": "sidecar"
+        },
+        {
+          "id": "mac-05",
+          "platform": "mac",
+          "os": "macOS-26",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "epub",
+          "storage": "fallback"
+        },
+        {
+          "id": "mac-06",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "dark",
+          "reduceMotion": true,
+          "format": "epub",
+          "storage": "vault"
+        },
+        {
+          "id": "mac-07",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "m1-8gb",
+          "displayScale": "non-retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "markdown",
+          "storage": "sidecar"
+        },
+        {
+          "id": "mac-08",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "dark",
+          "reduceMotion": false,
+          "format": "markdown",
+          "storage": "fallback"
+        },
+        {
+          "id": "mac-09",
+          "platform": "mac",
+          "os": "macOS-26",
+          "machine": "m1-8gb",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": true,
+          "format": "markdown",
+          "storage": "vault"
+        },
+        {
+          "id": "mac-10",
+          "platform": "mac",
+          "os": "macOS-26",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "reader",
+          "storage": "sidecar"
+        },
+        {
+          "id": "mac-11",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "m1-8gb",
+          "displayScale": "non-retina",
+          "appearance": "dark",
+          "reduceMotion": true,
+          "format": "reader",
+          "storage": "fallback"
+        },
+        {
+          "id": "mac-12",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "mac-mini",
+          "displayScale": "retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "reader",
+          "storage": "vault"
+        },
+        {
+          "id": "mac-13",
+          "platform": "mac",
+          "os": "macOS-15",
+          "machine": "mac-mini",
+          "displayScale": "non-retina",
+          "appearance": "light",
+          "reduceMotion": false,
+          "format": "epub",
+          "storage": "sidecar"
+        }
+      ],
+      "android": [
+        {
+          "id": "android-01",
+          "platform": "android",
+          "apiLevel": "api-oldest",
+          "formFactor": "phone",
+          "memoryClass": "standard",
+          "format": "pdf"
+        },
+        {
+          "id": "android-02",
+          "platform": "android",
+          "apiLevel": "api-oldest",
+          "formFactor": "tablet",
+          "memoryClass": "low-4gb",
+          "format": "epub"
+        },
+        {
+          "id": "android-03",
+          "platform": "android",
+          "apiLevel": "api-newest",
+          "formFactor": "phone",
+          "memoryClass": "standard",
+          "format": "epub"
+        },
+        {
+          "id": "android-04",
+          "platform": "android",
+          "apiLevel": "api-newest",
+          "formFactor": "tablet",
+          "memoryClass": "low-4gb",
+          "format": "pdf"
+        },
+        {
+          "id": "android-05",
+          "platform": "android",
+          "apiLevel": "api-oldest",
+          "formFactor": "phone",
+          "memoryClass": "low-4gb",
+          "format": "pdf"
+        },
+        {
+          "id": "android-06",
+          "platform": "android",
+          "apiLevel": "api-oldest",
+          "formFactor": "tablet",
+          "memoryClass": "standard",
+          "format": "pdf"
+        }
+      ],
+      "ios": [
+        {
+          "id": "ios-01",
+          "platform": "ios",
+          "osVersion": "ios-oldest",
+          "formFactor": "iphone",
+          "format": "pdf"
+        },
+        {
+          "id": "ios-02",
+          "platform": "ios",
+          "osVersion": "ios-newest",
+          "formFactor": "iphone",
+          "format": "epub"
+        },
+        {
+          "id": "ios-03",
+          "platform": "ios",
+          "osVersion": "ios-newest",
+          "formFactor": "ipad",
+          "format": "pdf"
+        },
+        {
+          "id": "ios-04",
+          "platform": "ios",
+          "osVersion": "ios-oldest",
+          "formFactor": "ipad",
+          "format": "epub"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "pr": {
+      "macCells": 12,
+      "formatStoragePairs": 12
+    },
+    "full": {
+      "mac": {
+        "cells": 13,
+        "cartesian": 384,
+        "totalPairs": 122
+      },
+      "android": {
+        "cells": 6,
+        "cartesian": 16,
+        "totalPairs": 24
+      },
+      "ios": {
+        "cells": 4,
+        "cartesian": 8,
+        "totalPairs": 12
+      }
+    }
+  }
+}

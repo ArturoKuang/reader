@@ -1,0 +1,36 @@
+# Receive a Mac highlight by sync from the fake sync server (spec §7.7).
+# Prerequisites: fake-sync-server seeded with BOOK_TITLE and a Mac-pushed highlight containing MAC_QUOTE.
+appId: ${APP_ID}
+tags:
+  - full
+  - sync
+env:
+  APP_ID: com.reader
+  BOOK_TITLE: pdf-text-10p
+  MAC_QUOTE: brown fox
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    file: common/pair-server.yaml
+    env:
+      PAIR_URL: ${PAIR_URL}
+- runFlow: common/sync-now.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_TITLE: ${BOOK_TITLE}
+- tapOn:
+    id: reader-notebook
+- extendedWaitUntil:
+    visible:
+      id: notebook-screen
+    timeout: 10000
+- assertVisible:
+    id: notebook-tab-highlights
+- extendedWaitUntil:
+    visible: ${MAC_QUOTE}
+    timeout: 15000
+- tapOn:
+    id: notebook-back
+- runFlow: common/close-book.yaml
