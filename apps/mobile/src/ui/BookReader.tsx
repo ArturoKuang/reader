@@ -5,6 +5,7 @@ import {
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   StyleSheet,
@@ -19,7 +20,9 @@ import { captureAnchor } from "../highlight/selection";
 import { normalizeEpubSection } from "../highlight/epubSection";
 import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHighlight, saveNote } from "../highlight/store";
 import { parseViewerMessage } from "../reader/bridge";
-import { SHOW_HIGHLIGHT_HARNESS } from "./devFlags";
+import { recordViewerPerfMark } from "../reader/perfMarks";
+import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
+import { isTestSelectEnabled, SHOW_HIGHLIGHT_HARNESS } from "./devFlags";
 import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
@@ -100,6 +103,8 @@ export function BookReader({
   const jumpRef = useRef(jumpTo);
   const progressRef = useRef<BookProgress | null>(null);
   const openedRef = useRef(false);
+  const corpusReadyRef = useRef(false);
+  const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
@@ -222,6 +227,8 @@ export function BookReader({
         shelfRef.current = saved;
         progressRef.current = progress;
         lastLocationRef.current = {};
+        corpusReadyRef.current = false;
+        pendingTestSelectRef.current = null;
         setShelf(saved);
         setBase64(encoded);
         setWorkerSource(worker);
@@ -276,6 +283,28 @@ export function BookReader({
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
+  }, []);
+
+  useEffect(() => {
+    if (!isTestSelectEnabled()) return;
+    const handleUrl = (url: string) => {
+      const request = parseTestSelectUrl(url);
+      if (!request) return;
+      if (!corpusReadyRef.current) {
+        pendingTestSelectRef.current = request;
+        return;
+      }
+      const payload = JSON.stringify({
+        type: "select-quote",
+        quote: request.quote,
+        occurrence: request.occurrence,
+        prefix: request.prefix || undefined,
+        suffix: request.suffix || undefined,
+      } satisfies HostToViewer);
+      webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
+    };
+    const subscription = Linking.addEventListener("url", (event) => handleUrl(event.url));
+    return () => subscription.remove();
   }, []);
 
   function showToast(view: PositionToastView) {
@@ -339,7 +368,20 @@ export function BookReader({
       }
       return;
     }
+    if (message.type === "perf") {
+      recordViewerPerfMark({
+        mark: message.mark,
+        format: message.format,
+        bookId: book.id,
+        durationMs: message.durationMs,
+        pageCount: message.pageCount,
+        sectionCount: message.sectionCount,
+        recordedAt: new Date().toISOString(),
+      });
+      return;
+    }
     if (message.type === "corpus") {
+      corpusReadyRef.current = true;
       const current = shelfRef.current;
       const restored = autoReanchorOnOpen(current.highlights, current.notes, message.slices);
       const next =
@@ -350,6 +392,17 @@ export function BookReader({
       if (restored.reanchoredIds.length > 0) void commit(next, { skipSync: true });
       send({ type: "restore", highlights: next.highlights.map(toViewer) });
       void applyResume();
+      const pendingSelect = pendingTestSelectRef.current;
+      if (pendingSelect && isTestSelectEnabled()) {
+        pendingTestSelectRef.current = null;
+        send({
+          type: "select-quote",
+          quote: pendingSelect.quote,
+          occurrence: pendingSelect.occurrence,
+          prefix: pendingSelect.prefix || undefined,
+          suffix: pendingSelect.suffix || undefined,
+        });
+      }
       return;
     }
     if (message.type === "location") {
@@ -547,7 +600,7 @@ export function BookReader({
         <Pressable testID="reader-library" accessibilityLabel="Library" onPress={onBack} style={styles.back}>
           <Text style={styles.buttonLabelDark}>‹</Text>
         </Pressable>
-        <Text style={styles.readerTitle} numberOfLines={1}>
+        <Text testID="reader-title" style={styles.readerTitle} numberOfLines={1}>
           {book.title}
         </Text>
         <Pressable testID="reader-notebook" accessibilityLabel="Notebook" onPress={onOpenNotebook} style={styles.back}>
@@ -555,7 +608,7 @@ export function BookReader({
         </Pressable>
         <SyncStatusChip status={status} />
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? <Text testID="reader-error" style={styles.error}>{error}</Text> : null}
       <View style={styles.surface}>
         {uri && base64 && (book.format === "epub" || workerSource) ? (
           <ReaderWeb
@@ -573,7 +626,7 @@ export function BookReader({
         ) : (
           <ActivityIndicator style={styles.spinner} />
         )}
-        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+        {notice ? <Text testID="reader-notice" style={styles.notice}>{notice}</Text> : null}
         <Text style={[styles.pageLabel, { bottom: insets.bottom + 8 }]} testID="reader-position">
           {pageLabel}
         </Text>
@@ -650,7 +703,12 @@ export function BookReader({
                 value={draft}
               />
               <View style={styles.actions}>
-                <Pressable onPress={saveActiveNote} style={styles.button}>
+                <Pressable
+                  testID="save-note"
+                  accessibilityLabel={draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
+                  onPress={saveActiveNote}
+                  style={styles.button}
+                >
                   <Text style={styles.buttonLabel}>
                     {draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
                   </Text>

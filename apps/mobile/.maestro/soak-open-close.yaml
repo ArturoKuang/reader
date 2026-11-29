@@ -1,0 +1,26 @@
+# 30x open/close memory soak loop (spec §7.9 part 4).
+# Run with Hermes heap snapshot / Android dumpsys meminfo / iOS Simulator leaks
+# before and after by Scripts/phone-perf.sh.
+appId: ${APP_ID}
+tags:
+  - soak
+  - full
+env:
+  APP_ID: com.reader
+  BOOK_ID: library-pdf
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: library-screen
+    timeout: 15000
+- repeat:
+    times: 30
+    commands:
+      - runFlow:
+          file: common/open-close-cycle.yaml
+          env:
+            BOOK_ID: ${BOOK_ID}
+- assertVisible:
+    id: library-screen

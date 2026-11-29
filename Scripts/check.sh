@@ -11,6 +11,7 @@
 #   mobile  typecheck, tests, and lint in apps/mobile           (~10 s)
 #   spec    sync spec schemas, fixtures, OpenAPI, and codegen   (~1 s)
 #   corpus  verify tier S corpus hashes + ReaderTestSupport     (~5 s)
+#   matrix  verify pairwise coverage in testdata/matrix.json    (~1 s)
 #   synce2e fake HTTP sync server + Mac/Phone two-client tests  (~15 s)
 #   app     xcodegen + Debug xcodebuild of Reader.app           (~40 s clean; first run fetches FluidAudio)
 #
@@ -25,7 +26,7 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-ALL="core sync mobile spec corpus synce2e app"
+ALL="core sync mobile spec corpus matrix synce2e app"
 SELECTED=""
 EXPLICIT=0
 RESULTS=""
@@ -53,6 +54,7 @@ auto_select() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
+      testdata/matrix.json|Scripts/matrix-plan.py) add matrix ;;
       testdata/*|Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
       docs/sync-design/spec/fixtures/*) add core sync mobile spec ;;
       *.md) ;;
@@ -154,6 +156,10 @@ check_corpus() {
   swift test --package-path "$ROOT/Packages/ReaderTestSupport"
 }
 
+check_matrix() {
+  python3 "$ROOT/Scripts/matrix-plan.py" --check
+}
+
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
 
 check_app() {
@@ -168,6 +174,9 @@ run_target() {
     core|sync|corpus)
       command -v swift >/dev/null || { missing "$1" "swift not found"; return; }
       run "$1" "check_$1" ;;
+    matrix)
+      command -v python3 >/dev/null || { missing matrix "python3 not found"; return; }
+      run matrix check_matrix ;;
     mobile)
       command -v npm >/dev/null || { missing mobile "npm not found"; return; }
       [ -d "$ROOT/apps/mobile/node_modules" ] || { missing mobile "run: npm ci --prefix apps/mobile"; return; }
@@ -194,7 +203,7 @@ for arg in "$@"; do
     -h|--help|help) usage; exit 0 ;;
     auto) auto_select ;;
     all) add $ALL ;;
-    core|sync|mobile|spec|corpus|synce2e|app) EXPLICIT=1; add "$arg" ;;
+    core|sync|mobile|spec|corpus|matrix|synce2e|app) EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac
 done

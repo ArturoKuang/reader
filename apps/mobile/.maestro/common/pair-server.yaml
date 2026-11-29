@@ -1,0 +1,14 @@
+# Shared subflow: pair the phone with the fake sync server via QR deep link (v=2).
+# Required env: PAIR_URL
+appId: ${APP_ID}
+env:
+  APP_ID: com.reader
+---
+- openLink: ${PAIR_URL}
+- extendedWaitUntil:
+    visible:
+      id: sync-status-chip
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "Synced"
+    timeout: 20000

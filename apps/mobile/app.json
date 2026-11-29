@@ -9,12 +9,8 @@
     "scheme": "readersync",
     "platforms": [
       "ios",
-      "android",
-      "web"
+      "android"
     ],
-    "web": {
-      "bundler": "metro"
-    },
     "ios": {
       "bundleIdentifier": "com.reader.Reader",
       "supportsTablet": true

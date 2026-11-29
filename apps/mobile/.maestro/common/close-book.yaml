@@ -1,0 +1,11 @@
+# Shared subflow: return from the Reader screen to the Library screen.
+appId: ${APP_ID}
+env:
+  APP_ID: com.reader
+---
+- tapOn:
+    id: reader-library
+- extendedWaitUntil:
+    visible:
+      id: library-screen
+    timeout: 10000

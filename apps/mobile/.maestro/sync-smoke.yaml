@@ -20,7 +20,12 @@
 #     storageFull  Mac mini is full
 # A fresh install is unpaired. Tapping the chip opens the pairing sheet.
 # Other library testIDs: library-pdf, library-epub.
-appId: com.reader
+appId: ${APP_ID}
+tags:
+  - smoke
+  - full
+env:
+  APP_ID: com.reader
 ---
 - launchApp
 - assertVisible:

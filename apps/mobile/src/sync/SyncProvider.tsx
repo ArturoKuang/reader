@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState, Linking, Platform } from "react-native";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { BookShelf } from "../reader/shelf";
+import { isPairingDeepLink } from "../reader/testSelect";
 import { createSecureCredentialStore } from "./credentials";
 import {
   createLiveEngine,
@@ -126,7 +127,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           if (!cancelled) refreshRef.current();
         });
         await engine.start();
-        if (cancelled) return;
+        if (cancelled) {
+          engine.stop();
+          return;
+        }
         startedRef.current = true;
         refreshRef.current();
         const queued = pendingUrlRef.current;
@@ -150,7 +154,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let lastUrl: string | null = null;
     const takeUrl = (url: string | null | undefined) => {
-      if (!url || !url.startsWith("readersync:")) return;
+      if (!url || !isPairingDeepLink(url)) return;
       if (url === lastUrl) return;
       lastUrl = url;
       void pairRef.current(url);

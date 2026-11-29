@@ -1,0 +1,68 @@
+# Edit while offline, verify local persistence, then reconnect and flush (spec §7.7).
+# Scripts/phone-e2e.sh toggles fake-sync-server `/_admin/faults { offline: true|false }`
+# around this flow (or runs the two phases with OFFLINE_PHASE=edit|reconnect).
+appId: ${APP_ID}
+tags:
+  - full
+  - sync
+env:
+  APP_ID: com.reader
+  BOOK_TITLE: pdf-text-10p
+  OFFLINE_QUOTE: brown%20fox
+  OFFLINE_NOTE: "Edited offline on phone"
+  OFFLINE_PHASE: edit
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: library-screen
+    timeout: 15000
+- runFlow:
+    when:
+      true: ${OFFLINE_PHASE == 'edit'}
+    commands:
+      - runFlow:
+          file: common/open-book.yaml
+          env:
+            BOOK_TITLE: ${BOOK_TITLE}
+      - runFlow:
+          file: common/select-quote.yaml
+          env:
+            QUOTE: ${OFFLINE_QUOTE}
+            OCCURRENCE: "1"
+      - tapOn:
+          id: highlight-color-4
+      - tapOn:
+          id: highlight-note-input
+      - inputText: ${OFFLINE_NOTE}
+      - tapOn:
+          id: save-note
+      - tapOn:
+          id: highlight-sheet-backdrop
+      - assertNotVisible:
+          id: highlight-sheet
+      - runFlow: common/close-book.yaml
+- runFlow:
+    when:
+      true: ${OFFLINE_PHASE == 'reconnect'}
+    commands:
+      - runFlow: common/sync-now.yaml
+      - extendedWaitUntil:
+          visible:
+            id: sync-status-chip
+            text: "Synced"
+          timeout: 20000
+      - runFlow:
+          file: common/open-book.yaml
+          env:
+            BOOK_TITLE: ${BOOK_TITLE}
+      - tapOn:
+          id: reader-notebook
+      - extendedWaitUntil:
+          visible:
+            id: notebook-screen
+          timeout: 10000
+      - assertVisible: ${OFFLINE_NOTE}
+      - tapOn:
+          id: notebook-back
+      - runFlow: common/close-book.yaml

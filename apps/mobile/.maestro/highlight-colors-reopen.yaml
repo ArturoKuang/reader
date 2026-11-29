@@ -1,0 +1,102 @@
+# Highlight by quote in each color 1-6, close, reopen, and verify restored (spec §7.7).
+# Matches the Mac highlight-save-reopen flow with identical kebab-case identifiers.
+appId: ${APP_ID}
+tags:
+  - full
+  - annotations
+env:
+  APP_ID: com.reader
+  BOOK_ID: library-pdf
+  QUOTE_1: Ishmael
+  QUOTE_2: purse
+  QUOTE_3: shore
+  QUOTE_4: watery
+  QUOTE_5: spleen
+  QUOTE_6: sail
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: ${BOOK_ID}
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: ${QUOTE_1}
+- tapOn:
+    id: highlight-color-1
+- tapOn:
+    id: highlight-sheet-backdrop
+- assertNotVisible:
+    id: highlight-sheet
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: ${QUOTE_2}
+- tapOn:
+    id: highlight-color-2
+- tapOn:
+    id: highlight-sheet-backdrop
+- assertNotVisible:
+    id: highlight-sheet
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: ${QUOTE_3}
+- tapOn:
+    id: highlight-color-3
+- tapOn:
+    id: highlight-sheet-backdrop
+- assertNotVisible:
+    id: highlight-sheet
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: ${QUOTE_4}
+- tapOn:
+    id: highlight-color-4
+- tapOn:
+    id: highlight-sheet-backdrop
+- assertNotVisible:
+    id: highlight-sheet
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: ${QUOTE_5}
+- tapOn:
+    id: highlight-color-5
+- tapOn:
+    id: highlight-sheet-backdrop
+- assertNotVisible:
+    id: highlight-sheet
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: ${QUOTE_6}
+- tapOn:
+    id: highlight-color-6
+- tapOn:
+    id: highlight-sheet-backdrop
+- assertNotVisible:
+    id: highlight-sheet
+- runFlow: common/close-book.yaml
+- stopApp
+- launchApp
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: ${BOOK_ID}
+- tapOn:
+    id: reader-notebook
+- extendedWaitUntil:
+    visible:
+      id: notebook-screen
+    timeout: 10000
+- assertVisible:
+    id: notebook-tab-highlights
+    text: "Highlights 6"
+- assertVisible: ${QUOTE_1}
+- tapOn:
+    id: notebook-back
+- runFlow: common/close-book.yaml

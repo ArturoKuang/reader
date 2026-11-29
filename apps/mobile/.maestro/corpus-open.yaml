@@ -1,0 +1,38 @@
+# Open a phone corpus book downloaded from the fake sync server and verify
+# first page / page count (spec §7.7).
+# Driven per phone corpus entry in testdata/corpus/manifest.json by Scripts/phone-e2e.sh.
+appId: ${APP_ID}
+tags:
+  - full
+  - corpus
+env:
+  APP_ID: com.reader
+  BOOK_TITLE: pdf-text-10p
+  EXPECTED_POSITION: "p. 1 of 10"
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: library-screen
+    timeout: 15000
+- runFlow:
+    when:
+      true: ${PAIR_URL != null && PAIR_URL != ''}
+    file: common/pair-server.yaml
+    env:
+      PAIR_URL: ${PAIR_URL}
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_TITLE: ${BOOK_TITLE}
+- assertVisible:
+    id: reader-title
+    text: ${BOOK_TITLE}
+- extendedWaitUntil:
+    visible:
+      id: reader-position
+      text: ${EXPECTED_POSITION}
+    timeout: 20000
+- assertNotVisible:
+    id: reader-error
+- runFlow: common/close-book.yaml

@@ -21,6 +21,13 @@ export type HostToViewer =
   | { type: "paint"; highlight: ViewerHighlight }
   | { type: "remove"; id: string }
   | { type: "locate"; id: string; quote: string; prefix: string; suffix: string }
+  | {
+      type: "select-quote";
+      quote: string;
+      occurrence?: number;
+      prefix?: string;
+      suffix?: string;
+    }
   | { type: "goto"; page: number }
   | { type: "goto"; cfi: string };
 
@@ -62,6 +69,15 @@ export type ViewerLocationMessage =
       progression?: number;
     };
 
+export type ViewerPerfMessage = {
+  type: "perf";
+  mark: "open-to-first-render";
+  format: "pdf" | "epub";
+  durationMs: number;
+  pageCount?: number;
+  sectionCount?: number;
+};
+
 export type ViewerToHost =
   | { type: "ready"; format: "pdf" | "epub" }
   | {
@@ -78,7 +94,8 @@ export type ViewerToHost =
   | ViewerLocatedMessage
   | { type: "open-highlight"; id: string }
   | { type: "error"; message: string }
-  | ViewerLocationMessage;
+  | ViewerLocationMessage
+  | ViewerPerfMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -90,6 +107,10 @@ function isOptionalString(value: unknown): value is string | undefined {
 
 function isOptionalNumber(value: unknown): value is number | undefined {
   return value === undefined || (typeof value === "number" && Number.isFinite(value));
+}
+
+function isOptionalPositiveInt(value: unknown): value is number | undefined {
+  return value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= 1);
 }
 
 function isRects(value: unknown): value is number[][] {
@@ -139,6 +160,23 @@ export function parseHostMessage(raw: string): HostToViewer | null {
         return null;
       }
       return value as HostToViewer;
+    case "select-quote":
+      if (
+        typeof value.quote !== "string" ||
+        value.quote.trim().length === 0 ||
+        !isOptionalPositiveInt(value.occurrence) ||
+        !isOptionalString(value.prefix) ||
+        !isOptionalString(value.suffix)
+      ) {
+        return null;
+      }
+      return {
+        type: "select-quote",
+        quote: value.quote,
+        occurrence: value.occurrence,
+        prefix: value.prefix,
+        suffix: value.suffix,
+      };
     case "goto": {
       const hasPage = typeof value.page === "number" && Number.isFinite(value.page);
       const hasCfi = typeof value.cfi === "string" && value.cfi.length > 0;
@@ -249,6 +287,26 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         };
       }
       return null;
+    case "perf":
+      if (
+        value.mark !== "open-to-first-render" ||
+        (value.format !== "pdf" && value.format !== "epub") ||
+        typeof value.durationMs !== "number" ||
+        !Number.isFinite(value.durationMs) ||
+        value.durationMs < 0 ||
+        !isOptionalNumber(value.pageCount) ||
+        !isOptionalNumber(value.sectionCount)
+      ) {
+        return null;
+      }
+      return {
+        type: "perf",
+        mark: value.mark,
+        format: value.format,
+        durationMs: value.durationMs,
+        pageCount: value.pageCount,
+        sectionCount: value.sectionCount,
+      };
     default:
       return null;
   }

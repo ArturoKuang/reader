@@ -1,0 +1,32 @@
+# Shared subflow: open a book from the Library by testID (BOOK_ID) or title (BOOK_TITLE)
+# and wait for the reader surface and position label to be ready.
+appId: ${APP_ID}
+env:
+  APP_ID: com.reader
+---
+- runFlow:
+    when:
+      true: ${BOOK_ID != null && BOOK_ID != ''}
+    commands:
+      - extendedWaitUntil:
+          visible:
+            id: ${BOOK_ID}
+          timeout: 20000
+      - tapOn:
+          id: ${BOOK_ID}
+- runFlow:
+    when:
+      true: ${BOOK_ID == null || BOOK_ID == ''}
+    commands:
+      - extendedWaitUntil:
+          visible: ${BOOK_TITLE}
+          timeout: 20000
+      - tapOn: ${BOOK_TITLE}
+- extendedWaitUntil:
+    visible:
+      id: reader-surface
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: reader-position
+    timeout: 15000

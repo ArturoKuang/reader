@@ -13,7 +13,16 @@ const XML = `<?xml version="1.0" encoding="utf-8"?>
 </network-security-config>
 `;
 
-/** Debug builds may talk to the emulator host. Release builds stay HTTPS-only. */
+const DEBUG_TEST_LINK_ACTIVITY = `    <activity android:name=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="readersync" android:host="test" />
+      </intent-filter>
+    </activity>`;
+
+/** Debug builds may talk to the emulator host and accept readersync://test links. Release builds stay HTTPS-only and ignore test links. */
 function withAndroidDebugCleartext(config) {
   return withDangerousMod(config, [
     "android",
@@ -30,7 +39,9 @@ function withAndroidDebugCleartext(config) {
           manifestPath,
           `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application ${attr} />
+  <application ${attr}>
+${DEBUG_TEST_LINK_ACTIVITY}
+  </application>
 </manifest>
 `,
         );
@@ -41,6 +52,14 @@ function withAndroidDebugCleartext(config) {
         manifest = manifest.includes("<application")
           ? manifest.replace("<application", `<application ${attr}`)
           : manifest.replace("</manifest>", `  <application ${attr} />\n</manifest>`);
+      }
+      if (!manifest.includes('android:host="test"')) {
+        manifest = manifest.includes("</application>")
+          ? manifest.replace("</application>", `${DEBUG_TEST_LINK_ACTIVITY}\n  </application>`)
+          : manifest.replace(
+              /(<application[^>]*)\/>/,
+              `$1>\n${DEBUG_TEST_LINK_ACTIVITY}\n  </application>`,
+            );
       }
       manifest = manifest.replace(/\s*android:usesCleartextTraffic="true"/, "");
       manifest = manifest.replace(/\s*tools:replace="android:usesCleartextTraffic"/, "");
