@@ -61,8 +61,13 @@ public enum WordStore {
         words[index].learned = learned
     }
 
+    /// Matches modern Unicode Z* + U+0009..U+000D + U+0085 (excluding legacy U+200B),
+    /// keeping Swift, Mobile TypeScript, and TailDrive Rust wordId normalization identical.
+    private static let trimCharacterSet = CharacterSet.whitespacesAndNewlines
+        .subtracting(CharacterSet(charactersIn: "\u{200B}"))
+
     public static func normalize(_ word: String) -> String {
-        word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        word.trimmingCharacters(in: trimCharacterSet).lowercased()
     }
 
     private static func replace(_ words: inout [WordEntry], _ entry: WordEntry) {
