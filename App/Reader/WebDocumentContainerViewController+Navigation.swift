@@ -203,6 +203,8 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         switch parsed {
         case .ttsManualScroll:
             userNavigatedDuringTTS()
+        case .ttsContentStale:
+            if ttsBottomInset > 0 { onTTSContentInvalidated?() }
         case .ttsClickSeek(let hit):
             seekReadAloud(toClick: hit)
         case .selectionCleared:

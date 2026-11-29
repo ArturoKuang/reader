@@ -94,20 +94,15 @@ extension PDFContainerViewController: TTSDocumentBridge {
         revealTTSHighlight(.recenter, animated: animated)
     }
 
+    /// Remembers how much of the pane the player covers. The inset is never applied to
+    /// PDFKit's scroll view: a non-zero `contentInsets` on its non-flipped clip view breaks
+    /// PDFKit's mouse tracking (one click selects several lines and scrolls the page by
+    /// the inset) and its selection coordinates. Follow-text accounts for the pill instead.
     func setTTSBottomInset(_ inset: CGFloat) {
         ttsSessionActive = inset > 0
-        ttsBottomInset = inset
-        guard let clip = enclosingScrollClip(in: pdfView) else { return }
-        applyTTSBottomInset(to: clip)
-    }
-
-    func applyTTSBottomInset(to clip: NSClipView) {
-        guard let scroll = clip.enclosingScrollView else { return }
-        beginTTSProgrammaticScroll()
-        scroll.automaticallyAdjustsContentInsets = false
-        var insets = scroll.contentInsets
-        insets.bottom = ttsBottomInset
-        scroll.contentInsets = insets
+        ttsBottomInset = max(0, inset)
+        if !ttsSessionActive { cancelTTSScrollAnimation() }
+        zeroPDFScrollInsets()
     }
 
     /// PDF pages stay white, so the pill only follows the window's appearance.
@@ -202,6 +197,7 @@ extension PDFContainerViewController: TTSDocumentBridge {
     func noteUserNavigation() {
         guard ttsSessionActive else { return }
         cancelTTSScrollAnimation()
+        ttsProgrammaticUntil = .distantPast
         reportUserScrollIfNeeded(always: true)
     }
 
@@ -246,9 +242,10 @@ extension PDFContainerViewController: TTSDocumentBridge {
         )
     }
 
-    /// The origins that keep the document in view, with room to lift its end above the player.
-    /// `constrainBoundsRect` and `setBoundsOrigin` are not used: PDFKit's clip view shifts both by the inset.
-    private func scrollAxis(of clip: NSClipView) -> TTSScrollAxis {
+    /// The origins the clip view really accepts. The player's height is passed as
+    /// `bottomInset` so eye level sits in the area above it, but the scroll range is not
+    /// widened for it (see `setTTSBottomInset`).
+    func scrollAxis(of clip: NSClipView) -> TTSScrollAxis {
         let bounds = clip.bounds
         let document = clip.documentView?.frame ?? bounds
         let insets = clip.contentInsets
@@ -264,7 +261,7 @@ extension PDFContainerViewController: TTSDocumentBridge {
         return TTSScrollAxis(
             originY: bounds.origin.y, viewportHeight: bounds.height,
             minOriginY: lowest, maxOriginY: highest, isFlipped: clip.isFlipped,
-            topInset: insets.top, bottomInset: insets.bottom
+            topInset: insets.top, bottomInset: max(insets.bottom, ttsBottomInset)
         )
     }
 
@@ -306,10 +303,15 @@ extension PDFContainerViewController: TTSDocumentBridge {
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self, weak clip] timer in
             MainActor.assumeIsolated {
                 // Something else moved the view, so it is no longer the voice's to move.
-                guard let self, let clip, self.ttsScrollSpring.isActive,
-                      abs(clip.bounds.origin.y - self.ttsScrollExpectedY) <= 1.5 else {
+                guard let self, let clip, self.ttsScrollSpring.isActive else {
                     self?.cancelTTSScrollAnimation()
                     timer.invalidate()
+                    return
+                }
+                guard abs(clip.bounds.origin.y - self.ttsScrollExpectedY) <= 1.5 else {
+                    self.cancelTTSScrollAnimation()
+                    timer.invalidate()
+                    self.noteUserNavigation()
                     return
                 }
                 let now = CACurrentMediaTime()

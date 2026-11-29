@@ -174,18 +174,23 @@ final class TTSIntegrationTests: XCTestCase {
         pdf.clearTTSHighlight()
         XCTAssertNil(pdf.ttsOverlay.highlight)
 
+        // The player's height is remembered for follow-text but never applied to PDFKit's
+        // scroll view: a non-zero inset there breaks clicks and selection geometry.
         pdf.setTTSBottomInset(TTSEngine.bottomInset)
         XCTAssertTrue(pdf.ttsSessionActive)
-        XCTAssertEqual(bottomInset(of: pdf), TTSEngine.bottomInset)
+        XCTAssertEqual(pdf.ttsBottomInset, TTSEngine.bottomInset)
+        XCTAssertEqual(bottomInset(of: pdf), 0)
         let original = session.continuous
         for continuous in [!original, original] {
             session.setContinuous(continuous)
             pdf.applyDisplayMode()
             AppTestHarness.drainRunLoop(cycles: 4)
-            XCTAssertEqual(bottomInset(of: pdf), TTSEngine.bottomInset, "PDF-08: inset lost after continuous=\(continuous)")
+            XCTAssertEqual(pdf.ttsBottomInset, TTSEngine.bottomInset, "PDF-08: player height lost after continuous=\(continuous)")
+            XCTAssertEqual(bottomInset(of: pdf), 0, "PDF-08: scroll inset must stay zero after continuous=\(continuous)")
         }
         pdf.setTTSBottomInset(0)
         XCTAssertFalse(pdf.ttsSessionActive)
+        XCTAssertEqual(pdf.ttsBottomInset, 0)
         XCTAssertEqual(bottomInset(of: pdf), 0)
         try opened.staged.hashGuard.verify()
     }

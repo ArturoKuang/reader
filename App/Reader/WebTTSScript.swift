@@ -410,7 +410,7 @@ enum WebTTSScript {
       // Painting or replacing the article rewrites text nodes. Drop the table and repaint.
       window.readerTTSInvalidate = function () {
         cache.clear();
-        if (last) apply(last, "none");
+        if (last && apply(last, "none") === "stale") post({ kind: "tts-stale" });
       };
 
       window.readerTTSReset = function () {

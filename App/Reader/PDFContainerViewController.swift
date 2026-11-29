@@ -206,13 +206,17 @@ final class PDFContainerViewController: NSViewController {
             constraint.constant = constant
         }
         refreshPaneTitle()
-        if let scroll = enclosingScrollClip(in: pdfView)?.enclosingScrollView {
-            scroll.automaticallyAdjustsContentInsets = false
-            if scroll.contentInsets.top != 0 {
-                var insets = scroll.contentInsets
-                insets.top = 0
-                scroll.contentInsets = insets
-            }
+        zeroPDFScrollInsets()
+    }
+
+    /// PDFKit's clip view is not flipped, and any content inset on it breaks PDFKit's
+    /// click tracking, selection geometry, and scroll clamping. Keep every edge at zero.
+    func zeroPDFScrollInsets() {
+        guard let scroll = enclosingScrollClip(in: pdfView)?.enclosingScrollView else { return }
+        scroll.automaticallyAdjustsContentInsets = false
+        let insets = scroll.contentInsets
+        if insets.top != 0 || insets.bottom != 0 || insets.left != 0 || insets.right != 0 {
+            scroll.contentInsets = NSEdgeInsets()
         }
     }
 
@@ -237,7 +241,7 @@ final class PDFContainerViewController: NSViewController {
     /// PDFKit can rebuild its scroll views, so this follows the current one.
     private func observeScrollClip() {
         guard observesScrolling, let clip = enclosingScrollClip(in: pdfView) else { return }
-        if ttsBottomInset > 0 { applyTTSBottomInset(to: clip) }
+        zeroPDFScrollInsets()
         guard clip !== observedClip else { return }
         let center = NotificationCenter.default
         if let old = observedClip {
@@ -596,9 +600,8 @@ final class PDFContainerViewController: NSViewController {
     }
 
     /// Trackpad and wheel gestures are always the user's, even inside the bridge's own scroll window.
-    @objc private func userBeganScrolling() {
-        cancelTTSScrollAnimation()
-        reportUserScrollIfNeeded(always: true)
+    @objc func userBeganScrolling() {
+        noteUserNavigation()
     }
 
     @objc private func scaleChanged() {
