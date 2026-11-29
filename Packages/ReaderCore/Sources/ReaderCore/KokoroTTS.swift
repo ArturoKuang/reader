@@ -114,8 +114,8 @@ public enum KokoroVoiceCatalog {
 }
 
 /// Splits a user playback speed multiplier (0.5x...3.0x) into Kokoro's native
-/// duration-predictor speed (up to `nativeCeiling`) and pitch-preserving time stretch
-/// for the remainder, so `kokoroSpeed * timePitchRate` is always the user's rate.
+/// duration-predictor speed (0.5x...2.0x) and pitch-preserving time stretch for
+/// rates above 2.0x, so `kokoroSpeed * timePitchRate` is always the user's rate.
 public struct KokoroSpeedPlan: Equatable, Sendable {
     public static let maxNativeKokoroSpeed: Double = 2.0
 
@@ -127,26 +127,12 @@ public struct KokoroSpeedPlan: Equatable, Sendable {
         abs(timePitchRate - 1.0) > 0.001
     }
 
-    public init(rate: Double, nativeCeiling: Double = maxNativeKokoroSpeed) {
+    public init(rate: Double) {
         let clamped = TTSRateMapper.clampedMultiplier(rate)
         userRate = clamped
-        let native = min(clamped, nativeCeiling)
+        let native = min(clamped, Self.maxNativeKokoroSpeed)
         kokoroSpeed = Float(native)
         timePitchRate = Float(clamped / native)
-    }
-
-    /// Synthesis attempts in order: the normal plan, then native ceilings of 1.0 and 0.5,
-    /// keeping only strictly slower ones. A slower native speed yields more acoustic frames,
-    /// which lets very short clips clear the Core ML vocoder's minimum input length.
-    public static func attempts(rate: Double) -> [KokoroSpeedPlan] {
-        var plans = [KokoroSpeedPlan(rate: rate)]
-        for ceiling in [1.0, 0.5] {
-            let plan = KokoroSpeedPlan(rate: rate, nativeCeiling: ceiling)
-            if let last = plans.last, plan.kokoroSpeed < last.kokoroSpeed {
-                plans.append(plan)
-            }
-        }
-        return plans
     }
 }
 

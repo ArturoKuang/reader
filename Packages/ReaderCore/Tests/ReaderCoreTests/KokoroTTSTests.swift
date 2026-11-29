@@ -34,32 +34,74 @@ final class KokoroTTSTests: XCTestCase {
         XCTAssertEqual(triple.timePitchRate, 1.5, accuracy: 0.0001)
     }
 
-    func testSpeedPlanAttemptsGetStrictlySlowerAndKeepTheUserRate() {
-        let expected: [(rate: Double, native: [Float])] = [
-            (0.5, [0.5]),
-            (1.0, [1.0, 0.5]),
-            (1.5, [1.5, 1.0, 0.5]),
-            (2.0, [2.0, 1.0, 0.5]),
-            (2.5, [2.0, 1.0, 0.5]),
-            (3.0, [2.0, 1.0, 0.5]),
-        ]
-        for (rate, native) in expected {
-            let plans = KokoroSpeedPlan.attempts(rate: rate)
-            XCTAssertEqual(plans.map(\.kokoroSpeed), native, "rate \(rate)")
-            XCTAssertEqual(plans.first, KokoroSpeedPlan(rate: rate), "rate \(rate)")
-            for (faster, slower) in zip(plans, plans.dropFirst()) {
-                XCTAssertGreaterThan(faster.kokoroSpeed, slower.kokoroSpeed, "rate \(rate)")
-            }
-            for plan in plans {
-                XCTAssertEqual(plan.userRate, rate, accuracy: 0.0001)
-                XCTAssertEqual(Double(plan.kokoroSpeed * plan.timePitchRate), rate, accuracy: 0.0001)
-            }
-        }
+    func testShortClipPaddingReusesUniqueTrailingPunctuationWithoutAddingTokens() {
+        let period = KokoroShortClipPadding.plan(forPhonemes: "nˈoʊ.")
+        XCTAssertEqual(period?.phonemes, "nˈoʊ.")
+        XCTAssertEqual(period?.pauseCharacter, ".")
+        XCTAssertEqual(period?.appendedSentinel, false)
+        XCTAssertEqual(period?.pauseMilliseconds, KokoroShortClipPadding.defaultPauseMilliseconds)
+
+        let bang = KokoroShortClipPadding.plan(forPhonemes: "jˈɛs!  ")
+        XCTAssertEqual(bang?.phonemes, "jˈɛs!")
+        XCTAssertEqual(bang?.pauseCharacter, "!")
+        XCTAssertEqual(bang?.appendedSentinel, false)
     }
 
-    func testSpeedPlanAttemptsClampOutOfRangeRates() {
-        XCTAssertEqual(KokoroSpeedPlan.attempts(rate: 10), KokoroSpeedPlan.attempts(rate: 3.0))
-        XCTAssertEqual(KokoroSpeedPlan.attempts(rate: 0.1), KokoroSpeedPlan.attempts(rate: 0.5))
+    func testShortClipPaddingAppendsUnusedSentinelWhenNeeded() {
+        let plain = KokoroShortClipPadding.plan(forPhonemes: "plˈeɪtoʊ")
+        XCTAssertEqual(plain?.phonemes, "plˈeɪtoʊ …")
+        XCTAssertEqual(plain?.pauseCharacter, "…")
+        XCTAssertEqual(plain?.appendedSentinel, true)
+
+        // Repeated trailing period must not widen the earlier sentence pause.
+        let repeated = KokoroShortClipPadding.plan(forPhonemes: "nˈoʊ. nˈoʊ.")
+        XCTAssertEqual(repeated?.phonemes, "nˈoʊ. nˈoʊ. …")
+        XCTAssertEqual(repeated?.pauseCharacter, "…")
+        XCTAssertEqual(repeated?.appendedSentinel, true)
+
+        // Skips sentinel characters already present in the phonemes.
+        let hasEllipsis = KokoroShortClipPadding.plan(forPhonemes: "wˈeɪt… nˈoʊ…")
+        XCTAssertEqual(hasEllipsis?.pauseCharacter, "—")
+        XCTAssertEqual(hasEllipsis?.appendedSentinel, true)
+
+        XCTAssertNil(KokoroShortClipPadding.plan(forPhonemes: "   "))
+    }
+
+    func testShortClipPaddingTrimsTrailingPauseAndFadesCleanly() {
+        // BOS(2) + word(8) + space(1) + sentinel(22) + EOS(1) = 34 frames @ 600 samples/frame (24 kHz)
+        let ids: [Int32] = [0, 50, 16, 10, 0]
+        let durs: [Int32] = [2, 8, 1, 22, 1]
+        let samples = [Float](repeating: 0.5, count: 34 * 600)
+
+        let trimmed = KokoroShortClipPadding.trimTrailingPause(
+            samples: samples,
+            sampleRate: 24_000,
+            inputIds: ids,
+            predictedDurations: durs,
+            tailFramesAfterSpeech: 3,
+            fadeOutMilliseconds: 10.0
+        )
+
+        // Last speech ends at frame 10; keep 10 + 3 = 13 frames = 7800 samples.
+        XCTAssertEqual(trimmed.count, 13 * 600)
+        XCTAssertEqual(trimmed[0], 0.5, accuracy: 0.0001)
+        XCTAssertEqual(trimmed[trimmed.count - 241], 0.5, accuracy: 0.0001)
+        XCTAssertEqual(trimmed.last ?? 1.0, 0.0, accuracy: 0.0001)
+
+        // Word timings computed pre-trim stay exact and clamp cleanly to trimmed duration.
+        let rawTimings = KokoroWordAligner.align(
+            sliceText: "No.",
+            sliceUTF16Offset: 0,
+            rawAudioDuration: Double(samples.count) / 24_000.0,
+            inputIds: ids,
+            predictedDurations: durs
+        )
+        let trimmedDuration = Double(trimmed.count) / 24_000.0
+        let clamped = KokoroShortClipPadding.clampedTimings(rawTimings, toDuration: trimmedDuration)
+        XCTAssertEqual(clamped.count, 1)
+        XCTAssertEqual(clamped[0].startTime, 2 * 0.025, accuracy: 0.001)
+        XCTAssertEqual(clamped[0].endTime, 10 * 0.025, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(clamped[0].endTime, trimmedDuration)
     }
 
     func testAlignerExactOneToOneWordSpansAndMultiChunkBosEos() {
