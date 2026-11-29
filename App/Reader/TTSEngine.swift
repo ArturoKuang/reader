@@ -33,6 +33,7 @@ final class TTSEngine {
     static let bottomInset: CGFloat = 136
 
     weak var bridge: TTSDocumentBridge?
+    var documentPath: String?
     var onStateChange: ((TTSEngineState) -> Void)?
     var onToast: ((String) -> Void)?
 
@@ -87,14 +88,16 @@ final class TTSEngine {
     private var isBufferPaused = false
     private var finishedWhilePaused = false
     private var needsSynthesisOnResume = false
+    private var hasEmittedFirstAudio = false
+    private var systemVoiceTTS: SystemVoiceTTS?
     private var syncTimer: Timer?
     /// Segments skipped in a row because synthesis failed; playback pauses at the limit.
     private var consecutiveSynthesisFailures = 0
     private static let synthesisFailureLimit = 3
 
     init(
-        loadSettings: @escaping () -> AISettings = SettingsStore.load,
-        saveSettings: @escaping (AISettings) -> Void = SettingsStore.save,
+        loadSettings: @escaping () -> AISettings = { AppEnvironment.current.settings.load() },
+        saveSettings: @escaping (AISettings) -> Void = { AppEnvironment.current.settings.save($0) },
         volume: Float = 1,
         service: KokoroEngineService = .shared
     ) {
@@ -160,9 +163,12 @@ final class TTSEngine {
             return
         }
         // Start warming the cached Core ML model in parallel while chapters are extracted.
-        let preferredVoice = loadSettings().ttsVoiceIdentifier
-        let svc = service
-        Task { await svc.prewarmIfCached(preferredVoiceID: preferredVoice) }
+        if AppEnvironment.current.tts != .systemOnly {
+            let preferredVoice = loadSettings().ttsVoiceIdentifier
+            let svc = service
+            Task { await svc.prewarmIfCached(preferredVoiceID: preferredVoice) }
+        }
+        hasEmittedFirstAudio = false
 
         generation &+= 1
         let request = generation
@@ -223,6 +229,7 @@ final class TTSEngine {
         stopSyncTimer()
         clearPrefetchCache()
         if audioEngine.isRunning { audioEngine.stop() }
+        hasEmittedFirstAudio = false
         isLoading = false
         let svc = service
         Task { await svc.scheduleIdleUnload() }
@@ -256,6 +263,11 @@ final class TTSEngine {
         state.status = .paused
         state.statusDetail = nil
         stopSyncTimer()
+        if AppEnvironment.current.tts == .systemOnly {
+            systemVoiceTTS?.pause()
+            publish()
+            return
+        }
         if hasScheduledBuffer {
             playerNode.pause()
             isBufferPaused = true
@@ -277,6 +289,11 @@ final class TTSEngine {
         if finishedWhilePaused {
             finishedWhilePaused = false
             advanceAfterCurrentSegment()
+            return
+        }
+        if AppEnvironment.current.tts == .systemOnly, systemVoiceTTS?.resume() == true {
+            state.status = .playing
+            publish()
             return
         }
         if hasScheduledBuffer, isBufferPaused, !needsSynthesisOnResume, currentClip != nil {
@@ -438,6 +455,7 @@ final class TTSEngine {
         if cancelPrefetch {
             cancelPrefetchTasks()
         }
+        systemVoiceTTS?.stop()
         playerNode.stop()
         currentClip = nil
         activeTimingIndex = nil
@@ -529,6 +547,10 @@ final class TTSEngine {
         let sliceOffset = utf16Offset
         let segmentModel = chapters[chapter].segments[segment]
         let sliceText = (segmentModel.text as NSString).substring(from: sliceOffset)
+        if AppEnvironment.current.tts == .systemOnly {
+            speakWithSystemVoice(sliceText: sliceText, sliceOffset: sliceOffset, generation: gen)
+            return
+        }
         let key = prefetchKey(chapter: chapter, segment: segment, offset: sliceOffset)
 
         // 1. Instant hit from completed lookahead cache.
@@ -762,6 +784,7 @@ final class TTSEngine {
                 }
             }
             playerNode.play()
+            emitFirstAudioIfNeeded(engine: "kokoro")
             consecutiveSynthesisFailures = 0
             startSyncTimer()
             publish()
@@ -1011,6 +1034,46 @@ final class TTSEngine {
             state.duration = chapters[chapterIndex].estimatedDurationSec
         }
         onStateChange?(state)
+    }
+
+    private func speakWithSystemVoice(sliceText: String, sliceOffset: Int, generation gen: UInt64) {
+        let adapter = systemVoiceTTS ?? SystemVoiceTTS()
+        systemVoiceTTS = adapter
+        adapter.speak(
+            text: sliceText,
+            rateMultiplier: state.rate,
+            volume: volume,
+            onStart: { [weak self] in
+                guard let self, self.generation == gen, self.state.isPresented else { return }
+                self.emitFirstAudioIfNeeded(engine: "system")
+            },
+            onWordRange: { [weak self] range in
+                guard let self, self.generation == gen, self.state.isPresented, self.state.status == .playing else { return }
+                self.utf16Offset = sliceOffset + range.location
+                self.wordRange = NSRange(location: sliceOffset + range.location, length: range.length)
+                self.highlight(.advance)
+                self.publish()
+            },
+            onFinish: { [weak self] in
+                guard let self, self.generation == gen, self.state.isPresented, self.state.status == .playing else { return }
+                self.advanceAfterCurrentSegment()
+            }
+        )
+    }
+
+    private func emitFirstAudioIfNeeded(engine: String) {
+        guard !hasEmittedFirstAudio else { return }
+        hasEmittedFirstAudio = true
+        ReaderSignals.emit(
+            ReaderSignals.ttsFirstAudio,
+            object: self,
+            document: documentPath,
+            info: [
+                "engine": engine,
+                "chapter": "\(chapterIndex)",
+                "segment": "\(segmentIndex)",
+            ]
+        )
     }
 }
 

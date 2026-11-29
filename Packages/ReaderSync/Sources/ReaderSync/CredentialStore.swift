@@ -136,6 +136,83 @@ public struct KeychainItemBackend: SecretItemBackend {
     }
 }
 
+/// Thread-safe in-memory `SecretItemBackend` for test mode and unit tests.
+/// Never touches the macOS login keychain and tracks every read/write/remove call.
+public final class InMemorySecretBackend: SecretItemBackend, @unchecked Sendable {
+    public let service: String
+    private let lock = NSLock()
+    private var items: [String: String]
+    private var _readCount = 0
+    private var _writeCount = 0
+    private var _removeCount = 0
+
+    public init(service: String = "com.reader.Reader.test", initialItems: [String: String] = [:]) {
+        self.service = service
+        self.items = initialItems
+    }
+
+    public var readCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _readCount
+    }
+
+    public var writeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _writeCount
+    }
+
+    public var removeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _removeCount
+    }
+
+    public var totalCallCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _readCount + _writeCount + _removeCount
+    }
+
+    public var storedItems: [String: String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+
+    public func read(account: String) -> SecretLookup {
+        lock.lock()
+        defer { lock.unlock() }
+        _readCount += 1
+        return items[account].map(SecretLookup.found) ?? .notFound
+    }
+
+    public func write(account: String, secret: String) -> OSStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        _writeCount += 1
+        items[account] = secret
+        return errSecSuccess
+    }
+
+    public func remove(account: String) -> OSStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        _removeCount += 1
+        items[account] = nil
+        return errSecSuccess
+    }
+
+    public func resetCounts() {
+        lock.lock()
+        _readCount = 0
+        _writeCount = 0
+        _removeCount = 0
+        lock.unlock()
+    }
+}
+
 // MARK: - The one store the app uses
 
 /// Every secret Reader keeps (API keys, the sync credential) in one keychain item,

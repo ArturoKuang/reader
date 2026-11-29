@@ -89,8 +89,8 @@ struct WordsBrowser: View {
         }
         .task {
             let entries = books
+            let fs = AppEnvironment.current.fs
             let loadedRows: [WordRow] = await Task.detached(priority: .userInitiated) {
-                let fs = LocalFileSystem()
                 var rows: [WordRow] = []
                 for entry in entries {
                     let directory = entry.vaultBookFolder ?? entry.sidecarPath

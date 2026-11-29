@@ -35,8 +35,10 @@ final class ReaderDocument: NSDocument {
         case .epub: fileType = "org.idpf.epub-container"
         case .markdown: fileType = "net.daringfireball.markdown"
         }
-        let fs = LocalFileSystem()
-        var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
+        let env = AppEnvironment.current
+        let fs = env.fs
+        let support = env.ensureDirectory(env.paths.support)
+        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         let linked = index.documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
         let unlinked = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults")?.contains(opened.url.path) == true
         let openedVault: (coordinator: VaultCoordinator?, notice: String?) = unlinked ? (nil, nil) : VaultCoordinator.make(bookPath: opened.url.path, linkedFolder: linked)
@@ -51,7 +53,7 @@ final class ReaderDocument: NSDocument {
             let hasState = fs.exists(Paths.join(coordinator.location.bookFolder, ".reader-state.json"))
             let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint)
             // Where notes go while saving to the vault is off. Nothing is created until then.
-            let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: AppPaths.support, fs: fs, digest: digest)
+            let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: support, fs: fs, digest: digest)
             let result = OpenResult(package: SidecarPackage.empty(identity: identity), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
             let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
             if hasState {
@@ -62,7 +64,7 @@ final class ReaderDocument: NSDocument {
             }
             wire(session)
             coordinator.attach(session)
-            let storedMarks = BookMarks.load(applicationSupport: AppPaths.support, fingerprint: identity.fingerprint, fs: fs)
+            let storedMarks = BookMarks.load(applicationSupport: support, fingerprint: identity.fingerprint, fs: fs)
             if !storedMarks.isEmpty {
                 session.package.marks.marks = storedMarks
             }
@@ -85,9 +87,19 @@ final class ReaderDocument: NSDocument {
                 index: &index,
                 now: ISO8601Clock.string()
             )
-            try? index.save(to: AppPaths.indexFile, fs: fs)
+            try? index.save(to: env.paths.indexFile, fs: fs)
             self.vault = coordinator
             self.session = session
+            ReaderSignals.emit(
+                ReaderSignals.documentOpened,
+                object: self,
+                document: opened.url.path,
+                info: [
+                    "kind": session.bookKind.rawValue,
+                    "storage": "vault",
+                    "fingerprint": fingerprint,
+                ]
+            )
             DispatchQueue.main.async { [weak self] in self?.refreshSubtitle() }
             return
         }
@@ -96,10 +108,10 @@ final class ReaderDocument: NSDocument {
             bookData: opened.data,
             title: opened.url.deletingPathExtension().lastPathComponent,
             index: &index,
-            applicationSupport: AppPaths.support,
+            applicationSupport: support,
             fs: fs
         )
-        try index.save(to: AppPaths.indexFile, fs: fs)
+        try index.save(to: env.paths.indexFile, fs: fs)
         let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
         if let pending = MarkOpenQueue.take(path: opened.url.path) {
             session.pendingMarkReveal = pending
@@ -118,6 +130,16 @@ final class ReaderDocument: NSDocument {
         }
         wire(session)
         self.session = session
+        ReaderSignals.emit(
+            ReaderSignals.documentOpened,
+            object: self,
+            document: opened.url.path,
+            info: [
+                "kind": session.bookKind.rawValue,
+                "storage": result.placement.rawValue,
+                "fingerprint": fingerprint,
+            ]
+        )
         DispatchQueue.main.async { [weak self] in self?.refreshSubtitle() }
     }
 
@@ -142,14 +164,16 @@ final class ReaderDocument: NSDocument {
         session.undoManager = undoManager
         controller.attachHostDocument()
         refreshSubtitle()
-        Task { @MainActor in
-            SyncController.shared.register(session)
-            SyncController.shared.applyOpeningPosition(to: session)
+        if AppEnvironment.current.sync != .disabled {
+            Task { @MainActor in
+                SyncController.shared.register(session)
+                SyncController.shared.applyOpeningPosition(to: session)
+            }
         }
     }
 
     override func close() {
-        if let session {
+        if let session, AppEnvironment.current.sync != .disabled {
             Task { @MainActor in
                 SyncController.shared.unregister(session)
             }
@@ -337,7 +361,8 @@ final class ReaderDocument: NSDocument {
                     return (sibling, try Data(contentsOf: sibling), .markdown)
                 }
             }
-            let index = LibraryIndex.load(from: AppPaths.indexFile, fs: LocalFileSystem())
+            let env = AppEnvironment.current
+            let index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
             if let entry = index.documents.first(where: { $0.sidecarPath == url.path }),
                FileManager.default.fileExists(atPath: entry.bookPath) {
                 let book = URL(fileURLWithPath: entry.bookPath)

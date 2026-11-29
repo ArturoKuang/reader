@@ -34,6 +34,7 @@ extension ReaderWindowController {
         }
         guard !tts.isActive else { return }
         tts.bridge = activePaneController
+        tts.documentPath = session.bookURL.path
         ttsPlayer.view.fallbackTitle = session.bookURL.deletingPathExtension().lastPathComponent
     }
 
@@ -95,6 +96,7 @@ extension ReaderWindowController {
         if !tts.isActive {
             tts.bridge = pane
             if let book = readingPanes.first(where: { $0.controller === pane })?.session {
+                tts.documentPath = book.bookURL.path
                 ttsPlayer.view.fallbackTitle = book.bookURL.deletingPathExtension().lastPathComponent
             }
         }

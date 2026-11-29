@@ -75,10 +75,11 @@ extension ReaderSession {
         lookupGeneration += 1
         let generation = lookupGeneration
         lookupRunner.cancel()
-        let activeRunner = ProcessCommandRunner()
+        let env = AppEnvironment.current
+        let activeRunner = env.makeCommandRunner()
         lookupRunner = activeRunner
 
-        let currentSettings = SettingsStore.load()
+        let currentSettings = env.settings.load()
         self.settings = currentSettings
         let cachedCandidates = FastLookupRouter.shared.candidates(
             claudePath: currentSettings.claudeCLIPath,
@@ -160,7 +161,7 @@ extension ReaderSession {
                             settings: resolvedSettings,
                             openAIKey: Self.apiKey(for: .openai, chosen: chosen),
                             anthropicKey: Self.apiKey(for: .anthropic, chosen: chosen),
-                            transport: URLSessionTransport(),
+                            transport: env.http,
                             runner: activeRunner
                         )
                         let aiResult = try await router.answer(
@@ -170,7 +171,7 @@ extension ReaderSession {
                             provider: chosen,
                             cliDirectory: tmpDir,
                             originalBookPath: originalBookPath,
-                            fs: LocalFileSystem(),
+                            fs: env.fs,
                             timeout: 45
                         )
                         outcome = (WordLookupParser.parse(aiResult.text), chosen.label, chosen)
@@ -181,7 +182,7 @@ extension ReaderSession {
                     guard let self, self.lookupGeneration == generation else { return }
                     if resolvedSettings != self.settings {
                         self.settings = resolvedSettings
-                        SettingsStore.save(resolvedSettings)
+                        env.settings.save(resolvedSettings)
                     }
                     let parsed = outcome.result
                     if let index = self.package.words.words.firstIndex(where: { WordStore.normalize($0.word) == normalized }) {
@@ -225,6 +226,7 @@ extension ReaderSession {
     }
 
     private static func withResolvedCLIs(_ base: AISettings) -> AISettings {
+        guard AppEnvironment.current.allowsCLIDiscovery else { return base }
         var copy = base
         copy.claudeCLIPath = CLILocator.resolvedPath(override: copy.claudeCLIPath, name: "claude")
         copy.codexCLIPath = CLILocator.resolvedPath(override: copy.codexCLIPath, name: "codex")
@@ -237,21 +239,26 @@ extension ReaderSession {
     private static func apiKey(for provider: ProviderID, chosen: ProviderID) -> String? {
         guard provider == chosen else { return nil }
         switch provider {
-        case .openai: return KeychainStore.load(account: "openai")
-        case .anthropic: return KeychainStore.load(account: "anthropic")
+        case .openai: return AppEnvironment.current.secrets.load(account: "openai")
+        case .anthropic: return AppEnvironment.current.secrets.load(account: "anthropic")
         case .claudeCLI, .codexCLI, .geminiCLI: return nil
         }
     }
 
     private static func resolveUsableProvider(requested: ProviderID, settings: AISettings) -> ProviderID {
+        let env = AppEnvironment.current
         let fm = FileManager.default
+        func hasCLI(_ path: String?) -> Bool {
+            guard let path, !path.isEmpty else { return false }
+            return env.allowsCLIDiscovery ? fm.isExecutableFile(atPath: path) : true
+        }
         func isUsable(_ provider: ProviderID) -> Bool {
             switch provider {
             case .openai: return !(apiKey(for: .openai, chosen: .openai)?.isEmpty ?? true)
             case .anthropic: return !(apiKey(for: .anthropic, chosen: .anthropic)?.isEmpty ?? true)
-            case .claudeCLI: return settings.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-            case .codexCLI: return settings.codexCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-            case .geminiCLI: return settings.geminiCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
+            case .claudeCLI: return hasCLI(settings.claudeCLIPath)
+            case .codexCLI: return hasCLI(settings.codexCLIPath)
+            case .geminiCLI: return hasCLI(settings.geminiCLIPath)
             }
         }
         if isUsable(requested) { return requested }
@@ -340,12 +347,13 @@ extension ReaderSession {
             show(tab: .askAI)
         }
         let focus = selection.map { Focus(quote: $0.text, page: $0.page, section: $0.section, cfi: $0.cfi) }
+        let env = AppEnvironment.current
         let directory = Paths.join(NSTemporaryDirectory(), "reader-ai-\(UUID().uuidString)")
-        let baseSettings = SettingsStore.load()
+        let baseSettings = env.settings.load()
         self.settings = baseSettings
         activeAskTask?.cancel()
         runner.cancel()
-        let activeRunner = ProcessCommandRunner()
+        let activeRunner = env.makeCommandRunner()
         runner = activeRunner
         let originalBookPath = bookURL.path
         let existingBookText = bookText
@@ -380,7 +388,7 @@ extension ReaderSession {
                 settings: resolvedSettings,
                 openAIKey: Self.apiKey(for: .openai, chosen: chosen),
                 anthropicKey: Self.apiKey(for: .anthropic, chosen: chosen),
-                transport: URLSessionTransport(),
+                transport: env.http,
                 runner: activeRunner
             ) { [weak self] partial in
                 guard !chosen.isCLI else { return }
@@ -399,13 +407,13 @@ extension ReaderSession {
                     provider: chosen,
                     cliDirectory: directory,
                     originalBookPath: originalBookPath,
-                    fs: LocalFileSystem()
+                    fs: env.fs
                 )
                 await MainActor.run {
                     guard let self else { return }
                     if resolvedSettings != self.settings {
                         self.settings = resolvedSettings
-                        SettingsStore.save(resolvedSettings)
+                        env.settings.save(resolvedSettings)
                     }
                     self.aiSetup = nil
                     if let word {
@@ -671,17 +679,18 @@ extension ReaderSession {
 
     func askTutor(command: TutorCommand?, question: String) {
         guard let bookFolder, tutorAvailable else { return }
+        let env = AppEnvironment.current
         let passage = selection?.text ?? ""
         let chapter = ChapterFiles.number(in: selection?.section ?? sectionTitle)
         let nearby = ConceptsFile.suggested(passage: passage, concepts: concepts, chapter: chapter)
-        let file = chapter.flatMap { ChapterFiles.chapterTextFile(bookFolder: bookFolder, chapter: $0, fs: LocalFileSystem()) }
+        let file = chapter.flatMap { ChapterFiles.chapterTextFile(bookFolder: bookFolder, chapter: $0, fs: env.fs) }
         let prompt = TutorPrompt.message(passage: passage, chapter: chapter, chapterFile: file, concepts: nearby, question: question, command: command)
         let event = TutorExchange(
             bookID: Paths.name(bookFolder),
             chapter: chapter,
             conceptIDs: nearby.map(\.id),
             passageCharacterCount: passage.count,
-            date: isoDay(Date()),
+            date: isoDay(env.clock.now()),
             eventID: "reader-\(UUID().uuidString.lowercased())"
         )
         let quote = selection?.text ?? ""
@@ -700,12 +709,17 @@ extension ReaderSession {
         chat.append(ReaderChatLine(id: UUID(), mine: true, text: spoken))
         asking = true
         show(tab: .askAI)
-        let executable = ClaudeExecutable.resolve(
-            override: settings.claudeCLIPath,
-            home: NSHomeDirectory(),
-            fileExists: { FileManager.default.isExecutableFile(atPath: $0) },
-            loginShellPath: { CLILocator.loginCommand("claude") }
-        )
+        let executable: String
+        if env.allowsCLIDiscovery {
+            executable = ClaudeExecutable.resolve(
+                override: settings.claudeCLIPath,
+                home: NSHomeDirectory(),
+                fileExists: { FileManager.default.isExecutableFile(atPath: $0) },
+                loginShellPath: { CLILocator.loginCommand("claude") }
+            )
+        } else {
+            executable = settings.claudeCLIPath ?? "claude"
+        }
         let invocation = ClaudeCommand.tutorInvocation(
             executable: executable,
             prompt: prompt,
@@ -714,7 +728,7 @@ extension ReaderSession {
         )
         activeAskTask?.cancel()
         runner.cancel()
-        let activeRunner = ProcessCommandRunner()
+        let activeRunner = env.makeCommandRunner()
         runner = activeRunner
         activeAskTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
@@ -750,7 +764,7 @@ extension ReaderSession {
     private func appendTutorEvent(_ event: TutorExchange) {
         guard let bookFolder else { return }
         let path = Paths.join(bookFolder, "learning/events.jsonl")
-        let fs = LocalFileSystem()
+        let fs = AppEnvironment.current.fs
         try? fs.createDirectory(Paths.parent(path))
         let existing = (try? fs.readString(path)) ?? ""
         let line = event.jsonLine()

@@ -10,11 +10,12 @@ extension ReaderSession {
 
     func acceptMove() {
         guard let destination = offerMoveTo else { return }
-        let fs = LocalFileSystem()
-        var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
+        let env = AppEnvironment.current
+        let fs = env.fs
+        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         do {
             try SidecarStore.acceptMove(from: directory, to: destination, bookPath: bookURL.path, fingerprint: fingerprint, index: &index, fs: fs)
-            try index.save(to: AppPaths.indexFile, fs: fs)
+            try index.save(to: env.paths.indexFile, fs: fs)
             directory = destination
             placement = .sibling
             offerMoveTo = nil
@@ -43,32 +44,36 @@ extension ReaderSession {
         package.words.frontMatter = package.notes.frontMatter.withKind("words")
         package.highlights.frontMatter = package.notes.frontMatter.withKind("highlights")
         package.marks.frontMatter = package.notes.frontMatter.withKind("marks")
-        let fs = LocalFileSystem()
+        let env = AppEnvironment.current
+        let fs = env.fs
+        let support = env.ensureDirectory(env.paths.support)
         do {
             try writeSidecar(fs: fs)
         } catch {
             // A vault book's folder may refuse a sidecar; Application Support always takes one.
             guard usesVault, placement == .sibling else { throw error }
             let digest = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : SHA256.hex(bookData)
-            directory = Paths.join(Paths.join(AppPaths.support, "Sidecars"), digest + ".reader")
+            directory = Paths.join(Paths.join(support, "Sidecars"), digest + ".reader")
             placement = .applicationSupport
             try writeSidecar(fs: fs)
         }
-        globalHub.publish(globalMarks, source: globalObserver, applicationSupport: AppPaths.support, fs: fs)
+        globalHub.publish(globalMarks, source: globalObserver, applicationSupport: support, fs: fs)
         sidecarNeedsWrite = false
     }
 
     /// Vault books have no sidecar. Local marks live under Application Support, next to the global file.
     func persistVaultMarks() {
-        let fs = LocalFileSystem()
+        let env = AppEnvironment.current
+        let fs = env.fs
+        let support = env.ensureDirectory(env.paths.support)
         try? BookMarks.save(
             package.marks.marks,
-            applicationSupport: AppPaths.support,
+            applicationSupport: support,
             fingerprint: fingerprint,
             document: bookURL.lastPathComponent,
             fs: fs
         )
-        globalHub.publish(globalMarks, source: globalObserver, applicationSupport: AppPaths.support, fs: fs)
+        globalHub.publish(globalMarks, source: globalObserver, applicationSupport: support, fs: fs)
     }
 
     private func writeSidecar(fs: FileSystem) throws {
@@ -94,6 +99,15 @@ extension ReaderSession {
         } else {
             try persistSidecar()
         }
+        ReaderSignals.emit(
+            ReaderSignals.sidecarSaved,
+            object: self,
+            document: bookURL.path,
+            info: [
+                "storage": writesToVault ? "vault" : placement.rawValue,
+                "directory": writesToVault ? (bookFolder ?? directory) : directory,
+            ]
+        )
     }
 
     /// Close and quit: finishes every note edit and writes before returning.
@@ -132,7 +146,7 @@ extension ReaderSession {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(package.state) {
-            try? LocalFileSystem().write(Paths.join(directory, "state.json"), data)
+            try? AppEnvironment.current.fs.write(Paths.join(directory, "state.json"), data)
         }
     }
 
@@ -307,7 +321,8 @@ extension ReaderSession {
             persistVaultMarks()
             onVaultFlush?()
         } else {
-            globalHub.publish(globalMarks, source: globalObserver, applicationSupport: AppPaths.support, fs: LocalFileSystem())
+            let env = AppEnvironment.current
+            globalHub.publish(globalMarks, source: globalObserver, applicationSupport: env.ensureDirectory(env.paths.support), fs: env.fs)
             markSidecarChanged()
         }
         onSyncNeeded?()
@@ -337,14 +352,15 @@ extension ReaderSession {
             needsReanchor = false
         }
         captureState()
-        let fs = LocalFileSystem()
-        var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
+        let env = AppEnvironment.current
+        let fs = env.fs
+        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         do {
             try SidecarStore.adoptEditedBook(
                 package: &package, directory: nil, bookPath: bookURL.path,
                 fingerprint: fingerprint, index: &index, fs: fs
             )
-            try index.save(to: AppPaths.indexFile, fs: fs)
+            try index.save(to: env.paths.indexFile, fs: fs)
             if writesToVault {
                 if hasAnnotations { onVaultRelocate?() }
             } else if !usesVault || hasAnnotations {

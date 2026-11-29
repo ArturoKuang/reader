@@ -464,3 +464,36 @@ final class SyncEngineKeychainTests: XCTestCase {
         XCTAssertEqual(credentials.legacyReads, [SyncKeychainAccount.deviceId, SyncKeychainAccount.serverId])
     }
 }
+
+final class InMemorySecretBackendTests: XCTestCase {
+    func testSecretStoreWithInMemoryBackendRoundTripsAndCountsCalls() throws {
+        let backend = InMemorySecretBackend(service: "com.reader.Reader.test.mem")
+        let store = SecretStore(backend: backend, legacyAccounts: [])
+
+        XCTAssertEqual(store.service, "com.reader.Reader.test.mem")
+        XCTAssertEqual(backend.totalCallCount, 0, "constructing the store must not touch the backend")
+
+        XCTAssertNil(store.load(account: "openai"))
+        XCTAssertEqual(backend.readCount, 1)
+        XCTAssertEqual(backend.writeCount, 0)
+
+        let saveResult = try store.update(account: "openai", secret: "sk-test-123")
+        XCTAssertEqual(saveResult, .saved)
+        XCTAssertEqual(store.load(account: "openai"), "sk-test-123")
+        XCTAssertEqual(backend.writeCount, 1)
+        XCTAssertNotNil(backend.storedItems[SecretStore.bundleAccount])
+
+        let noopResult = try store.update(account: "openai", secret: "sk-test-123")
+        XCTAssertEqual(noopResult, .unchanged)
+        XCTAssertEqual(backend.writeCount, 1)
+
+        let removeResult = try store.remove(account: "openai")
+        XCTAssertEqual(removeResult, .removed)
+        XCTAssertNil(store.load(account: "openai"))
+        XCTAssertEqual(backend.writeCount, 2)
+        XCTAssertEqual(backend.removeCount, 0, "empty legacyAccounts skips legacy deletion")
+
+        backend.resetCounts()
+        XCTAssertEqual(backend.totalCallCount, 0)
+    }
+}

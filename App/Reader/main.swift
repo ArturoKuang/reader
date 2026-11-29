@@ -1,5 +1,7 @@
 import AppKit
 
+AppEnvironment.bootstrapProcess()
+
 /// Retained for the process lifetime. NSApplication.delegate does not keep it alive.
 let readerDelegate = AppDelegate()
 

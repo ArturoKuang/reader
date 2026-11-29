@@ -159,7 +159,7 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
 
 @MainActor
 final class AppUpdater: ObservableObject {
-    static let shared = AppUpdater()
+    static let shared = AppUpdater(startBackgroundChecks: AppEnvironment.current.updater == .live)
 
     static let autoCheckDefaultsKey = "reader.autoCheckUpdates"
     static let autoInstallOnQuitDefaultsKey = "reader.autoInstallOnQuit"
@@ -228,9 +228,11 @@ final class AppUpdater: ObservableObject {
             self.autoInstallOnQuit = defaults.bool(forKey: Self.autoInstallOnQuitDefaultsKey)
         }
 
-        Self.cleanupStaleArtifacts()
-        if startBackgroundChecks {
-            rescheduleBackgroundChecks()
+        if AppEnvironment.current.updater == .live {
+            Self.cleanupStaleArtifacts()
+            if startBackgroundChecks {
+                rescheduleBackgroundChecks()
+            }
         }
     }
 
@@ -252,6 +254,7 @@ final class AppUpdater: ObservableObject {
     }
 
     func checkForUpdates(manual: Bool) {
+        guard AppEnvironment.current.updater == .live else { return }
         guard !state.isBusy else { return }
         if manual {
             defaults.removeObject(forKey: Self.skippedBuildDefaultsKey)
@@ -327,6 +330,7 @@ final class AppUpdater: ObservableObject {
 
     /// Downloads, verifies, and extracts a release in the background so it is ready to install on quit or instant restart.
     private func stageUpdateInBackground(_ release: UpdateRelease) {
+        guard AppEnvironment.current.updater == .live else { return }
         guard !state.isBusy else { return }
         state = .downloading(release, nil)
         let cacheRoot = Self.updatesCacheDirectory()
@@ -367,6 +371,7 @@ final class AppUpdater: ObservableObject {
         beforeExit: @escaping @MainActor () -> Void,
         terminate: @escaping @MainActor () -> Void
     ) {
+        guard AppEnvironment.current.updater == .live else { return }
         guard !state.isBusy else { return }
         do {
             try Self.ensureWritableBundle(bundleURL)
@@ -431,6 +436,7 @@ final class AppUpdater: ObservableObject {
 
     /// Called from `NSApplicationDelegate.applicationWillTerminate(_:)` to silently swap a staged update on quit.
     func applyStagedUpdateOnQuitIfNeeded(bundleURL: URL = Bundle.main.bundleURL) {
+        guard AppEnvironment.current.updater == .live else { return }
         guard !hasSpawnedSwapScript, autoInstallOnQuit else { return }
         guard case .readyToInstall(_, let stagedApp) = state else { return }
         guard FileManager.default.fileExists(atPath: stagedApp.path) else { return }

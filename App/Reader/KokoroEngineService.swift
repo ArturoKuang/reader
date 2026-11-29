@@ -65,14 +65,26 @@ actor KokoroEngineService {
     private static let log = Logger(subsystem: "com.reader.Reader", category: "kokoro")
 
     nonisolated static var modelsDirectory: URL {
-        let url = URL(fileURLWithPath: AppPaths.support, isDirectory: true)
-            .appendingPathComponent("KokoroModels", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
+        switch AppEnvironment.current.tts {
+        case .kokoro(let dir):
+            // Read-only model directory in test mode: never attempt to create or modify it.
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        case .systemOnly:
+            return URL(fileURLWithPath: AppEnvironment.current.paths.support, isDirectory: true)
+                .appendingPathComponent("KokoroModels", isDirectory: true)
+        case .live:
+            let url = URL(fileURLWithPath: AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.support), isDirectory: true)
+                .appendingPathComponent("KokoroModels", isDirectory: true)
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
     }
 
     /// True when the ANE-v3 compiled Core ML bundles (with `coremldata.bin`) exist on disk.
     nonisolated static func isModelCachedOnDisk() -> Bool {
+        if AppEnvironment.current.tts == .systemOnly {
+            return false
+        }
         let v3Root = modelsDirectory.appendingPathComponent("kokoro-82m-coreml/ANE-v3", isDirectory: true)
         guard let enumerator = FileManager.default.enumerator(
             at: v3Root,
@@ -185,6 +197,7 @@ actor KokoroEngineService {
 
     /// Quietly warms up Core ML models in the background only if already downloaded on disk.
     func prewarmIfCached(preferredVoiceID: String?) {
+        guard AppEnvironment.current.tts != .systemOnly else { return }
         guard manager == nil, initTask == nil, Self.isModelCachedOnDisk() else { return }
         let voice = KokoroVoiceCatalog.resolve(preferredVoiceID).id
         Task {
@@ -196,6 +209,16 @@ actor KokoroEngineService {
     @discardableResult
     func ensureReady(voiceID: String) async throws -> KokoroAneManager {
         try Task.checkCancellation()
+        switch AppEnvironment.current.tts {
+        case .systemOnly:
+            throw KokoroServiceError.modelUnavailable("Kokoro TTS is disabled in test mode.")
+        case .kokoro:
+            guard Self.isModelCachedOnDisk() else {
+                throw KokoroServiceError.modelUnavailable("Kokoro models are not cached in READER_TEST_KOKORO_MODELS.")
+            }
+        case .live:
+            break
+        }
         let resolvedVoice = KokoroVoiceCatalog.resolve(voiceID).id
         if let manager {
             return manager

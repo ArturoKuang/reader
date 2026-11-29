@@ -5,81 +5,33 @@ import ReaderSync
 
 enum AppPaths {
     static var support: String {
-        if let override = ProcessInfo.processInfo.environment["READER_QA_SUPPORT"], !override.isEmpty {
-            try? FileManager.default.createDirectory(atPath: override, withIntermediateDirectories: true)
-            return override
-        }
-        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Reader", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url.path
+        AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.support)
     }
 
     static var caches: String {
-        if let override = ProcessInfo.processInfo.environment["READER_QA_CACHES"], !override.isEmpty {
-            try? FileManager.default.createDirectory(atPath: override, withIntermediateDirectories: true)
-            return override
-        }
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Reader", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url.path
+        AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.caches)
     }
 
-    static var settingsFile: String { Paths.join(support, "settings.json") }
-    static var indexFile: String { Paths.join(support, "index.json") }
+    static var settingsFile: String { AppEnvironment.current.paths.settingsFile }
+    static var indexFile: String { AppEnvironment.current.paths.indexFile }
 }
 
 enum SettingsStore {
     static let didChangeNotification = Notification.Name("ReaderSettingsDidChange")
-    private static let lock = NSLock()
-    private static var cached: (path: String, settings: AISettings)?
 
     static func load() -> AISettings {
-        let path = AppPaths.settingsFile
-        lock.lock()
-        if let entry = cached, entry.path == path {
-            lock.unlock()
-            return entry.settings
-        }
-        lock.unlock()
-
-        let fs = LocalFileSystem()
-        let decoded: AISettings
-        if let data = try? fs.read(path),
-           let settings = try? JSONDecoder().decode(AISettings.self, from: data) {
-            decoded = settings
-        } else {
-            decoded = .default
-        }
-        lock.lock()
-        cached = (path, decoded)
-        lock.unlock()
-        return decoded
+        AppEnvironment.current.settings.load()
     }
 
     static func save(_ settings: AISettings) {
-        let path = AppPaths.settingsFile
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(settings) else { return }
-        try? LocalFileSystem().write(path, data)
-        lock.lock()
-        cached = (path, settings)
-        lock.unlock()
-        if Thread.isMainThread {
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
-        } else {
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: didChangeNotification, object: nil)
-            }
-        }
+        AppEnvironment.current.settings.save(settings)
     }
 
     /// Detects installed AI CLIs (`claude`, `codex`, `gemini`) and fills in missing or stale paths.
     /// If the current default provider is an API provider with no Keychain key (or a missing CLI),
     /// promotes the first available CLI so models work out of the box.
     static func autoConfigureCLIsInBackground() {
+        guard AppEnvironment.current.allowsCLIDiscovery else { return }
         Task.detached(priority: .utility) {
             let detectedClaude = CLILocator.locate("claude")
             let detectedCodex = CLILocator.locate("codex")
@@ -100,9 +52,9 @@ enum SettingsStore {
                 let defaultUsable: Bool
                 switch updated.defaultProvider {
                 case .openai:
-                    defaultUsable = !(KeychainStore.load(account: "openai")?.isEmpty ?? true)
+                    defaultUsable = !(AppEnvironment.current.secrets.load(account: "openai")?.isEmpty ?? true)
                 case .anthropic:
-                    defaultUsable = !(KeychainStore.load(account: "anthropic")?.isEmpty ?? true)
+                    defaultUsable = !(AppEnvironment.current.secrets.load(account: "anthropic")?.isEmpty ?? true)
                 case .claudeCLI:
                     defaultUsable = updated.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 case .codexCLI:
@@ -131,14 +83,14 @@ enum SettingsStore {
 /// launch (see `SecretStore`), so a new build asks for keychain access once, not once per key
 /// and per read.
 enum KeychainStore {
-    static var service: String { SecretStore.shared.service }
+    static var service: String { AppEnvironment.current.secrets.service }
 
     static func load(account: String) -> String? {
-        SecretStore.shared.load(account: account)
+        AppEnvironment.current.secrets.load(account: account)
     }
 
     static func lookup(account: String) -> SecretLookup {
-        SecretStore.shared.lookup(account: account)
+        AppEnvironment.current.secrets.lookup(account: account)
     }
 
     /// Writes only when the value changed. Returns a line for the Settings status text, or nil
@@ -146,7 +98,7 @@ enum KeychainStore {
     @discardableResult
     static func save(account: String, secret: String) -> String? {
         do {
-            return try SecretStore.shared.update(account: account, secret: secret) == .saved ? "Saved in Keychain" : nil
+            return try AppEnvironment.current.secrets.update(account: account, secret: secret) == .saved ? "Saved in Keychain" : nil
         } catch let error as SecretStoreError {
             return "Couldn't save to Keychain. \(error.message)"
         } catch {
@@ -158,7 +110,7 @@ enum KeychainStore {
     @discardableResult
     static func delete(account: String) -> String? {
         do {
-            return try SecretStore.shared.remove(account: account) == .removed ? "Removed from Keychain" : nil
+            return try AppEnvironment.current.secrets.remove(account: account) == .removed ? "Removed from Keychain" : nil
         } catch let error as SecretStoreError {
             return "Couldn't update Keychain. \(error.message)"
         } catch {
@@ -170,6 +122,7 @@ enum KeychainStore {
 enum CLILocator {
     /// Dock-launched apps do not see a login shell's PATH.
     static func locate(_ name: String) -> String? {
+        guard AppEnvironment.current.allowsCLIDiscovery else { return nil }
         let home = NSHomeDirectory()
         let fm = FileManager.default
         var candidates: [String] = []
@@ -201,6 +154,10 @@ enum CLILocator {
     }
 
     static func resolvedPath(override: String?, name: String) -> String? {
+        guard AppEnvironment.current.allowsCLIDiscovery else {
+            if let override, !override.isEmpty { return override }
+            return nil
+        }
         if let override, !override.isEmpty, FileManager.default.isExecutableFile(atPath: override) {
             return override
         }
@@ -208,6 +165,7 @@ enum CLILocator {
     }
 
     static func loginCommand(_ name: String) -> String? {
+        guard AppEnvironment.current.allowsCLIDiscovery else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-lc", "command -v -- \"$1\"", "_", name]
