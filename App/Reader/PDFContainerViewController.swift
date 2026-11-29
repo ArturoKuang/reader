@@ -1130,16 +1130,28 @@ final class ReaderPDFView: PDFView {
             if event.clickCount == 1, modifiers.isEmpty || modifiers == .shift { clearSelection() }
         }
         super.mouseDown(with: event)
+        // PDFKit on macOS 15+ tracks drags/clicks modally inside super.mouseDown and consumes
+        // leftMouseUp without calling mouseUp(with:). Finish the gesture here when that happened.
+        if mouseDownPoint != nil,
+           let ending = window?.currentEvent ?? NSApp.currentEvent,
+           ending.type == .leftMouseUp {
+            finishPrimaryMouseRelease(with: ending)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
+        finishPrimaryMouseRelease(with: event)
+    }
+
+    private func finishPrimaryMouseRelease(with event: NSEvent) {
+        guard let start = mouseDownPoint else { return }
+        mouseDownPoint = nil
         let point = convert(event.locationInWindow, from: nil)
-        defer { mouseDownPoint = nil }
         let listening = isTTSActive?() == true
         // A drag that selected text is a selection, even when it began or ended on a highlight.
         let slop = listening ? Self.ttsClickSlop : Self.clickSlop
-        let dragged = mouseDownPoint.map { hypot(point.x - $0.x, point.y - $0.y) > slop } ?? false
+        let dragged = hypot(point.x - start.x, point.y - start.y) > slop
         if listening, !dragged, !pressedOnLink, event.clickCount == 1 {
             clearSelection()
             session?.selection = nil
