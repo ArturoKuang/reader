@@ -228,4 +228,63 @@ final class SocketAndReportingTests: XCTestCase {
         XCTAssertTrue(consoleSummary.contains("1/2 passed, 1 failed"))
         XCTAssertTrue(consoleSummary.contains("mac-pdf-sidecar"))
     }
+
+    func testMetricsOutputJSONLAndOutOfOrderSignalsAndRepeatedRecordMetrics() throws {
+        let yaml = """
+        appId: com.reader.Reader
+        name: Perf Repeat Test
+        tags: [perf, pr]
+        ---
+        - repeat:
+            times: 2
+            commands:
+              - launchApp:
+                  clearState: true
+              - openBook
+              - waitForSignal: reader.page.firstDrawn
+              - waitForSignal: reader.bookText.ready
+              - recordMetrics: cold-open
+              - stopApp:
+                  checkLeaks: false
+        """
+        let flow = try FlowParser.parse(yaml: yaml, sourcePath: "perf-open-cold.yaml")
+        let bookFile = tempRoot.appendingPathComponent("text-10p.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: bookFile)
+        let book = CorpusBook(id: "pdf-text-10p", file: "text-10p.pdf", format: .pdf, tier: "S")
+        let flowCase = ExpandedFlowCase(flow: flow, book: book, storage: .sidecar, corpusRoot: tempRoot.path)
+
+        let driver = FakeE2EDriver()
+        // Emit bookText.ready BEFORE page.firstDrawn to prove out-of-order signal waiting succeeds.
+        driver.signalQueue = [
+            SignalEvent(seq: 1, name: "reader.bookText.ready", timestamp: 1.0),
+            SignalEvent(seq: 2, name: "reader.page.firstDrawn", timestamp: 1.1),
+        ]
+        driver.currentMetrics = MetricsSnapshot(timings: [
+            TimingMetric(name: "launch", durationMs: 250.0, timestamp: 1.0),
+            TimingMetric(name: "open.cold", durationMs: 120.0, timestamp: 1.1),
+        ])
+
+        let launcher = FakeAppLauncher(driver: driver)
+        let runner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(defaultTimeoutSeconds: 2.0, pollIntervalSeconds: 0.001, runLeaksBeforeStop: false)
+        )
+        let result = runner.runCase(flowCase)
+        XCTAssertTrue(result.passed, "Expected flow to pass, got error: \(result.errorMessage ?? "nil")")
+        // 2 launches * 2 timings each = 4 collected samples without overwriting across repeat iterations.
+        XCTAssertEqual(result.collectedTimingSamples.count, 4)
+        XCTAssertEqual(result.collectedTimingSamples.filter { $0.name == "open.cold" }.count, 2)
+
+        let metricsOut = tempRoot.appendingPathComponent("perf-samples.jsonl").path
+        let suite = SuiteRunResult(results: [result], totalDurationSeconds: 1.0)
+        try ReaderFlowCLI.writeTimingSamples(suite: suite, to: metricsOut)
+        let text = try String(contentsOfFile: metricsOut, encoding: .utf8)
+        let lines = text.split(separator: "\n")
+        XCTAssertEqual(lines.count, 4)
+        let first = try JSONDecoder().decode(RecordedTimingSample.self, from: Data(lines[0].utf8))
+        XCTAssertEqual(first.bookId, "pdf-text-10p")
+        XCTAssertEqual(first.flow, "perf-open-cold")
+    }
 }

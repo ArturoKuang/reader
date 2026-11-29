@@ -103,6 +103,12 @@ final class PDFFindController {
         if session.sidebar != .searchResults { session.sidebarBeforeSearch = session.sidebar }
         session.sidebar = .searchResults
         document.cancelFindString()
+        AppMetrics.shared.begin(
+            .find,
+            key: session.bookURL.path,
+            document: session.bookURL.path,
+            info: ["kind": "pdf"]
+        )
         document.beginFindString(query, withOptions: .caseInsensitive)
     }
 
@@ -127,6 +133,11 @@ final class PDFFindController {
         }
         publishHits()
         showCurrentMatch()
+        AppMetrics.shared.end(
+            .find,
+            key: session.bookURL.path,
+            extraInfo: ["matches": "\(matches.count)"]
+        )
     }
 
     private func ownsFind(_ notification: Notification) -> Bool {

@@ -201,6 +201,7 @@ final class TTSEngine {
             Task { await svc.prewarmIfCached(preferredVoiceID: preferredVoice) }
         }
         hasEmittedFirstAudio = false
+        AppMetrics.shared.begin(.ttsFirstAudio, key: documentPath ?? "tts", document: documentPath)
 
         generation &+= 1
         let request = generation
@@ -276,6 +277,7 @@ final class TTSEngine {
         isolatedSegments = [:]
         if audioEngine.isRunning { audioEngine.stop() }
         hasEmittedFirstAudio = false
+        AppMetrics.shared.cancel(.ttsFirstAudio, key: documentPath ?? "tts")
         isLoading = false
         let svc = service
         Task { await svc.scheduleIdleUnload() }
@@ -1204,5 +1206,6 @@ final class TTSEngine {
                 "segment": "\(segmentIndex)",
             ]
         )
+        AppMetrics.shared.end(.ttsFirstAudio, key: documentPath ?? "tts", extraInfo: ["engine": engine])
     }
 }

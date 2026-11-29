@@ -81,6 +81,46 @@ public struct FailureEvidence: Sendable {
     }
 }
 
+public struct RecordedTimingSample: Codable, Equatable, Sendable {
+    public var name: String
+    public var durationMs: Double
+    public var timestamp: Double
+    public var document: String?
+    public var info: [String: String]?
+    public var flow: String
+    public var label: String
+    public var bookId: String?
+    public var bookFormat: String?
+    public var bookTier: String?
+    public var storage: String
+
+    public init(
+        name: String,
+        durationMs: Double,
+        timestamp: Double,
+        document: String? = nil,
+        info: [String: String]? = nil,
+        flow: String,
+        label: String,
+        bookId: String? = nil,
+        bookFormat: String? = nil,
+        bookTier: String? = nil,
+        storage: String
+    ) {
+        self.name = name
+        self.durationMs = durationMs
+        self.timestamp = timestamp
+        self.document = document
+        self.info = info
+        self.flow = flow
+        self.label = label
+        self.bookId = bookId
+        self.bookFormat = bookFormat
+        self.bookTier = bookTier
+        self.storage = storage
+    }
+}
+
 public struct FlowCaseResult: Sendable {
     public var flowCase: ExpandedFlowCase
     public var passed: Bool
@@ -92,6 +132,7 @@ public struct FlowCaseResult: Sendable {
     public var memorySamples: [MemorySample]
     public var memoryReport: MemoryGrowthReport?
     public var recordedMetrics: [String: MetricsSnapshot]
+    public var collectedTimingSamples: [RecordedTimingSample]
     public var screenshots: [(name: String, snapshot: WindowSnapshot)]
 
     public init(
@@ -105,6 +146,7 @@ public struct FlowCaseResult: Sendable {
         memorySamples: [MemorySample] = [],
         memoryReport: MemoryGrowthReport? = nil,
         recordedMetrics: [String: MetricsSnapshot] = [:],
+        collectedTimingSamples: [RecordedTimingSample] = [],
         screenshots: [(name: String, snapshot: WindowSnapshot)] = []
     ) {
         self.flowCase = flowCase
@@ -117,6 +159,7 @@ public struct FlowCaseResult: Sendable {
         self.memorySamples = memorySamples
         self.memoryReport = memoryReport
         self.recordedMetrics = recordedMetrics
+        self.collectedTimingSamples = collectedTimingSamples
         self.screenshots = screenshots
     }
 }

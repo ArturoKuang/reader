@@ -60,6 +60,7 @@ Scripts/check.sh core app   # only these
 | `matrix` | `Scripts/matrix-plan.py --check` (pairwise coverage in `testdata/matrix.json`) | `testdata/matrix.json`, `Scripts/matrix-plan.py` |
 | `synce2e` | `Scripts/synce2e.sh` (HTTP fake server with `FAKE_VALIDATE=1`, `FakeServerIntegrationTests`, real Swift↔Phone two-client flow) | `Packages/ReaderSync/`, `apps/mobile/src/sync/`, `apps/mobile/scripts/fake-sync-server.ts`, `docs/sync-design/spec/` |
 | `bench` | `swift test` in `Packages/ReaderBench` + `Scripts/bench.sh` (Release core benchmarks for changed areas vs same-machine baseline) | `Packages/ReaderCore/`, `Packages/ReaderSync/`, `Packages/ReaderBench/`, `perf/`, `Scripts/bench.sh`, `Scripts/perf.sh` |
+| `perf` | `Scripts/perf.sh --app --tier S` (`perf`-tagged E2E flows, 10 reps, `+20%` & `+50 ms` dual-threshold + rerun-once vs same-machine baseline, `xctrace` Time Profiler on failure) | `App/`, `Packages/ReaderCore/`, `Packages/ReaderKokoro/`, `perf/`, `Tests/E2E/flows/perf/`, `Scripts/perf.sh` |
 | `app` | `xcodegen generate` + Debug & Release `xcodebuild` into `build/` + `Scripts/check-release-driver.sh` (~60 s clean) | `App/`, `project.yml`, `Scripts/check-release-driver.sh`, any Swift package |
 | `apptest` | `Scripts/apptest.sh` (hosted `ReaderAppTests`: corpus integration across storage modes, AI fakes, vault edit, Read Aloud, Markdown live reload, broken books, C9.1 deallocation checks) | `App/ReaderAppTests/`, `Scripts/apptest.sh`, `App/Reader/`, `project.yml`, `testdata/` |
 

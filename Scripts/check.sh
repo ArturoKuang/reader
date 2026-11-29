@@ -131,8 +131,8 @@ auto_select() {
       *.md) ;;
       Packages/ReaderCore/*) add core sync bench app; [ "$HAS_PERF" = 1 ] && add perf ;;
       Packages/ReaderSync/*) add sync synce2e bench app ;;
-      Packages/ReaderBench/*|perf/*|Scripts/bench.sh) add bench ;;
-      Scripts/perf.sh) add bench; [ "$HAS_PERF" = 1 ] && add perf ;;
+      Packages/ReaderBench/*|Scripts/bench.sh) add bench ;;
+      perf/*|Scripts/perf.sh) add bench; [ "$HAS_PERF" = 1 ] && add perf ;;
       Tests/E2E/flows/perf/*) [ "$HAS_PERF" = 1 ] && add perf ;;
       Tests/E2E/*|Packages/ReaderE2E/*|Scripts/e2e.sh) [ "$HAS_E2E" = 1 ] && add e2e ;;
       App/ReaderAppTests/*|Scripts/apptest.sh) add apptest ;;
@@ -220,9 +220,9 @@ EOF
         [ "$HAS_PERF" = 1 ] && add perf ;;
       Packages/ReaderSync/*)
         add app apptest bench ;;
-      Packages/ReaderBench/*|perf/*|Scripts/bench.sh)
+      Packages/ReaderBench/*|Scripts/bench.sh)
         add bench ;;
-      Scripts/perf.sh)
+      perf/*|Scripts/perf.sh)
         add bench
         [ "$HAS_PERF" = 1 ] && add perf ;;
       Tests/E2E/flows/perf/*)

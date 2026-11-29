@@ -584,11 +584,21 @@ public struct TimingMetric: Codable, Equatable, Sendable {
     public var name: String
     public var durationMs: Double
     public var timestamp: Double
+    public var document: String?
+    public var info: [String: String]?
 
-    public init(name: String, durationMs: Double, timestamp: Double = 0) {
+    public init(
+        name: String,
+        durationMs: Double,
+        timestamp: Double = 0,
+        document: String? = nil,
+        info: [String: String]? = nil
+    ) {
         self.name = name
         self.durationMs = durationMs
         self.timestamp = timestamp
+        self.document = document
+        self.info = info
     }
 }
 

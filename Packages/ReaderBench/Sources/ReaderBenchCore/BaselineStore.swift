@@ -66,6 +66,7 @@ public struct BaselineFile: Codable, Equatable, Sendable {
     public var gitCommit: String
     public var thresholds: ThresholdPolicy
     public var benchmarks: [String: BaselineEntry]
+    public var appTimings: [String: BaselineEntry]?
 
     public init(
         schemaVersion: Int = 1,
@@ -74,7 +75,8 @@ public struct BaselineFile: Codable, Equatable, Sendable {
         recordedAt: String,
         gitCommit: String,
         thresholds: ThresholdPolicy = .specDefault,
-        benchmarks: [String: BaselineEntry]
+        benchmarks: [String: BaselineEntry],
+        appTimings: [String: BaselineEntry]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.machineKey = machineKey
@@ -83,6 +85,7 @@ public struct BaselineFile: Codable, Equatable, Sendable {
         self.gitCommit = gitCommit
         self.thresholds = thresholds
         self.benchmarks = benchmarks
+        self.appTimings = appTimings
     }
 
     public static func load(from url: URL) throws -> BaselineFile {
@@ -223,26 +226,61 @@ public enum HistoryStore {
         guard !summaries.isEmpty else {
             return "No performance history found for \(machineKey) in \(sourcePath)."
         }
+        let core = summaries.filter { !$0.id.hasPrefix("app.") }
+        let app = summaries.filter { $0.id.hasPrefix("app.") }
+        var sections: [String] = []
+        sections.append("Performance trends for \(machineKey) (\(sourcePath)):")
+        if !core.isEmpty {
+            sections.append(formatTable(title: app.isEmpty ? nil : "Core benchmarks:", items: core, showMemoryAndAllocs: true))
+        }
+        if !app.isEmpty {
+            sections.append(formatTable(title: "App timings:", items: app, showMemoryAndAllocs: false))
+        }
+        return sections.joined(separator: "\n")
+    }
+
+    private static func formatTable(title: String?, items: [TrendSummary], showMemoryAndAllocs: Bool) -> String {
         var lines: [String] = []
-        lines.append("Performance trends for \(machineKey) (\(sourcePath)):")
-        lines.append(
-            "\(padRight("Benchmark", 38)) \(padLeft("Runs", 4)) \(padLeft("First(ms)", 10)) " +
-            "\(padLeft("Last(ms)", 10)) \(padLeft("Min..Max", 14)) \(padLeft("Drift", 8)) " +
-            "\(padLeft("MemΔ(MB)", 10)) \(padLeft("Allocs", 10))"
-        )
-        lines.append(String(repeating: "-", count: 112))
-        for item in summaries {
-            let rangeText = String(format: "%.1f..%.1f", item.minWallP50Ms, item.maxWallP50Ms)
-            let driftText = String(format: "%+.1f%%", item.wallDriftPercent)
-            let memMB = Double(item.latestPeakMemoryDeltaBytes) / (1024.0 * 1024.0)
+        if let title {
+            lines.append("")
+            lines.append(title)
+        }
+        if showMemoryAndAllocs {
             lines.append(
-                "\(padRight(item.id, 38)) \(padLeft(String(item.runCount), 4)) " +
-                "\(padLeft(String(format: "%.2f", item.firstWallP50Ms), 10)) " +
-                "\(padLeft(String(format: "%.2f", item.latestWallP50Ms), 10)) " +
-                "\(padLeft(rangeText, 14)) \(padLeft(driftText, 8)) " +
-                "\(padLeft(String(format: "%.2f", memMB), 10)) " +
-                "\(padLeft(String(item.latestAllocationCount), 10))"
+                "\(padRight("Benchmark", 38)) \(padLeft("Runs", 4)) \(padLeft("First(ms)", 10)) " +
+                "\(padLeft("Last(ms)", 10)) \(padLeft("Min..Max", 14)) \(padLeft("Drift", 8)) " +
+                "\(padLeft("MemΔ(MB)", 10)) \(padLeft("Allocs", 10))"
             )
+            lines.append(String(repeating: "-", count: 112))
+            for item in items {
+                let rangeText = String(format: "%.1f..%.1f", item.minWallP50Ms, item.maxWallP50Ms)
+                let driftText = String(format: "%+.1f%%", item.wallDriftPercent)
+                let memMB = Double(item.latestPeakMemoryDeltaBytes) / (1024.0 * 1024.0)
+                lines.append(
+                    "\(padRight(item.id, 38)) \(padLeft(String(item.runCount), 4)) " +
+                    "\(padLeft(String(format: "%.2f", item.firstWallP50Ms), 10)) " +
+                    "\(padLeft(String(format: "%.2f", item.latestWallP50Ms), 10)) " +
+                    "\(padLeft(rangeText, 14)) \(padLeft(driftText, 8)) " +
+                    "\(padLeft(String(format: "%.2f", memMB), 10)) " +
+                    "\(padLeft(String(item.latestAllocationCount), 10))"
+                )
+            }
+        } else {
+            lines.append(
+                "\(padRight("Interval", 42)) \(padLeft("Runs", 4)) \(padLeft("First(ms)", 10)) " +
+                "\(padLeft("Last(ms)", 10)) \(padLeft("Min..Max", 16)) \(padLeft("Drift", 8))"
+            )
+            lines.append(String(repeating: "-", count: 96))
+            for item in items {
+                let rangeText = String(format: "%.1f..%.1f", item.minWallP50Ms, item.maxWallP50Ms)
+                let driftText = String(format: "%+.1f%%", item.wallDriftPercent)
+                lines.append(
+                    "\(padRight(item.id, 42)) \(padLeft(String(item.runCount), 4)) " +
+                    "\(padLeft(String(format: "%.2f", item.firstWallP50Ms), 10)) " +
+                    "\(padLeft(String(format: "%.2f", item.latestWallP50Ms), 10)) " +
+                    "\(padLeft(rangeText, 16)) \(padLeft(driftText, 8))"
+                )
+            }
         }
         return lines.joined(separator: "\n")
     }

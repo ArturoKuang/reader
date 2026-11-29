@@ -1,0 +1,104 @@
+appId: com.reader.Reader
+name: Performance — warm open and interactive timings (Tier S)
+tags: [perf, pr]
+books:
+  ids: [pdf-text-10p, epub-v3-nav, markdown-journal]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+# Seed the book text cache on first open, then close the window.
+- openBook
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 20
+- waitForSignal:
+    signal: reader.bookText.ready
+    timeout: 20
+- tapOn:
+    menu: [File, Close]
+# 10 warm opens in one launch with book text cache populated (spec §7.8).
+- repeat:
+    times: 10
+    commands:
+      - openBook
+      - waitForSignal:
+          signal: reader.page.firstDrawn
+          timeout: 20
+      - waitForSignal:
+          signal: reader.bookText.ready
+          timeout: 20
+      - tapOn:
+          menu: [File, Close]
+# Re-open once to measure page.turn, find, annotations.paint, save, and tts.firstAudio.
+- openBook
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 20
+# 10 page turns (5 forward + 5 back).
+- repeat:
+    times: 5
+    commands:
+      - tapOn:
+          menu: [Go, Next Page]
+      - tapOn:
+          menu: [Go, Previous Page]
+# 10 fresh finds (alternating queries so each triggers a fresh search).
+- tapOn:
+    menu: [Edit, Find]
+- repeat:
+    times: 5
+    commands:
+      - eraseText
+      - inputText: "${book.quote}"
+      - pressKey:
+          key: return
+      - eraseText
+      - inputText: "the"
+      - pressKey:
+          key: return
+- pressKey:
+    key: escape
+# 10 highlight paints + 10 saves (alternating colors so every highlight triggers repaint + sidecar write).
+- repeat:
+    times: 5
+    commands:
+      - selectQuote: ${book.quote}
+      - tapOn:
+          menu: [Tools, Highlight Yellow]
+      - waitForSignal:
+          signal: reader.annotations.painted
+          timeout: 10
+      - pressKey:
+          key: s
+          modifiers: [cmd]
+      - waitForSignal:
+          signal: reader.sidecar.saved
+          timeout: 10
+      - selectQuote: ${book.quote}
+      - tapOn:
+          menu: [Tools, Highlight Green]
+      - waitForSignal:
+          signal: reader.annotations.painted
+          timeout: 10
+      - pressKey:
+          key: s
+          modifiers: [cmd]
+      - waitForSignal:
+          signal: reader.sidecar.saved
+          timeout: 10
+# Read Aloud first audio (system voice in test mode).
+- repeat:
+    times: 3
+    commands:
+      - tapOn:
+          menu: [Tools, Read Aloud]
+      - waitForSignal:
+          signal: reader.tts.firstAudio
+          timeout: 15
+      - tapOn:
+          id: tts-close-button
+- recordMetrics: warm-suite
+- stopApp:
+    checkLeaks: false
+- assertBookUnchanged

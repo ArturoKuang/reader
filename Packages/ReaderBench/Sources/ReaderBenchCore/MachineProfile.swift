@@ -98,6 +98,21 @@ public struct MachineProfile: Codable, Equatable, Sendable {
         )
     }
 
+    public static func isVirtualMachine(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        if let override = environment["READER_BENCH_IS_VM"]?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if override == "1" || override.lowercased() == "true" { return true }
+            if override == "0" || override.lowercased() == "false" { return false }
+        }
+        return sysctlInt32("kern.hv_vmm_present") == 1
+    }
+
+    private static func sysctlInt32(_ name: String) -> Int32? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return nil }
+        return value
+    }
+
     private static func sysctlString(_ name: String) -> String? {
         var size: size_t = 0
         guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }

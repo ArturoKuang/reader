@@ -6,6 +6,16 @@ extension PDFContainerViewController {
     // MARK: - Annotations & Rotations
 
     func refreshAnnotations() {
+        let docPath = session.bookURL.path
+        if !AppMetrics.shared.hasActive(.annotationsPaint, key: docPath),
+           !session.highlights.isEmpty || !session.notes.isEmpty {
+            AppMetrics.shared.begin(
+                .annotationsPaint,
+                key: docPath,
+                document: docPath,
+                info: ["kind": "pdf"]
+            )
+        }
         applyDisplayedRotations()
         // A rotated page moves its text without scrolling.
         ttsOverlay.needsDisplay = true
@@ -36,8 +46,17 @@ extension PDFContainerViewController {
         ReaderSignals.emit(
             ReaderSignals.annotationsPainted,
             object: self,
-            document: session.bookURL.path,
+            document: docPath,
             info: [
+                "kind": "pdf",
+                "highlights": "\(session.highlights.count)",
+                "notes": "\(session.notes.count)",
+            ]
+        )
+        AppMetrics.shared.end(
+            .annotationsPaint,
+            key: docPath,
+            extraInfo: [
                 "kind": "pdf",
                 "highlights": "\(session.highlights.count)",
                 "notes": "\(session.notes.count)",
@@ -67,20 +86,59 @@ extension PDFContainerViewController {
         }
     }
 
+    func handlePageDrawn() {
+        emitFirstDrawnIfNeeded()
+        let docPath = session.bookURL.path
+        if AppMetrics.shared.hasActive(.pageTurn, key: docPath) {
+            AppMetrics.shared.end(
+                .pageTurn,
+                key: docPath,
+                extraInfo: ["page": "\(displayedPageNumber())"]
+            )
+        }
+    }
+
+    func beginPageTurnMetric(direction: String) {
+        let docPath = session.bookURL.path
+        AppMetrics.shared.begin(
+            .pageTurn,
+            key: docPath,
+            document: docPath,
+            info: ["kind": "pdf", "direction": direction]
+        )
+    }
+
+    func finishPageTurnAfterPageChanged() {
+        let docPath = session.bookURL.path
+        if AppMetrics.shared.hasActive(.pageTurn, key: docPath) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                AppMetrics.shared.end(
+                    .pageTurn,
+                    key: docPath,
+                    extraInfo: ["page": "\(self.displayedPageNumber())"]
+                )
+            }
+        }
+    }
+
     func emitFirstDrawnIfNeeded() {
         guard !didEmitFirstDrawn,
               pdfView.document != nil,
               !pdfView.visiblePages.isEmpty else { return }
         didEmitFirstDrawn = true
+        let page = "\(displayedPageNumber())"
+        let docPath = session.bookURL.path
         ReaderSignals.emit(
             ReaderSignals.pageFirstDrawn,
             object: self,
-            document: session.bookURL.path,
+            document: docPath,
             info: [
                 "kind": "pdf",
-                "page": "\(displayedPageNumber())",
+                "page": page,
             ]
         )
+        AppMetrics.shared.endOpen(document: docPath, extraInfo: ["page": page])
     }
 
     func applyDisplayedRotations() {
@@ -148,11 +206,17 @@ extension PDFContainerViewController {
 
     func nextPage() {
         noteUserNavigation()
+        if pdfView.canGoToNextPage {
+            beginPageTurnMetric(direction: "next")
+        }
         pdfView.goToNextPage(nil)
     }
 
     func previousPage() {
         noteUserNavigation()
+        if pdfView.canGoToPreviousPage {
+            beginPageTurnMetric(direction: "previous")
+        }
         pdfView.goToPreviousPage(nil)
     }
 
