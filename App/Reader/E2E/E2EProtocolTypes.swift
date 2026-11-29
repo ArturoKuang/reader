@@ -190,6 +190,18 @@ struct E2EMenuResult: Codable, Sendable {
 struct E2EOpenBookResult: Codable, Sendable {
     var opened: Bool
     var path: String
+    var error: String?
+}
+
+struct E2EOpenURLResult: Codable, Sendable {
+    var opened: Bool
+    var url: String
+}
+
+struct E2ELinkVaultResult: Codable, Sendable {
+    var linked: Bool
+    var path: String
+    var notice: String?
 }
 
 struct E2ESelectQuoteResult: Codable, Sendable {
@@ -242,6 +254,10 @@ struct E2EDocumentState: Codable, Sendable {
     var storageMode: String?
     var isDirty: Bool
     var error: String?
+    var firstHighlightID: String?
+    var lastHighlightID: String?
+    var needsReanchor: Bool?
+    var notice: String?
 }
 
 struct E2EAppState: Codable, Sendable {
@@ -250,6 +266,11 @@ struct E2EAppState: Codable, Sendable {
     var idle: E2EIdleState
     var windows: [E2EWindowInfo]
     var documents: [E2EDocumentState]
+    var lastError: String?
+    var panes: Int?
+    var activePane: Int?
+    var ttsStatus: String?
+    var syncState: String?
 }
 
 struct E2EWindowSnapshot: Codable, Sendable {

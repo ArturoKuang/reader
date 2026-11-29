@@ -1,0 +1,62 @@
+appId: com.reader.Reader
+name: Bookmarks, marks, and Back/Forward across books
+tags: [pr, navigation]
+books:
+  ids: [pdf-text-10p]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- assertState:
+    page: 1
+- pressKey:
+    key: d
+    modifiers: [cmd]
+- assertState:
+    bookmarks: 1
+- pressKey: m
+- pressKey: a
+- assertState:
+    marks: 1
+- pressKey: m
+- pressKey:
+    key: a
+    modifiers: [shift]
+- tapOn:
+    menu: [Go, Next Page]
+- assertState:
+    page: 2
+- pressKey: "`"
+- pressKey: a
+- assertState:
+    page: 1
+- tapOn:
+    menu: [Go, Back]
+- assertState:
+    page: 2
+- tapOn:
+    menu: [Go, Forward]
+- assertState:
+    page: 1
+- runFlow: common/save-sidecar.yaml
+- assertSidecar:
+    bookmarks: 1
+    marks: 1
+- tapOn:
+    menu: [File, Close]
+- assertState:
+    documents: 0
+- openBook:
+    bookId: pdf-outline
+- waitForSignal:
+    signal: reader.page.firstDrawn
+    timeout: 15
+- pressKey: "`"
+- pressKey:
+    key: a
+    modifiers: [shift]
+- assertState:
+    panes: 2
+- stopApp
+- assertBookUnchanged

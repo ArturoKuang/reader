@@ -1,0 +1,15 @@
+# Leaks allowlist for Reader Mac E2E flows (testing spec §7.9.2).
+#
+# Format (one rule per line; blank lines and leading '#' comments are ignored):
+#   <stack-frame-substring> # <reason>
+#   re:<regex> # <reason>
+#
+# Policy:
+#   - ONLY allowlist leaks originating inside Apple system frameworks that are
+#     actually observed under `leaks --list <pid>` on macOS.
+#   - NEVER allowlist leaks in Reader's own code (`Reader`, `ReaderCore`,
+#     `ReaderSync`). Fix Reader leaks at the source.
+
+__22+[NSSavePanel _warmUp]_block_invoke # macOS 26.2 AppKit one-time NSSavePanel warmup leaks _NSIdleTimer and block (176 bytes)
+com.apple.ax.MauiTTSSupport # macOS 26.2 system TTS Maui voice loader leaks 96B in loadVQQuantizedCepFile
+DCSCopyTextDefinition # macOS 26.2 DictionaryServices one-time active dictionary cache leaks 48B DCSDictionary in DCSEnvironment::cachedDictionariesInfo (Reader releases returned CFStringRef via __bridge_transfer in DictionaryBridge.m)

@@ -1,0 +1,29 @@
+appId: com.reader.Reader
+name: Side-by-side panes (open, switch focus, close one)
+tags: [pr, panes]
+books:
+  ids: [pdf-text-10p, epub-v3-nav]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- assertState:
+    panes: 1
+    activePane: 0
+- tapOn:
+    menu: [View, Split Side by Side]
+- assertState:
+    panes: 2
+- tapOn:
+    menu: [View, Focus Next Pane]
+- assertState:
+    panes: 2
+    activePane: 1
+- tapOn:
+    menu: [File, Close]
+- assertState:
+    panes: 1
+    activePane: 0
+- stopApp
+- assertBookUnchanged

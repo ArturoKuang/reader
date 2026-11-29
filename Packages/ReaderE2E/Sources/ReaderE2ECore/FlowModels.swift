@@ -260,6 +260,12 @@ public struct StateAssertion: Equatable, Sendable {
     public var isDirty: Bool?
     public var error: String?
     public var appearance: AppearanceMode?
+    public var panes: Int?
+    public var activePane: Int?
+    public var ttsStatus: String?
+    public var syncState: String?
+    public var needsReanchor: Bool?
+    public var notice: String?
 
     public init(
         windows: Int? = nil,
@@ -275,7 +281,13 @@ public struct StateAssertion: Equatable, Sendable {
         storageMode: String? = nil,
         isDirty: Bool? = nil,
         error: String? = nil,
-        appearance: AppearanceMode? = nil
+        appearance: AppearanceMode? = nil,
+        panes: Int? = nil,
+        activePane: Int? = nil,
+        ttsStatus: String? = nil,
+        syncState: String? = nil,
+        needsReanchor: Bool? = nil,
+        notice: String? = nil
     ) {
         self.windows = windows
         self.documents = documents
@@ -291,6 +303,12 @@ public struct StateAssertion: Equatable, Sendable {
         self.isDirty = isDirty
         self.error = error
         self.appearance = appearance
+        self.panes = panes
+        self.activePane = activePane
+        self.ttsStatus = ttsStatus
+        self.syncState = syncState
+        self.needsReanchor = needsReanchor
+        self.notice = notice
     }
 }
 
@@ -329,11 +347,13 @@ public enum FlowStepKind: Equatable, Sendable {
     case scroll(direction: ScrollDirection, times: Int, target: Selector?)
     case scrollUntilVisible(element: Selector, direction: ScrollDirection, timeout: Double, maxAttempts: Int)
     case runFlow(file: String?, inlineSteps: [FlowStep]?, env: [String: String])
-    case repeatSteps(times: Int?, whileCondition: RepeatWhileCondition?, maxIterations: Int, commands: [FlowStep])
+    case repeatSteps(times: Int?, timesExpression: String? = nil, whileCondition: RepeatWhileCondition?, maxIterations: Int, commands: [FlowStep])
     case takeScreenshot(name: String, window: String?)
 
     // Reader steps
-    case openBook(path: String?, timeout: Double?)
+    case openBook(path: String?, bookId: String? = nil, expectError: Bool = false, timeout: Double?)
+    case openURL(url: String, timeout: Double?)
+    case linkVault(path: String?)
     case selectQuote(quote: String, prefix: String?, suffix: String?, occurrence: Int?, timeout: Double?)
     case waitForSignal(name: String, timeout: Double?)
     case assertSidecar(SidecarAssertion)

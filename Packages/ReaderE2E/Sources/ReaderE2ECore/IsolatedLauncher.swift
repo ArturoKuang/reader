@@ -126,7 +126,24 @@ public protocol AppLauncher: Sendable {
 
     func refreshBookHash(session: inout IsolatedSession, bookPath: String) throws
 
+    func stageAdditionalBook(session: inout IsolatedSession, sourcePath: String) throws -> String
+
     func cleanup(session: IsolatedSession, keepEvidence: Bool)
+}
+
+public extension AppLauncher {
+    func stageAdditionalBook(session: inout IsolatedSession, sourcePath: String) throws -> String {
+        let fm = FileManager.default
+        let extraDir = session.booksDir + "/extra"
+        try fm.createDirectory(atPath: extraDir, withIntermediateDirectories: true)
+        let fileName = URL(fileURLWithPath: sourcePath).lastPathComponent
+        let destPath = extraDir + "/" + fileName
+        if !fm.fileExists(atPath: destPath) {
+            try fm.copyItem(atPath: sourcePath, toPath: destPath)
+        }
+        session.trackedBookHashes[destPath] = try BookHasher.sha256(at: destPath)
+        return destPath
+    }
 }
 
 /// Computes a deterministic SHA-256 hex digest for either a file or a directory package (e.g. `.reader`).
@@ -325,7 +342,11 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             childEnv["MallocStackLogging"] = "1"
         }
         for (k, v) in env {
-            childEnv[k] = v
+            if k == "MallocStackLogging" && (v == "0" || v.isEmpty || v.lowercased() == "false") {
+                childEnv.removeValue(forKey: "MallocStackLogging")
+            } else {
+                childEnv[k] = v
+            }
         }
         process.environment = childEnv
 

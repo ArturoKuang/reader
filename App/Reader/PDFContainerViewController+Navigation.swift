@@ -159,15 +159,32 @@ extension PDFContainerViewController {
     func goBack() -> Bool {
         guard pdfView.canGoBack else { return false }
         noteUserNavigation()
-        pdfView.goBack(nil)
+        pdfView.goBack(pdfView)
         return true
     }
 
     func goForward() -> Bool {
         guard pdfView.canGoForward else { return false }
         noteUserNavigation()
-        pdfView.goForward(nil)
+        pdfView.goForward(pdfView)
         return true
+    }
+
+    func tearDown() {
+        ttsScrollTimer?.invalidate()
+        ttsScrollTimer = nil
+        findController = nil
+        NotificationCenter.default.removeObserver(self)
+        session.unwatchAnnotations(self)
+        lookupPopover.close()
+        contactHost?.view.removeFromSuperview()
+        contactHost = nil
+        for annotation in annotations {
+            annotation.page?.removeAnnotation(annotation)
+        }
+        annotations.removeAll()
+        highlightIDs.removeAll()
+        pdfView.removeFromSuperview()
     }
 
     /// Prefer the 1-based page stored on the mark, not PDFKit's 0-based index or

@@ -59,6 +59,7 @@ struct VaultBookSettingsForm: View {
         }
         .padding(20)
         .frame(width: 400)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.vaultSettingsSheet)
         .onAppear {
             notesDraft = session.vaultNotesFolder

@@ -32,6 +32,7 @@ struct SyncStatusChipView: View {
             statusPopover
                 .padding(14)
                 .frame(width: 280)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AccessibilityID.syncStatusPopover)
         }
     }

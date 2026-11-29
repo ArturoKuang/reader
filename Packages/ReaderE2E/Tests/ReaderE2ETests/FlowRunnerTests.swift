@@ -320,4 +320,85 @@ final class FlowRunnerTests: XCTestCase {
         )
         XCTAssertTrue(missingSidecar.passed)
     }
+
+    func testOpenURLLinkVaultBrokenBookAndVariantEditResolution() throws {
+        let v1URL = tempRoot.appendingPathComponent("book-v1.md")
+        let v2URL = tempRoot.appendingPathComponent("book-v2.md")
+        try "# Edition 1\nOriginal quote.\n".write(to: v1URL, atomically: true, encoding: .utf8)
+        try "# Edition 2\nPreface.\nOriginal quote.\n".write(to: v2URL, atomically: true, encoding: .utf8)
+
+        let v1Book = CorpusBook(
+            id: "md-v1",
+            file: "book-v1.md",
+            format: .markdown,
+            tier: "S",
+            variants: ["newEdition": "md-v2"]
+        )
+        let v2Book = CorpusBook(
+            id: "md-v2",
+            file: "book-v2.md",
+            format: .markdown,
+            tier: "S"
+        )
+        let brokenBook = CorpusBook(
+            id: "md-broken",
+            file: "broken.md",
+            format: .markdown,
+            tier: "S",
+            expect: CorpusExpect(opens: false)
+        )
+        try Data([0xFF, 0xFE, 0x00]).write(to: tempRoot.appendingPathComponent("broken.md"))
+
+        let flow = try FlowParser.parse(yaml: """
+        name: Deep link, vault, variant, and broken book
+        tags: [pr]
+        storage: [sidecar]
+        ---
+        - launchApp:
+            clearState: true
+        - openBook:
+            bookId: md-broken
+            expectError: true
+        - openBook
+        - linkVault: ${scratch.dir}/vault/${book.stem}
+        - openURL: "reader://open?path=${book.path.encoded}&id=h_1"
+        - editBookFile:
+            variant: newEdition
+        - assertBookUnchanged
+        """, sourcePath: "deep-link-vault.yaml")
+
+        let driver = FakeE2EDriver()
+        var openCount = 0
+        driver.openBookHandler = { path in
+            openCount += 1
+            if path.contains("broken.md") {
+                return OpenBookResult(opened: false, path: path, error: "Corrupted file")
+            }
+            return OpenBookResult(opened: true, path: path)
+        }
+        let launcher = FakeAppLauncher(driver: driver, baseTmpDir: tempRoot.path)
+        let runner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(runLeaksBeforeStop: false)
+        )
+        let flowCase = ExpandedFlowCase(
+            flow: flow,
+            book: v1Book,
+            storage: .sidecar,
+            corpusRoot: tempRoot.path,
+            manifestBooks: [v1Book, v2Book, brokenBook]
+        )
+        let result = runner.runCase(flowCase)
+        XCTAssertTrue(result.passed, "Expected flow to pass, got: \(result.errorMessage ?? "nil")")
+        XCTAssertEqual(openCount, 2)
+        XCTAssertEqual(driver.recordedLinkedVaults.count, 1)
+        XCTAssertTrue(driver.recordedLinkedVaults[0].hasSuffix("/vault/book-v1"))
+        XCTAssertEqual(driver.recordedOpenedURLs.count, 1)
+        XCTAssertTrue(driver.recordedOpenedURLs[0].hasPrefix("reader://open?path="))
+        XCTAssertTrue(driver.recordedOpenedURLs[0].hasSuffix("&id=h_1"))
+        // Original corpus v1 file must remain byte-for-byte unchanged after editBookFile(variant:)
+        XCTAssertEqual(try String(contentsOf: v1URL, encoding: .utf8), "# Edition 1\nOriginal quote.\n")
+    }
 }

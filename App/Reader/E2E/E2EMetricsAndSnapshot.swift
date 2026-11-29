@@ -204,13 +204,33 @@ enum E2EMetricsAndSnapshot {
         let docs = collectDocumentStates()
         let effective = NSApp.appearance ?? NSApp.effectiveAppearance
         let appearanceName = effective.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
+        let activeController = E2EWebAndSelection.activeReaderController(windowName: nil)
+        let paneCount = activeController?.readingPanes.count
+        let activePaneIdx = activeController?.paneHost.activeIndex
+        let ttsStatus: String? = activeController.map { ctrl in
+            MainActor.assumeIsolated {
+                switch ctrl.tts.state.status {
+                case .idle: return "idle"
+                case .playing: return "playing"
+                case .paused: return "paused"
+                }
+            }
+        }
+        let syncState: String? = AppEnvironment.current.sync == .disabled
+            ? nil
+            : MainActor.assumeIsolated { SyncController.shared.status.state.rawValue }
 
         return E2EAppState(
             pid: getpid(),
             appearance: appearanceName,
             idle: E2EIdleTracker.shared.currentIdleState(),
             windows: windowInfos,
-            documents: docs
+            documents: docs,
+            lastError: E2EWebAndSelection.lastOpenError,
+            panes: paneCount,
+            activePane: activePaneIdx,
+            ttsStatus: ttsStatus,
+            syncState: syncState
         )
     }
 
@@ -250,42 +270,51 @@ enum E2EMetricsAndSnapshot {
     }
 
     static func metrics(completion: @escaping (E2EMetricsSnapshot) -> Void) {
-        let timings = readRecordedTimings()
-        let processes = collectProcessFootprints()
+        // Flush pending CoreAnimation layer/window removals to WindowServer and yield briefly on
+        // the main run loop so deferred NSWindow/PDFTilePool surface teardowns finish before
+        // sampling task_vm_info.phys_footprint.
+        CATransaction.flush()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            // Release empty malloc magazine pages back to the kernel without touching live/leaked
+            // allocations so phys_footprint reflects retained memory rather than allocator caching.
+            malloc_zone_pressure_relief(nil, 0)
+            let timings = readRecordedTimings()
+            let processes = collectProcessFootprints()
 
-        guard let controller = E2EWebAndSelection.activeReaderController(windowName: nil),
-              let webController = controller.webController,
-              let webView = webController.webView,
-              webController.spineLoaded else {
-            completion(E2EMetricsSnapshot(
-                timings: timings,
-                processes: processes,
-                domNodeCount: nil,
-                highlightElementCount: nil
-            ))
-            return
-        }
-
-        let body = """
-        return {
-          domNodeCount: document.querySelectorAll('*').length,
-          highlightElementCount: document.querySelectorAll("span[class^='reader-hl-']").length
-        };
-        """
-        webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { result in
-            DispatchQueue.main.async {
-                var domCount: Int?
-                var hlCount: Int?
-                if case .success(let raw) = result, let dict = raw as? [String: Any] {
-                    domCount = (dict["domNodeCount"] as? NSNumber)?.intValue
-                    hlCount = (dict["highlightElementCount"] as? NSNumber)?.intValue
-                }
+            guard let controller = E2EWebAndSelection.activeReaderController(windowName: nil),
+                  let webController = controller.webController,
+                  let webView = webController.webView,
+                  webController.spineLoaded else {
                 completion(E2EMetricsSnapshot(
                     timings: timings,
                     processes: processes,
-                    domNodeCount: domCount,
-                    highlightElementCount: hlCount
+                    domNodeCount: nil,
+                    highlightElementCount: nil
                 ))
+                return
+            }
+
+            let body = """
+            return {
+              domNodeCount: document.querySelectorAll('*').length,
+              highlightElementCount: document.querySelectorAll("span[class^='reader-hl-']").length
+            };
+            """
+            webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { result in
+                DispatchQueue.main.async {
+                    var domCount: Int?
+                    var hlCount: Int?
+                    if case .success(let raw) = result, let dict = raw as? [String: Any] {
+                        domCount = (dict["domNodeCount"] as? NSNumber)?.intValue
+                        hlCount = (dict["highlightElementCount"] as? NSNumber)?.intValue
+                    }
+                    completion(E2EMetricsSnapshot(
+                        timings: timings,
+                        processes: processes,
+                        domNodeCount: domCount,
+                        highlightElementCount: hlCount
+                    ))
+                }
             }
         }
     }
@@ -364,7 +393,11 @@ enum E2EMetricsAndSnapshot {
             sidecarFolder: sidecarFolder,
             storageMode: storageMode,
             isDirty: (document?.isDocumentEdited ?? false) || session.sidecarNeedsWrite,
-            error: loadError
+            error: loadError,
+            firstHighlightID: session.highlights.first?.id,
+            lastHighlightID: session.highlights.last?.id,
+            needsReanchor: session.needsReanchor,
+            notice: session.notice
         )
     }
 

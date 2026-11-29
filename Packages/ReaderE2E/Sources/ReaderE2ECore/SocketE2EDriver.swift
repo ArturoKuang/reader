@@ -74,6 +74,14 @@ public final class SocketE2EDriver: E2EDriver, @unchecked Sendable {
         try send(.openBook, params: ["path": WireJSON(.string(path))])
     }
 
+    public func openURL(url: String) throws -> OpenURLResult {
+        try send(.openURL, params: ["url": WireJSON(.string(url))])
+    }
+
+    public func linkVault(path: String) throws -> LinkVaultResult {
+        try send(.linkVault, params: ["path": WireJSON(.string(path))])
+    }
+
     public func selectQuote(
         quote: String,
         prefix: String?,

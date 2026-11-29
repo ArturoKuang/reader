@@ -62,6 +62,8 @@ public enum E2ECommandName: String, Codable, Equatable, Sendable, CaseIterable {
     case text
     case menu
     case openBook
+    case openURL
+    case linkVault
     case selectQuote
     case web
     case signals
@@ -355,10 +357,34 @@ public struct MenuResult: Codable, Equatable, Sendable {
 public struct OpenBookResult: Codable, Equatable, Sendable {
     public var opened: Bool
     public var path: String
+    public var error: String?
 
-    public init(opened: Bool, path: String) {
+    public init(opened: Bool, path: String, error: String? = nil) {
         self.opened = opened
         self.path = path
+        self.error = error
+    }
+}
+
+public struct OpenURLResult: Codable, Equatable, Sendable {
+    public var opened: Bool
+    public var url: String
+
+    public init(opened: Bool, url: String) {
+        self.opened = opened
+        self.url = url
+    }
+}
+
+public struct LinkVaultResult: Codable, Equatable, Sendable {
+    public var linked: Bool
+    public var path: String
+    public var notice: String?
+
+    public init(linked: Bool, path: String, notice: String? = nil) {
+        self.linked = linked
+        self.path = path
+        self.notice = notice
     }
 }
 
@@ -473,6 +499,10 @@ public struct DocumentState: Codable, Equatable, Sendable {
     public var storageMode: String?
     public var isDirty: Bool
     public var error: String?
+    public var firstHighlightID: String?
+    public var lastHighlightID: String?
+    public var needsReanchor: Bool?
+    public var notice: String?
 
     public init(
         bookPath: String,
@@ -487,7 +517,11 @@ public struct DocumentState: Codable, Equatable, Sendable {
         sidecarFolder: String? = nil,
         storageMode: String? = nil,
         isDirty: Bool = false,
-        error: String? = nil
+        error: String? = nil,
+        firstHighlightID: String? = nil,
+        lastHighlightID: String? = nil,
+        needsReanchor: Bool? = nil,
+        notice: String? = nil
     ) {
         self.bookPath = bookPath
         self.kind = kind
@@ -502,11 +536,16 @@ public struct DocumentState: Codable, Equatable, Sendable {
         self.storageMode = storageMode
         self.isDirty = isDirty
         self.error = error
+        self.firstHighlightID = firstHighlightID
+        self.lastHighlightID = lastHighlightID
+        self.needsReanchor = needsReanchor
+        self.notice = notice
     }
 
     private enum CodingKeys: String, CodingKey {
         case bookPath, kind, page, pageCount, highlights, notes, words, marks, bookmarks
         case sidecarFolder, storageMode, isDirty, error
+        case firstHighlightID, lastHighlightID, needsReanchor, notice
     }
 
     public init(from decoder: Decoder) throws {
@@ -524,6 +563,10 @@ public struct DocumentState: Codable, Equatable, Sendable {
         storageMode = try c.decodeIfPresent(String.self, forKey: .storageMode)
         isDirty = try c.decodeIfPresent(Bool.self, forKey: .isDirty) ?? false
         error = try c.decodeIfPresent(String.self, forKey: .error)
+        firstHighlightID = try c.decodeIfPresent(String.self, forKey: .firstHighlightID)
+        lastHighlightID = try c.decodeIfPresent(String.self, forKey: .lastHighlightID)
+        needsReanchor = try c.decodeIfPresent(Bool.self, forKey: .needsReanchor)
+        notice = try c.decodeIfPresent(String.self, forKey: .notice)
     }
 }
 
@@ -533,23 +576,39 @@ public struct AppState: Codable, Equatable, Sendable {
     public var idle: IdleState
     public var windows: [WindowInfo]
     public var documents: [DocumentState]
+    public var lastError: String?
+    public var panes: Int?
+    public var activePane: Int?
+    public var ttsStatus: String?
+    public var syncState: String?
 
     public init(
         pid: Int32? = nil,
         appearance: AppearanceMode? = nil,
         idle: IdleState = IdleState(),
         windows: [WindowInfo] = [],
-        documents: [DocumentState] = []
+        documents: [DocumentState] = [],
+        lastError: String? = nil,
+        panes: Int? = nil,
+        activePane: Int? = nil,
+        ttsStatus: String? = nil,
+        syncState: String? = nil
     ) {
         self.pid = pid
         self.appearance = appearance
         self.idle = idle
         self.windows = windows
         self.documents = documents
+        self.lastError = lastError
+        self.panes = panes
+        self.activePane = activePane
+        self.ttsStatus = ttsStatus
+        self.syncState = syncState
     }
 
     private enum CodingKeys: String, CodingKey {
         case pid, appearance, idle, windows, documents
+        case lastError, panes, activePane, ttsStatus, syncState
     }
 
     public init(from decoder: Decoder) throws {
@@ -559,6 +618,11 @@ public struct AppState: Codable, Equatable, Sendable {
         idle = try c.decodeIfPresent(IdleState.self, forKey: .idle) ?? IdleState()
         windows = try c.decodeIfPresent([WindowInfo].self, forKey: .windows) ?? []
         documents = try c.decodeIfPresent([DocumentState].self, forKey: .documents) ?? []
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        panes = try c.decodeIfPresent(Int.self, forKey: .panes)
+        activePane = try c.decodeIfPresent(Int.self, forKey: .activePane)
+        ttsStatus = try c.decodeIfPresent(String.self, forKey: .ttsStatus)
+        syncState = try c.decodeIfPresent(String.self, forKey: .syncState)
     }
 }
 
@@ -666,6 +730,8 @@ public protocol E2EDriver: Sendable {
     func text(string: String) throws -> TextResult
     func menu(path: [String]) throws -> MenuResult
     func openBook(path: String) throws -> OpenBookResult
+    func openURL(url: String) throws -> OpenURLResult
+    func linkVault(path: String) throws -> LinkVaultResult
     func selectQuote(quote: String, prefix: String?, suffix: String?, occurrence: Int?) throws -> SelectQuoteResult
     func web(script: String, window: String?) throws -> WebQueryResult
     func signals(since: Int) throws -> SignalsResult

@@ -35,11 +35,11 @@ final class PDFContainerViewController: NSViewController {
     var ttsScrollTimer: Timer?
     private weak var observedClip: NSClipView?
     private var observesScrolling = false
-    private var findController: PDFFindController?
-    private var contactHost: NSHostingController<ContactSheetView>?
+    var findController: PDFFindController?
+    var contactHost: NSHostingController<ContactSheetView>?
     var annotations: [PDFAnnotation] = []
     var highlightIDs: [ObjectIdentifier: String] = [:]
-    private let lookupPopover = LookupPopoverController()
+    let lookupPopover = LookupPopoverController()
 
     var didRestorePosition = false
     var didFinishOpeningLayout = false

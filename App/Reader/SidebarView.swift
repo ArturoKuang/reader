@@ -115,6 +115,7 @@ struct SidebarView: View {
                     }
                 }
                 .padding(8)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AccessibilityID.sidebarNotice)
             }
             switch session.sidebar {

@@ -37,6 +37,8 @@ final class FakeE2EDriver: E2EDriver, @unchecked Sendable {
     var recordedTexts: [String] = []
     var recordedMenus: [[String]] = []
     var recordedOpenedBooks: [String] = []
+    var recordedOpenedURLs: [String] = []
+    var recordedLinkedVaults: [String] = []
     var recordedQuotes: [String] = []
     var recordedPresses: [String] = []
     var recordedClicks: [(ref: String?, count: Int, button: ClickButton)] = []
@@ -48,6 +50,7 @@ final class FakeE2EDriver: E2EDriver, @unchecked Sendable {
     var metricsHandler: (() throws -> MetricsSnapshot)?
     var snapshotHandler: ((String?) throws -> SnapshotResult)?
     var selectQuoteHandler: ((String, String?, String?, Int?) throws -> SelectQuoteResult)?
+    var openBookHandler: ((String) throws -> OpenBookResult)?
 
     var currentTree = ElementTreeResult(windows: [
         WindowTree(
@@ -147,8 +150,26 @@ final class FakeE2EDriver: E2EDriver, @unchecked Sendable {
         lock.lock()
         recordedCommands.append("openBook:\(path)")
         recordedOpenedBooks.append(path)
+        let handler = openBookHandler
         lock.unlock()
+        if let handler { return try handler(path) }
         return OpenBookResult(opened: true, path: path)
+    }
+
+    func openURL(url: String) throws -> OpenURLResult {
+        lock.lock()
+        recordedCommands.append("openURL:\(url)")
+        recordedOpenedURLs.append(url)
+        lock.unlock()
+        return OpenURLResult(opened: true, url: url)
+    }
+
+    func linkVault(path: String) throws -> LinkVaultResult {
+        lock.lock()
+        recordedCommands.append("linkVault:\(path)")
+        recordedLinkedVaults.append(path)
+        lock.unlock()
+        return LinkVaultResult(linked: true, path: path, notice: "Linked")
     }
 
     func selectQuote(quote: String, prefix: String?, suffix: String?, occurrence: Int?) throws -> SelectQuoteResult {

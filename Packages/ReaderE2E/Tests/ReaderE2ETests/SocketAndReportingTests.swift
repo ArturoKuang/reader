@@ -59,6 +59,12 @@ final class SocketAndReportingTests: XCTestCase {
             case "openBook":
                 let p = req.params["path"]?.value.string ?? ""
                 return E2EResponseEnvelope(id: req.id, ok: true, result: WireJSON(.object(["opened": .bool(true), "path": .string(p)])))
+            case "openURL":
+                let u = req.params["url"]?.value.string ?? ""
+                return E2EResponseEnvelope(id: req.id, ok: true, result: WireJSON(.object(["opened": .bool(true), "url": .string(u)])))
+            case "linkVault":
+                let p = req.params["path"]?.value.string ?? ""
+                return E2EResponseEnvelope(id: req.id, ok: true, result: WireJSON(.object(["linked": .bool(true), "path": .string(p)])))
             case "selectQuote":
                 let q = req.params["quote"]?.value.string ?? ""
                 return E2EResponseEnvelope(id: req.id, ok: true, result: WireJSON(.object(["selected": .bool(true), "matchedText": .string(q), "page": .number(2)])))
@@ -109,6 +115,8 @@ final class SocketAndReportingTests: XCTestCase {
         XCTAssertTrue(try driver.text(string: "hello").inserted)
         XCTAssertTrue(try driver.menu(path: ["File", "Save"]).invoked)
         XCTAssertEqual(try driver.openBook(path: "/tmp/a.pdf").path, "/tmp/a.pdf")
+        XCTAssertTrue(try driver.openURL(url: "reader://open?path=/tmp/a.pdf").opened)
+        XCTAssertTrue(try driver.linkVault(path: "/tmp/vault/book").linked)
         XCTAssertEqual(try driver.selectQuote(quote: "fox", prefix: nil, suffix: nil, occurrence: 1).page, 2)
         XCTAssertEqual(try driver.web(script: "1+2", window: nil).value.value.int, 3)
         XCTAssertEqual(try driver.signals(since: 0).signals.first?.name, "reader.page.firstDrawn")

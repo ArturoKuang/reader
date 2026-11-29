@@ -1,0 +1,26 @@
+appId: com.reader.Reader
+name: Quit with unsaved edits flushes to disk
+tags: [pr, persistence]
+books:
+  ids: [pdf-text-10p]
+storage: [sidecar]
+---
+- launchApp:
+    clearState: true
+- runFlow: common/open-book.yaml
+- selectQuote: ${book.quote}
+- tapOn:
+    id: highlight-color-2
+- assertState:
+    highlights: 1
+    isDirty: true
+- stopApp
+- assertSidecar:
+    highlights: 1
+    highlightColor: 2
+- launchApp
+- runFlow: common/open-book.yaml
+- assertState:
+    highlights: 1
+- stopApp
+- assertBookUnchanged

@@ -92,6 +92,16 @@ final class E2EDriverRouter {
                     }
                 }
 
+            case "openURL":
+                let url = try requireStringParam("url", in: request.params)
+                let result = try E2EDeepLinkAndVault.openURL(urlString: url)
+                finish(try ok(request.id, result))
+
+            case "linkVault":
+                let path = try requireStringParam("path", in: request.params)
+                let result = try E2EDeepLinkAndVault.linkVault(path: path)
+                finish(try ok(request.id, result))
+
             case "selectQuote":
                 let quote = try requireStringParam("quote", in: request.params)
                 let prefix = stringParam("prefix", in: request.params)

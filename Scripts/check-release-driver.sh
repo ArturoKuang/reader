@@ -20,7 +20,7 @@ if [ ! -f "$MAIN_BINARY" ]; then
   exit 1
 fi
 
-FORBIDDEN_PATTERN='READER_E2E_SOCKET|E2ESocketServer|E2EDriverRouter|E2ETreeWalker|E2EInputActions|E2EWebAndSelection|E2EMetricsAndSnapshot|E2EIdleTracker'
+FORBIDDEN_PATTERN='READER_E2E_SOCKET|E2ESocketServer|E2EDriverRouter|E2ETreeWalker|E2EInputActions|E2EWebAndSelection|E2EMetricsAndSnapshot|E2EIdleTracker|E2EDeepLinkAndVault'
 
 BINARIES=()
 while IFS= read -r candidate; do
