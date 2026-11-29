@@ -50,6 +50,9 @@ enum WebTTSScript {
       const planned = new Map();
       let last = null;
       let active = null;
+      // The line follow-text last decided about, so a line is scrolled to once.
+      let handledLine = null;
+      let bottomInset = 0;
 
       window.__readerTTSActive = false;
       window.__readerTTSProgrammaticUntil = 0;
@@ -184,26 +187,44 @@ enum WebTTSScript {
         return range.getClientRects()[0] || null;
       }
 
-      // The bounding box of a long sentence is taller than the band, so use its first line.
-      function anchorRect(a) {
-        if (!a) return null;
-        if (a.wordRange) return lineRect(a.wordRange);
+      // The bounding box of a long sentence is taller than a line, so use its first one.
+      // A word without a rect keeps the last anchor; only a jump settles for the sentence.
+      function anchorRect(a, intent) {
+        if (a.wordRange) {
+          const word = lineRect(a.wordRange);
+          if (word) return word;
+        }
+        if (a.hasWord && intent !== "recenter") return null;
         return a.sentRange ? (a.sentRange.getClientRects()[0] || lineRect(a.sentRange)) : null;
       }
 
-      function reveal(a, force, smooth) {
-        const rect = anchorRect(a);
+      // Mirrors TTSFollowPlanner in ReaderCore: "follow" scrolls once per line and only
+      // outside the center deadzone, "recenter" always centers, "none" never scrolls.
+      const DEADZONE = 0.12, SETTLE = 2;
+
+      function reveal(a, intent, smooth) {
+        if (!a || (intent !== "follow" && intent !== "recenter")) return false;
+        const rect = anchorRect(a, intent);
         if (!rect) return false;
-        const low = 72, high = window.innerHeight - 170;
-        const wideLayout = document.documentElement.scrollWidth > window.innerWidth + 4;
-        const offX = wideLayout && (rect.left < 0 || rect.right > window.innerWidth);
-        if (!force && rect.top >= low && rect.bottom <= high && !offX) return true;
+        const line = { section: a.section, mid: window.scrollY + rect.top + rect.height / 2, height: rect.height };
+        if (intent === "follow" && handledLine && handledLine.section === line.section
+            && Math.abs(handledLine.mid - line.mid) <= Math.max(handledLine.height, line.height) * 0.5) return true;
+        handledLine = line;
+
+        const doc = document.scrollingElement || document.documentElement;
+        const height = window.innerHeight;
+        const offX = doc.scrollWidth > window.innerWidth + 4 && (rect.left < 0 || rect.right > window.innerWidth);
+        const left = offX ? Math.max(0, window.scrollX + rect.left - 24) : window.scrollX;
+        // Two-page EPUB flows into columns one screen tall, so a visible line stays where it is.
+        const columns = getComputedStyle(document.body).columnCount !== "auto";
+        const visible = rect.top >= 0 && rect.bottom <= height - bottomInset;
+        const fromCenter = line.mid - (window.scrollY + height * 0.5);
+        const rest = columns ? visible : intent === "follow" && Math.abs(fromCenter) <= height * DEADZONE;
+        const maxY = Math.max(0, doc.scrollHeight - height);
+        const top = rest ? window.scrollY : Math.min(maxY, Math.max(0, line.mid - height * 0.5));
+        if (Math.abs(top - window.scrollY) <= SETTLE && Math.abs(left - window.scrollX) <= SETTLE) return true;
         window.__readerTTSProgrammaticUntil = performance.now() + 600;
-        window.scrollTo({
-          top: Math.max(0, window.scrollY + rect.top - window.innerHeight * 0.36),
-          left: offX ? Math.max(0, window.scrollX + rect.left - 24) : window.scrollX,
-          behavior: smooth ? "smooth" : "auto"
-        });
+        window.scrollTo({ top, left, behavior: smooth ? "smooth" : "auto" });
         return true;
       }
 
@@ -234,7 +255,7 @@ enum WebTTSScript {
         if (a && a.wordRange) CSS.highlights.set("tts-word", new Highlight(a.wordRange)); else CSS.highlights.delete("tts-word");
       }
 
-      function apply(args, scroll) {
+      function apply(args, intent) {
         const data = dataFor(args.sectionIndex);
         if (!data || data.stale) {
           // The previous sentence is no longer the active one, so it must not stay painted.
@@ -243,22 +264,25 @@ enum WebTTSScript {
           return data ? "stale" : "missing";
         }
         active = {
+          section: args.sectionIndex,
+          hasWord: args.wordLen > 0,
           sentRange: rangeFor(data, args.sentStart, args.sentLen),
           wordRange: args.wordLen > 0 ? rangeFor(data, args.wordStart, args.wordLen) : null
         };
         paint(active);
-        if (scroll) reveal(active, false, true);
+        reveal(active, intent, true);
         return "ok";
       }
 
-      window.readerTTSHighlight = function (sectionIndex, sentStart, sentLen, wordStart, wordLen, autoScroll) {
+      window.readerTTSHighlight = function (sectionIndex, sentStart, sentLen, wordStart, wordLen, intent) {
         last = { sectionIndex, sentStart, sentLen, wordStart, wordLen };
-        return apply(last, autoScroll === true);
+        return apply(last, intent);
       };
 
       window.readerTTSClear = function () {
         last = null;
         active = null;
+        handledLine = null;
         if (hasHighlights) { CSS.highlights.delete("tts-sentence"); CSS.highlights.delete("tts-word"); }
         const layer = document.getElementById("reader-tts-layer");
         if (layer) layer.textContent = "";
@@ -267,7 +291,7 @@ enum WebTTSScript {
       // Painting or replacing the article rewrites text nodes. Drop the table and repaint.
       window.readerTTSInvalidate = function () {
         cache.clear();
-        if (last) apply(last, false);
+        if (last) apply(last, "none");
       };
 
       window.readerTTSReset = function () {
@@ -277,11 +301,12 @@ enum WebTTSScript {
 
       window.readerTTSScrollToActive = function (animated) {
         if (!active) return false;
-        return reveal(active, true, animated === true);
+        return reveal(active, "recenter", animated === true);
       };
 
       window.readerTTSSetBottomInset = function (px) {
         window.__readerTTSActive = px > 0;
+        bottomInset = Math.max(0, px);
         document.body.style.paddingBottom = px > 0 ? (px + 40) + "px" : "";
       };
 

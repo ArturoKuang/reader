@@ -254,8 +254,8 @@ final class TTSEngine {
 
     // MARK: - Transport
 
-    func speakFrom(chapterIndex: Int, segmentIndex: Int, utf16Offset: Int) {
-        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: false)
+    func speakFrom(chapterIndex: Int, segmentIndex: Int, utf16Offset: Int, cause: TTSRepaintCause = .jump) {
+        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: false, cause: cause)
     }
 
     func togglePlayPause() {
@@ -264,7 +264,7 @@ final class TTSEngine {
 
     func pause() {
         guard state.isPresented, state.status == .playing else { return }
-        refreshFromPlaybackClock(forceHighlight: false)
+        refreshFromPlaybackClock(forceHighlight: false, cause: nil)
         state.status = .paused
         state.statusDetail = nil
         stopSyncTimer()
@@ -303,7 +303,7 @@ final class TTSEngine {
                 needsSynthesisOnResume = true
             }
         }
-        speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset)
+        speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset, cause: .advance)
     }
 
     /// Skips wall-clock seconds at the current speed.
@@ -331,7 +331,8 @@ final class TTSEngine {
             segment: target.segmentIndex,
             offset: target.charOffset,
             play: state.status == .playing,
-            preservePrefetch: false
+            preservePrefetch: false,
+            cause: .jump
         )
     }
 
@@ -392,7 +393,8 @@ final class TTSEngine {
             segment: segmentIndex,
             offset: utf16Offset,
             play: state.status == .playing,
-            preservePrefetch: false
+            preservePrefetch: false,
+            cause: .repaint
         )
     }
 
@@ -497,7 +499,7 @@ final class TTSEngine {
         return nil
     }
 
-    private func move(chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool) {
+    private func move(chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool, cause: TTSRepaintCause) {
         guard state.isPresented else { return }
         cancelSpeech(cancelPrefetch: !preservePrefetch)
         guard let position = speakablePosition(chapter: chapter, segment: segment, offset: offset) else {
@@ -515,7 +517,7 @@ final class TTSEngine {
         state.status = play ? .playing : .paused
         needsSynthesisOnResume = !play
         resetElapsed()
-        highlight()
+        highlight(cause)
         if play {
             beginSynthesizingCurrentSegment()
         } else {
@@ -743,7 +745,7 @@ final class TTSEngine {
                 activeTimingIndex = 0
                 utf16Offset = firstWord.utf16Range.location
                 wordRange = firstWord.utf16Range.nsRange
-                highlight()
+                highlight(.advance)
             }
 
             playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
@@ -780,7 +782,7 @@ final class TTSEngine {
             return
         }
         let length = chapters[chapterIndex].segments[segmentIndex].utf16Length
-        move(chapter: chapterIndex, segment: segmentIndex, offset: length, play: true, preservePrefetch: true)
+        move(chapter: chapterIndex, segment: segmentIndex, offset: length, play: true, preservePrefetch: true, cause: .advance)
     }
 
     private func schedulePrefetch(afterChapter chapter: Int, segment: Int) {
@@ -906,7 +908,7 @@ final class TTSEngine {
         needsSynthesisOnResume = true
         stopSyncTimer()
         guard state.isPresented, state.status == .playing else { return }
-        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: true)
+        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: true, cause: .repaint)
     }
 
     // MARK: - Word Highlight & Elapsed Time Sync
@@ -941,7 +943,8 @@ final class TTSEngine {
         syncTimer = nil
     }
 
-    private func refreshFromPlaybackClock(forceHighlight: Bool) {
+    /// A nil `cause` paints without ever scrolling, for the last refresh before a pause.
+    private func refreshFromPlaybackClock(forceHighlight: Bool, cause: TTSRepaintCause? = .advance) {
         guard state.status == .playing,
               let clip = currentClip,
               chapters.indices.contains(chapterIndex),
@@ -955,7 +958,7 @@ final class TTSEngine {
             let timing = clip.timings[idx]
             utf16Offset = timing.utf16Range.location
             wordRange = timing.utf16Range.nsRange
-            highlight()
+            highlight(cause)
             shouldPublish = true
         }
 
@@ -995,12 +998,13 @@ final class TTSEngine {
         publish()
     }
 
-    private func highlight() {
+    private func highlight(_ cause: TTSRepaintCause?) {
         guard chapters.indices.contains(chapterIndex), chapters[chapterIndex].segments.indices.contains(segmentIndex) else { return }
         let chapter = chapters[chapterIndex]
+        let intent = cause?.scrollIntent(isPlaying: state.status == .playing, followEnabled: state.autoScrollEnabled) ?? .none
         bridge?.applyTTSHighlight(
             chapter: chapter, segment: chapter.segments[segmentIndex],
-            wordRangeInSegment: wordRange, autoScroll: state.autoScrollEnabled
+            wordRangeInSegment: wordRange, intent: intent
         )
     }
 

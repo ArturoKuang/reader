@@ -24,6 +24,8 @@ final class PDFContainerViewController: NSViewController {
     var ttsSessionActive = false
     var ttsProgrammaticUntil = Date.distantPast
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
+    var ttsFollowPlanner = TTSFollowPlanner()
+    var ttsScrollTimer: Timer?
     private var observesLiveScroll = false
     private var observesClipBounds = false
     private var matches: [PDFSelection] = []
@@ -341,6 +343,8 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func applyDisplayMode() {
+        // Re-laying out the pages is not the reader scrolling away from the voice.
+        if ttsSessionActive { beginTTSProgrammaticScroll() }
         switch (session.continuous, session.twoPages) {
         case (true, false): pdfView.displayMode = .singlePageContinuous
         case (false, false): pdfView.displayMode = .singlePage
@@ -878,6 +882,8 @@ final class PDFContainerViewController: NSViewController {
     @objc private func pageChanged() {
         overlay.needsLayout = true
         refreshPaneTitle()
+        // A page turn the voice did not make detaches follow-text, even if nothing scrolled.
+        reportUserScrollIfNeeded()
         guard publishesPosition else { return }
         // A mark or vault-link restore is still waiting; keep the 1-based page
         // already written onto the session so the subtitle does not flash the
@@ -915,6 +921,7 @@ final class PDFContainerViewController: NSViewController {
 
     /// Trackpad and wheel gestures are always the user's, even inside the bridge's own scroll window.
     @objc private func userBeganScrolling() {
+        cancelTTSScrollAnimation()
         reportUserScrollIfNeeded(always: true)
     }
 

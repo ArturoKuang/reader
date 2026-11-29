@@ -49,7 +49,10 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     var ttsBottomInset: CGFloat = 0
     var ttsActiveHighlight: TTSWebHighlight?
     /// The spine item a single-page EPUB is loading so the voice can continue there.
-    var ttsPendingSection: Int?
+    /// Set while a page loads because the voice moved to a section the old page lacked.
+    var ttsPendingScroll: TTSPendingScroll?
+    /// The spine items in the current single or two-page document.
+    var loadedSpineIndices: Set<Int> = []
     var ttsViewport: (section: Int, offset: Int)?
     private var lastSelectionRect: NSRect?
     private let lookupPopover = LookupPopoverController()
@@ -291,6 +294,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     }
 
     private func scrollPage(forward: Bool) {
+        userNavigatedDuringTTS()
         let direction = forward ? 1 : -1
         let check = forward ? "window.scrollY + window.innerHeight >= document.body.scrollHeight - 8" : "window.scrollY <= 8"
         webView?.evaluateJavaScript("window.scrollBy(0, window.innerHeight * 0.9 * \(direction)); \(check)") { [weak self] result, _ in
@@ -328,6 +332,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         handleVisibilityHidden()
         let host = NSHostingController(rootView: WebContactSheet(session: session) { [weak self] index in
             self?.session.setSidebar(.thumbnails)
+            self?.userNavigatedDuringTTS()
             self?.showSection(index: index)
             (self?.view.window?.windowController as? ReaderWindowController)?.applyChrome()
         })
@@ -398,8 +403,15 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         }
     }
 
-    func nextPage() { showSection(index: min(session.page, max(session.pageCount - 1, 0))) }
-    func previousPage() { showSection(index: max(session.page - 2, 0)) }
+    func nextPage() {
+        userNavigatedDuringTTS()
+        showSection(index: min(session.page, max(session.pageCount - 1, 0)))
+    }
+
+    func previousPage() {
+        userNavigatedDuringTTS()
+        showSection(index: max(session.page - 2, 0))
+    }
     override func viewDidLayout() {
         super.viewDidLayout()
         guard let window = view.window, let constraint = stripTop else { return }
@@ -531,6 +543,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     }
 
     func reveal(_ position: ReadingPosition) {
+        userNavigatedDuringTTS()
         if session.isMarkdown, let anchor = position.cfi.flatMap({ MarkdownAnchor(value: $0) }) {
             applySection(anchor.sectionIndex)
             scrollToAnchor(anchor.anchorID)
@@ -561,6 +574,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
     func consumePendingJump() {
         guard spineLoaded else { return }
+        if session.pendingAnchor != nil || session.pendingReaderLink != nil { userNavigatedDuringTTS() }
         if let anchor = session.pendingAnchor {
             session.pendingAnchor = nil
             scrollToAnchor(anchor)
@@ -793,7 +807,10 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             openWikiLink(target: relativeTarget(url.path), heading: url.fragment)
         case "file":
             // An EPUB link to another chapter.
-            if let index = session.epub?.spine.firstIndex(where: { url.path.hasSuffix("/" + $0.href) }) { showSection(index: index) }
+            if let index = session.epub?.spine.firstIndex(where: { url.path.hasSuffix("/" + $0.href) }) {
+                userNavigatedDuringTTS()
+                showSection(index: index)
+            }
         default:
             break
         }
@@ -846,7 +863,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if body["kind"] as? String == "tts-manual-scroll" {
-            onManualScrollDuringTTS?()
+            userNavigatedDuringTTS()
             return
         }
         if body["kind"] as? String == "dismiss-bar" {
@@ -1135,20 +1152,23 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
     private func loadSpine(generation: Int) {
         guard let epub = session.epub, let webView else { return }
-        displayedSpineIndex = min(max(session.page - 1, 0), max(epub.spine.count - 1, 0))
+        // An inactive pane does not write the shared page, so a load the voice asked for names its own.
+        let requested = ttsPendingScroll?.section ?? session.page - 1
+        let target = min(max(requested, 0), max(epub.spine.count - 1, 0))
+        displayedSpineIndex = target
         let items: [EPUBSpineItem]
         if session.continuous {
             items = epub.spine
+            loadedSpineIndices = Set(epub.spine.indices)
         } else if session.twoPages {
-            let start = max(session.page - 1, 0)
-            items = Array(epub.spine.dropFirst(start).prefix(2))
+            items = Array(epub.spine.dropFirst(target).prefix(2))
+            loadedSpineIndices = Set(target..<(target + items.count))
         } else {
-            let index = min(max(session.page - 1, 0), max(epub.spine.count - 1, 0))
-            items = [epub.spine[index]]
-            displayedSpineIndex = index
+            items = [epub.spine[target]]
+            loadedSpineIndices = [target]
             if publishesPosition {
-                session.sectionTitle = epub.spine[index].title
-                session.updatePage(index + 1, count: epub.spine.count, section: epub.spine[index].title)
+                session.sectionTitle = epub.spine[target].title
+                session.updatePage(target + 1, count: epub.spine.count, section: epub.spine[target].title)
             }
         }
         let columns = session.twoPages && !session.continuous ? "column-count: 2; column-gap: 32px; height: 100vh;" : ""
@@ -1161,7 +1181,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             let chapter = placements.indices.contains(index) ? placements[index].chapter : nil
             body += "<section id=\"spine-\(escapeHTML(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
         }
-        let target = min(max(session.page - 1, 0), max(epub.spine.count - 1, 0))
         applySection(target)
         let appearance = epubAppearance()
         let css = """

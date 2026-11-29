@@ -16,6 +16,8 @@ final class PDFTTSOverlay: NSView {
         /// One rect per line, in `page` coordinates.
         var sentence: [NSRect]
         var word: [NSRect]
+        /// A word is being spoken, even if PDFKit gave no rects for it.
+        var expectsWord: Bool
     }
 
     weak var pdfView: PDFView?

@@ -47,7 +47,7 @@ extension PDFContainerViewController: TTSDocumentBridge {
 
     // MARK: Highlight
 
-    func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, autoScroll: Bool) {
+    func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, intent: TTSScrollIntent) {
         guard case .pdf(let pageIndex, let range) = segment.locator, let page = pdfView.document?.page(at: pageIndex) else {
             ttsOverlay.highlight = nil
             return
@@ -63,17 +63,21 @@ extension PDFContainerViewController: TTSDocumentBridge {
         let word = wordRangeInSegment.map {
             lineRects(of: segment.locator.sourceRange(forSegmentRange: TTSUTF16Range($0)).nsRange, on: page)
         } ?? []
-        ttsOverlay.highlight = PDFTTSOverlay.Highlight(page: page, sentence: sentence, word: word)
-        if autoScroll { revealTTSHighlight(force: false, animated: true) }
+        ttsOverlay.highlight = PDFTTSOverlay.Highlight(
+            page: page, sentence: sentence, word: word, expectsWord: wordRangeInSegment != nil
+        )
+        revealTTSHighlight(intent, animated: true)
     }
 
     func clearTTSHighlight() {
         ttsOverlay.highlight = nil
         ttsSentenceCache = nil
+        ttsFollowPlanner.reset()
+        cancelTTSScrollAnimation()
     }
 
     func scrollToActiveTTSHighlight(animated: Bool) {
-        revealTTSHighlight(force: true, animated: animated)
+        revealTTSHighlight(.recenter, animated: animated)
     }
 
     func setTTSBottomInset(_ inset: CGFloat) {
@@ -104,9 +108,20 @@ extension PDFContainerViewController: TTSDocumentBridge {
         onManualScrollDuringTTS?()
     }
 
-    /// Moves the active line to about 36% from the top when it left the reading band.
-    private func revealTTSHighlight(force: Bool, animated: Bool) {
-        guard let highlight = ttsOverlay.highlight, let line = highlight.word.first ?? highlight.sentence.first else { return }
+    /// Stops a follow animation where it is, so it cannot override the reader's own scrolling.
+    func cancelTTSScrollAnimation() {
+        ttsScrollTimer?.invalidate()
+        ttsScrollTimer = nil
+    }
+
+    /// Centers the spoken line when `TTSFollowPlanner` says the intent calls for it.
+    private func revealTTSHighlight(_ intent: TTSScrollIntent, animated: Bool) {
+        guard intent != .none, let highlight = ttsOverlay.highlight, let document = pdfView.document else { return }
+        // A word without rects keeps the last anchor; only a jump settles for the sentence.
+        let fallback = intent == .recenter || !highlight.expectsWord ? highlight.sentence.first : nil
+        guard let line = highlight.word.first ?? fallback else { return }
+        let identity = TTSFollowLine(container: document.index(for: highlight.page), mid: line.midY, height: line.height)
+        guard ttsFollowPlanner.wants(intent, line: identity) else { return }
         let continuous = pdfView.displayMode == .singlePageContinuous || pdfView.displayMode == .twoUpContinuous
         if !continuous, !pdfView.visiblePages.contains(highlight.page) {
             beginTTSProgrammaticScroll()
@@ -115,31 +130,61 @@ extension PDFContainerViewController: TTSDocumentBridge {
         }
         guard let rect = ttsOverlay.viewRects([line], on: highlight.page).first,
               let clip = enclosingScrollClip(in: pdfView) else { return }
-        let height = ttsOverlay.bounds.height
-        guard height > 0 else { return }
-        let inBand = rect.minY >= height * 0.18 && rect.maxY <= height * 0.65
-        guard force || !inBand else { return }
+        // Clip coordinates already account for flipping and scroll view magnification.
+        let middle = clip.convert(NSPoint(x: rect.midX, y: rect.midY), from: ttsOverlay)
+        let axis = scrollAxis(of: clip)
+        guard let offset = ttsFollowPlanner.plan(
+            intent, line: identity, lineMidY: axis.contentY(middle.y), viewport: axis.viewport
+        ) else { return }
+        scroll(clip, toY: axis.originY(forOffset: offset), animated: animated)
+    }
 
-        let delta = rect.minY - height * 0.36
-        var origin = clip.bounds.origin
-        origin.y += (clip.documentView?.isFlipped ?? true) ? delta : -delta
-        origin = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin
-        guard abs(origin.y - clip.bounds.origin.y) > 0.5 else { return }
-
-        beginTTSProgrammaticScroll()
-        let scroll = clip.enclosingScrollView
-        if animated {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.35
-                context.allowsImplicitAnimation = true
-                clip.animator().setBoundsOrigin(origin)
-            } completionHandler: {
-                scroll?.reflectScrolledClipView(clip)
-            }
-        } else {
-            clip.setBoundsOrigin(origin)
-            scroll?.reflectScrolledClipView(clip)
+    /// The origins that keep the document in view, with room to lift its end above the player.
+    /// `constrainBoundsRect` and `setBoundsOrigin` are not used: PDFKit's clip view shifts both by the inset.
+    private func scrollAxis(of clip: NSClipView) -> TTSScrollAxis {
+        let bounds = clip.bounds
+        let document = clip.documentView?.frame ?? bounds
+        let insets = clip.contentInsets
+        let before = clip.isFlipped ? insets.top : insets.bottom
+        let after = clip.isFlipped ? insets.bottom : insets.top
+        var lowest = document.minY - before
+        var highest = document.maxY - bounds.height + after
+        // A document that fits does not scroll.
+        if document.height <= bounds.height || highest < lowest {
+            lowest = bounds.origin.y
+            highest = bounds.origin.y
         }
+        return TTSScrollAxis(
+            originY: bounds.origin.y, viewportHeight: bounds.height,
+            minOriginY: lowest, maxOriginY: highest, isFlipped: clip.isFlipped
+        )
+    }
+
+    private func scroll(_ clip: NSClipView, toY target: CGFloat, animated: Bool) {
+        cancelTTSScrollAnimation()
+        beginTTSProgrammaticScroll()
+        func move(to y: CGFloat) {
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            clip.enclosingScrollView?.reflectScrolledClipView(clip)
+        }
+        guard animated else { return move(to: target) }
+        let origin = clip.bounds.origin.y
+        let began = Date()
+        var expected = origin
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self, weak clip] timer in
+            MainActor.assumeIsolated {
+                // Something else moved the view, so it is no longer the voice's to move.
+                guard let self, let clip, abs(clip.bounds.origin.y - expected) <= 1 else { return timer.invalidate() }
+                let progress = min(Date().timeIntervalSince(began) / 0.35, 1)
+                let eased = progress * progress * (3 - 2 * progress)
+                self.beginTTSProgrammaticScroll()
+                move(to: origin + (target - origin) * eased)
+                expected = clip.bounds.origin.y
+                if progress >= 1 { self.cancelTTSScrollAnimation() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        ttsScrollTimer = timer
     }
 
     // MARK: Geometry
