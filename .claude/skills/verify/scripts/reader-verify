@@ -1,0 +1,1038 @@
+#!/usr/bin/env python3
+"""
+reader-verify: Isolated verification driver CLI for Reader (macOS).
+
+Drives a Debug Reader.app build over its in-app READER_E2E Unix domain socket
+with strict scratch isolation (READER_TEST_MODE=1, unique bundle ID, isolated
+HOME/CFFIXED_USER_HOME/READER_QA_ROOT), SHA-256 book immutability checks, and
+evidence preservation under <repo>/.verify-evidence/<run-id>/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import pathlib
+import plistlib
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime
+from typing import Any
+
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+EVIDENCE_ROOT = REPO_ROOT / ".verify-evidence"
+CURRENT_RUN_FILE = EVIDENCE_ROOT / "current-run"
+MANIFEST_PATH = REPO_ROOT / "testdata" / "corpus" / "manifest.json"
+DEFAULT_DERIVED = pathlib.Path(os.environ.get("READER_VERIFY_DERIVED", str(REPO_ROOT / "build")))
+TMP_ROOT = pathlib.Path(os.environ.get("READER_QA_TMP_ROOT", "/private/tmp")).resolve()
+
+
+class E2EError(RuntimeError):
+    """Raised on E2E socket transport or driver protocol errors."""
+
+
+def fail(msg: str, code: int = 1) -> None:
+    print(f"FAIL: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def now_iso() -> str:
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def resolve_app_bundle(explicit: str | None = None) -> pathlib.Path:
+    candidates: list[pathlib.Path] = []
+    if explicit:
+        candidates.append(pathlib.Path(explicit).expanduser())
+    if os.environ.get("READER_VERIFY_APP"):
+        candidates.append(pathlib.Path(os.environ["READER_VERIFY_APP"]).expanduser())
+    candidates.extend([
+        DEFAULT_DERIVED / "Build" / "Products" / "Debug" / "Reader.app",
+        REPO_ROOT / "build" / "Build" / "Products" / "Debug" / "Reader.app",
+        pathlib.Path("/private/tmp/reader-verify-build/Build/Products/Debug/Reader.app"),
+    ])
+    for cand in candidates:
+        exe = cand / "Contents" / "MacOS" / "Reader"
+        if exe.is_file() and os.access(exe, os.X_OK):
+            return cand.resolve()
+    searched = ", ".join(str(c) for c in candidates)
+    fail(f"Debug Reader.app not found (searched: {searched}). Run `reader-verify build` first.")
+    raise AssertionError("unreachable")
+
+
+def sha256_path(path: pathlib.Path) -> str:
+    if path.is_file():
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    if path.is_dir():
+        h = hashlib.sha256()
+        files = sorted(p for p in path.rglob("*") if p.is_file())
+        for fp in files:
+            rel = fp.relative_to(path).as_posix()
+            h.update(f"{rel}:{sha256_path(fp)}\n".encode("utf-8"))
+        return h.hexdigest()
+    fail(f"Cannot hash missing path: {path}")
+    raise AssertionError("unreachable")
+
+
+def load_manifest() -> dict[str, Any]:
+    if not MANIFEST_PATH.is_file():
+        fail(f"Corpus manifest not found at {MANIFEST_PATH}")
+    return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def resolve_book_source(book_spec: str) -> pathlib.Path:
+    direct = pathlib.Path(book_spec).expanduser()
+    if direct.exists():
+        return direct.resolve()
+    manifest = load_manifest()
+    for entry in manifest.get("books", []):
+        if entry.get("id") == book_spec:
+            candidate = MANIFEST_PATH.parent / entry["file"]
+            if candidate.exists():
+                return candidate.resolve()
+            fail(f"Corpus book '{book_spec}' is listed in manifest but missing at {candidate}")
+    fail(f"Book '{book_spec}' not found as a path or corpus ID in {MANIFEST_PATH}")
+    raise AssertionError("unreachable")
+
+
+def load_run(run_id: str | None = None) -> dict[str, Any]:
+    rid = run_id or os.environ.get("RUN_ID")
+    if not rid:
+        if not CURRENT_RUN_FILE.is_file():
+            fail("No active verification run. Run `reader-verify launch` first.")
+        rid = CURRENT_RUN_FILE.read_text(encoding="utf-8").strip()
+    meta_path = EVIDENCE_ROOT / rid / "run.json"
+    if not meta_path.is_file():
+        fail(f"Run metadata missing at {meta_path}")
+    return json.loads(meta_path.read_text(encoding="utf-8"))
+
+
+def save_run(meta: dict[str, Any]) -> None:
+    ev_dir = pathlib.Path(meta["evidence_dir"])
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    (ev_dir / "run.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def append_run_log(meta: dict[str, Any], line: str) -> None:
+    log_path = pathlib.Path(meta["evidence_dir"]) / "run.log"
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(f"[{now_iso()}] {line}\n")
+
+
+def process_command_line(pid: int) -> str | None:
+    proc = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout.strip()
+    return out or None
+
+
+def process_owns_scratch(pid: int, scratch_dir: str) -> bool:
+    if pid <= 0 or not scratch_dir:
+        return False
+    cmd = process_command_line(pid)
+    return bool(cmd and scratch_dir in cmd)
+
+
+def list_other_reader_pids(our_pid: int | None) -> list[tuple[int, str]]:
+    proc = subprocess.run(["/bin/ps", "-ax", "-o", "pid=,command="], capture_output=True, text=True)
+    others: list[tuple[int, str]] = []
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        cmd = parts[1]
+        if "/Reader.app/Contents/MacOS/Reader" in cmd and pid != our_pid:
+            others.append((pid, cmd))
+    return others
+
+
+def send_e2e(
+    socket_path: str,
+    command: str,
+    params: dict[str, Any] | None = None,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    sock_p = pathlib.Path(socket_path)
+    if not sock_p.exists():
+        raise E2EError(f"E2E socket does not exist: {socket_path}")
+    mode = stat.S_IMODE(sock_p.stat().st_mode)
+    if mode & 0o077:
+        raise E2EError(f"Insecure E2E socket permissions {oct(mode)} on {socket_path} (expected 0600)")
+
+    req_id = f"rv-{uuid.uuid4().hex[:8]}"
+    payload = (json.dumps({"id": req_id, "command": command, "params": params or {}}, sort_keys=True) + "\n").encode("utf-8")
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        try:
+            s.connect(socket_path)
+        except OSError as exc:
+            raise E2EError(f"Could not connect to E2E socket {socket_path}: {exc}") from exc
+        s.sendall(payload)
+        chunks: list[bytes] = []
+        while True:
+            data = s.recv(65536)
+            if not data:
+                break
+            chunks.append(data)
+            if b"\n" in data:
+                break
+
+    raw = b"".join(chunks).split(b"\n", 1)[0].decode("utf-8", errors="replace").strip()
+    if not raw:
+        raise E2EError(f"Empty reply from E2E driver for '{command}'")
+    envelope = json.loads(raw)
+    if envelope.get("id") != req_id:
+        raise E2EError(f"Mismatched response id for '{command}': expected {req_id}, got {envelope.get('id')}")
+    if not envelope.get("ok"):
+        err = envelope.get("error") or {}
+        raise E2EError(f"E2E '{command}' error ({err.get('code', 'error')}): {err.get('message', 'unknown')}")
+    return envelope.get("result") or {}
+
+
+def flatten_tree(tree_result: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    items: list[tuple[str, dict[str, Any]]] = []
+
+    def walk(win_title: str, node: dict[str, Any]) -> None:
+        items.append((win_title, node))
+        for child in node.get("children") or []:
+            walk(win_title, child)
+
+    for win in tree_result.get("windows") or []:
+        root = win.get("root")
+        if root:
+            walk(win.get("title", ""), root)
+    return items
+
+
+def resolve_ref(socket_path: str, target: str, window: str | None = None) -> str:
+    if re.fullmatch(r"e\d+", target):
+        return target
+    tree = send_e2e(socket_path, "tree", {"window": window} if window else {})
+    for _, node in flatten_tree(tree):
+        if node.get("identifier") == target:
+            return node["ref"]
+    for _, node in flatten_tree(tree):
+        if node.get("title") == target or node.get("label") == target:
+            return node["ref"]
+    fail(f"No element matching ref, identifier, title, or label '{target}' in current UI tree")
+    raise AssertionError("unreachable")
+
+
+def wait_for_settled(socket_path: str, timeout: float = 15.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    last_state: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        last_state = send_e2e(socket_path, "state")
+        if (last_state.get("idle") or {}).get("settled"):
+            return last_state
+        time.sleep(0.1)
+    return last_state
+
+
+def verify_tracked_books(meta: dict[str, Any]) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    for path_str, expected in sorted((meta.get("tracked_books") or {}).items()):
+        p = pathlib.Path(path_str)
+        if not p.exists():
+            errors.append(f"tracked book missing: {path_str}")
+            continue
+        actual = sha256_path(p)
+        if actual != expected:
+            errors.append(f"book bytes changed: {path_str} (expected {expected}, got {actual})")
+    return (len(errors) == 0, errors)
+
+
+def restore_writable(directory: pathlib.Path) -> None:
+    if not directory.exists():
+        return
+    try:
+        os.chmod(directory, 0o755)
+    except OSError:
+        pass
+    for root_dir, dirs, _ in os.walk(directory):
+        for d in dirs:
+            try:
+                os.chmod(pathlib.Path(root_dir) / d, 0o755)
+            except OSError:
+                pass
+
+
+def clean_bundle_state(bundle_id: str) -> None:
+    if not bundle_id:
+        return
+    subprocess.run(["/usr/bin/defaults", "delete", bundle_id], capture_output=True)
+    real_home = pathlib.Path(os.path.expanduser("~"))
+    for rel in [
+        f"Library/Preferences/{bundle_id}.plist",
+        f"Library/Preferences/{bundle_id}.plist.lockfile",
+        f"Library/Saved Application State/{bundle_id}.savedState",
+        f"Library/Caches/{bundle_id}",
+        f"Library/HTTPStorages/{bundle_id}",
+    ]:
+        target = real_home / rel
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        elif target.exists():
+            try:
+                target.unlink()
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
+
+
+def cmd_build(args: argparse.Namespace) -> None:
+    derived = pathlib.Path(args.derived).expanduser().resolve()
+    subprocess.run(
+        ["xcodegen", "generate", "--spec", str(REPO_ROOT / "project.yml"), "--project", str(REPO_ROOT)],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "xcodebuild",
+            "-project", str(REPO_ROOT / "Reader.xcodeproj"),
+            "-scheme", "Reader",
+            "-configuration", "Debug",
+            "-destination", "platform=macOS,arch=arm64",
+            "-derivedDataPath", str(derived),
+            "MACOSX_DEPLOYMENT_TARGET=15.0",
+            "CODE_SIGNING_REQUIRED=NO",
+            "CODE_SIGN_IDENTITY=-",
+            "build",
+        ],
+        check=True,
+    )
+    app = derived / "Build" / "Products" / "Debug" / "Reader.app"
+    if not (app / "Contents" / "MacOS" / "Reader").is_file():
+        fail(f"Build finished but Reader.app is missing at {app}")
+    if args.with_flow:
+        subprocess.run(
+            ["swift", "build", "--package-path", str(REPO_ROOT / "Packages" / "ReaderE2E"), "--product", "reader-flow"],
+            check=True,
+        )
+    print(f"BUILT {app}")
+
+
+def cmd_launch(args: argparse.Namespace) -> None:
+    app_src = resolve_app_bundle(args.app)
+    run_id = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    # Keep scratch path short so <scratch>/e2e.sock stays well under macOS's 103-byte sun_path limit.
+    scratch_dir = (TMP_ROOT / f"rv-{run_id[-12:]}-{uuid.uuid4().hex[:4]}").resolve()
+    scratch_dir.mkdir(parents=True, exist_ok=False)
+
+    socket_path = str(scratch_dir / "e2e.sock")
+    if len(socket_path.encode("utf-8")) >= 100:
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+        fail(f"Socket path too long for macOS sun_path: {socket_path}")
+
+    home_dir = scratch_dir / "home"
+    support_dir = scratch_dir / "support"
+    caches_dir = scratch_dir / "caches"
+    tmp_dir = scratch_dir / "tmp"
+    books_dir = scratch_dir / "books"
+    for d in (home_dir, support_dir, caches_dir, tmp_dir, books_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    app_copy = scratch_dir / "Reader.app"
+    shutil.copytree(app_src, app_copy, symlinks=True)
+    exe_path = app_copy / "Contents" / "MacOS" / "Reader"
+
+    bundle_id = f"com.reader.Reader.verify.{run_id}"
+    info_plist = app_copy / "Contents" / "Info.plist"
+    if info_plist.is_file():
+        with info_plist.open("rb") as fh:
+            plist_data = plistlib.load(fh)
+        plist_data["CFBundleIdentifier"] = bundle_id
+        with info_plist.open("wb") as fh:
+            plistlib.dump(plist_data, fh)
+        # Re-sign ad-hoc so macOS accepts the modified Info.plist and cfprefsd isolates UserDefaults.
+        sign_proc = subprocess.run(
+            ["/usr/bin/codesign", "--force", "--sign", "-", str(app_copy)],
+            capture_output=True,
+            text=True,
+        )
+        if sign_proc.returncode != 0:
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+            fail(f"Failed to ad-hoc re-sign scratch Reader.app with unique bundle ID: {sign_proc.stderr.strip()}")
+    log_path = scratch_dir / "app.log"
+    signals_path = scratch_dir / "signals.jsonl"
+    metrics_path = scratch_dir / "metrics.jsonl"
+
+    tracked_books: dict[str, str] = {}
+    book_dest: pathlib.Path | None = None
+    vault_dir: pathlib.Path | None = None
+
+    if not args.no_book:
+        book_spec = args.book or "pdf-text-10p"
+        src = resolve_book_source(book_spec)
+        if args.storage == "sidecar":
+            book_dest = books_dir / src.name
+            if src.is_dir():
+                shutil.copytree(src, book_dest)
+            else:
+                shutil.copy2(src, book_dest)
+        elif args.storage == "fallback":
+            ro_dir = books_dir / "readonly"
+            ro_dir.mkdir(parents=True, exist_ok=True)
+            book_dest = ro_dir / src.name
+            if src.is_dir():
+                shutil.copytree(src, book_dest)
+            else:
+                shutil.copy2(src, book_dest)
+            os.chmod(ro_dir, 0o555)
+        elif args.storage == "vault":
+            vault_dir = scratch_dir / "vault"
+            book_folder = vault_dir / src.stem
+            (vault_dir / ".obsidian").mkdir(parents=True, exist_ok=True)
+            (book_folder / "notes").mkdir(parents=True, exist_ok=True)
+            book_dest = book_folder / src.name
+            if src.is_dir():
+                shutil.copytree(src, book_dest)
+            else:
+                shutil.copy2(src, book_dest)
+        else:
+            fail(f"Unknown storage mode: {args.storage}")
+        tracked_books[str(book_dest)] = sha256_path(book_dest)
+
+    env = os.environ.copy()
+    env.update({
+        "HOME": str(home_dir),
+        "CFFIXED_USER_HOME": str(home_dir),
+        "READER_QA_ROOT": str(scratch_dir),
+        "READER_QA_SUPPORT": str(support_dir),
+        "READER_QA_CACHES": str(caches_dir),
+        "TMPDIR": str(tmp_dir) + "/",
+        "READER_TEST_MODE": "1",
+        "READER_E2E_SOCKET": socket_path,
+        "READER_TEST_SIGNALS": str(signals_path),
+        "READER_TEST_METRICS": str(metrics_path),
+    })
+    if args.sync_url:
+        env["READER_TEST_SYNC_URL"] = args.sync_url
+    else:
+        env.pop("READER_TEST_SYNC_URL", None)
+    if args.ai_script:
+        env["READER_TEST_AI_SCRIPT"] = str(pathlib.Path(args.ai_script).expanduser().resolve())
+    else:
+        env.pop("READER_TEST_AI_SCRIPT", None)
+    if args.kokoro_models:
+        env["READER_TEST_KOKORO_MODELS"] = str(pathlib.Path(args.kokoro_models).expanduser().resolve())
+    else:
+        env.pop("READER_TEST_KOKORO_MODELS", None)
+
+    cmd = [str(exe_path), "-ApplePersistenceIgnoreState", "YES"]
+    if book_dest is not None:
+        cmd.append(str(book_dest))
+
+    log_fh = log_path.open("ab")
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    log_fh.close()
+
+    # Wait for E2E socket to bind and respond to `state`.
+    deadline = time.monotonic() + args.timeout
+    ready_state: dict[str, Any] | None = None
+    last_err: str | None = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            log_text = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+            restore_writable(books_dir)
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+            fail(f"Reader exited early (rc={proc.returncode}). Log:\n{log_text}")
+        if pathlib.Path(socket_path).exists():
+            try:
+                st = send_e2e(socket_path, "state", timeout=3.0)
+                if book_dest is None:
+                    ready_state = st
+                    break
+                docs = st.get("documents") or []
+                if docs and (st.get("idle") or {}).get("settled"):
+                    ready_state = st
+                    break
+            except E2EError as exc:
+                last_err = str(exc)
+        time.sleep(0.15)
+
+    if ready_state is None:
+        # Clean up failed launch so no process or scratch dir is stranded.
+        if process_owns_scratch(proc.pid, str(scratch_dir)):
+            try:
+                os.kill(proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+            kill_deadline = time.monotonic() + 3.0
+            while time.monotonic() < kill_deadline and process_owns_scratch(proc.pid, str(scratch_dir)):
+                time.sleep(0.1)
+            if process_owns_scratch(proc.pid, str(scratch_dir)):
+                try:
+                    os.kill(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+        log_text = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
+        restore_writable(books_dir)
+        clean_bundle_state(bundle_id)
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+        detail = f" (last error: {last_err})" if last_err else ""
+        fail(f"Timed out waiting for E2E socket readiness at {socket_path}{detail}. Log:\n{log_text}")
+
+    ev_dir = EVIDENCE_ROOT / run_id
+    ev_dir.mkdir(parents=True, exist_ok=True)
+    meta: dict[str, Any] = {
+        "run_id": run_id,
+        "pid": proc.pid,
+        "bundle_id": bundle_id,
+        "app_source": str(app_src),
+        "scratch_dir": str(scratch_dir),
+        "socket_path": socket_path,
+        "books_dir": str(books_dir),
+        "support_dir": str(support_dir),
+        "caches_dir": str(caches_dir),
+        "vault_dir": str(vault_dir) if vault_dir else None,
+        "log_path": str(log_path),
+        "signals_path": str(signals_path),
+        "metrics_path": str(metrics_path),
+        "evidence_dir": str(ev_dir),
+        "primary_book": str(book_dest) if book_dest else None,
+        "storage": args.storage,
+        "tracked_books": tracked_books,
+        "launched_at": now_iso(),
+    }
+    save_run(meta)
+    CURRENT_RUN_FILE.write_text(run_id + "\n", encoding="utf-8")
+    append_run_log(meta, f"launch pid={proc.pid} book={book_dest} storage={args.storage} app={app_src}")
+
+    docs = ready_state.get("documents") or []
+    storage_reported = docs[0].get("storageMode") if docs else args.storage
+    print(f"READY run={run_id} pid={proc.pid} socket={socket_path} storage={storage_reported} book={book_dest or 'none'}")
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    failures: list[str] = []
+    warnings: list[str] = []
+
+    pid = int(meta["pid"])
+    scratch = meta["scratch_dir"]
+    sock = meta["socket_path"]
+
+    for other_pid, other_cmd in list_other_reader_pids(pid):
+        print(f"INFO: other Reader PID {other_pid} (NOT ours — untouched): {other_cmd[:80]}")
+
+    if not process_owns_scratch(pid, scratch):
+        failures.append(f"PID {pid} is not alive or does not own scratch dir {scratch}")
+    else:
+        print(f"OK: PID {pid} alive and owns scratch {scratch}")
+
+    sock_p = pathlib.Path(sock)
+    if not sock_p.exists():
+        failures.append(f"E2E socket missing: {sock}")
+    else:
+        mode = stat.S_IMODE(sock_p.stat().st_mode)
+        if mode & 0o077:
+            failures.append(f"E2E socket permissions {oct(mode)} are too broad (expected 0600)")
+        else:
+            print(f"OK: E2E socket {sock} mode={oct(mode)}")
+
+    app_bin = pathlib.Path(meta["app_source"]) / "Contents" / "MacOS" / "Reader"
+    if app_bin.exists():
+        app_mtime = app_bin.stat().st_mtime
+        newest_swift = max(
+            (p.stat().st_mtime for root_p in (REPO_ROOT / "App" / "Reader", REPO_ROOT / "Packages")
+             if root_p.exists() for p in root_p.rglob("*.swift")
+             if ".build" not in p.parts),
+            default=0.0,
+        )
+        if newest_swift > app_mtime:
+            warnings.append("Debug Reader.app is older than Swift sources — run `reader-verify build`")
+        else:
+            print(f"OK: Debug build is up to date ({meta['app_source']})")
+
+    if not failures:
+        st = send_e2e(sock, "state")
+        if st.get("pid") != pid:
+            failures.append(f"Driver reported PID {st.get('pid')} != recorded PID {pid}")
+        docs = st.get("documents") or []
+        print(f"OK: E2E driver responsive (windows={len(st.get('windows') or [])}, documents={len(docs)}, appearance={st.get('appearance')})")
+        for d in docs:
+            print(f"    doc: kind={d.get('kind')} page={d.get('page')}/{d.get('pageCount')} storage={d.get('storageMode')} sidecar={d.get('sidecarFolder')}")
+            if d.get("error"):
+                warnings.append(f"document reports load error: {d.get('error')}")
+
+    books_ok, book_errs = verify_tracked_books(meta)
+    if not books_ok:
+        failures.extend(book_errs)
+    else:
+        print(f"OK: tracked book SHA-256 unchanged ({len(meta.get('tracked_books') or {})} file(s))")
+
+    for w in warnings:
+        print(f"WARN: {w}")
+    if failures:
+        for err in failures:
+            print(f"FAIL: {err}", file=sys.stderr)
+        sys.exit(1)
+    print("DOCTOR PASS")
+
+
+def cmd_paths(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    for k in ("run_id", "pid", "scratch_dir", "socket_path", "books_dir", "support_dir", "vault_dir", "primary_book", "evidence_dir", "app_source"):
+        print(f"{k}={meta.get(k) or ''}")
+
+
+def cmd_state(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "state")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_tree(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    params = {"window": args.window} if args.window else {}
+    res = send_e2e(meta["socket_path"], "tree", params)
+    if args.compact:
+        for win_title, node in flatten_tree(res):
+            ident = node.get("identifier") or ""
+            title = node.get("title") or node.get("label") or ""
+            val = node.get("value") or ""
+            if ident or title or val:
+                print(f"[{win_title}] {node.get('ref')} role={node.get('role')} id={ident!r} title={title!r} value={val!r} enabled={node.get('enabled')} focused={node.get('focused')}")
+    else:
+        print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_signals(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "signals", {"since": args.since})
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_metrics(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "metrics")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_open_book(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    src = resolve_book_source(args.book)
+    scratch = pathlib.Path(meta["scratch_dir"])
+    try:
+        src.relative_to(scratch)
+        dest = src
+    except ValueError:
+        dest = pathlib.Path(meta["books_dir"]) / src.name
+        if dest.exists():
+            dest = pathlib.Path(meta["books_dir"]) / f"{src.stem}-{uuid.uuid4().hex[:4]}{src.suffix}"
+        if src.is_dir():
+            shutil.copytree(src, dest)
+        else:
+            shutil.copy2(src, dest)
+    if dest.suffix.lower() != ".reader":
+        meta.setdefault("tracked_books", {})[str(dest)] = sha256_path(dest)
+    save_run(meta)
+    try:
+        res = send_e2e(meta["socket_path"], "openBook", {"path": str(dest)})
+    except E2EError as exc:
+        append_run_log(meta, f"open-book {dest} -> ERROR: {exc}")
+        raise
+    wait_for_settled(meta["socket_path"], timeout=10.0)
+    append_run_log(meta, f"open-book {dest}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_select_quote(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    params: dict[str, Any] = {"quote": args.quote}
+    if args.prefix is not None:
+        params["prefix"] = args.prefix
+    if args.suffix is not None:
+        params["suffix"] = args.suffix
+    if args.occurrence is not None:
+        params["occurrence"] = args.occurrence
+    res = send_e2e(meta["socket_path"], "selectQuote", params)
+    append_run_log(meta, f"select-quote {args.quote!r} -> selected={res.get('selected')}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+    if not res.get("selected"):
+        sys.exit(1)
+
+
+def cmd_press(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    ref = resolve_ref(meta["socket_path"], args.target, window=args.window)
+    res = send_e2e(meta["socket_path"], "press", {"ref": ref})
+    append_run_log(meta, f"press {args.target} (ref={ref}) -> {res.get('performed')}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_click(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    params: dict[str, Any] = {"count": args.count, "button": args.button}
+    if args.window:
+        params["window"] = args.window
+    if args.id:
+        params["ref"] = resolve_ref(meta["socket_path"], args.id, window=args.window)
+    elif args.ref:
+        params["ref"] = args.ref
+    elif args.point:
+        x_s, y_s = args.point.split(",", 1)
+        params["point"] = {"x": float(x_s), "y": float(y_s)}
+    else:
+        fail("click requires --id, --ref, or --point x,y")
+    res = send_e2e(meta["socket_path"], "click", params)
+    append_run_log(meta, f"click {params}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_key(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "key", {"key": args.key, "modifiers": args.modifiers})
+    append_run_log(meta, f"key {args.key!r} modifiers={args.modifiers}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_text(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "text", {"string": args.string})
+    append_run_log(meta, f"text {args.string!r} -> inserted={res.get('inserted')}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+    if not res.get("inserted"):
+        sys.exit(1)
+
+
+def cmd_menu(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "menu", {"path": args.path})
+    append_run_log(meta, f"menu {' > '.join(args.path)} -> invoked={res.get('invoked')}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+    if not res.get("invoked"):
+        sys.exit(1)
+
+
+def cmd_web(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    params: dict[str, Any] = {"script": args.query}
+    if args.window:
+        params["window"] = args.window
+    res = send_e2e(meta["socket_path"], "web", params)
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_appearance(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    res = send_e2e(meta["socket_path"], "appearance", {"mode": args.mode})
+    append_run_log(meta, f"appearance {args.mode}")
+    print(json.dumps(res, indent=2, sort_keys=True))
+
+
+def cmd_wait_settled(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    st = wait_for_settled(meta["socket_path"], timeout=args.timeout)
+    settled = (st.get("idle") or {}).get("settled")
+    print(json.dumps(st.get("idle") or {}, indent=2, sort_keys=True))
+    if not settled:
+        sys.exit(1)
+
+
+def cmd_wait_signal(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    deadline = time.monotonic() + args.timeout
+    while time.monotonic() < deadline:
+        res = send_e2e(meta["socket_path"], "signals", {"since": args.since})
+        for sig in res.get("signals") or []:
+            if sig.get("name") == args.name:
+                print(json.dumps(sig, indent=2, sort_keys=True))
+                return
+        time.sleep(0.1)
+    fail(f"Timed out waiting for signal '{args.name}' (since={args.since})")
+
+
+def cmd_snapshot(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    params = {"window": args.window} if args.window else {}
+    res = send_e2e(meta["socket_path"], "snapshot", params)
+    snaps = res.get("snapshots") or []
+    if not snaps:
+        fail("Driver returned zero window snapshots")
+    ev_dir = pathlib.Path(meta["evidence_dir"])
+    saved: list[str] = []
+    for idx, snap in enumerate(snaps):
+        suffix = "" if idx == 0 else f"-{idx}"
+        out_path = ev_dir / f"{args.name}{suffix}.png"
+        out_path.write_bytes(base64.b64decode(snap["pngBase64"]))
+        saved.append(str(out_path))
+    append_run_log(meta, f"snapshot {args.name} -> {saved}")
+    for p in saved:
+        print(p)
+
+
+def cmd_sidecar(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    st = send_e2e(meta["socket_path"], "state")
+    docs = st.get("documents") or []
+    if not docs:
+        fail("No open document in state; cannot snapshot sidecar")
+    if args.doc_index < 0 or args.doc_index >= len(docs):
+        fail(f"--doc-index {args.doc_index} out of range (open documents: {len(docs)})")
+    sidecar_src = docs[args.doc_index].get("sidecarFolder")
+    if not sidecar_src or not pathlib.Path(sidecar_src).exists():
+        fail(f"Sidecar/vault folder does not exist on disk yet: {sidecar_src}")
+    ev_dir = pathlib.Path(meta["evidence_dir"])
+    dest = ev_dir / f"sidecar-{args.label}"
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(sidecar_src, dest)
+    support_dir = pathlib.Path(meta["support_dir"])
+    for extra in ("index.json", "global-marks.md", "settings.json"):
+        src_extra = support_dir / extra
+        if src_extra.is_file():
+            shutil.copy2(src_extra, dest / f"_support_{extra}")
+    files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
+    append_run_log(meta, f"sidecar {args.label} <- {sidecar_src} ({len(files)} files)")
+    print(f"SAVED {dest}")
+    for f in files:
+        print(f"  {f}")
+
+
+def cmd_verify_books(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    ok, errs = verify_tracked_books(meta)
+    if not ok:
+        for e in errs:
+            print(f"FAIL: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"OK: {len(meta.get('tracked_books') or {})} tracked book(s) unchanged")
+
+
+def cmd_flow(args: argparse.Namespace) -> None:
+    app = resolve_app_bundle(args.app)
+    cmd = [
+        "swift", "run",
+        "--package-path", str(REPO_ROOT / "Packages" / "ReaderE2E"),
+        "reader-flow", "test", args.path,
+        "--app", str(app),
+        "--manifest", str(MANIFEST_PATH),
+    ] + args.extra
+    proc = subprocess.run(cmd)
+    sys.exit(proc.returncode)
+
+
+def cmd_cleanup(args: argparse.Namespace) -> None:
+    meta = load_run(args.run_id)
+    pid = int(meta["pid"])
+    scratch = pathlib.Path(meta["scratch_dir"])
+    sock = meta["socket_path"]
+    ev_dir = pathlib.Path(meta["evidence_dir"])
+
+    if process_owns_scratch(pid, str(scratch)) and pathlib.Path(sock).exists():
+        try:
+            send_e2e(sock, "quit", timeout=5.0)
+        except E2EError:
+            pass
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and process_owns_scratch(pid, str(scratch)):
+            time.sleep(0.1)
+
+    if process_owns_scratch(pid, str(scratch)):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and process_owns_scratch(pid, str(scratch)):
+            time.sleep(0.1)
+    if process_owns_scratch(pid, str(scratch)):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+    books_ok, book_errs = verify_tracked_books(meta)
+
+    for src_key, name in (("log_path", "app.log"), ("signals_path", "signals.jsonl"), ("metrics_path", "metrics.jsonl")):
+        src = pathlib.Path(meta.get(src_key) or "")
+        if src.is_file():
+            shutil.copy2(src, ev_dir / name)
+
+    append_run_log(meta, f"cleanup pid={pid} books_ok={books_ok}")
+    restore_writable(pathlib.Path(meta["books_dir"]))
+    clean_bundle_state(meta.get("bundle_id") or "")
+    shutil.rmtree(scratch, ignore_errors=True)
+
+    if CURRENT_RUN_FILE.is_file() and CURRENT_RUN_FILE.read_text(encoding="utf-8").strip() == meta["run_id"]:
+        CURRENT_RUN_FILE.unlink()
+
+    if not books_ok:
+        for e in book_errs:
+            print(f"FAIL: {e}", file=sys.stderr)
+        print(f"Evidence preserved at {ev_dir}", file=sys.stderr)
+        sys.exit(1)
+    print(f"CLEANED run={meta['run_id']} evidence={ev_dir}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="reader-verify", description="Isolated E2E verification driver for Reader (macOS).")
+    p.add_argument("--run-id", default=None, help="Target a specific run ID instead of current-run")
+    sub = p.add_subparsers(dest="subcommand", required=True)
+
+    sp = sub.add_parser("build", help="Generate Xcode project and build Debug Reader.app (with READER_E2E)")
+    sp.add_argument("--derived", default=str(DEFAULT_DERIVED), help="DerivedData output path")
+    sp.add_argument("--with-flow", action="store_true", help="Also build Packages/ReaderE2E reader-flow CLI")
+    sp.set_defaults(func=cmd_build)
+
+    sp = sub.add_parser("launch", help="Launch an isolated READER_TEST_MODE=1 Reader.app with E2E socket")
+    sp.add_argument("--book", default=None, help="Corpus ID (default: pdf-text-10p) or file path")
+    sp.add_argument("--no-book", action="store_true", help="Launch without opening an initial book")
+    sp.add_argument("--storage", choices=("sidecar", "fallback", "vault"), default="sidecar")
+    sp.add_argument("--sync-url", default=None, help="Set READER_TEST_SYNC_URL for fake sync server")
+    sp.add_argument("--ai-script", default=None, help="Set READER_TEST_AI_SCRIPT JSON path")
+    sp.add_argument("--kokoro-models", default=None, help="Set READER_TEST_KOKORO_MODELS directory")
+    sp.add_argument("--app", default=None, help="Explicit path to Debug Reader.app")
+    sp.add_argument("--timeout", type=float, default=20.0, help="Readiness timeout in seconds")
+    sp.set_defaults(func=cmd_launch)
+
+    sp = sub.add_parser("doctor", help="Read-only health check on the active verification instance")
+    sp.set_defaults(func=cmd_doctor)
+
+    sp = sub.add_parser("paths", help="Print active run scratch, socket, book, and evidence paths")
+    sp.set_defaults(func=cmd_paths)
+
+    sp = sub.add_parser("state", help="Print live E2E AppState JSON")
+    sp.set_defaults(func=cmd_state)
+
+    sp = sub.add_parser("tree", help="Print accessibility tree from E2E driver")
+    sp.add_argument("--window", default=None)
+    sp.add_argument("--compact", action="store_true", help="Print compact one-line-per-element summary")
+    sp.set_defaults(func=cmd_tree)
+
+    sp = sub.add_parser("signals", help="Print readiness signals since sequence number")
+    sp.add_argument("--since", type=int, default=0)
+    sp.set_defaults(func=cmd_signals)
+
+    sp = sub.add_parser("metrics", help="Print process footprints, timings, and DOM counts")
+    sp.set_defaults(func=cmd_metrics)
+
+    sp = sub.add_parser("open-book", help="Copy a corpus book or path into scratch and open it")
+    sp.add_argument("book", help="Corpus ID or file path")
+    sp.set_defaults(func=cmd_open_book)
+
+    sp = sub.add_parser("select-quote", help="Select a text passage by quote (with optional prefix/suffix)")
+    sp.add_argument("quote")
+    sp.add_argument("--prefix", default=None)
+    sp.add_argument("--suffix", default=None)
+    sp.add_argument("--occurrence", type=int, default=None)
+    sp.set_defaults(func=cmd_select_quote)
+
+    sp = sub.add_parser("press", help="Press an element by AccessibilityID, ref (eN), title, or label")
+    sp.add_argument("target")
+    sp.add_argument("--window", default=None)
+    sp.set_defaults(func=cmd_press)
+
+    sp = sub.add_parser("click", help="Click by --id, --ref, or --point x,y")
+    sp.add_argument("--id", default=None)
+    sp.add_argument("--ref", default=None)
+    sp.add_argument("--point", default=None)
+    sp.add_argument("--window", default=None)
+    sp.add_argument("--count", type=int, default=1)
+    sp.add_argument("--button", choices=("left", "right"), default="left")
+    sp.set_defaults(func=cmd_click)
+
+    sp = sub.add_parser("key", help="Send a key event (e.g. `key s command` or `key m`)")
+    sp.add_argument("key")
+    sp.add_argument("modifiers", nargs="*")
+    sp.set_defaults(func=cmd_key)
+
+    sp = sub.add_parser("text", help="Insert text into the focused text view or field")
+    sp.add_argument("string")
+    sp.set_defaults(func=cmd_text)
+
+    sp = sub.add_parser("menu", help="Invoke a main menu item by path (e.g. `menu Tools \"Highlight Yellow\"`)")
+    sp.add_argument("path", nargs="+")
+    sp.set_defaults(func=cmd_menu)
+
+    sp = sub.add_parser("web", help="Run a safe read-only WebKit query (countHighlights, bodyText, selectionText, ...)")
+    sp.add_argument("query")
+    sp.add_argument("--window", default=None)
+    sp.set_defaults(func=cmd_web)
+
+    sp = sub.add_parser("appearance", help="Switch app appearance between light and dark")
+    sp.add_argument("mode", choices=("light", "dark"))
+    sp.set_defaults(func=cmd_appearance)
+
+    sp = sub.add_parser("wait-settled", help="Wait for main run loop, WebKit, and Core Animation to settle")
+    sp.add_argument("--timeout", type=float, default=15.0)
+    sp.set_defaults(func=cmd_wait_settled)
+
+    sp = sub.add_parser("wait-signal", help="Wait for a named readiness signal")
+    sp.add_argument("name")
+    sp.add_argument("--since", type=int, default=0)
+    sp.add_argument("--timeout", type=float, default=15.0)
+    sp.set_defaults(func=cmd_wait_signal)
+
+    sp = sub.add_parser("snapshot", help="Capture PNG window snapshot into .verify-evidence/<run-id>/")
+    sp.add_argument("name")
+    sp.add_argument("--window", default=None)
+    sp.set_defaults(func=cmd_snapshot)
+
+    sp = sub.add_parser("sidecar", help="Copy active book's sidecar/vault folder into evidence")
+    sp.add_argument("label")
+    sp.add_argument("--doc-index", type=int, default=0)
+    sp.set_defaults(func=cmd_sidecar)
+
+    sp = sub.add_parser("verify-books", help="Verify tracked book SHA-256 hashes are unchanged")
+    sp.set_defaults(func=cmd_verify_books)
+
+    sp = sub.add_parser("flow", help="Run a YAML flow file via Packages/ReaderE2E reader-flow")
+    sp.add_argument("path")
+    sp.add_argument("--app", default=None, help="Explicit path to Debug Reader.app")
+    sp.add_argument("extra", nargs=argparse.REMAINDER)
+    sp.set_defaults(func=cmd_flow)
+
+    sp = sub.add_parser("cleanup", help="Quit isolated Reader, verify book hashes, remove scratch, preserve evidence")
+    sp.set_defaults(func=cmd_cleanup)
+
+    return p
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    try:
+        args.func(args)
+    except E2EError as exc:
+        fail(str(exc))
+
+
+if __name__ == "__main__":
+    main()

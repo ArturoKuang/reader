@@ -1,0 +1,45 @@
+# Reader verification map
+
+This directory is the maintained source for verifying the user-facing behavior of Reader. Read the index before driving the app, then use the matching feature file as the recipe. Commands assume `RV=.claude/skills/verify/scripts/reader-verify` from the repository root.
+
+## Baseline preconditions
+
+- Build the Debug app with `$RV build` (includes `READER_E2E` and passes staleness checks in `$RV doctor`).
+- Launch an isolated instance with `$RV launch --book <corpus-id>` (default `pdf-text-10p`, `storage=sidecar`) and require `READY`.
+- Run `$RV doctor` and require `DOCTOR PASS` with the expected PID, `0600` socket inside `READER_QA_ROOT`, open document, and unchanged book SHA-256.
+- Never drive, focus, or kill any Reader instance not started by this verification run.
+- Keep `READER_TEST_MODE=1` active (default in `$RV launch`) so login Keychain, user `~/Library/Application Support/Reader/`, live updater, live sync, and paid AI CLIs/APIs are never touched.
+
+## Driving conventions
+
+- Start each feature recipe from a freshly launched instance unless its preconditions state otherwise. Run `$RV cleanup` and relaunch between recipes that mutate storage mode or library state.
+- Prefer `AccessibilityID` handles (`$RV press <id>`), exact menu paths (`$RV menu <Menu> <Item>`), keyboard shortcuts (`$RV key <key> [modifiers...]`), and `$RV select-quote` over raw coordinates.
+- Treat every command as literal. Keep quoted menu titles, `AccessibilityID`s, and corpus IDs unchanged.
+- Trigger a deterministic save with `$RV key s command` (or wait for `reader.sidecar.saved`) before inspecting sidecar or vault Markdown files on disk.
+- Wait for readiness signals (`$RV wait-signal`) or `$RV wait-settled` instead of fixed sleeps.
+- Always run `$RV cleanup` at the end of a session (including failed runs). Never delete `.verify-evidence/<run-id>/` during cleanup.
+
+## Proof and skip reporting
+
+- Capture the user action and the resulting state, not only the final screen.
+- UI proof includes a window PNG (`$RV snapshot <feature-id>-<step>`) and live `$RV state` (plus `$RV web` output for EPUB/Markdown DOM assertions).
+- Mutation proof includes a `$RV sidecar <label>` snapshot of the persisted `.reader` package or vault folder on disk after save, plus `$RV verify-books` confirming book bytes are unchanged.
+- Sync and phone proof include stdout, exit code, and `FAKE_VALIDATE=1` clean shutdown from `Scripts/synce2e.sh` or `Scripts/phone-e2e.sh`.
+- Record the feature ID and entry point used with every artifact name (for example `open-pdf-after.png`, `sidecar-open-pdf/`).
+- Report an unreachable path with the attempted command and the unmet precondition (such as missing Android AVDs or iOS Simulators for live phone E2E).
+- Do not report a skipped entry point as verified through a different path.
+
+## Feature entry contract
+
+Each feature file starts with an H1 title and one paragraph describing the user-visible behavior. It then uses exactly four H2 sections in this order.
+
+1. `Sub-features` lists short IDs with one line for each behavior.
+2. `How to get to it (user POV)` lists every user entry point.
+3. `Driving it with <harness>` starts with `Preconditions:` and uses labeled bullets that pair each user action with an exact command and observable result.
+4. `Gotchas` lists traps that can waste or invalidate a verification run.
+
+Keep implementation details out of the map. Name only user paths, stable handles, required state, commands, and observable proof.
+
+## Features
+
+- [Open books and sidecar storage](./open-book-and-storage.md) covers opening PDF, EPUB, and Markdown books, sibling `.reader` packages, read-only fallback storage, opening a `.reader` package directly, broken-book errors, and book-bytes immutability.
