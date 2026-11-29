@@ -298,6 +298,14 @@ public enum TTSTimeEstimator {
         return position(atBaseTime: clamped * plan.estimatedDurationSec, in: plan)
     }
 
+    /// A scrubber commit in the chapter the drag began in, which playback may have left since.
+    public static func seek(toFraction fraction: Double, chapterIndex: Int, in chapters: [TTSChapterPlan]) -> TTSSeekTarget? {
+        guard chapters.indices.contains(chapterIndex) else { return nil }
+        var target = seek(toFraction: fraction, in: chapters[chapterIndex])
+        target.chapterIndex = chapterIndex
+        return target
+    }
+
     /// Skips wall-clock seconds at `rate`. Going back less than two seconds into
     /// a chapter moves into the previous one; going past a chapter's end moves
     /// to the start of the next. `chapterIndex` indexes `chapters`.

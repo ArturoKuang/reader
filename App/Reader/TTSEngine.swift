@@ -7,18 +7,11 @@ extension Notification.Name {
     static let ttsSettingsDidChange = Notification.Name("reader.ttsSettingsDidChange")
 }
 
-/// Where playback should begin.
-enum TTSStartAnchor {
-    case viewport
-    /// `pageOrSection` is the 0-based locator index preferred among repeated matches.
-    case selection(text: String, prefix: String, suffix: String, pageOrSection: Int?)
-    case location(chapterIndex: Int, segmentIndex: Int, utf16Offset: Int)
-}
-
 /// Everything the player shows.
 struct TTSEngineState: Equatable {
     var isPresented = false
     var status = TTSPlaybackState.idle
+    var chapterIndex = 0
     var chapterTitle = ""
     /// Transient loading status shown while Kokoro downloads or warms up.
     var statusDetail: String?
@@ -159,7 +152,6 @@ final class TTSEngine {
     /// Opens the player at `anchor`, or jumps there if it is already open.
     func open(from anchor: TTSStartAnchor) {
         if state.isPresented {
-            state.autoScrollEnabled = true
             start(from: anchor, refreshViewport: true)
             return
         }
@@ -203,29 +195,25 @@ final class TTSEngine {
     }
 
     private func start(from anchor: TTSStartAnchor, refreshViewport: Bool = false) {
-        switch anchor {
-        case .location(let chapter, let segment, let offset):
-            speakFrom(chapterIndex: chapter, segmentIndex: segment, utf16Offset: offset)
-        case .selection(let text, let prefix, let suffix, let pageOrSection):
-            let match = TTSTextPlanner.findStartSegment(
-                matchingQuote: text, prefix: prefix, suffix: suffix, preferredPageOrSection: pageOrSection, in: chapters
-            )
-            guard let target = match?.target else { return start(from: .viewport, refreshViewport: refreshViewport) }
+        if let resolution = TTSStartResolver.resolve(anchor, in: chapters) {
+            if resolution.isApproximate { onToast?("Couldn't find that exact spot · Reading from the closest match") }
+            let target = resolution.target
             speakFrom(chapterIndex: target.chapterIndex, segmentIndex: target.segmentIndex, utf16Offset: target.charOffset)
-        case .viewport:
-            guard refreshViewport, let bridge else {
-                let top = bridge?.currentTTSViewportStart(in: chapters)
-                speakFrom(chapterIndex: top?.chapterIndex ?? 0, segmentIndex: top?.segmentIndex ?? 0, utf16Offset: top?.utf16Offset ?? 0)
-                return
-            }
-            cancelSpeech(cancelPrefetch: true)
-            stopSyncTimer()
-            needsSynthesisOnResume = true
-            let request = generation
-            bridge.resolveCurrentTTSViewportStart(in: chapters) { [weak self] top in
-                guard let self, self.generation == request, self.state.isPresented else { return }
-                self.speakFrom(chapterIndex: top.chapterIndex, segmentIndex: top.segmentIndex, utf16Offset: top.utf16Offset)
-            }
+            return
+        }
+        if anchor != .viewport { onToast?("Couldn't find that text · Reading from the visible page") }
+        guard refreshViewport, let bridge else {
+            let top = bridge?.currentTTSViewportStart(in: chapters)
+            speakFrom(chapterIndex: top?.chapterIndex ?? 0, segmentIndex: top?.segmentIndex ?? 0, utf16Offset: top?.utf16Offset ?? 0)
+            return
+        }
+        cancelSpeech(cancelPrefetch: true)
+        stopSyncTimer()
+        needsSynthesisOnResume = true
+        let request = generation
+        bridge.resolveCurrentTTSViewportStart(in: chapters) { [weak self] top in
+            guard let self, self.generation == request, self.state.isPresented else { return }
+            self.speakFrom(chapterIndex: top.chapterIndex, segmentIndex: top.segmentIndex, utf16Offset: top.utf16Offset)
         }
     }
 
@@ -254,8 +242,8 @@ final class TTSEngine {
 
     // MARK: - Transport
 
-    func speakFrom(chapterIndex: Int, segmentIndex: Int, utf16Offset: Int) {
-        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: false)
+    func speakFrom(chapterIndex: Int, segmentIndex: Int, utf16Offset: Int, cause: TTSRepaintCause = .jump) {
+        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: false, cause: cause)
     }
 
     func togglePlayPause() {
@@ -264,7 +252,7 @@ final class TTSEngine {
 
     func pause() {
         guard state.isPresented, state.status == .playing else { return }
-        refreshFromPlaybackClock(forceHighlight: false)
+        refreshFromPlaybackClock(forceHighlight: false, cause: nil)
         state.status = .paused
         state.statusDetail = nil
         stopSyncTimer()
@@ -280,6 +268,8 @@ final class TTSEngine {
 
     func resume() {
         guard state.isPresented, state.status == .paused else { return }
+        // A passage selected while paused would look like a second spoken highlight.
+        bridge?.clearTTSSelection()
         if reachedEnd {
             speakFrom(chapterIndex: chapterIndex, segmentIndex: 0, utf16Offset: 0)
             return
@@ -303,7 +293,7 @@ final class TTSEngine {
                 needsSynthesisOnResume = true
             }
         }
-        speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset)
+        speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset, cause: .advance)
     }
 
     /// Skips wall-clock seconds at the current speed.
@@ -319,10 +309,11 @@ final class TTSEngine {
         move(to: target)
     }
 
-    /// Scrubber position `0...1` within the current chapter.
-    func seek(toFraction fraction: Double) {
-        guard state.isPresented, chapters.indices.contains(chapterIndex) else { return }
-        move(to: TTSTimeEstimator.seek(toFraction: fraction, in: chapters[chapterIndex]))
+    /// Scrubber position `0...1` within the chapter the drag began in.
+    func seek(toFraction fraction: Double, chapterIndex chapter: Int) {
+        guard state.isPresented,
+              let target = TTSTimeEstimator.seek(toFraction: fraction, chapterIndex: chapter, in: chapters) else { return }
+        move(to: target)
     }
 
     private func move(to target: TTSSeekTarget) {
@@ -331,7 +322,8 @@ final class TTSEngine {
             segment: target.segmentIndex,
             offset: target.charOffset,
             play: state.status == .playing,
-            preservePrefetch: false
+            preservePrefetch: false,
+            cause: .jump
         )
     }
 
@@ -392,7 +384,8 @@ final class TTSEngine {
             segment: segmentIndex,
             offset: utf16Offset,
             play: state.status == .playing,
-            preservePrefetch: false
+            preservePrefetch: false,
+            cause: .repaint
         )
     }
 
@@ -497,7 +490,7 @@ final class TTSEngine {
         return nil
     }
 
-    private func move(chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool) {
+    private func move(chapter: Int, segment: Int, offset: Int, play: Bool, preservePrefetch: Bool, cause: TTSRepaintCause) {
         guard state.isPresented else { return }
         cancelSpeech(cancelPrefetch: !preservePrefetch)
         guard let position = speakablePosition(chapter: chapter, segment: segment, offset: offset) else {
@@ -515,7 +508,12 @@ final class TTSEngine {
         state.status = play ? .playing : .paused
         needsSynthesisOnResume = !play
         resetElapsed()
-        highlight()
+        // An explicit jump takes the view with it, and the selection that asked for it has done its job.
+        if cause == .jump {
+            state.autoScrollEnabled = true
+            bridge?.clearTTSSelection()
+        }
+        highlight(cause)
         if play {
             beginSynthesizingCurrentSegment()
         } else {
@@ -743,7 +741,7 @@ final class TTSEngine {
                 activeTimingIndex = 0
                 utf16Offset = firstWord.utf16Range.location
                 wordRange = firstWord.utf16Range.nsRange
-                highlight()
+                highlight(.advance)
             }
 
             playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
@@ -780,7 +778,7 @@ final class TTSEngine {
             return
         }
         let length = chapters[chapterIndex].segments[segmentIndex].utf16Length
-        move(chapter: chapterIndex, segment: segmentIndex, offset: length, play: true, preservePrefetch: true)
+        move(chapter: chapterIndex, segment: segmentIndex, offset: length, play: true, preservePrefetch: true, cause: .advance)
     }
 
     private func schedulePrefetch(afterChapter chapter: Int, segment: Int) {
@@ -906,7 +904,7 @@ final class TTSEngine {
         needsSynthesisOnResume = true
         stopSyncTimer()
         guard state.isPresented, state.status == .playing else { return }
-        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: true)
+        move(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, play: true, preservePrefetch: true, cause: .repaint)
     }
 
     // MARK: - Word Highlight & Elapsed Time Sync
@@ -941,7 +939,8 @@ final class TTSEngine {
         syncTimer = nil
     }
 
-    private func refreshFromPlaybackClock(forceHighlight: Bool) {
+    /// A nil `cause` paints without ever scrolling, for the last refresh before a pause.
+    private func refreshFromPlaybackClock(forceHighlight: Bool, cause: TTSRepaintCause? = .advance) {
         guard state.status == .playing,
               let clip = currentClip,
               chapters.indices.contains(chapterIndex),
@@ -955,7 +954,7 @@ final class TTSEngine {
             let timing = clip.timings[idx]
             utf16Offset = timing.utf16Range.location
             wordRange = timing.utf16Range.nsRange
-            highlight()
+            highlight(cause)
             shouldPublish = true
         }
 
@@ -995,17 +994,19 @@ final class TTSEngine {
         publish()
     }
 
-    private func highlight() {
+    private func highlight(_ cause: TTSRepaintCause?) {
         guard chapters.indices.contains(chapterIndex), chapters[chapterIndex].segments.indices.contains(segmentIndex) else { return }
         let chapter = chapters[chapterIndex]
+        let intent = cause?.scrollIntent(isPlaying: state.status == .playing, followEnabled: state.autoScrollEnabled) ?? .none
         bridge?.applyTTSHighlight(
             chapter: chapter, segment: chapter.segments[segmentIndex],
-            wordRangeInSegment: wordRange, autoScroll: state.autoScrollEnabled
+            wordRangeInSegment: wordRange, intent: intent
         )
     }
 
     private func publish() {
         if state.isPresented, chapters.indices.contains(chapterIndex) {
+            state.chapterIndex = chapterIndex
             state.chapterTitle = chapters[chapterIndex].title
             state.duration = chapters[chapterIndex].estimatedDurationSec
         }

@@ -268,6 +268,8 @@ struct SelectionContext: Equatable {
     var suffix: String
     var sentence: String
     var rects: [[Double]]
+    /// Where the selection starts in the text Read Aloud plans from, when the document can say.
+    var ttsStart: TTSTextPosition?
 }
 
 /// Target selected in the Ask AI picker. Eliminates magic `"tutor"` / `""` strings.

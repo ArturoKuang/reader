@@ -141,11 +141,11 @@ If the book lives inside an Obsidian vault (a parent folder contains `.obsidian`
 
 - Notes and highlights are appended to `notes/Chapter N.md`. Reader only edits blocks it wrote, wrapped as `<!-- reader:begin id=... -->` … `<!-- reader:end -->`. Hand-written outline text is left byte for byte. Each block ends with `[↗ Open in Reader](reader://open?...)` and an Obsidian block id `^id`.
 - Words go to `learner/vocabulary.md` when that file exists, otherwise `words.md`. The heading is `# Vocabulary — <title>`, then `## Chapter N` and `### Word` with Meaning, Book context, and Added. In plain language and Example are omitted when empty. Hand-written entries are shown in the Words tab and are not rewritten.
-- Marks and view state live in hidden `.reader-state.json` (notes folder, vocab path, Claude session id, concept-marker toggle).
+- Marks and view state live in hidden `.reader-state.json` (notes folder, vocab path, Claude session id, and an unused concept-marker key that is kept so older builds can still read the file).
 - Reader watches the book folder and reloads external edits after about a quarter second. Its own writes are ignored. If the same Reader block changed on both sides, both copies are kept and flagged.
 - `reader://open?path=&loc=&id=` opens the book and can scroll to the passage. Tools → Reveal in Obsidian opens `obsidian://open`; Tools → Reveal Vocabulary in Obsidian opens the vocabulary file.
 - Tools → Vault Settings… (also in the toolbar's vault menu) turns saving into the vault on or off for this book and sets its notes folder and vocabulary file. Settings → Vault lists every vault book.
-- `curriculum/concepts.md` supplies `[[wikilinks]]`, find-terms, and Claim/Trap. Missing concept stubs can be created under `concepts/` and are never overwritten. View → Concept Markers underlines those terms; badge color comes from `learner/mastery.json` and is grey when a concept is absent.
+- `curriculum/concepts.md` supplies `[[wikilinks]]`, find-terms, and Claim/Trap. Missing concept stubs can be created under `concepts/` and are never overwritten.
 - If `CLAUDE.md` is in the book folder, Ask AI can run Claude Code with that folder as the working directory, `--resume` / `--continue` (not a one-shot ephemeral session), and write access limited to `learner/`, `learning/`, and `reviews/`. Learn, Review, and Wrap send `/learn`, `/review`, and `/wrap`. Reader appends a `reader_passage_question` line to `learning/events.jsonl` without the passage text.
 
 Books outside a vault keep the `.reader` sidecar.
@@ -172,9 +172,9 @@ Not covered by automated tests. `Scripts/check.sh app` only proves the app compi
 
 - No test drives the window: PDFView smoothness, pinch zoom, contact sheet, note overlay, lookup popover, keychain, or Dictionary Services.
 - Tests assert the exact `claude` and `codex` argument lists but never run either tool. A future CLI can rename a flag; the panel shows the tool’s own error text.
-- EPUB rendering quality is below Readium: spine-level “pages”, CSS columns for two-page mode, a CFI subset, and looked-up words are not yet painted with a dotted underline in the web view.
+- EPUB rendering quality is below Readium: spine-level “pages”, CSS columns for two-page mode, and a CFI subset.
 - PDF notes are cards anchored under the passage. PDFKit does not reflow text, so the note does not push the paragraph down. Space scrolls the page, as in Preview; it expands a note when that note’s margin control is focused.
-- Highlights, underlines, bookmarks, and rotation are not written into the PDF. Other apps will not see them. “Edited” means the sidecar has unsaved changes.
+- Highlights, bookmarks, and rotation are not written into the PDF. Other apps will not see them. “Edited” means the sidecar has unsaved changes.
 - Flip Horizontal and Flip Vertical are not implemented.
 - Preview’s image viewing, Customize Toolbar, and a polished slideshow are not in this version. Slideshow turns pages every three seconds until Escape.
 - File → Open Recent is not a separate menu. The welcome window lists recent books.

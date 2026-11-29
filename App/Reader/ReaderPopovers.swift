@@ -61,20 +61,3 @@ final class LookupPopoverController {
         popover = pop
     }
 }
-
-/// Shared alert presenter for vault concept markers across PDF and WebKit panes.
-enum ConceptAlertPresenter {
-    static func present(_ concept: Concept, session: ReaderSession) {
-        let alert = NSAlert()
-        alert.messageText = "\(concept.id) \(concept.title)"
-        var detail: [String] = []
-        if let claim = concept.claim { detail.append("Claim: \(claim)") }
-        if let trap = concept.trap { detail.append("Trap: \(trap)") }
-        alert.informativeText = detail.joined(separator: "\n")
-        alert.addButton(withTitle: "Ask tutor about this")
-        alert.addButton(withTitle: "Close")
-        if alert.runModal() == .alertFirstButtonReturn {
-            session.askAboutConcept(concept)
-        }
-    }
-}

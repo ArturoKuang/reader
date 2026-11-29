@@ -65,7 +65,6 @@ struct TTSWebHighlight: Equatable {
     var section: Int
     var sentence: TTSUTF16Range
     var word: TTSUTF16Range?
-    var autoScroll: Bool
 }
 
 /// Read Aloud for EPUB and Markdown. The page does the painting (`WebTTSScript`);
@@ -98,13 +97,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
     /// and the voice still has to read on from them; the page parses these without showing them.
     private func offscreenSpineSections() -> [[String: Any]] {
         guard let epub = session.epub, !session.continuous else { return [] }
-        let loaded: Set<Int>
-        if session.twoPages {
-            let start = max(session.page - 1, 0)
-            loaded = Set(start..<min(start + 2, epub.spine.count))
-        } else {
-            loaded = [min(max(session.page - 1, 0), max(epub.spine.count - 1, 0))]
-        }
+        let loaded = loadedSpineIndices
         return epub.spine.enumerated().compactMap { index, item in
             guard !loaded.contains(index), epub.xhtml(for: item.href) != nil else { return nil }
             return ["index": index, "html": spineSectionHTML(item, in: epub)]
@@ -170,26 +163,27 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
 
     // MARK: Highlight
 
-    func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, autoScroll: Bool) {
+    func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, intent: TTSScrollIntent) {
         guard case .web(let section, let offset, let length) = segment.locator else { return }
         let highlight = TTSWebHighlight(
             section: section,
             sentence: TTSUTF16Range(location: offset, length: length),
-            word: wordRangeInSegment.map { segment.locator.sourceRange(forSegmentRange: TTSUTF16Range($0)) },
-            autoScroll: autoScroll
+            word: wordRangeInSegment.map { segment.locator.sourceRange(forSegmentRange: TTSUTF16Range($0)) }
         )
         ttsActiveHighlight = highlight
-        paint(highlight)
+        // A page still loading for the voice picks up the newest request when it finishes.
+        ttsPendingScroll = ttsPendingScroll?.merging(section: section, intent: intent)
+        paint(highlight, intent: intent)
     }
 
-    private func paint(_ highlight: TTSWebHighlight) {
+    private func paint(_ highlight: TTSWebHighlight, intent: TTSScrollIntent) {
         guard let webView, spineLoaded else { return }
         let word = highlight.word
         webView.callAsyncJavaScript(
-            "return window.readerTTSHighlight(section, sentenceStart, sentenceLength, wordStart, wordLength, autoScroll);",
+            "return window.readerTTSHighlight(section, sentenceStart, sentenceLength, wordStart, wordLength, intent);",
             arguments: [
                 "section": highlight.section, "sentenceStart": highlight.sentence.location, "sentenceLength": highlight.sentence.length,
-                "wordStart": word?.location ?? -1, "wordLength": word?.length ?? 0, "autoScroll": highlight.autoScroll,
+                "wordStart": word?.location ?? -1, "wordLength": word?.length ?? 0, "intent": intent.rawValue,
             ],
             in: nil, in: .page
         ) { [weak self] result in
@@ -197,9 +191,9 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
             guard let self, self.ttsActiveHighlight == highlight, case .success(let status) = result else { return }
             switch status as? String {
             case "missing":
-                // The next chapter of a single-page EPUB is a different document. Only a follow
+                // The next chapter of a single-page EPUB is a different document. Only a scroll
                 // request moves the page; a reader who scrolled away is left where they are.
-                if highlight.autoScroll { self.loadSectionForTTS(highlight.section) }
+                if intent != .none { self.loadSectionForTTS(highlight.section, intent: intent) }
             case "stale":
                 self.onTTSContentInvalidated?()
             default:
@@ -208,38 +202,48 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         }
     }
 
-    private func loadSectionForTTS(_ index: Int) {
-        guard session.epub != nil, !session.continuous, ttsPendingSection != index else { return }
-        ttsPendingSection = index
+    private func loadSectionForTTS(_ index: Int, intent: TTSScrollIntent) {
+        guard session.epub != nil, !session.continuous, ttsPendingScroll?.section != index else { return }
+        ttsPendingScroll = TTSPendingScroll(section: index, intent: intent)
         showSection(index: index)
     }
 
-    /// A new page replaces the old one's TTS state, so put it back.
+    /// The reader turned or jumped somewhere, so the voice no longer owns the view.
+    func userNavigatedDuringTTS() {
+        guard ttsBottomInset > 0 else { return }
+        ttsPendingScroll = nil
+        onManualScrollDuringTTS?()
+    }
+
+    /// A new page replaces the old one's TTS state, so put it back. It scrolls only
+    /// when the voice asked for this load.
     func resumeTTSAfterLoad() {
-        ttsPendingSection = nil
+        let pending = ttsPendingScroll
+        ttsPendingScroll = nil
         guard ttsBottomInset > 0 else { return }
         webView?.evaluateJavaScript("window.readerTTSSetBottomInset(\(Double(ttsBottomInset)))")
-        if var highlight = ttsActiveHighlight {
-            highlight.autoScroll = true
-            ttsActiveHighlight = highlight
-            paint(highlight)
+        if let highlight = ttsActiveHighlight {
+            paint(highlight, intent: pending?.intent ?? .none)
         }
     }
 
     func clearTTSHighlight() {
         ttsActiveHighlight = nil
-        ttsPendingSection = nil
+        ttsPendingScroll = nil
         webView?.evaluateJavaScript("window.readerTTSClear && window.readerTTSClear()")
     }
 
+    func clearTTSSelection() {
+        webView?.evaluateJavaScript("window.getSelection().removeAllRanges()")
+    }
+
     func scrollToActiveTTSHighlight(animated: Bool) {
-        guard var highlight = ttsActiveHighlight, let webView else { return }
+        guard let highlight = ttsActiveHighlight, let webView else { return }
         webView.callAsyncJavaScript("return window.readerTTSScrollToActive ? window.readerTTSScrollToActive(animated) : false;", arguments: ["animated": animated], in: nil, in: .page) { [weak self] result in
-            guard let self, case .success(let value) = result, (value as? Bool) != true else { return }
-            // Nothing painted on this page yet; paint and follow.
-            highlight.autoScroll = true
-            self.ttsActiveHighlight = highlight
-            self.paint(highlight)
+            guard let self, self.ttsActiveHighlight == highlight,
+                  case .success(let value) = result, (value as? Bool) != true else { return }
+            // Nothing painted on this page yet; paint and center.
+            self.paint(highlight, intent: .recenter)
         }
     }
 
@@ -253,19 +257,43 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         (view.window?.effectiveAppearance ?? view.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
-    // MARK: Context menu
+    // MARK: Read from here
 
-    /// Selects the word under the pointer unless there is a selection, then reads from it.
+    /// Reads from the selection if the point is inside it, otherwise from the text at the
+    /// point. A selection somewhere else is never reused.
     func readAloudFromContextMenu(at point: CGPoint) {
         guard let webView else { return }
         webView.callAsyncJavaScript(
-            "return window.readerTTSSelectAt ? window.readerTTSSelectAt(x, y) : false;",
+            "return window.readerTTSOffsetAt ? window.readerTTSOffsetAt(x, y) : null;",
             arguments: ["x": Double(point.x), "y": Double(point.y)], in: nil, in: .page
-        ) { [weak self] _ in
-            guard let self else { return }
-            // A selection from an earlier click must not become the start.
-            self.session.selection = nil
-            self.captureSelection { [weak self] in self?.session.onReadFromSelection?() }
+        ) { [weak self] result in
+            guard let self, let window = self.view.window?.windowController as? ReaderWindowController else { return }
+            guard case .success(let value) = result, let object = value as? [String: Any] else {
+                return window.startReading(.viewport, in: self, key: nil)
+            }
+            if object["inSelection"] as? Bool == true {
+                self.captureSelection { [weak self, weak window] in
+                    guard let self, let selection = self.session.selection else { return }
+                    window?.startReading(from: selection, in: self)
+                }
+                return
+            }
+            let position = self.ttsPosition(object["position"])
+            let text = object["text"] as? String ?? ""
+            let section = self.integer(object["sectionIndex"])
+            let quote = TTSQuoteAnchor(
+                text: text, prefix: object["prefix"] as? String ?? "", suffix: object["suffix"] as? String ?? "",
+                pageOrSection: section
+            )
+            let anchor: TTSStartAnchor = section.map {
+                .position(pageOrSection: $0, utf16Offset: position?.utf16Offset, fallback: quote)
+            } ?? .quote(quote)
+            window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
         }
+    }
+
+    /// A `{ sectionIndex, offset }` the page worked out from its section table.
+    func ttsPosition(_ value: Any?) -> TTSTextPosition? {
+        viewportPosition(value).map { TTSTextPosition(pageOrSection: $0.section, utf16Offset: $0.offset) }
     }
 }

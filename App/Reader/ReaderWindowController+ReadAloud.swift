@@ -1,0 +1,152 @@
+import AppKit
+import ReaderCore
+
+/// Read Aloud for the window: one player, bound to the pane that asked for it.
+extension ReaderWindowController {
+    var isTTSPresented: Bool { tts.state.isPresented }
+
+    func configureReadAloud() {
+        pointReadAloudAtActivePane()
+        tts.onToast = { [weak self] text in self?.session.showToast(text) }
+        tts.onStateChange = { [weak self] state in self?.renderReadAloud(state) }
+        let player = ttsPlayer.view
+        player.fallbackTitle = session.bookURL.deletingPathExtension().lastPathComponent
+        player.onClose = { [weak self] in self?.tts.stop() }
+        player.onPlayPause = { [weak self] in self?.tts.togglePlayPause() }
+        player.onSkip = { [weak self] seconds in self?.tts.skip(bySeconds: seconds) }
+        player.onSeek = { [weak self] fraction, chapter in self?.tts.seek(toFraction: fraction, chapterIndex: chapter) }
+        player.onSelectSpeed = { [weak self] rate in self?.tts.setRateMultiplier(rate) }
+        player.onSelectVoice = { [weak self] voice in self?.tts.setVoiceIdentifier(voice) }
+        player.onSetFollow = { [weak self] follow in self?.tts.setAutoScroll(follow) }
+        appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.updateTTSTheme() }
+        }
+    }
+
+    /// Read Aloud follows the active pane. A pane that is playing keeps the voice until it stops.
+    func pointReadAloudAtActivePane() {
+        for pane in readingPanes {
+            pane.web?.onTTSContentInvalidated = { [weak self, weak web = pane.web] in
+                guard let self, self.tts.isActive, let web, self.tts.bridge === web else { return }
+                self.tts.stop()
+                self.session.showToast("Read Aloud stopped — the document changed")
+            }
+        }
+        guard !tts.isActive else { return }
+        tts.bridge = activePaneController
+        ttsPlayer.view.fallbackTitle = session.bookURL.deletingPathExtension().lastPathComponent
+    }
+
+    private func renderReadAloud(_ state: TTSEngineState) {
+        // A closing pill keeps its last contents while it fades out.
+        if state.isPresented { ttsPlayer.view.render(state) }
+        guard state.isPresented != ttsPlayer.isVisible else { return }
+        if state.isPresented { updateTTSTheme() }
+        ttsPlayer.setVisible(state.isPresented)
+        toastBottom?.animator().constant = state.isPresented ? -TTSEngine.bottomInset : -32
+        updateReadAloudToolbarItem()
+    }
+
+    func updateTTSTheme() {
+        let theme = session.isPDF ? nil : session.package.state.epubTheme
+        let resolved: TTSPlayerTheme
+        switch theme {
+        case "night": resolved = .dark
+        case "paper": resolved = .paper
+        case "quiet": resolved = .light
+        default:
+            let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            resolved = tts.bridge?.preferredTTSAppearanceIsDark ?? systemDark ? .dark : .light
+        }
+        ttsPlayer.view.apply(theme: resolved)
+    }
+
+    func readAloudImage() -> NSImage? {
+        let symbol = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Read Aloud")
+        guard isTTSPresented else { return symbol }
+        return symbol?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.controlAccentColor]))
+    }
+
+    private func updateReadAloudToolbarItem() {
+        window?.toolbar?.items.first { $0.itemIdentifier == .listen }?.image = readAloudImage()
+    }
+
+    /// The selection that exists right now; `session.selection` can outlive it.
+    private func withActiveSelection(_ body: @escaping (SelectionContext?) -> Void) {
+        let capture = { [weak self] (active: Bool) in
+            guard let self else { return }
+            guard active else { return body(nil) }
+            self.session.withSelection { [weak self] in body(self?.session.selection) }
+        }
+        if let web = webController {
+            web.hasActiveSelection(completion: capture)
+        } else {
+            capture(pdfController?.hasActiveSelection ?? false)
+        }
+    }
+
+    // MARK: Starting
+
+    /// Starts or jumps to `anchor` in `pane`. Another pane's playback stops first, so the
+    /// anchor is never searched for in the wrong pane's book.
+    func startReading(_ anchor: TTSStartAnchor, in pane: any ReadingPaneContent, key: TTSStartKey?) {
+        dismissSelectionBar()
+        if tts.isActive, tts.bridge !== pane { tts.stop() }
+        if !tts.isActive {
+            tts.bridge = pane
+            if let book = readingPanes.first(where: { $0.controller === pane })?.session {
+                ttsPlayer.view.fallbackTitle = book.bookURL.deletingPathExtension().lastPathComponent
+            }
+        }
+        ttsStartKey = key
+        tts.open(from: anchor)
+    }
+
+    /// Reads from `selection`, which was made in `pane`: by position, with its words as the fallback.
+    func startReading(from selection: SelectionContext, in pane: any ReadingPaneContent) {
+        let book = readingPanes.first { $0.controller === pane }?.session ?? session
+        // Locator indices are 0-based; Markdown has no page that maps onto its sections.
+        let page = book.isMarkdown ? nil : (book.isPDF ? selection.page : book.page)
+        let quote = TTSQuoteAnchor(
+            text: selection.text, prefix: selection.prefix, suffix: selection.suffix,
+            pageOrSection: selection.ttsStart?.pageOrSection ?? page.map { $0 - 1 }
+        )
+        let anchor: TTSStartAnchor = selection.ttsStart.map {
+            .position(pageOrSection: $0.pageOrSection, utf16Offset: $0.utf16Offset, fallback: quote)
+        } ?? .quote(quote)
+        startReading(anchor, in: pane, key: startKey(for: selection, in: pane))
+    }
+
+    /// Reads from the selection in the active pane, or from what is on screen without one.
+    func startReading(from selection: SelectionContext?) {
+        guard let pane = activePaneController else { return }
+        guard let selection else { return startReading(.viewport, in: pane, key: nil) }
+        startReading(from: selection, in: pane)
+    }
+
+    private func startKey(for selection: SelectionContext, in pane: any ReadingPaneContent) -> TTSStartKey {
+        TTSStartKey(pane: ObjectIdentifier(pane), position: selection.ttsStart, text: selection.text)
+    }
+
+    @objc func toggleReadAloud(_ sender: Any?) {
+        withActiveSelection { [weak self] selection in
+            guard let self else { return }
+            let selected = selection.flatMap { selection in
+                self.activePaneController.map { self.startKey(for: selection, in: $0) }
+            }
+            if TTSStartKey.toggleStops(isActive: self.tts.isActive, selected: selected, started: self.ttsStartKey) {
+                self.tts.stop()
+            } else {
+                self.startReading(from: selection)
+            }
+        }
+    }
+
+    @objc func readAloudFromSelection(_ sender: Any?) {
+        withActiveSelection { [weak self] selection in
+            guard let self else { return }
+            guard let selection else { return self.session.showToast("Select some text to read from") }
+            self.startReading(from: selection)
+        }
+    }
+}

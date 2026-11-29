@@ -490,12 +490,6 @@ extension ReaderWindowController {
         }
     }
 
-    @objc func toggleConceptMarkers(_ sender: Any?) {
-        session.showConceptMarkers.toggle()
-        session.publishAnnotationsChanged()
-        session.onSaveVaultState?()
-    }
-
     @objc func copyCitation(_ sender: Any?) {
         session.withSelection { [weak self] in
             guard let self, let text = self.session.copyCitation() else { return }
@@ -519,7 +513,6 @@ extension ReaderWindowController {
         case #selector(twoPages(_:)): menuItem.state = readingLayout == .twoPages ? .on : .off
         case #selector(showContactSheet(_:)): menuItem.state = readingLayout == .contact ? .on : .off
         case #selector(togglePanel(_:)): menuItem.state = session.panelVisible ? .on : .off
-        case #selector(toggleConceptMarkers(_:)): menuItem.state = session.showConceptMarkers ? .on : .off
         case #selector(showMarginNotes(_:)): menuItem.state = session.showMarginNotes ? .on : .off
         case #selector(toggleReadAloud(_:)): menuItem.state = isTTSPresented ? .on : .off
         case #selector(delete(_:)):

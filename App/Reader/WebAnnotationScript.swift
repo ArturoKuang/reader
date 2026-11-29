@@ -8,7 +8,7 @@ enum WebAnnotationScript {
     static let source = #"""
     (function () {
       // Text Reader injects into the article; never part of a quote.
-      const SKIP = "script, style, noscript, template, .reader-glyph, .reader-note-pill, .reader-badge, .reader-copy, [data-tts-exclude=\"true\"]";
+      const SKIP = "script, style, noscript, template, .reader-glyph, .reader-note-pill, .reader-copy, [data-tts-exclude=\"true\"]";
       const BLOCKS = new Set(["address", "article", "aside", "blockquote", "body", "caption", "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"]);
       // A span around the formatting whitespace inside these would be a stray child.
       const CONTAINERS = "article, blockquote, body, details, div, dl, ol, section, table, tbody, tfoot, thead, tr, ul";
@@ -332,7 +332,8 @@ enum WebAnnotationScript {
           const to = context.text.indexOf("\n", context.end);
           sentence = context.text.slice(from, to < 0 ? context.text.length : to).trim() || text;
         }
-        return { text, index, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, prefix, suffix, sentence, cfi: section && section.dataset.anchor ? "mdloc(s=" + index + ",a=" + section.dataset.anchor + ",o=" + offset + ",e=" + (offset + text.length) + ")" : "epubcfi(/6/" + ((index + 1) * 2) + "!/4,/1:" + start + ",/1:" + (start + text.length) + ")" };
+        const tts = window.readerTTSSelectionStart ? window.readerTTSSelectionStart() : null;
+        return { text, index, tts, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, prefix, suffix, sentence, cfi: section && section.dataset.anchor ? "mdloc(s=" + index + ",a=" + section.dataset.anchor + ",o=" + offset + ",e=" + (offset + text.length) + ")" : "epubcfi(/6/" + ((index + 1) * 2) + "!/4,/1:" + start + ",/1:" + (start + text.length) + ")" };
       };
     })();
     """#

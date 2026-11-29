@@ -25,8 +25,6 @@ extension MarkdownHTMLRenderer {
   /* TTS tokens */
   --tts-sentence-bg: rgba(67, 83, 255, 0.08);
   --tts-word-bg: rgba(67, 83, 255, 0.24);
-  --tts-word-ul: rgba(55, 68, 224, 0.72);
-  --tts-word-fg: inherit;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -50,8 +48,6 @@ extension MarkdownHTMLRenderer {
     --tok-prop: #79c0ff;
     --tts-sentence-bg: rgba(129, 146, 255, 0.14);
     --tts-word-bg: rgba(129, 146, 255, 0.34);
-    --tts-word-ul: rgba(165, 178, 255, 0.85);
-    --tts-word-fg: #ffffff;
   }
 }
 
@@ -61,7 +57,6 @@ body[data-theme="paper"] {
   --accent: #8b4c1c; --code-bg: #ebe1c8; --code-fg: #2b2118;
   --tts-sentence-bg: rgba(58, 78, 176, 0.09);
   --tts-word-bg: rgba(58, 78, 176, 0.23);
-  --tts-word-ul: rgba(48, 66, 158, 0.72);
 }
 
 body[data-theme="quiet"] {
@@ -70,7 +65,6 @@ body[data-theme="quiet"] {
   --accent: #0066cc; --code-bg: #e3e3e6; --code-fg: #1c1c1e;
   --tts-sentence-bg: rgba(58, 76, 210, 0.09);
   --tts-word-bg: rgba(58, 76, 210, 0.24);
-  --tts-word-ul: rgba(48, 64, 196, 0.75);
 }
 
 body[data-theme="night"] {
@@ -81,8 +75,6 @@ body[data-theme="night"] {
   --tok-fn: #d2a8ff; --tok-type: #ffa657; --tok-op: #ff7b72; --tok-prop: #79c0ff;
   --tts-sentence-bg: rgba(136, 152, 255, 0.14);
   --tts-word-bg: rgba(136, 152, 255, 0.34);
-  --tts-word-ul: rgba(172, 184, 255, 0.86);
-  --tts-word-fg: #ffffff;
 }
 
 /* Base Typography */
@@ -209,10 +201,6 @@ math { font-family: "STIX Two Math", "Cambria Math", "Apple Symbols", math; colo
 math[display="block"] {
   display: block; overflow-x: auto; padding: 0.65em 0; margin: 0.9em 0; text-align: center;
 }
-.reader-tts-sentence { background: var(--tts-sentence-bg); border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; transition: background 120ms ease; }
-.reader-tts-word { background: var(--tts-word-bg); color: var(--tts-word-fg, inherit); border-radius: 3px; box-shadow: inset 0 -1.5px 0 var(--tts-word-ul); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-::highlight(tts-sentence) { background-color: var(--tts-sentence-bg); }
-::highlight(tts-word) { background-color: var(--tts-word-bg); color: var(--tts-word-fg, inherit); }
 li.task-list-item > div { flex: 1; min-width: 0; }
 """#
 }

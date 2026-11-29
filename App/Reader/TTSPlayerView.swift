@@ -55,7 +55,8 @@ final class TTSPlayerView: NSView {
     var onClose: (() -> Void)?
     var onPlayPause: (() -> Void)?
     var onSkip: ((TimeInterval) -> Void)?
-    var onSeek: ((Double) -> Void)?
+    /// A scrubber commit: the position `0...1` and the chapter it is a position in.
+    var onSeek: ((Double, Int) -> Void)?
     var onSelectSpeed: ((Double) -> Void)?
     var onSelectVoice: ((String?) -> Void)?
     var onSetFollow: ((Bool) -> Void)?
@@ -126,10 +127,10 @@ final class TTSPlayerView: NSView {
 
         scrubber.onScrub = { [weak self] fraction in
             guard let self else { return }
-            self.timeLabel.stringValue = TTSTimeEstimator.formatElapsed(fraction * self.state.duration)
+            self.timeLabel.stringValue = TTSTimeEstimator.formatElapsed(fraction * self.scrubber.duration)
             self.needsLayout = true
         }
-        scrubber.onCommit = { [weak self] fraction in self?.onSeek?(fraction) }
+        scrubber.onCommit = { [weak self] fraction, chapter in self?.onSeek?(fraction, chapter) }
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -147,8 +148,9 @@ final class TTSPlayerView: NSView {
         let title = (state.statusDetail?.isEmpty == false) ? state.statusDetail! : baseTitle
         titleLabel.stringValue = title
         titleLabel.toolTip = title
-        scrubber.duration = state.duration
         if !scrubber.isDragging {
+            scrubber.duration = state.duration
+            scrubber.chapterIndex = state.chapterIndex
             scrubber.fraction = state.progress
             timeLabel.stringValue = TTSTimeEstimator.formatElapsed(state.elapsed)
         }
@@ -470,9 +472,11 @@ private final class TTSPillButton: NSControl {
 private final class TTSScrubberControl: NSControl {
     var fraction: Double = 0 { didSet { needsDisplay = true } }
     var duration: TimeInterval = 0
+    /// The chapter the track shows. Both it and `duration` hold still during a drag.
+    var chapterIndex = 0
     private(set) var isDragging = false
     var onScrub: ((Double) -> Void)?
-    var onCommit: ((Double) -> Void)?
+    var onCommit: ((Double, Int) -> Void)?
     private var activeColor = NSColor.labelColor
     private var inactiveColor = NSColor.quaternaryLabelColor
 
@@ -492,7 +496,7 @@ private final class TTSScrubberControl: NSControl {
     override func accessibilityPerformDecrement() -> Bool { nudge(-0.05) }
 
     private func nudge(_ delta: Double) -> Bool {
-        onCommit?(min(max(fraction + delta, 0), 1))
+        onCommit?(min(max(fraction + delta, 0), 1), chapterIndex)
         return true
     }
 
@@ -519,7 +523,7 @@ private final class TTSScrubberControl: NSControl {
         track(event)
         isDragging = false
         needsDisplay = true
-        onCommit?(fraction)
+        onCommit?(fraction, chapterIndex)
     }
 
     override func draw(_ dirtyRect: NSRect) {

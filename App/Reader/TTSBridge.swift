@@ -12,9 +12,12 @@ protocol TTSDocumentBridge: AnyObject {
     /// Like `currentTTSViewportStart`, but asks the live document first.
     func resolveCurrentTTSViewportStart(in chapters: [TTSChapterPlan], completion: @escaping ((chapterIndex: Int, segmentIndex: Int, utf16Offset: Int)) -> Void)
     /// Paints the sentence and, when known, the spoken word (relative to `segment.text`).
-    /// Scrolls to keep it visible only when `autoScroll` is true.
-    func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, autoScroll: Bool)
+    /// `intent` says whether this paint may scroll; `.none` never moves the view.
+    func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, intent: TTSScrollIntent)
     func clearTTSHighlight()
+    /// Removes the document's own text selection, so only the spoken highlight shows.
+    func clearTTSSelection()
+    /// Centers the painted position because the reader asked to see it.
     func scrollToActiveTTSHighlight(animated: Bool)
     /// Extra bottom scroll padding while the player covers the pane; 0 restores it.
     func setTTSBottomInset(_ inset: CGFloat)
