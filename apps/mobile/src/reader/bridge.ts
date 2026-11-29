@@ -193,8 +193,31 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         if (!isOptionalNumber(value.page) || !isOptionalString(value.cfi) || !isOptionalString(value.section)) {
           return null;
         }
+        return {
+          type: "located",
+          id: value.id,
+          found: true,
+          page: value.page,
+          cfi: value.cfi,
+          section: value.section,
+          prefix: value.prefix,
+          suffix: value.suffix,
+          rects: value.rects,
+          reason: value.reason,
+        };
       }
-      return value as ViewerLocatedMessage;
+      if (value.page !== undefined || value.cfi !== undefined || value.section !== undefined) {
+        return null;
+      }
+      return {
+        type: "located",
+        id: value.id,
+        found: false,
+        prefix: value.prefix,
+        suffix: value.suffix,
+        rects: value.rects,
+        reason: value.reason,
+      };
     case "open-highlight":
       if (typeof value.id !== "string") return null;
       return { type: "open-highlight", id: value.id };

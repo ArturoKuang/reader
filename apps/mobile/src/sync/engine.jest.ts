@@ -636,8 +636,9 @@ describe("unpair and library download", () => {
     const env = harness();
     await pair(env);
     await track(env);
+    await env.transport.registerBook({ sha256: SHA, size: 3, format: "pdf", title: "Book A", filename: "a.pdf", docId: "doc-a" });
     const mac = env.server.pairDevice({ deviceId: "mac-offline", name: "Offline Mac", platform: "mac", kind: "mac" });
-    await pushRaw(env.server, mac, {
+    const pushed = await pushRaw(env.server, mac, {
       changeId: crypto.randomUUID(),
       bookId: BOOK,
       kind: "position",
@@ -652,6 +653,7 @@ describe("unpair and library download", () => {
         extras: {},
       },
     });
+    expect(pushed.results[0]?.status).toBe("applied");
     await env.engine.pull();
     env.server.offline = true;
     const offer = await env.engine.openBook(BOOK, { page: 1 });
