@@ -14,6 +14,7 @@ version="${base_version}-${channel}.${build_number}+${short_sha}"
 arch=$(uname -m)
 out_dir=${READER_DIST_DIR:-"$repo_root/dist"}
 codesign_identity=${READER_CODESIGN_IDENTITY:--}
+codesign_keychain=${READER_CODESIGN_KEYCHAIN:-}
 
 if ! command -v xcodegen >/dev/null 2>&1; then
     echo "xcodegen is required (brew install xcodegen)" >&2
@@ -40,7 +41,7 @@ xcodebuild \
     MARKETING_VERSION="$base_version" \
     CURRENT_PROJECT_VERSION="$build_number" \
     CODE_SIGN_STYLE=Manual \
-    CODE_SIGN_IDENTITY="$codesign_identity" \
+    CODE_SIGN_IDENTITY="-" \
     build
 
 built_app="$derived_data/Build/Products/Release/Reader.app"
@@ -69,10 +70,18 @@ set_plist_string "ReaderCommitSHA" "$commit_sha"
 set_plist_string "ReaderBuiltAt" "$built_at"
 set_plist_string "ReaderVersion" "$version"
 
-codesign --force --deep --options runtime \
-    --entitlements "$repo_root/App/Reader/Reader.entitlements" \
-    --sign "$codesign_identity" \
-    "$app_bundle"
+if [ -n "$codesign_keychain" ] && [ "$codesign_identity" != "-" ]; then
+    codesign --force --deep --options runtime \
+        --keychain "$codesign_keychain" \
+        --entitlements "$repo_root/App/Reader/Reader.entitlements" \
+        --sign "$codesign_identity" \
+        "$app_bundle"
+else
+    codesign --force --deep --options runtime \
+        --entitlements "$repo_root/App/Reader/Reader.entitlements" \
+        --sign "$codesign_identity" \
+        "$app_bundle"
+fi
 codesign --verify --deep --strict "$app_bundle"
 
 zip_path="$out_dir/Reader-macos-${arch}-${short_sha}.zip"
