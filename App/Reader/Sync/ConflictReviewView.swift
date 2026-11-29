@@ -8,7 +8,7 @@ struct ConflictReviewView: View {
     @State private var mergeDraft = ""
     @Environment(\.dismiss) private var dismiss
 
-    private var conflicts: [OpenConflict] { controller.conflicts() }
+    private var conflicts: [OpenConflict] { controller.openConflicts }
 
     var body: some View {
         Group {
@@ -20,6 +20,14 @@ struct ConflictReviewView: View {
         }
         .frame(minWidth: 640, idealWidth: 640, maxWidth: 640, minHeight: 320, idealHeight: 520, maxHeight: 540)
         .background(.background)
+        .onChange(of: conflicts.count) { _, newCount in
+            if newCount > 0 {
+                index = min(index, newCount - 1)
+            } else {
+                index = 0
+                editingMerge = false
+            }
+        }
     }
 
     private var emptyState: some View {
@@ -29,11 +37,12 @@ struct ConflictReviewView: View {
                 .foregroundStyle(Color(hex: "27AE60"))
             Text("Your highlights and vault notes are back in sync.")
                 .font(.title3.weight(.semibold))
-            Text("The toolbar chip returns to green Synced and this sheet closes automatically.")
+            Text("The toolbar chip returns to green Synced.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,6 +51,7 @@ struct ConflictReviewView: View {
     private var review: some View {
         let current = conflicts[min(index, conflicts.count - 1)]
         let macIds = Set(controller.devices.filter(\.isMac).map(\.deviceId) + [controller.macDeviceId])
+        let canCombine = current.kind == .note || current.kind == .highlight
         return VStack(spacing: 0) {
             header(count: conflicts.count)
             ScrollView {
@@ -58,12 +68,14 @@ struct ConflictReviewView: View {
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                             Spacer()
-                            Button("Combine both notes…") {
-                                mergeDraft = ConflictResolution.defaultCombinedBody(conflict: current, macDeviceIds: macIds)
-                                editingMerge = true
+                            if canCombine {
+                                Button("Combine both notes…") {
+                                    mergeDraft = ConflictResolution.defaultCombinedBody(conflict: current, macDeviceIds: macIds)
+                                    editingMerge = true
+                                }
                             }
                         }
-                    } else {
+                    } else if canCombine {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Combined note (saves with Mac highlight color)")
                                 .font(.subheadline.weight(.semibold))
@@ -77,7 +89,7 @@ struct ConflictReviewView: View {
                                     Task {
                                         await controller.resolve(conflict: current, choice: .combineNotes(body: mergeDraft))
                                         editingMerge = false
-                                        index = min(index, max(controller.conflicts().count - 1, 0))
+                                        index = min(index, max(controller.openConflicts.count - 1, 0))
                                     }
                                 }
                                 .keyboardShortcut(.defaultAction)
@@ -119,21 +131,25 @@ struct ConflictReviewView: View {
     }
 
     private func context(_ conflict: OpenConflict) -> some View {
-        let quote = conflict.sides.first?.payload?["quote"] as? String ?? ""
-        let color = conflict.sides.first?.payload?["color"] as? Int ?? 1
+        let quote = conflict.sides.first?.payload?.string("quote")
+            ?? conflict.basePayload?.string("quote")
+            ?? ""
+        let color = conflict.sides.first?.payload?.int("color") ?? 1
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(conflict.bookId).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer()
                 Text(conflict.kind.rawValue).font(.caption).foregroundStyle(.tertiary)
             }
-            Text("“\(quote)”")
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 10)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(Color(hex: RecordAdapter.highlightColorHex(color))).frame(width: 3)
-                }
+            if !quote.isEmpty {
+                Text("“\(quote)”")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Color(hex: RecordAdapter.highlightColorHex(color))).frame(width: 3)
+                    }
+            }
         }
         .padding(14)
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
@@ -155,9 +171,11 @@ struct ConflictReviewView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
             } else {
-                HStack(spacing: 6) {
-                    Circle().fill(Color(hex: RecordAdapter.highlightColorHex(display.color))).frame(width: 12, height: 12)
-                    Text("\(display.colorName) highlight").font(.caption).foregroundStyle(.secondary)
+                if conflict.kind == .highlight || conflict.kind == .note {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color(hex: RecordAdapter.highlightColorHex(display.color))).frame(width: 12, height: 12)
+                        Text("\(display.colorName) highlight").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Text(display.note)
                     .font(.body)
@@ -167,7 +185,7 @@ struct ConflictReviewView: View {
             Button(isMac ? "Keep Mac version" : "Keep phone version") {
                 Task {
                     await controller.resolve(conflict: conflict, choice: .keepSide(index))
-                    self.index = min(self.index, max(controller.conflicts().count - 1, 0))
+                    self.index = min(self.index, max(controller.openConflicts.count - 1, 0))
                 }
             }
             .buttonStyle(.borderedProminent)

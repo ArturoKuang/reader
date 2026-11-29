@@ -26,14 +26,14 @@ final class ConflictResolutionTests: XCTestCase {
         let prepared = try ConflictResolution.prepare(conflict: sampleConflict(), choice: .keepSide(0), macDeviceIds: [macId])
         XCTAssertEqual(prepared.request.baseVersion, 4)
         XCTAssertEqual(prepared.request.deleted, false)
-        XCTAssertEqual(prepared.request.payload?["body"] as? String, "Mac note")
+        XCTAssertEqual(prepared.request.payload?.string("body"), "Mac note")
         XCTAssertEqual(prepared.note?.body, "Mac note")
         XCTAssertEqual(prepared.conflictId, "cf_1")
     }
 
     func testKeepPhoneVersion() throws {
         let prepared = try ConflictResolution.prepare(conflict: sampleConflict(), choice: .keepSide(1), macDeviceIds: [macId])
-        XCTAssertEqual(prepared.request.payload?["body"] as? String, "Phone note")
+        XCTAssertEqual(prepared.request.payload?.string("body"), "Phone note")
         XCTAssertEqual(prepared.note?.body, "Phone note")
     }
 
@@ -44,8 +44,8 @@ final class ConflictResolutionTests: XCTestCase {
             choice: .combineNotes(body: "Mac note\nPhone note"),
             macDeviceIds: [macId]
         )
-        XCTAssertEqual(prepared.request.payload?["body"] as? String, "Mac note\nPhone note")
-        XCTAssertEqual(prepared.request.payload?["color"] as? Int, 1, "combined note saves with Mac highlight color")
+        XCTAssertEqual(prepared.request.payload?.string("body"), "Mac note\nPhone note")
+        XCTAssertEqual(prepared.request.payload?.int("color"), 1, "combined note saves with Mac highlight color")
         XCTAssertFalse(prepared.request.deleted)
     }
 
@@ -60,5 +60,6 @@ final class ConflictResolutionTests: XCTestCase {
         let prepared = try ConflictResolution.prepare(conflict: conflict, choice: .keepSide(1), macDeviceIds: [macId])
         XCTAssertTrue(prepared.request.deleted)
         XCTAssertNil(prepared.note)
+        XCTAssertEqual(prepared.projection, .deleted(kind: .note, recordId: "h_1"))
     }
 }

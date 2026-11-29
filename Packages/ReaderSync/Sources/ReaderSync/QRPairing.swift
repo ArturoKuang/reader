@@ -15,7 +15,7 @@ public struct PairingQR: Equatable, Sendable {
     }
 
     public var payload: String {
-        var items: [URLQueryItem] = [
+        let items: [URLQueryItem] = [
             URLQueryItem(name: "v", value: String(version)),
             URLQueryItem(name: "url", value: url.absoluteString),
             URLQueryItem(name: "token", value: token),
@@ -50,10 +50,13 @@ public struct PairingQR: Equatable, Sendable {
               (components.host?.lowercased() == "pair" || components.path == "pair" || components.path == "//pair") else {
             throw SyncAPIError(status: 0, code: "bad_request", message: "not a readersync pairing QR")
         }
-        let items = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).compactMap { item -> (String, String)? in
-            guard let value = item.value, !value.isEmpty else { return nil }
-            return (item.name, value)
-        })
+        let items = Dictionary(
+            (components.queryItems ?? []).compactMap { item -> (String, String)? in
+                guard let value = item.value, !value.isEmpty else { return nil }
+                return (item.name, value)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
         guard let versionText = items["v"], let version = Int(versionText) else {
             throw SyncAPIError(status: 0, code: "bad_request", message: "pairing QR is missing v")
         }
@@ -63,7 +66,11 @@ public struct PairingQR: Equatable, Sendable {
         guard version == 2 else {
             throw SyncAPIError(status: 0, code: "bad_request", message: "unsupported pairing QR version \(version)")
         }
-        guard let urlText = items["url"], let url = URL(string: urlText), url.scheme != nil, url.host != nil else {
+        guard let urlText = items["url"],
+              let url = URL(string: urlText),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
             throw SyncAPIError(status: 0, code: "bad_request", message: "pairing QR is missing a valid url")
         }
         guard let token = items["token"], !token.isEmpty else {

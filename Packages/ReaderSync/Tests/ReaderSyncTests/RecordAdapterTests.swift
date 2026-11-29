@@ -14,8 +14,8 @@ final class RecordAdapterTests: XCTestCase {
         let note = NoteEntry(id: "h_abc", quote: "hello", body: "a thought")
         let highlightPayload = RecordAdapter.highlightPayload(highlight)
         let notePayload = RecordAdapter.notePayload(note, highlightId: highlight.id)
-        XCTAssertEqual(highlightPayload["noteId"] as? String, "h_abc")
-        XCTAssertEqual(notePayload["highlightId"] as? String, "h_abc")
+        XCTAssertEqual(highlightPayload.string("noteId"), "h_abc")
+        XCTAssertEqual(notePayload.string("highlightId"), "h_abc")
         XCTAssertEqual(note.id, highlight.id)
     }
 
@@ -24,30 +24,32 @@ final class RecordAdapterTests: XCTestCase {
         let word = WordEntry(id: "w_test", word: "test", definition: "a trial", lookups: [lookup])
         let payload = RecordAdapter.wordPayload(word)
         XCTAssertNil(payload["lookups"])
-        XCTAssertEqual(payload["word"] as? String, "test")
+        XCTAssertEqual(payload.string("word"), "test")
         let lookupPayload = RecordAdapter.lookupPayload(lookup, wordId: word.id)
-        XCTAssertEqual(lookupPayload["wordId"] as? String, "w_test")
+        XCTAssertEqual(lookupPayload.string("wordId"), "w_test")
     }
 
     func testEPUBPositionIsChapterStartOnly() {
         let cfi = EPUBCFI.make(spineIndex: 2, start: 10, end: 20).value
-        let payload = RecordAdapter.positionPayload(bookId: "sha256:ff", deviceId: "dev1", isPDF: false, page: nil, point: nil, cfi: cfi)
-        let locator = payload["locator"] as? [String: Any]
-        XCTAssertEqual(locator?["format"] as? String, "epub")
-        XCTAssertEqual(locator?["cfi"] as? String, "epubcfi(/6/6!)")
+        let payload = RecordAdapter.positionPayload(bookId: "sha256:ff", deviceId: "dev1", locator: .epub(cfi: cfi, progression: 0.42))
+        let locator = payload.object("locator")
+        XCTAssertEqual(locator?.string("format"), "epub")
+        XCTAssertEqual(locator?.string("cfi"), "epubcfi(/6/6!)")
         XCTAssertNil(locator?["progression"])
+        XCTAssertEqual(SyncLocator.parse(fromPositionPayload: payload), .epub(cfi: "epubcfi(/6/6!)", progression: nil))
         XCTAssertTrue(EPUBPosition.sameChapter(cfi, "epubcfi(/6/6!)"))
         XCTAssertFalse(EPUBPosition.sameChapter(cfi, "epubcfi(/6/4!)"))
     }
 
     func testPDFPositionKeepsPageAndPoint() {
-        let payload = RecordAdapter.positionPayload(bookId: "sha256:ff", deviceId: "dev1", isPDF: true, page: 12, point: (x: 10, y: 20), cfi: nil)
-        let locator = payload["locator"] as? [String: Any]
-        XCTAssertEqual(locator?["format"] as? String, "pdf")
-        XCTAssertEqual(locator?["page"] as? Int, 12)
-        let point = locator?["point"] as? [String: Any]
-        XCTAssertEqual(point?["x"] as? Double, 10)
-        XCTAssertEqual(point?["y"] as? Double, 20)
+        let payload = RecordAdapter.positionPayload(bookId: "sha256:ff", deviceId: "dev1", locator: .pdf(page: 12, point: PDFPoint(x: 10, y: 20)))
+        let locator = payload.object("locator")
+        XCTAssertEqual(locator?.string("format"), "pdf")
+        XCTAssertEqual(locator?.int("page"), 12)
+        let point = locator?.object("point")
+        XCTAssertEqual(point?.double("x"), 10)
+        XCTAssertEqual(point?.double("y"), 20)
+        XCTAssertEqual(SyncLocator.parse(fromPositionPayload: payload), .pdf(page: 12, point: PDFPoint(x: 10, y: 20)))
     }
 
     func testHighlightRoundTripRects() {

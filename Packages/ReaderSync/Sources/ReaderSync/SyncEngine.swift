@@ -3,17 +3,17 @@ import ReaderCore
 
 public struct BookSyncSnapshot: Sendable {
     public var fileURL: URL
-    public var fileData: Data
+    public let sha256: String
+    public let fingerprint: String
+    public let fileSize: Int
+    private let cachedFileData: Data?
     public var format: String
     public var title: String
     public var docId: String?
     public var highlights: [HighlightEntry]
     public var notes: [NoteEntry]
     public var words: [WordEntry]
-    public var isPDF: Bool
-    public var page: Int?
-    public var pdfPoint: (x: Double, y: Double)?
-    public var cfi: String?
+    public var locator: SyncLocator
 
     public init(
         fileURL: URL,
@@ -24,27 +24,60 @@ public struct BookSyncSnapshot: Sendable {
         highlights: [HighlightEntry],
         notes: [NoteEntry],
         words: [WordEntry],
-        isPDF: Bool,
-        page: Int?,
-        pdfPoint: (x: Double, y: Double)?,
-        cfi: String?
+        locator: SyncLocator
     ) {
+        let hex = SHA256.hex(fileData)
         self.fileURL = fileURL
-        self.fileData = fileData
+        self.sha256 = hex
+        self.fingerprint = "sha256:" + hex
+        self.fileSize = fileData.count
+        self.cachedFileData = fileData
         self.format = format
         self.title = title
         self.docId = docId
         self.highlights = highlights
         self.notes = notes
         self.words = words
-        self.isPDF = isPDF
-        self.page = page
-        self.pdfPoint = pdfPoint
-        self.cfi = cfi
+        self.locator = locator
     }
 
-    public var sha256: String { SHA256.hex(fileData) }
-    public var fingerprint: String { SHA256.fingerprint(fileData) }
+    /// Lightweight initializer that avoids reading full book bytes on the UI thread;
+    /// file data is only loaded on demand if a blob upload is actually needed.
+    public init(
+        fileURL: URL,
+        sha256: String,
+        fileSize: Int,
+        format: String,
+        title: String,
+        docId: String?,
+        highlights: [HighlightEntry],
+        notes: [NoteEntry],
+        words: [WordEntry],
+        locator: SyncLocator
+    ) {
+        let cleanHex = sha256.hasPrefix("sha256:") ? String(sha256.dropFirst(7)) : sha256
+        self.fileURL = fileURL
+        self.sha256 = cleanHex
+        self.fingerprint = "sha256:" + cleanHex
+        self.fileSize = fileSize
+        self.cachedFileData = nil
+        self.format = format
+        self.title = title
+        self.docId = docId
+        self.highlights = highlights
+        self.notes = notes
+        self.words = words
+        self.locator = locator
+    }
+
+    public var fileData: Data {
+        cachedFileData ?? (try? Data(contentsOf: fileURL)) ?? Data()
+    }
+
+    func loadFileData() throws -> Data {
+        if let cachedFileData { return cachedFileData }
+        return try Data(contentsOf: fileURL)
+    }
 }
 
 public protocol SyncVaultWriting: AnyObject {
@@ -53,6 +86,11 @@ public protocol SyncVaultWriting: AnyObject {
 }
 
 public final class SyncEngine: @unchecked Sendable {
+    /// SYNC_SPEC §5.3: at most 500 changes and 8 MiB per batch (use 7.5 MiB headroom for envelope framing).
+    private static let maxBatchChanges = 500
+    private static let maxBatchBytes = 7_500_000
+    private static let maxPullPages = 500
+
     public let store: SyncStore
     public let credentials: CredentialStoring
     public let http: SyncHTTPClient
@@ -60,33 +98,89 @@ public final class SyncEngine: @unchecked Sendable {
     public weak var vaultWriter: SyncVaultWriting?
     public var vaultRoot: URL?
 
-    public private(set) var devices: [PairedDevice] = []
-    public private(set) var lastQR: IssuedPairingToken?
-    public private(set) var unreachable = false
-    public private(set) var syncing = false
-    public private(set) var lastError: String?
-    public private(set) var appliedRecords: [RecordEnvelope] = []
-    private var pendingProjectionRecords: [RecordEnvelope] = []
+    private let lock = NSLock()
+    private let pairingGate = PairingGate()
+    private let syncGate = SerialAsyncGate()
+
+    private var _devices: [PairedDevice] = []
+    private var _lastQR: IssuedPairingToken?
+    private var _unreachable = false
+    private var _syncing = false
+    private var _lastError: String?
+    private var _appliedRecords: [RecordEnvelope] = []
+    private var _pendingProjectionRecords: [RecordEnvelope] = []
+
+    public var devices: [PairedDevice] {
+        lock.lock(); defer { lock.unlock() }
+        return _devices
+    }
+    public var lastQR: IssuedPairingToken? {
+        lock.lock(); defer { lock.unlock() }
+        return _lastQR
+    }
+    public var unreachable: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _unreachable
+    }
+    public var syncing: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _syncing
+    }
+    public var lastError: String? {
+        lock.lock(); defer { lock.unlock() }
+        return _lastError
+    }
+    public var appliedRecords: [RecordEnvelope] {
+        lock.lock(); defer { lock.unlock() }
+        return _appliedRecords
+    }
 
     /// Returns newly pulled or conflict-resolved records waiting to be projected into open sessions.
+    /// Reads durable pending records from SQLite (surviving restarts) and clears their pending flag.
     public func takePendingProjectionRecords(forBookIds bookIds: Set<String>) -> [RecordEnvelope] {
+        guard !bookIds.isEmpty else { return [] }
+        let persisted = store.pendingProjectionEnvelopes(forBookIds: bookIds)
+        store.clearPendingProjection(forBookIds: bookIds)
+
         lock.lock()
-        defer { lock.unlock() }
-        var matched: [RecordEnvelope] = []
+        var matchedMemory: [RecordEnvelope] = []
         var remaining: [RecordEnvelope] = []
-        for record in pendingProjectionRecords {
+        for record in _pendingProjectionRecords {
             if bookIds.contains(record.bookId) {
-                matched.append(record)
+                matchedMemory.append(record)
             } else {
                 remaining.append(record)
             }
         }
-        pendingProjectionRecords = remaining
-        return matched
+        _pendingProjectionRecords = remaining
+        lock.unlock()
+
+        var byKey: [RecordKey: RecordEnvelope] = [:]
+        var order: [RecordKey] = []
+        for envelope in persisted + matchedMemory {
+            let key = RecordKey(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId)
+            if byKey[key] == nil { order.append(key) }
+            byKey[key] = envelope
+        }
+        return order.compactMap { byKey[$0] }
     }
 
-    private let lock = NSLock()
-    private let pairingGate = PairingGate()
+    /// Persisted position envelopes for opening-position restoration across restarts.
+    public func positions(forBookIds bookIds: Set<String>) -> [RecordEnvelope] {
+        let persisted = store.positions(forBookIds: bookIds)
+        lock.lock()
+        let inMemory = _appliedRecords.filter { $0.kind == .position && bookIds.contains($0.bookId) && !$0.deleted }
+        lock.unlock()
+        var byKey: [RecordKey: RecordEnvelope] = [:]
+        for envelope in persisted + inMemory {
+            let key = RecordKey(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId)
+            if let existing = byKey[key], (existing.seq ?? 0) > (envelope.seq ?? 0) {
+                continue
+            }
+            byKey[key] = envelope
+        }
+        return Array(byKey.values)
+    }
 
     public init(
         directory: URL,
@@ -101,8 +195,8 @@ public final class SyncEngine: @unchecked Sendable {
         let http = SyncHTTPClient(configuration: configuration, credential: nil, transport: transport)
         self.http = http
         self.api = TailDriveAPI(http: http)
-        if let name = configuration.deviceName as String? {
-            store.deviceName = name
+        if !configuration.deviceName.isEmpty {
+            store.deviceName = configuration.deviceName
         }
     }
 
@@ -118,22 +212,26 @@ public final class SyncEngine: @unchecked Sendable {
     public func status() -> SyncStatusSnapshot {
         let conflicts = store.conflicts()
         let waiting = store.waitingBookCount()
+        let paired = isPaired
+        lock.lock()
+        let isUnreachable = _unreachable
+        let isSyncing = _syncing
+        let errorText = _lastError
+        lock.unlock()
         let state = SyncChipState.resolve(
-            unreachable: unreachable,
+            unreachable: isUnreachable,
             storageFull: store.storageFull || waiting > 0,
             conflictCount: conflicts.count,
-            offline: unreachable == false && http.credential == nil && !isPaired ? false : (unreachable && hasLocalChanges()),
-            syncing: syncing
+            offline: !paired,
+            syncing: isSyncing
         )
-        // If we have local changes and we already flagged unreachable, prefer error (can't reach)
-        // which is already highest priority.
         return SyncStatusSnapshot(
             state: state,
             conflictCount: conflicts.count,
             waitingBookCount: waiting,
-            lastError: lastError,
+            lastError: errorText,
             hostCaption: http.configuration.hostCaption,
-            isPaired: isPaired
+            isPaired: paired
         )
     }
 
@@ -154,9 +252,9 @@ public final class SyncEngine: @unchecked Sendable {
 
     private func performEnsureMacPaired() async throws -> RedeemResponse {
         if let credential = try restoreCredential() {
-            return RedeemResponse(deviceId: store.deviceId, credential: credential, serverId: store.serverId ?? "", kind: "mac")
+            return RedeemResponse(deviceId: store.deviceId, credential: credential, serverId: store.serverId ?? "", kind: .mac)
         }
-        let issued = try await api.issuePairingToken(kind: "mac")
+        let issued = try await api.issuePairingToken(kind: .mac)
         let redeemed = try await api.redeem(
             token: issued.token,
             deviceId: store.deviceId,
@@ -170,88 +268,149 @@ public final class SyncEngine: @unchecked Sendable {
 
     public func issuePhoneQR() async throws -> IssuedPairingToken {
         try await ensureMacPaired()
-        let issued = try await api.issuePairingToken(kind: "phone")
-        lastQR = issued
+        let issued = try await api.issuePairingToken(kind: .phone)
+        lock.withLock {
+            _lastQR = issued
+        }
         return issued
     }
 
     public func refreshDevices() async throws -> [PairedDevice] {
         try await ensureMacPaired()
         let list = try await api.devices()
-        devices = list.filter { !$0.revoked }
-        unreachable = false
-        lastError = nil
-        return devices
+        let active = list.filter { !$0.revoked }
+        lock.withLock {
+            _devices = active
+            _unreachable = false
+            _lastError = nil
+        }
+        return active
     }
 
     public func revokeDevice(id: String) async throws {
         try await ensureMacPaired()
         try await api.revokeDevice(id)
-        devices = devices.filter { $0.deviceId != id }
+        lock.withLock {
+            _devices = _devices.filter { $0.deviceId != id }
+        }
     }
 
     // MARK: - Sync loop
 
     public func sync(snapshot: BookSyncSnapshot? = nil) async throws {
-        syncing = true
-        defer { syncing = false }
-        try await ensureMacPaired()
-        if let snapshot {
-            try await ingest(snapshot)
+        try await sync(snapshots: snapshot.map { [$0] } ?? [])
+    }
+
+    public func sync(snapshots: [BookSyncSnapshot]) async throws {
+        try await syncGate.run {
+            self.setSyncing(true)
+            defer { self.setSyncing(false) }
+            do {
+                try await self.ensureMacPaired()
+                for snapshot in snapshots {
+                    try await self.performIngest(snapshot)
+                }
+                try await self.performPushOutbox()
+                try await self.performPullAll()
+                if self.store.storageFull || self.store.waitingBookCount() > 0 {
+                    try await self.performRetryWaitingUploads()
+                }
+                _ = try? await self.refreshDevices()
+            } catch let error as SyncAPIError {
+                self.handleAPIError(error)
+                throw error
+            }
         }
-        try await pushOutbox()
-        try await pullAll()
-        if store.storageFull || store.waitingBookCount() > 0 {
-            try await retryWaitingUploads()
-        }
-        _ = try? await refreshDevices()
     }
 
     public func ingest(_ snapshot: BookSyncSnapshot) async throws {
-        _ = try restoreCredential()
+        try await syncGate.run {
+            _ = try self.restoreCredential()
+            try await self.performIngest(snapshot)
+        }
+    }
+
+    public func resolve(conflict: OpenConflict, choice: ConflictChoice) async throws {
+        try await syncGate.run {
+            _ = try self.restoreCredential()
+            let macIds = Set(self.devices.filter(\.isMac).map(\.deviceId) + [self.macDeviceId])
+            let prepared = try ConflictResolution.prepare(conflict: conflict, choice: choice, macDeviceIds: macIds)
+            do {
+                let serverResult = try await self.api.resolve(conflictId: conflict.conflictId, request: prepared.request)
+                let resolvedVersion = serverResult.version > 0
+                    ? serverResult.version
+                    : ConflictResolution.currentHeadVersion(conflict) + 1
+                self.store.removeConflict(conflict.conflictId)
+                // Apply the winning record through the normal vault writer, never as a conflict file.
+                let envelope = RecordEnvelope(
+                    bookId: conflict.bookId,
+                    kind: conflict.kind,
+                    recordId: conflict.recordId,
+                    version: resolvedVersion,
+                    baseVersion: prepared.request.baseVersion,
+                    deleted: prepared.request.deleted,
+                    deviceId: self.macDeviceId,
+                    changeId: prepared.request.changeId,
+                    clientTime: isoNow(),
+                    seq: serverResult.seq > 0 ? serverResult.seq : nil,
+                    payload: prepared.request.payload,
+                    conflict: nil
+                )
+                let payloadData = envelope.payload.map { JSONSupport.data($0) }
+                let shouldProject = envelope.kind != .position && envelope.kind != .book
+                self.store.recordPulled(envelope, payloadJSON: payloadData, pendingProjection: shouldProject)
+                self.recordApplied([envelope])
+                try self.vaultWriter?.applyAcceptedRecords([envelope], vaultRoot: self.vaultRoot)
+            } catch let error as SyncAPIError where error.status == 409 && error.errorCode == .alreadyResolved {
+                self.store.removeConflict(conflict.conflictId)
+                try? await self.performPullAll()
+            }
+        }
+    }
+
+    public func retryWaitingUploads() async throws {
+        try await syncGate.run {
+            _ = try self.restoreCredential()
+            try await self.performRetryWaitingUploads()
+        }
+    }
+
+    // MARK: - Internals
+
+    private func setSyncing(_ value: Bool) {
+        lock.lock()
+        _syncing = value
+        lock.unlock()
+    }
+
+    private func setUnreachable(_ value: Bool, error: String? = nil) {
+        lock.lock()
+        _unreachable = value
+        _lastError = error
+        lock.unlock()
+    }
+
+    private func handleAPIError(_ error: SyncAPIError) {
+        if error.isNetwork {
+            setUnreachable(true, error: error.message)
+        } else if error.isUnauthorized {
+            credentials.delete(account: SyncKeychainAccount.credential)
+            http.credential = nil
+            setUnreachable(false, error: error.message)
+        } else {
+            lock.lock()
+            _lastError = error.message
+            lock.unlock()
+        }
+    }
+
+    private func performIngest(_ snapshot: BookSyncSnapshot) async throws {
         let bookId = try await registerAndMaybeUpload(snapshot)
         enqueueLocalRecords(snapshot, bookId: bookId)
     }
 
-    public func resolve(conflict: OpenConflict, choice: ConflictChoice) async throws {
-        _ = try restoreCredential()
-        let macIds = Set(devices.filter(\.isMac).map(\.deviceId) + [macDeviceId])
-        let prepared = try ConflictResolution.prepare(conflict: conflict, choice: choice, macDeviceIds: macIds)
-        _ = try await api.resolve(conflictId: conflict.conflictId, request: prepared.request)
-        store.removeConflict(conflict.conflictId)
-        // Apply the winning record through the normal vault writer, never as a conflict file.
-        let envelope = RecordEnvelope(
-            bookId: conflict.bookId,
-            kind: conflict.kind,
-            recordId: conflict.recordId,
-            version: conflict.baseVersion + 1,
-            baseVersion: conflict.baseVersion,
-            deleted: prepared.request.deleted,
-            deviceId: macDeviceId,
-            changeId: prepared.request.changeId,
-            clientTime: isoNow(),
-            seq: nil,
-            payload: prepared.request.payload,
-            conflict: nil
-        )
-        store.upsertRecord(LocalRecordState(
-            bookId: envelope.bookId,
-            kind: envelope.kind,
-            recordId: envelope.recordId,
-            serverVersion: envelope.version,
-            dirty: false,
-            deleted: envelope.deleted,
-            payloadJSON: envelope.payload.flatMap { try? JSONSupport.data($0) }
-        ))
-        recordApplied([envelope])
-        try vaultWriter?.applyAcceptedRecords([envelope], vaultRoot: vaultRoot)
-    }
-
-    public func retryWaitingUploads() async throws {
-        _ = try restoreCredential()
+    private func performRetryWaitingUploads() async throws {
         for book in store.waitingBooks() {
-            // Re-HEAD and upload if the file is still around is the caller's job; this
-            // just clears the flag when the server already has the blob.
             do {
                 let head = try await api.headBlob(sha256: book.sha256)
                 if head.complete {
@@ -261,14 +420,11 @@ public final class SyncEngine: @unchecked Sendable {
                 store.storageFull = true
                 return
             } catch let error as SyncAPIError where error.isNetwork {
-                unreachable = true
-                lastError = error.message
+                setUnreachable(true, error: error.message)
                 return
             }
         }
     }
-
-    // MARK: - Internals
 
     /// Loads the saved credential into the HTTP client the first time it is needed.
     /// Returns nil when this Mac has never paired. Throws when the keychain refused, so a
@@ -289,7 +445,9 @@ public final class SyncEngine: @unchecked Sendable {
                 code: "keychain",
                 message: "Reader can't read its sync credential from the Keychain (\(status)). Quit and reopen Reader, then allow access."
             )
-            lastError = error.message
+            lock.withLock {
+                _lastError = error.message
+            }
             throw error
         }
     }
@@ -315,58 +473,60 @@ public final class SyncEngine: @unchecked Sendable {
         http.credential = redeemed.credential
     }
 
-    private func hasLocalChanges() -> Bool { !store.outbox().isEmpty }
-
     private func registerAndMaybeUpload(_ snapshot: BookSyncSnapshot) async throws -> String {
-        if let existing = store.bookId(forSha256: snapshot.sha256) {
-            // Still try to finish a waiting upload.
-            if store.waitingBooks().contains(where: { $0.sha256 == snapshot.sha256 }) {
+        let sha = snapshot.sha256
+        if let existing = store.bookId(forSha256: sha) {
+            if store.isWaitingForSpace(sha256: sha) {
                 try await uploadBook(snapshot)
             }
             return existing
         }
         let registered = try await api.registerBook(
-            sha256: snapshot.sha256,
-            size: snapshot.fileData.count,
+            sha256: sha,
+            size: snapshot.fileSize,
             format: snapshot.format,
             title: snapshot.title,
             filename: snapshot.fileURL.lastPathComponent,
             docId: snapshot.docId
         )
         store.rememberBook(
-            sha256: snapshot.sha256,
+            sha256: sha,
             bookId: registered.bookId,
             format: snapshot.format,
             title: snapshot.title,
             filename: snapshot.fileURL.lastPathComponent,
             docId: snapshot.docId,
-            size: snapshot.fileData.count,
-            waitingForSpace: false
+            size: snapshot.fileSize,
+            waitingForSpace: false,
+            filePath: snapshot.fileURL.path
         )
         try await uploadBook(snapshot)
         return registered.bookId
     }
 
     private func uploadBook(_ snapshot: BookSyncSnapshot) async throws {
+        let sha = snapshot.sha256
         do {
-            let head = try await api.headBlob(sha256: snapshot.sha256)
+            let head = try await api.headBlob(sha256: sha)
             if head.complete {
-                store.clearWaiting(sha256: snapshot.sha256)
+                store.clearWaiting(sha256: sha)
                 return
             }
-            try await api.uploadBlob(sha256: snapshot.sha256, data: snapshot.fileData, existingOffset: head.offset)
-            store.clearWaiting(sha256: snapshot.sha256)
+            let data = try snapshot.loadFileData()
+            try await api.uploadBlob(sha256: sha, data: data, existingOffset: head.offset)
+            store.clearWaiting(sha256: sha)
         } catch let error as SyncAPIError where error.isDiskFull {
             store.storageFull = true
             store.rememberBook(
-                sha256: snapshot.sha256,
-                bookId: store.bookId(forSha256: snapshot.sha256),
+                sha256: sha,
+                bookId: store.bookId(forSha256: sha),
                 format: snapshot.format,
                 title: snapshot.title,
                 filename: snapshot.fileURL.lastPathComponent,
                 docId: snapshot.docId,
-                size: snapshot.fileData.count,
-                waitingForSpace: true
+                size: snapshot.fileSize,
+                waitingForSpace: true,
+                filePath: snapshot.fileURL.path
             )
             // Record pushes keep going; book upload waits.
         }
@@ -382,20 +542,31 @@ public final class SyncEngine: @unchecked Sendable {
         guard !records.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
+        var appliedIndex: [RecordKey: Int] = [:]
+        appliedIndex.reserveCapacity(_appliedRecords.count)
+        for (i, item) in _appliedRecords.enumerated() {
+            appliedIndex[RecordKey(bookId: item.bookId, kind: item.kind, recordId: item.recordId)] = i
+        }
+        var pendingIndex: [RecordKey: Int] = [:]
+        pendingIndex.reserveCapacity(_pendingProjectionRecords.count)
+        for (i, item) in _pendingProjectionRecords.enumerated() {
+            pendingIndex[RecordKey(bookId: item.bookId, kind: item.kind, recordId: item.recordId)] = i
+        }
         for envelope in records {
-            if let existing = appliedRecords.firstIndex(where: {
-                $0.bookId == envelope.bookId && $0.kind == envelope.kind && $0.recordId == envelope.recordId
-            }) {
-                appliedRecords[existing] = envelope
+            let key = RecordKey(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId)
+            if let existing = appliedIndex[key] {
+                _appliedRecords[existing] = envelope
             } else {
-                appliedRecords.append(envelope)
+                appliedIndex[key] = _appliedRecords.count
+                _appliedRecords.append(envelope)
             }
-            if let pending = pendingProjectionRecords.firstIndex(where: {
-                $0.bookId == envelope.bookId && $0.kind == envelope.kind && $0.recordId == envelope.recordId
-            }) {
-                pendingProjectionRecords[pending] = envelope
-            } else {
-                pendingProjectionRecords.append(envelope)
+            if envelope.kind != .position && envelope.kind != .book {
+                if let pending = pendingIndex[key] {
+                    _pendingProjectionRecords[pending] = envelope
+                } else {
+                    pendingIndex[key] = _pendingProjectionRecords.count
+                    _pendingProjectionRecords.append(envelope)
+                }
             }
         }
     }
@@ -403,90 +574,128 @@ public final class SyncEngine: @unchecked Sendable {
     private func dropLocallyDeletedFromApplied(bookId: String, kind: RecordKind, recordId: String) {
         lock.lock()
         defer { lock.unlock() }
-        appliedRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
-        pendingProjectionRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
+        _appliedRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
+        _pendingProjectionRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
     }
 
     private func enqueueLocalRecords(_ snapshot: BookSyncSnapshot, bookId: String) {
+        let existingRecords = store.records(bookId: bookId)
+        var existingByKey: [RecordKey: LocalRecordState] = [:]
+        existingByKey.reserveCapacity(existingRecords.count)
+        for record in existingRecords {
+            existingByKey[RecordKey(bookId: bookId, kind: record.kind, recordId: record.recordId)] = record
+        }
+
         var liveKeys = Set<RecordKey>()
+        let batchId = newBatchId()
+        let now = isoNow()
+        var deletedKeys: [(RecordKind, String)] = []
 
-        func enqueue(kind: RecordKind, recordId: String, payload: [String: Any]?, deleted: Bool = false) {
-            if !deleted {
-                liveKeys.insert(RecordKey(bookId: bookId, kind: kind, recordId: recordId))
+        _ = try? store.inTransaction {
+            func enqueue(kind: RecordKind, recordId: String, payload: JSONObject?, deleted: Bool = false) {
+                let key = RecordKey(bookId: bookId, kind: kind, recordId: recordId)
+                if !deleted {
+                    liveKeys.insert(key)
+                }
+                let current = existingByKey[key]
+                let payloadData = payload.map { JSONSupport.data($0) }
+                if let current, !current.dirty, current.deleted == deleted, (deleted || current.payloadJSON == payloadData) {
+                    return
+                }
+                let base = current?.serverVersion ?? 0
+                let item = OutboxItem(
+                    changeId: newChangeId(),
+                    batchId: batchId,
+                    bookId: bookId,
+                    kind: kind,
+                    recordId: recordId,
+                    baseVersion: base,
+                    deleted: deleted,
+                    payloadJSON: deleted ? nil : payloadData,
+                    clientTime: now
+                )
+                store.mergeOutbox(for: (bookId, kind, recordId), into: item)
+                let updated = LocalRecordState(
+                    bookId: bookId,
+                    kind: kind,
+                    recordId: recordId,
+                    serverVersion: base,
+                    dirty: true,
+                    deleted: deleted,
+                    payloadJSON: deleted ? nil : payloadData,
+                    pendingProjection: false
+                )
+                store.upsertRecord(updated)
+                existingByKey[key] = updated
+                if deleted {
+                    deletedKeys.append((kind, recordId))
+                }
             }
-            let current = store.record(bookId: bookId, kind: kind, recordId: recordId)
-            let payloadData = payload.flatMap { try? JSONSupport.data($0) }
-            if let current, !current.dirty, current.deleted == deleted, (deleted || current.payloadJSON == payloadData) {
-                return
+
+            let notesById = Dictionary(snapshot.notes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            var linkedNoteIds = Set<String>()
+            linkedNoteIds.reserveCapacity(snapshot.highlights.count)
+            for highlight in snapshot.highlights {
+                enqueue(kind: .highlight, recordId: highlight.id, payload: RecordAdapter.highlightPayload(highlight))
+                if let noteId = highlight.noteID, let note = notesById[noteId] {
+                    linkedNoteIds.insert(noteId)
+                    enqueue(kind: .note, recordId: note.id, payload: RecordAdapter.notePayload(note, highlightId: highlight.id))
+                }
             }
-            let base = current?.serverVersion ?? 0
-            let item = OutboxItem(
-                changeId: newChangeId(),
-                batchId: newBatchId(),
+            for note in snapshot.notes where !linkedNoteIds.contains(note.id) {
+                enqueue(kind: .note, recordId: note.id, payload: RecordAdapter.notePayload(note, highlightId: nil))
+            }
+            for word in snapshot.words {
+                // SYNC_SPEC §10 D12: hand-entered vocabulary is never synced.
+                if word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-") { continue }
+                let id = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
+                enqueue(kind: .word, recordId: id, payload: RecordAdapter.wordPayload(word))
+                for lookup in word.lookups {
+                    enqueue(kind: .lookup, recordId: lookup.id, payload: RecordAdapter.lookupPayload(lookup, wordId: id))
+                }
+            }
+
+            // Propagate local deletions as tombstones so deleted notes, highlights, and words
+            // stay deleted instead of being resurrected by sync pulls. Never tombstone records
+            // that were freshly pulled and have not yet been projected into the open session.
+            let deletableKinds: Set<RecordKind> = [.highlight, .note, .word, .lookup]
+            for stored in existingRecords where deletableKinds.contains(stored.kind) && !stored.deleted && !stored.pendingProjection {
+                let key = RecordKey(bookId: bookId, kind: stored.kind, recordId: stored.recordId)
+                if !liveKeys.contains(key) {
+                    enqueue(kind: stored.kind, recordId: stored.recordId, payload: nil, deleted: true)
+                }
+            }
+
+            let positionId = RecordAdapter.positionId(bookId: bookId, deviceId: store.deviceId)
+            let payload = RecordAdapter.positionPayload(
                 bookId: bookId,
-                kind: kind,
-                recordId: recordId,
-                baseVersion: base,
-                deleted: deleted,
-                payloadJSON: deleted ? nil : payloadData,
-                clientTime: isoNow()
+                deviceId: store.deviceId,
+                locator: snapshot.locator
             )
-            store.mergeOutbox(for: (bookId, kind, recordId), into: item)
-            store.upsertRecord(LocalRecordState(bookId: bookId, kind: kind, recordId: recordId, serverVersion: base, dirty: true, deleted: deleted, payloadJSON: deleted ? nil : payloadData))
-            if deleted {
-                dropLocallyDeletedFromApplied(bookId: bookId, kind: kind, recordId: recordId)
-            }
+            enqueue(kind: .position, recordId: positionId, payload: payload)
         }
 
-        let notesById = Dictionary(uniqueKeysWithValues: snapshot.notes.map { ($0.id, $0) })
-        for highlight in snapshot.highlights {
-            enqueue(kind: .highlight, recordId: highlight.id, payload: RecordAdapter.highlightPayload(highlight))
-            if let noteId = highlight.noteID, let note = notesById[noteId] {
-                enqueue(kind: .note, recordId: note.id, payload: RecordAdapter.notePayload(note, highlightId: highlight.id))
-            }
+        for (kind, recordId) in deletedKeys {
+            dropLocallyDeletedFromApplied(bookId: bookId, kind: kind, recordId: recordId)
         }
-        for note in snapshot.notes where !snapshot.highlights.contains(where: { $0.noteID == note.id }) {
-            enqueue(kind: .note, recordId: note.id, payload: RecordAdapter.notePayload(note, highlightId: nil))
-        }
-        for word in snapshot.words {
-            let id = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
-            enqueue(kind: .word, recordId: id, payload: RecordAdapter.wordPayload(word))
-            for lookup in word.lookups {
-                enqueue(kind: .lookup, recordId: lookup.id, payload: RecordAdapter.lookupPayload(lookup, wordId: id))
-            }
-        }
-
-        // Propagate local deletions as tombstones so deleted notes, highlights, and words
-        // stay deleted instead of being resurrected by sync pulls.
-        let deletableKinds: Set<RecordKind> = [.highlight, .note, .word, .lookup]
-        for stored in store.records(bookId: bookId) where deletableKinds.contains(stored.kind) && !stored.deleted {
-            let key = RecordKey(bookId: bookId, kind: stored.kind, recordId: stored.recordId)
-            if !liveKeys.contains(key) {
-                enqueue(kind: stored.kind, recordId: stored.recordId, payload: nil, deleted: true)
-            }
-        }
-
-        let positionId = RecordAdapter.positionId(bookId: bookId, deviceId: store.deviceId)
-        let payload = RecordAdapter.positionPayload(
-            bookId: bookId,
-            deviceId: store.deviceId,
-            isPDF: snapshot.isPDF,
-            page: snapshot.page,
-            point: snapshot.pdfPoint,
-            cfi: snapshot.cfi
-        )
-        enqueue(kind: .position, recordId: positionId, payload: payload)
     }
 
-    private func pushOutbox() async throws {
+    private func performPushOutbox() async throws {
         let items = store.outbox()
         guard !items.isEmpty else { return }
-        // One change per key already ensured by mergeOutbox. Group into batches of <= 500.
-        let batches = stride(from: 0, to: items.count, by: 500).map { Array(items[$0..<min($0 + 500, items.count)]) }
+        let batches = splitOutboxIntoBatches(items)
         for batchItems in batches {
-            let batchId = batchItems.first?.batchId ?? newBatchId()
+            let distinctBatchIds = Set(batchItems.map(\.batchId))
+            let batchId: String
+            if distinctBatchIds.count == 1, let single = distinctBatchIds.first, !single.isEmpty {
+                batchId = single
+            } else {
+                batchId = newBatchId()
+                store.updateOutboxBatchId(batchId, forChangeIds: batchItems.map(\.changeId))
+            }
+            let itemsByChangeId = Dictionary(batchItems.map { ($0.changeId, $0) }, uniquingKeysWith: { _, latest in latest })
             let changes: [PushChange] = batchItems.map { item in
-                let payload = item.payloadJSON.flatMap { try? JSONSupport.object(from: $0) }
+                let payload = item.payloadJSON.flatMap { try? JSONSupport.jsonObject(from: $0) }
                 return PushChange(
                     changeId: item.changeId,
                     bookId: item.bookId,
@@ -500,38 +709,101 @@ public final class SyncEngine: @unchecked Sendable {
             }
             do {
                 let response = try await api.push(batchId: batchId, changes: changes)
-                unreachable = false
-                for result in response.results {
-                    if result.isApplied, let version = result.version {
-                        if let item = batchItems.first(where: { $0.changeId == result.changeId }) {
-                            store.markClean(bookId: item.bookId, kind: item.kind, recordId: item.recordId, version: version)
+                setUnreachable(false, error: nil)
+                _ = try? store.inTransaction {
+                    var toRemove: [String] = []
+                    toRemove.reserveCapacity(response.results.count)
+                    for result in response.results {
+                        guard let item = itemsByChangeId[result.changeId] else {
+                            switch result.outcome {
+                            case .applied, .noop, .conflict:
+                                toRemove.append(result.changeId)
+                            case .rejected(let code, _) where code != .unknownBook:
+                                toRemove.append(result.changeId)
+                            case .rejected, .unknown:
+                                break
+                            }
+                            continue
                         }
-                        store.removeOutbox(changeIds: [result.changeId])
-                    } else if result.isConflict, let item = batchItems.first(where: { $0.changeId == result.changeId }) {
-                        store.removeOutbox(changeIds: [result.changeId])
-                        store.upsertRecord(LocalRecordState(bookId: item.bookId, kind: item.kind, recordId: item.recordId, serverVersion: item.baseVersion, dirty: false, deleted: item.deleted, payloadJSON: item.payloadJSON))
-                    } else if result.status == "rejected" {
-                        // Leave in the outbox only for transient unknown_book; drop bad_base after a pull.
-                        if result.errorCode == "unknown_book" { continue }
-                        store.removeOutbox(changeIds: [result.changeId])
+                        switch result.outcome {
+                        case .applied(let version, _):
+                            store.markCleanIfMatches(
+                                bookId: item.bookId,
+                                kind: item.kind,
+                                recordId: item.recordId,
+                                expectedPayloadJSON: item.payloadJSON,
+                                expectedDeleted: item.deleted,
+                                version: version
+                            )
+                            toRemove.append(result.changeId)
+                        case .noop(let version, _):
+                            if let version {
+                                store.markCleanIfMatches(
+                                    bookId: item.bookId,
+                                    kind: item.kind,
+                                    recordId: item.recordId,
+                                    expectedPayloadJSON: item.payloadJSON,
+                                    expectedDeleted: item.deleted,
+                                    version: version
+                                )
+                            }
+                            toRemove.append(result.changeId)
+                        case .conflict:
+                            toRemove.append(result.changeId)
+                            store.upsertRecord(LocalRecordState(
+                                bookId: item.bookId,
+                                kind: item.kind,
+                                recordId: item.recordId,
+                                serverVersion: item.baseVersion,
+                                dirty: false,
+                                deleted: item.deleted,
+                                payloadJSON: item.payloadJSON
+                            ))
+                        case .rejected(let code, _):
+                            // Leave in the outbox only for transient unknown_book; clear dirty on permanent rejection so pulls aren't blocked.
+                            if code == .unknownBook { continue }
+                            toRemove.append(result.changeId)
+                            store.clearDirty(bookId: item.bookId, kind: item.kind, recordId: item.recordId)
+                        case .unknown:
+                            break
+                        }
                     }
+                    store.removeOutbox(changeIds: toRemove)
                 }
             } catch let error as SyncAPIError where error.isNetwork {
-                unreachable = true
-                lastError = error.message
+                setUnreachable(true, error: error.message)
                 throw error
             }
         }
     }
 
-    private func pullAll() async throws {
-        var health: HealthResponse
+    private func splitOutboxIntoBatches(_ items: [OutboxItem]) -> [[OutboxItem]] {
+        var batches: [[OutboxItem]] = []
+        var current: [OutboxItem] = []
+        var currentBytes = 64
+        for item in items {
+            let estimated = 256 + (item.payloadJSON?.count ?? 4)
+            if !current.isEmpty && (current.count >= Self.maxBatchChanges || currentBytes + estimated > Self.maxBatchBytes) {
+                batches.append(current)
+                current = []
+                currentBytes = 64
+            }
+            current.append(item)
+            currentBytes += estimated
+        }
+        if !current.isEmpty {
+            batches.append(current)
+        }
+        return batches
+    }
+
+    private func performPullAll() async throws {
+        let health: HealthResponse
         do {
             health = try await api.health()
         } catch let error as SyncAPIError {
             if error.isNetwork {
-                unreachable = true
-                lastError = error.message
+                setUnreachable(true, error: error.message)
             }
             throw error
         }
@@ -543,73 +815,48 @@ public final class SyncEngine: @unchecked Sendable {
         }
         var since = store.cursor
         var accepted: [RecordEnvelope] = []
-        while true {
+        var pagesFetched = 0
+        while pagesFetched < Self.maxPullPages {
+            pagesFetched += 1
             let page = try await api.pull(since: since)
-            if page.serverId != health.serverId && !page.serverId.isEmpty {
+            if !page.serverId.isEmpty && page.serverId != store.serverId {
                 store.resetForNewServer()
                 since = 0
                 store.serverId = page.serverId
+                accepted.removeAll()
                 continue
             }
-            for change in page.changes {
-                if let conflict = change.conflict {
-                    if let data = try? JSONSupport.data(conflictJSON(conflict)) {
-                        store.saveConflict(conflict, json: data)
+            var pageAccepted: [RecordEnvelope] = []
+            _ = try? store.inTransaction {
+                for change in page.changes {
+                    if let conflict = change.conflict {
+                        store.saveConflict(conflict, json: JSONSupport.data(conflict.jsonObject()))
                     }
+                    if let existing = store.record(bookId: change.bookId, kind: change.kind, recordId: change.recordId), existing.dirty {
+                        // Never overwrite a dirty local record; push and let the server decide.
+                        continue
+                    }
+                    let payloadData = change.payload.map { JSONSupport.data($0) }
+                    let shouldProject = change.kind != .position && change.kind != .book
+                    store.recordPulled(change, payloadJSON: payloadData, pendingProjection: shouldProject)
+                    pageAccepted.append(change)
                 }
-                if let existing = store.record(bookId: change.bookId, kind: change.kind, recordId: change.recordId), existing.dirty {
-                    // Never overwrite a dirty local record; push and let the server decide.
-                    continue
-                }
-                store.upsertRecord(LocalRecordState(
-                    bookId: change.bookId,
-                    kind: change.kind,
-                    recordId: change.recordId,
-                    serverVersion: change.version,
-                    dirty: false,
-                    deleted: change.deleted,
-                    payloadJSON: change.payload.flatMap { try? JSONSupport.data($0) }
-                ))
-                accepted.append(change)
+                store.cursor = page.cursor
             }
-            store.cursor = page.cursor
+            accepted.append(contentsOf: pageAccepted)
+            let progressed = page.cursor > since
             since = page.cursor
-            if !page.hasMore { break }
+            if !page.hasMore || (!progressed && page.changes.isEmpty) { break }
         }
-        unreachable = false
-        lastError = nil
+        setUnreachable(false, error: nil)
         recordApplied(accepted)
         if !accepted.isEmpty {
             try vaultWriter?.applyAcceptedRecords(accepted, vaultRoot: vaultRoot)
         }
         if let listed = try? await api.conflicts() {
-            for conflict in listed {
-                if let data = try? JSONSupport.data(conflictJSON(conflict)) {
-                    store.saveConflict(conflict, json: data)
-                }
-            }
+            let encoded = listed.map { (conflict: $0, json: JSONSupport.data($0.jsonObject())) }
+            store.replaceConflicts(encoded)
         }
-    }
-
-    private func conflictJSON(_ conflict: OpenConflict) -> [String: Any] {
-        [
-            "conflictId": conflict.conflictId,
-            "bookId": conflict.bookId,
-            "kind": conflict.kind.rawValue,
-            "id": conflict.recordId,
-            "baseVersion": conflict.baseVersion,
-            "sides": conflict.sides.map { side -> [String: Any] in
-                var object: [String: Any] = [
-                    "changeId": side.changeId,
-                    "deviceId": side.deviceId,
-                    "deleted": side.deleted,
-                ]
-                if let version = side.version { object["version"] = version }
-                if let time = side.clientTime { object["clientTime"] = time }
-                if let payload = side.payload { object["payload"] = payload }
-                return object
-            },
-        ]
     }
 }
 
@@ -626,5 +873,30 @@ private actor PairingGate {
         inFlight = task
         defer { inFlight = nil }
         return try await task.value
+    }
+}
+
+/// FIFO async gate ensuring at most one sync/ingest/resolve cycle mutates SyncStore and
+/// pushes/pulls at a time, eliminating concurrent cursor/outbox/dirty races.
+private actor SerialAsyncGate {
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T: Sendable>(_ operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        if busy {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+        busy = true
+        defer {
+            if let next = waiters.first {
+                waiters.removeFirst()
+                next.resume()
+            } else {
+                busy = false
+            }
+        }
+        return try await operation()
     }
 }

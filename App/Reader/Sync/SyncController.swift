@@ -5,22 +5,31 @@ import ReaderCore
 import ReaderSync
 import SwiftUI
 
+struct WaitingBookSummary: Identifiable, Equatable {
+    let sha256: String
+    let title: String
+    let filename: String
+    let size: Int
+    var id: String { sha256 }
+}
+
 @MainActor
 final class SyncController: ObservableObject {
     static let shared = SyncController()
 
     @Published private(set) var status = SyncStatusSnapshot(state: .offline, hostCaption: SyncClientConfiguration.productionBaseURL.host ?? "")
     @Published private(set) var devices: [PairedDevice] = []
+    @Published private(set) var openConflicts: [OpenConflict] = []
+    @Published private(set) var waitingBooks: [WaitingBookSummary] = []
     @Published private(set) var issuedQR: IssuedPairingToken?
     @Published private(set) var qrImage: NSImage?
     @Published var confirmRevokeId: String?
-    @Published var showingConflictReview = false
     @Published var lastMessage: String = ""
 
     let engine: SyncEngine?
     private var timer: Timer?
     private var openSessions: [ObjectIdentifier: WeakSession] = [:]
-    private var pendingApply = false
+    private var debouncedSyncTask: Task<Void, Never>?
 
     private struct WeakSession {
         weak var session: ReaderSession?
@@ -71,44 +80,47 @@ final class SyncController: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = nil
     }
 
     func register(_ session: ReaderSession) {
-        openSessions[ObjectIdentifier(session)] = WeakSession(session: session)
-        let existing = session.onSyncNeeded
-        session.onSyncNeeded = { [weak self, weak session] in
-            existing?()
-            guard let self, let session else { return }
-            Task { @MainActor in
-                await self.sessionDidChange(session)
+        let key = ObjectIdentifier(session)
+        let alreadyRegistered = openSessions[key]?.session != nil
+        openSessions[key] = WeakSession(session: session)
+        if !alreadyRegistered {
+            session.onSyncNeeded = { [weak self, weak session] in
+                guard let self, let session else { return }
+                Task { @MainActor in
+                    self.scheduleDebouncedSync(for: session)
+                }
             }
         }
         Task { await applyPulledRecords(to: session) }
     }
 
     func unregister(_ session: ReaderSession) {
-        openSessions[ObjectIdentifier(session)] = nil
+        openSessions.removeValue(forKey: ObjectIdentifier(session))
+        session.onSyncNeeded = nil
     }
 
     func refreshStatus() {
         guard let engine else { return }
         status = engine.status()
         devices = engine.devices
-        if showingConflictReview == false, status.state == .conflict, status.conflictCount > 0 {
-            // chip click opens the sheet; don't auto-present
+        openConflicts = engine.conflicts()
+        waitingBooks = engine.waitingBooks().map {
+            WaitingBookSummary(sha256: $0.sha256, title: $0.title, filename: $0.filename, size: $0.size)
         }
     }
 
     func syncNow() async {
         guard let engine else { return }
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = nil
         do {
-            // Ingest every open book, then push/pull.
-            for session in liveSessions() {
-                if let snapshot = snapshot(from: session) {
-                    try await engine.ingest(snapshot)
-                }
-            }
-            try await engine.sync()
+            let snapshots = liveSessions().compactMap { snapshot(from: $0) }
+            try await engine.sync(snapshots: snapshots)
             lastMessage = ""
             for session in liveSessions() {
                 await applyPulledRecords(to: session)
@@ -182,7 +194,7 @@ final class SyncController: ObservableObject {
         refreshStatus()
     }
 
-    func conflicts() -> [OpenConflict] { engine?.conflicts() ?? [] }
+    func conflicts() -> [OpenConflict] { openConflicts }
 
     func resolve(conflict: OpenConflict, choice: ConflictChoice) async {
         guard let engine else { return }
@@ -198,25 +210,31 @@ final class SyncController: ObservableObject {
             lastMessage = error.localizedDescription
         }
         refreshStatus()
-        if conflicts().isEmpty {
-            showingConflictReview = false
-        }
-    }
-
-    func handleChipClick() {
-        if status.state == .conflict, status.conflictCount > 0 {
-            showingConflictReview = true
-        }
     }
 
     // MARK: - Session
 
+    private func scheduleDebouncedSync(for session: ReaderSession) {
+        debouncedSyncTask?.cancel()
+        debouncedSyncTask = Task { @MainActor [weak self, weak session] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if let session {
+                await self.sessionDidChange(session)
+            } else {
+                await self.syncNow()
+            }
+        }
+    }
+
     private func sessionDidChange(_ session: ReaderSession) async {
         guard let engine, let snapshot = snapshot(from: session) else { return }
         do {
-            try await engine.ingest(snapshot)
-            try await engine.sync()
+            try await engine.sync(snapshot: snapshot)
             lastMessage = ""
+            for open in liveSessions() {
+                await applyPulledRecords(to: open)
+            }
         } catch let error as SyncAPIError {
             lastMessage = error.message
         } catch {
@@ -226,35 +244,48 @@ final class SyncController: ObservableObject {
     }
 
     private func liveSessions() -> [ReaderSession] {
-        openSessions.values.compactMap(\.session)
+        var result: [ReaderSession] = []
+        var staleKeys: [ObjectIdentifier] = []
+        for (key, wrapper) in openSessions {
+            if let session = wrapper.session {
+                result.append(session)
+            } else {
+                staleKeys.append(key)
+            }
+        }
+        for key in staleKeys {
+            openSessions.removeValue(forKey: key)
+        }
+        return result
     }
 
     private func snapshot(from session: ReaderSession) -> BookSyncSnapshot? {
+        guard !session.isMarkdown else { return nil }
         let url = session.bookURL
-        guard let data = try? Data(contentsOf: url) else { return nil }
         let format = session.isPDF ? "pdf" : "epub"
         let docId = session.isPDF ? session.package.notes.frontMatter.pdfID : session.package.notes.frontMatter.epubID
-        let point: (x: Double, y: Double)? = nil
+        let fileSize = session.bookData.count
+        let locator: SyncLocator = session.isPDF
+            ? .pdf(page: session.package.state.page)
+            : .epub(cfi: EPUBPosition.chapterStart(cfi: session.currentEPUBCFI()))
         return BookSyncSnapshot(
             fileURL: url,
-            fileData: data,
+            sha256: session.fingerprint,
+            fileSize: fileSize,
             format: format,
             title: url.deletingPathExtension().lastPathComponent,
             docId: docId,
             highlights: session.package.highlights.highlights,
             notes: session.package.notes.notes,
             words: session.package.words.words,
-            isPDF: session.isPDF,
-            page: session.isPDF ? session.package.state.page : nil,
-            pdfPoint: point,
-            cfi: session.isPDF ? nil : EPUBPosition.chapterStart(cfi: session.currentEPUBCFI())
+            locator: locator
         )
     }
 
     private func applyPulledRecords(to session: ReaderSession) async {
-        guard let engine else { return }
+        guard let engine, !session.isMarkdown else { return }
         let fingerprint = session.fingerprint
-        let sha = fingerprint.replacingOccurrences(of: "sha256:", with: "")
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
         // Apply only newly pulled records for this book, skipping any record that is
         // currently locally deleted or dirty in SyncStore so deleted notes cannot resurrect.
@@ -274,33 +305,36 @@ final class SyncController: ObservableObject {
 
     func applyOpeningPosition(to session: ReaderSession) {
         // Positions apply only when a book is opened, never mid-session.
-        guard let engine else { return }
+        guard let engine, !session.isMarkdown else { return }
         let fingerprint = session.fingerprint
-        let sha = fingerprint.replacingOccurrences(of: "sha256:", with: "")
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
         // Highest seq wins; toast if the source is another device and the spot differs.
-        // Stored as applied records of kind position.
-        let positions = engine.appliedRecords.filter { $0.kind == .position && ($0.bookId == bookId || $0.bookId == fingerprint) && !$0.deleted }
+        let positions = engine.positions(forBookIds: [bookId, fingerprint])
         guard let newest = positions.max(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) else { return }
         guard newest.deviceId != engine.macDeviceId else { return }
-        let locator = newest.payload?["locator"] as? [String: Any]
-        if session.isPDF {
-            let page = locator?["page"] as? Int ?? (locator?["page"] as? NSNumber)?.intValue
-            if let page, abs(page - session.package.state.page) > 0 {
+        guard let locator = newest.positionLocator else { return }
+        let device = engine.devices.first { $0.deviceId == newest.deviceId }
+        let deviceLabel = device?.isPhone == true ? "your phone" : (device?.name ?? "another device")
+        switch locator {
+        case .pdf(let page, _) where session.isPDF:
+            if page >= 1, page <= session.pageCount, abs(page - session.package.state.page) > 0 {
                 let previous = session.package.state.page
                 session.package.state.page = page
                 session.page = page
-                let device = engine.devices.first { $0.deviceId == newest.deviceId }
-                let name = device?.kind == "phone" ? "your phone" : (device?.name ?? "another device")
-                session.showToast("Opened where you left off on \(name) · Back to p. \(previous)")
+                session.showToast("Opened where you left off on \(deviceLabel) · Back to p. \(previous)")
             }
-        } else if let cfi = locator?["cfi"] as? String {
-            if !EPUBPosition.sameChapter(cfi, session.currentEPUBCFI()) {
-                // Chapter-only landing in v1; the EPUB view uses state via the session if it already tracks CFI.
-                let device = engine.devices.first { $0.deviceId == newest.deviceId }
-                let name = device?.kind == "phone" ? "your phone" : (device?.name ?? "another device")
-                session.showToast("Opened where you left off on \(name)")
+        case .epub(let cfi, _) where session.isEPUB:
+            if !EPUBPosition.sameChapter(cfi, session.currentEPUBCFI()),
+               let parsed = EPUBCFI(value: cfi),
+               let spine = parsed.spineIndex {
+                let targetPage = min(max(spine + 1, 1), session.pageCount)
+                session.package.state.page = targetPage
+                session.page = targetPage
+                session.showToast("Opened where you left off on \(deviceLabel)")
             }
+        case .pdf, .epub, .other:
+            break
         }
     }
 }
