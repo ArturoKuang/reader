@@ -7,7 +7,10 @@ on:
       - "**/*.md"
       - "spec/**"
       - "apps/mobile/**"
-      # Test-only paths (testing spec §12). None of them is compiled into Reader.app.
+      # Test-only and agent-skill paths. None of them is compiled into Reader.app.
+      - ".claude/**"
+      - ".agents/**"
+      - ".cursor/**"
       - "testdata/**"
       - "Tests/**"
       - "perf/**"

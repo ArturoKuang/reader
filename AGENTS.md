@@ -79,7 +79,7 @@ A change is done when `Scripts/check.sh` passes, new logic in `ReaderCore` or `R
 
 ## Seeing the app
 
-There is no CLI, debug port, or UI test target. The app has no accessibility identifiers. The stable handles are the menu titles and key equivalents in `AppDelegate.buildMenu()`.
+Debug builds include an in-app E2E driver (`#if READER_E2E`, stripped from Release builds) listening on a `0600` Unix domain socket inside `READER_QA_ROOT` when `READER_TEST_MODE=1`, alongside kebab-case accessibility identifiers in `App/Reader/AccessibilityIDs.swift` and the `reader-flow` CLI in `Packages/ReaderE2E/`. The project verification skill and user-facing feature maps live in `.claude/skills/verify/SKILL.md` and `.claude/skills/verify/features/README.md` (with symlinks in `.agents/skills/verify` and `.cursor/skills/verify`); use `.claude/skills/verify/scripts/reader-verify` to drive the app interactively and `/maintain-verification-skill` to keep the feature maps in sync as the app changes.
 
 - `Scripts/smoke-test.sh` (~50 s) runs both Swift test suites, a Debug build, and an isolated launch against a generated PDF, checks the PDF's hash is unchanged, then cleans up (a failure keeps the scratch folder as evidence). Use it to prove the app still starts.
 - Scripted launches source `Scripts/lib/isolate.sh` (`reader_iso_init`, `reader_iso_launch`, `reader_iso_finish`) instead of copying the isolation. To launch by hand, copy it: a unique `PRODUCT_BUNDLE_IDENTIFIER`, `CFFIXED_USER_HOME`, `READER_QA_ROOT`, `READER_QA_SUPPORT`, and `READER_QA_CACHES` pointing into a scratch folder, and `-ApplePersistenceIgnoreState YES`. Without them, the build shares the user's library index, global marks, settings, and saved window state.
