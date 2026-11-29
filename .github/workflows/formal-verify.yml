@@ -1,9 +1,10 @@
 name: Formal Verification & Static Analysis
 
+# Runs G0 -> G1 -> G2 -> G3 on PRs, manual dispatch, and nightly deep schedule.
+# Pushes to main are intentionally NOT triggered here because release-main.yml already runs
+# formal-verify as its blocking prerequisite gate before building and publishing a release.
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
@@ -21,63 +22,65 @@ permissions:
   contents: read
 
 concurrency:
-  group: formal-verify-${{ github.ref }}
+  group: formal-verify-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   formal-verify:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    timeout-minutes: 25
+    env:
+      CI: "true"
+      JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+      TLA2TOOLS_JAR: /Users/arturokuang/ci/tools/tla2tools.jar
     steps:
-      - name: Checkout full history
+      - name: 1. Checkout full history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          clean: false
+          persist-credentials: false
 
-      - name: Configure toolchain PATH and SSD caches
+      - name: 2. Setup toolchain & warm runner caches
+        id: setup
         run: |
-          {
-            echo "/Volumes/T9/ci/tools/bin"
-            echo "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin"
-            echo "/opt/homebrew/bin"
-          } >> "$GITHUB_PATH"
-          if [ -d "/Volumes/T9/ci" ] && [ -w "/Volumes/T9/ci" ]; then
-            mkdir -p /Volumes/T9/ci/tlc /Volumes/T9/ci/npm-cache /Volumes/T9/ci/tmp
-            {
-              echo "CI_SSD_ROOT=/Volumes/T9/ci"
-              echo "TLC_META_ROOT=/Volumes/T9/ci/tlc"
-              echo "npm_config_cache=/Volumes/T9/ci/npm-cache"
-            } >> "$GITHUB_ENV"
-          else
-            echo "TLC_META_ROOT=${{ runner.temp }}" >> "$GITHUB_ENV"
-          fi
-
-      - name: Install mobile dependencies for TypeScript & formal checks
-        run: |
-          if [ -f apps/mobile/package-lock.json ]; then
-            (cd apps/mobile && npm ci --no-audit --no-fund)
-          fi
-
-      - name: Run formal verification harness (G0 -> G1 -> G2 -> G3)
-        env:
-          CI: "true"
-          JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-          TLA2TOOLS_JAR: /Users/arturokuang/ci/tools/tla2tools.jar
-          FORMAL_REPORT_DIR: ${{ runner.temp }}/formal-reports
-        run: |
-          chmod +x Scripts/formal-verify.sh Scripts/static-analysis.sh Scripts/code-quality.sh Scripts/verify-harness-guard.sh Scripts/check-formal-drift.sh
+          git clean -fdx -e apps/mobile/node_modules
+          chmod +x Scripts/ci/setup-caches.sh Scripts/formal-verify.sh Scripts/static-analysis.sh Scripts/code-quality.sh Scripts/verify-harness-guard.sh Scripts/check-formal-drift.sh
+          Scripts/ci/setup-caches.sh --skip-spec
+          echo "FORMAL_REPORT_DIR=${{ runner.temp }}/formal-reports" >> "$GITHUB_ENV"
           MODE="standard"
           if [ "${{ github.event_name }}" = "schedule" ]; then
             MODE="deep"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.mode }}" ]; then
             MODE="${{ inputs.mode }}"
           fi
-          if [ "$MODE" = "deep" ]; then
-            export TLC_WORKERS="6"
-          else
-            export TLC_WORKERS="4"
-          fi
-          ./Scripts/formal-verify.sh --mode "$MODE"
+          WORKERS="4"
+          [ "$MODE" = "deep" ] && WORKERS="6"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "workers=$WORKERS" >> "$GITHUB_OUTPUT"
+          rm -rf "${{ runner.temp }}/formal-reports"
+          mkdir -p "${{ runner.temp }}/formal-reports"
+
+      - name: 3. G0 · Static analysis & code quality ratchet
+        env:
+          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
+        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g0
+
+      - name: 4. G1 · TLA+ models & negative canary kill proofs
+        env:
+          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
+        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g1
+
+      - name: 5. G2 · Swift & mobile formal conformance harnesses
+        env:
+          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
+        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g2
+
+      - name: 6. G3 · Anti-cheat guard, drift check & formal report
+        env:
+          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
+        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g3
 
       - name: Upload formal verification report
         if: always()
@@ -91,4 +94,4 @@ jobs:
       - name: Clean up TLC temp state
         if: always()
         run: |
-          rm -rf "${{ runner.temp }}"/tlc-reader-* /Volumes/T9/ci/tlc/tlc-reader-* 2>/dev/null || true
+          rm -rf "${{ runner.temp }}"/tlc-reader-* "${TLC_META_ROOT:-/tmp}"/tlc-reader-* 2>/dev/null || true

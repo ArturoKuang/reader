@@ -92,12 +92,17 @@ fi
 FAKE_URL="http://127.0.0.1:${PORT}/v1/reader"
 echo "==> [synce2e] fake server listening at $FAKE_URL (pid=$SERVER_PID)"
 
+SWIFT_SCRATCH_ARGS=()
+if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
+  SWIFT_SCRATCH_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync-e2e")
+fi
+
 echo "==> [synce2e] running Swift FakeServerIntegrationTests"
-READER_SYNC_FAKE_URL="$FAKE_URL" swift test --package-path "$ROOT/Packages/ReaderSync" --filter FakeServerIntegrationTests
+READER_SYNC_FAKE_URL="$FAKE_URL" swift test --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --filter FakeServerIntegrationTests
 
 echo "==> [synce2e] building Swift ReaderSyncDriver"
-swift build --package-path "$ROOT/Packages/ReaderSync" --product ReaderSyncDriver
-BIN_PATH="$(swift build --package-path "$ROOT/Packages/ReaderSync" --show-bin-path)"
+swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --product ReaderSyncDriver
+BIN_PATH="$(swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --show-bin-path)"
 DRIVER_BIN="$BIN_PATH/ReaderSyncDriver"
 if [ ! -x "$DRIVER_BIN" ]; then
   echo "error: ReaderSyncDriver binary not found at $DRIVER_BIN" >&2

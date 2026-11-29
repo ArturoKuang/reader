@@ -43,8 +43,10 @@ Reader is a native macOS app for reading PDF, EPUB, and Markdown, with notes, lo
 One command picks the checks from the files you changed relative to `origin/main`:
 
 ```bash
-Scripts/check.sh            # auto
-Scripts/check.sh all        # everything
+Scripts/check.sh            # auto (plus full-run suggestion on high-risk areas)
+Scripts/check.sh pr         # PR tier: fast checks in parallel + diff-selected heavy checks
+Scripts/check.sh all        # everything (fast checks in parallel, perf exclusive)
+Scripts/check.sh full       # full tier: Tier L corpus + all suites (--devices, --live-sync)
 Scripts/check.sh core app   # only these
 ```
 
@@ -63,9 +65,9 @@ Scripts/check.sh core app   # only these
 
 It prints one line per check and only the error lines of a failure. Full logs go to `$TMPDIR/reader-check/`. A check whose tools are missing shows `SKIP … not verified`. That is not a pass, so say so in your report.
 
-**CI:** every pull request to `main` runs all ten checks (the same as `Scripts/check.sh all`) in `.github/workflows/checks.yml` on the self-hosted Mac mini runner. CI names the checks (`Scripts/check.sh core sync mobile spec corpus matrix synce2e bench app apptest`), so a missing tool fails the run instead of being skipped. Wait for it to pass before merging. Fork PRs don't run it. That workflow never packages, signs, or publishes: releases happen only in `release-main.yml`.
+**CI:** every pull request to `main` runs diff-aware `.github/workflows/checks.yml` (`Scripts/check.sh --plan-pr` + parallel fast baseline + diff-selected `app`/`apptest`/`e2e`/`bench`/`perf` steps + Job Summary table) on the self-hosted Mac mini runner, reusing persistent runner caches via `Scripts/ci/setup-caches.sh` (`~/ci/reader-cache` for DerivedData, shared `-clonedSourcePackagesDirPath`, SwiftPM scratch paths, Tier L corpus, pre-installed `spec-venv`, and APFS-preserved lockfile-keyed `apps/mobile/node_modules`). Docs-only PRs skip heavy builds/tests. On-demand full runs live in `.github/workflows/full.yml` (triggered by `workflow_dispatch` or the `full` PR label; never scheduled). Neither workflow packages, signs, or publishes: releases happen only in `release-main.yml`.
 
-**Formal verification, static analysis & hooks:** `.github/workflows/formal-verify.yml` (also a prerequisite gate on `release-main.yml`) runs `./Scripts/formal-verify.sh` on `macmini-ci`: G0 static analysis + architectural/code-quality ratchet (`.ci/quality-ratchet.json`), G1 TLA+/TLC models + negative canary kill proofs (`formal/tla/`), G2 Swift/mobile formal conformance harnesses, and G3 anti-cheat & sync-commit drift checks (`formal/manifest.json`). Install local pre-commit/pre-push hooks once with `./Scripts/install-hooks.sh`, and read `.cursor/skills/formal-verify-reader/SKILL.md` whenever changing sync, vault owned blocks, or updater code.
+**Formal verification, static analysis & hooks:** `.github/workflows/formal-verify.yml` runs G0–G3 as separate steps on PRs, manual dispatch, and nightly deep schedule (not duplicated on `main` pushes, because `release-main.yml` already runs G0–G3 as its blocking prerequisite gate before building and publishing): G0 static analysis + architectural/code-quality ratchet (`.ci/quality-ratchet.json`), G1 TLA+/TLC models + negative canary kill proofs (`formal/tla/`), G2 Swift/mobile formal conformance harnesses, and G3 anti-cheat & sync-commit drift checks (`formal/manifest.json`). Install local pre-commit/pre-push hooks once with `./Scripts/install-hooks.sh`, and read `.cursor/skills/formal-verify-reader/SKILL.md` whenever changing sync, vault owned blocks, or updater code.
 
 Setup the checks need:
 
