@@ -25,16 +25,27 @@ final class PDFContainerViewController: NSViewController {
     var ttsProgrammaticUntil = Date.distantPast
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     private var observesLiveScroll = false
+    private var observesClipBounds = false
     private var matches: [PDFSelection] = []
+    private var pendingSearchHits: [SearchHit] = []
+    private var findFlushTimer: Timer?
     private var matchIndex = 0
     private var pickInitialMatch = false
     private var lastFindQuery = ""
     private var findCommitted = false
     private var contactHost: NSHostingController<ContactSheetView>?
     private var annotations: [PDFAnnotation] = []
+    private var conceptAnnotations: [PDFAnnotation] = []
     private var highlightIDs: [ObjectIdentifier: String] = [:]
     private var conceptIDs: [ObjectIdentifier: String] = [:]
-    private var lookupPopover: NSPopover?
+    private var renderedConceptsKey: ConceptsRenderKey?
+    private let lookupPopover = LookupPopoverController()
+
+    private struct ConceptsRenderKey: Equatable {
+        let enabled: Bool
+        let concepts: [Concept]
+        let mastery: [String: MasteryRecord]
+    }
     private var didRestorePosition = false
     private var didFinishOpeningLayout = false
     private var applyingJump = false
@@ -140,6 +151,8 @@ final class PDFContainerViewController: NSViewController {
     }
 
     deinit {
+        findFlushTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
         session.unwatchAnnotations(self)
     }
 
@@ -188,8 +201,11 @@ final class PDFContainerViewController: NSViewController {
             self.didFinishOpeningLayout = true
         }
         guard let clip = enclosingScrollClip(in: pdfView) else { return }
-        clip.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        if !observesClipBounds {
+            observesClipBounds = true
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        }
         if !observesLiveScroll, let scroll = clip.enclosingScrollView {
             observesLiveScroll = true
             NotificationCenter.default.addObserver(self, selector: #selector(userBeganScrolling), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
@@ -496,13 +512,18 @@ final class PDFContainerViewController: NSViewController {
 
     @objc private func foundMatch(_ notification: Notification) {
         guard ownsFind(notification) else { return }
-        guard let selection = notification.userInfo?["PDFDocumentFoundSelection"] as? PDFSelection else { return }
+        guard let selection = notification.userInfo?["PDFDocumentFoundSelection"] as? PDFSelection,
+              let document = pdfView.document else { return }
+        let index = matches.count
         matches.append(selection)
-        publishHits()
+        pendingSearchHits.append(makeSearchHit(selection, index: index, in: document))
+        scheduleFindHitsFlush()
     }
 
     @objc private func findFinished(_ notification: Notification) {
         guard ownsFind(notification) else { return }
+        findFlushTimer?.invalidate()
+        findFlushTimer = nil
         if pickInitialMatch, let document = pdfView.document {
             let pages = matches.map { pageNumber($0, in: document) }
             matchIndex = FindSelection.index(starts: pages, cursor: max(session.page, 1)) ?? 0
@@ -517,15 +538,27 @@ final class PDFContainerViewController: NSViewController {
         return ownsFindSession && (notification.object as? PDFDocument) === document
     }
 
-    private func publishHits() {
-        guard let document = pdfView.document else { return }
-        session.searchHits = matches.enumerated().map { index, selection in
-            let page = pageNumber(selection, in: document)
-            let copy = selection.copy() as! PDFSelection
-            copy.extendForLineBoundaries()
-            let snippet = copy.string ?? selection.string ?? session.findQuery
-            return SearchHit(id: index, page: page, snippet: snippet, section: session.outline.last { ($0.page ?? 0) <= page }?.title ?? "")
+    private func makeSearchHit(_ selection: PDFSelection, index: Int, in document: PDFDocument) -> SearchHit {
+        let page = pageNumber(selection, in: document)
+        let copy = selection.copy() as? PDFSelection
+        copy?.extendForLineBoundaries()
+        let snippet = copy?.string ?? selection.string ?? session.findQuery
+        let section = session.outline.last { ($0.page ?? 0) <= page }?.title ?? ""
+        return SearchHit(id: index, page: page, snippet: snippet, section: section)
+    }
+
+    private func scheduleFindHitsFlush() {
+        guard findFlushTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.06, repeats: false) { [weak self] _ in
+            self?.findFlushTimer = nil
+            self?.publishHits()
         }
+        RunLoop.main.add(timer, forMode: .common)
+        findFlushTimer = timer
+    }
+
+    private func publishHits() {
+        session.searchHits = pendingSearchHits
         (view.window?.windowController as? ReaderWindowController)?.showFindCount(min(matchIndex + 1, max(matches.count, 1)), of: matches.count)
     }
 
@@ -552,7 +585,10 @@ final class PDFContainerViewController: NSViewController {
 
     private func startFind(_ query: String) {
         guard let document = pdfView.document else { return }
+        findFlushTimer?.invalidate()
+        findFlushTimer = nil
         matches = []
+        pendingSearchHits = []
         matchIndex = 0
         pickInitialMatch = true
         session.searchHits = []
@@ -632,15 +668,14 @@ final class PDFContainerViewController: NSViewController {
         }
         annotations.removeAll()
         highlightIDs.removeAll()
-        conceptIDs.removeAll()
         guard let document = pdfView.document else { return }
+        let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         for highlight in session.highlights {
             guard let pageNumber = highlight.page, let page = document.page(at: pageNumber - 1) else { continue }
             let rects = highlight.rects.isEmpty ? rectsFor(quote: highlight.quote, on: page) : highlight.rects
             for rect in rects {
                 let bounds = NSRect(x: rect[0], y: rect.count > 1 ? rect[1] : 0, width: max((rect.count > 2 ? rect[2] : rect[0]) - rect[0], 4), height: max((rect.count > 3 ? rect[3] : rect[1]) - (rect.count > 1 ? rect[1] : 0), 4))
                 let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
-                let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 if let parts = HighlightAppearance.components(color: highlight.color, dark: dark) {
                     annotation.color = NSColor(calibratedRed: parts.r, green: parts.g, blue: parts.b, alpha: parts.a)
                 } else {
@@ -663,7 +698,7 @@ final class PDFContainerViewController: NSViewController {
                 }
             }
         }
-        addConceptMarkers(to: document)
+        refreshConceptMarkersIfNeeded(in: document)
         overlay.needsLayout = true
     }
 
@@ -675,7 +710,15 @@ final class PDFContainerViewController: NSViewController {
         }
     }
 
-    private func addConceptMarkers(to document: PDFDocument) {
+    private func refreshConceptMarkersIfNeeded(in document: PDFDocument) {
+        let nextKey = ConceptsRenderKey(enabled: session.showConceptMarkers, concepts: session.concepts, mastery: session.mastery)
+        guard nextKey != renderedConceptsKey else { return }
+        renderedConceptsKey = nextKey
+        for annotation in conceptAnnotations {
+            annotation.page?.removeAnnotation(annotation)
+        }
+        conceptAnnotations.removeAll()
+        conceptIDs.removeAll()
         guard session.showConceptMarkers, !session.concepts.isEmpty else { return }
         for index in 0..<document.pageCount {
             guard let page = document.page(at: index), let string = page.string else { continue }
@@ -683,15 +726,14 @@ final class PDFContainerViewController: NSViewController {
             let chapter = ChapterFiles.number(in: section)
             for concept in session.concepts where concept.chapter == nil || concept.chapter == chapter {
                 for term in concept.findTerms {
-                    guard concept.chapter == nil || concept.chapter == chapter,
-                          let range = ConceptMatching.range(of: term, in: string),
+                    guard let range = ConceptMatching.range(of: term, in: string),
                           let selection = page.selection(for: NSRange(range, in: string)) else { continue }
                     let bounds = selection.bounds(for: page)
                     let mark = PDFAnnotation(bounds: bounds, forType: .underline, withProperties: nil)
                     mark.color = conceptColor(concept)
                     mark.contents = concept.id
                     page.addAnnotation(mark)
-                    annotations.append(mark)
+                    conceptAnnotations.append(mark)
                     conceptIDs[ObjectIdentifier(mark)] = concept.id
                     let pageBounds = page.bounds(for: pdfView.displayBox)
                     let badge = PDFAnnotation(bounds: NSRect(x: pageBounds.maxX - 42, y: bounds.minY, width: 38, height: max(bounds.height, 12)), forType: .freeText, withProperties: nil)
@@ -700,7 +742,7 @@ final class PDFContainerViewController: NSViewController {
                     badge.color = conceptColor(concept).withAlphaComponent(0.18)
                     badge.fontColor = conceptColor(concept)
                     page.addAnnotation(badge)
-                    annotations.append(badge)
+                    conceptAnnotations.append(badge)
                     conceptIDs[ObjectIdentifier(badge)] = concept.id
                     break
                 }
@@ -881,17 +923,7 @@ final class PDFContainerViewController: NSViewController {
 
     private func presentConcept(_ id: String) {
         guard let concept = session.concepts.first(where: { $0.id == id }) else { return }
-        let alert = NSAlert()
-        alert.messageText = "\(concept.id) \(concept.title)"
-        var detail: [String] = []
-        if let claim = concept.claim { detail.append("Claim: \(claim)") }
-        if let trap = concept.trap { detail.append("Trap: \(trap)") }
-        alert.informativeText = detail.joined(separator: "\n")
-        alert.addButton(withTitle: "Ask tutor about this")
-        alert.addButton(withTitle: "Close")
-        if alert.runModal() == .alertFirstButtonReturn {
-            session.askAboutConcept(concept)
-        }
+        ConceptAlertPresenter.present(concept, session: session)
     }
 
     func currentPosition() -> ReadingPosition {
@@ -916,42 +948,17 @@ final class PDFContainerViewController: NSViewController {
 
     @discardableResult
     func dismissLookupIfShown() -> Bool {
-        guard let popover = lookupPopover, popover.isShown else { return false }
-        popover.performClose(nil)
-        lookupPopover = nil
-        session.dismissLookup()
-        return true
+        lookupPopover.dismissIfShown(session: session)
     }
 
     func showLookup() {
-        guard session.lookup != nil, view.window != nil else { return }
-        lookupPopover?.performClose(nil)
-        lookupPopover = nil
-        let host = NSHostingController(rootView: LookupCard(session: session) { [weak self] in
-            self?.lookupPopover?.performClose(nil)
-            self?.lookupPopover = nil
-            self?.session.dismissLookup()
-            self?.refreshAnnotations()
-        })
-        host.sizingOptions = [.preferredContentSize]
-        let popover = NSPopover()
-        popover.contentViewController = host
-        popover.behavior = .transient
-        popover.animates = true
-        let anchorRect: NSRect
+        var anchorRect: NSRect?
         if let sel = pdfView.currentSelection, let page = sel.pages.first ?? pdfView.currentPage {
-            let pageBounds = sel.bounds(for: page)
-            let converted = pdfView.convert(pageBounds, from: page)
-            if converted.width > 0.5 && converted.height > 0.5 && pdfView.bounds.intersects(converted) {
-                anchorRect = converted
-            } else {
-                anchorRect = NSRect(x: pdfView.bounds.midX - 1, y: pdfView.bounds.midY - 1, width: 2, height: 2)
-            }
-        } else {
-            anchorRect = NSRect(x: pdfView.bounds.midX - 1, y: pdfView.bounds.midY - 1, width: 2, height: 2)
+            anchorRect = pdfView.convert(sel.bounds(for: page), from: page)
         }
-        popover.show(relativeTo: anchorRect, of: pdfView, preferredEdge: .maxY)
-        lookupPopover = popover
+        lookupPopover.show(session: session, relativeTo: anchorRect, of: pdfView) { [weak self] in
+            self?.refreshAnnotations()
+        }
     }
 
     @objc private func pageChanged() {

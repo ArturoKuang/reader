@@ -36,22 +36,24 @@ final class ReaderDocument: NSDocument {
         case .markdown: fileType = "net.daringfireball.markdown"
         }
         let fs = LocalFileSystem()
-        let library = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
-        let linked = library.documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
+        var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
+        let linked = index.documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
         let unlinked = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults")?.contains(opened.url.path) == true
         let openedVault: (coordinator: VaultCoordinator?, notice: String?) = unlinked ? (nil, nil) : VaultCoordinator.make(bookPath: opened.url.path, linkedFolder: linked)
         if let notice = openedVault.notice {
             // Applied once the session exists on the sidecar path below.
             Self.pendingVaultNotice = notice
         }
+        let digest = SHA256.hex(opened.data)
+        let fingerprint = "sha256:" + digest
         if let coordinator = openedVault.coordinator {
             Self.pendingVaultNotice = nil
             let hasState = fs.exists(Paths.join(coordinator.location.bookFolder, ".reader-state.json"))
-            let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: SHA256.fingerprint(opened.data))
+            let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint)
             // Where notes go while saving to the vault is off. Nothing is created until then.
-            let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: AppPaths.support, fs: fs)
+            let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: AppPaths.support, fs: fs, digest: digest)
             let result = OpenResult(package: SidecarPackage.empty(identity: identity), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
-            let session = ReaderSession(bookURL: opened.url, bookData: opened.data, open: result)
+            let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
             if hasState {
                 session.package.state = VaultBookSettings.load(bookFolder: coordinator.location.bookFolder, fs: fs).view
                 session.fitMode = session.package.state.fitMode
@@ -75,14 +77,13 @@ final class ReaderDocument: NSDocument {
             if let link = Self.takeQueuedLink(for: opened.url.path) {
                 session.pendingReaderLink = link
             }
-            var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
             SidecarStore.noteVaultBook(
                 bookPath: opened.url.path,
                 directory: coordinator.location.bookFolder,
                 title: opened.url.deletingPathExtension().lastPathComponent,
                 fingerprint: identity.fingerprint,
                 index: &index,
-                now: ISO8601DateFormatter().string(from: Date())
+                now: ISO8601Clock.string()
             )
             try? index.save(to: AppPaths.indexFile, fs: fs)
             self.vault = coordinator
@@ -90,7 +91,6 @@ final class ReaderDocument: NSDocument {
             DispatchQueue.main.async { [weak self] in self?.refreshSubtitle() }
             return
         }
-        var index = LibraryIndex.load(from: AppPaths.indexFile, fs: fs)
         let result = try SidecarStore.open(
             bookPath: opened.url.path,
             bookData: opened.data,
@@ -100,7 +100,7 @@ final class ReaderDocument: NSDocument {
             fs: fs
         )
         try index.save(to: AppPaths.indexFile, fs: fs)
-        let session = ReaderSession(bookURL: opened.url, bookData: opened.data, open: result)
+        let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
         if let pending = MarkOpenQueue.take(path: opened.url.path) {
             session.pendingMarkReveal = pending
             if let page = pending.page {

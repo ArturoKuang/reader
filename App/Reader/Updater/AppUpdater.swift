@@ -437,19 +437,12 @@ final class AppUpdater: ObservableObject {
         guard (try? Self.ensureWritableBundle(bundleURL)) != nil else { return }
 
         do {
-            let parentDir = bundleURL.deletingLastPathComponent()
-            let backupApp = parentDir.appendingPathComponent(".\(bundleURL.lastPathComponent).backup")
-            let stageDir = stagedApp.deletingLastPathComponent().deletingLastPathComponent()
-            let scriptURL = stageDir.appendingPathComponent("swap-on-quit.sh")
-            let script = UpdateSwapScript.build(
-                parentPid: ProcessInfo.processInfo.processIdentifier,
-                targetAppPath: bundleURL.path,
-                stagedAppPath: stagedApp.path,
-                backupAppPath: backupApp.path,
+            let scriptURL = try Self.writeSwapScript(
+                stagedApp: stagedApp,
+                bundleURL: bundleURL,
+                scriptName: "swap-on-quit.sh",
                 launchUpdated: false
             )
-            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
             hasSpawnedSwapScript = true
             try Self.spawnDetachedScript(scriptURL)
         } catch {
@@ -464,10 +457,28 @@ final class AppUpdater: ObservableObject {
         beforeExit: @escaping @MainActor () -> Void,
         terminate: @escaping @MainActor () -> Void
     ) throws {
+        let scriptURL = try Self.writeSwapScript(
+            stagedApp: stagedApp,
+            bundleURL: bundleURL,
+            scriptName: "swap-and-relaunch.sh",
+            launchUpdated: launchUpdated
+        )
+        beforeExit()
+        hasSpawnedSwapScript = true
+        try Self.spawnDetachedScript(scriptURL)
+        terminate()
+    }
+
+    private nonisolated static func writeSwapScript(
+        stagedApp: URL,
+        bundleURL: URL,
+        scriptName: String,
+        launchUpdated: Bool
+    ) throws -> URL {
         let parentDir = bundleURL.deletingLastPathComponent()
         let backupApp = parentDir.appendingPathComponent(".\(bundleURL.lastPathComponent).backup")
         let stageDir = stagedApp.deletingLastPathComponent().deletingLastPathComponent()
-        let scriptURL = stageDir.appendingPathComponent("swap-and-relaunch.sh")
+        let scriptURL = stageDir.appendingPathComponent(scriptName)
         let script = UpdateSwapScript.build(
             parentPid: ProcessInfo.processInfo.processIdentifier,
             targetAppPath: bundleURL.path,
@@ -477,11 +488,7 @@ final class AppUpdater: ObservableObject {
         )
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
-
-        beforeExit()
-        hasSpawnedSwapScript = true
-        try Self.spawnDetachedScript(scriptURL)
-        terminate()
+        return scriptURL
     }
 
     private func rescheduleBackgroundChecks() {
@@ -599,17 +606,7 @@ final class AppUpdater: ObservableObject {
     }
 
     nonisolated static func sha256Hex(ofFileAt url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = CryptoKit.SHA256()
-        while autoreleasepool(invoking: {
-            let chunk = handle.readData(ofLength: 1024 * 1024)
-            if chunk.isEmpty { return false }
-            hasher.update(data: chunk)
-            return true
-        }) {}
-        let digest = hasher.finalize()
-        return digest.map { String(format: "%02x", $0) }.joined()
+        try ReaderCore.SHA256.hex(fileAt: url)
     }
 
     nonisolated static func updatesCacheDirectory() -> URL {
@@ -648,15 +645,15 @@ final class AppUpdater: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         process.arguments = ["-x", "-k", archiveURL.path, destination.path]
+        process.standardOutput = FileHandle.nullDevice
         let stderr = Pipe()
         process.standardError = stderr
         try process.run()
+        let stderrData = stderr.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         if process.terminationStatus != 0 {
-            let msg = String(
-                data: stderr.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "ditto exited \(process.terminationStatus)"
+            let msg = String(data: stderrData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? "ditto exited \(process.terminationStatus)"
             throw AppUpdaterError.extractionFailed(msg)
         }
     }
@@ -697,15 +694,15 @@ final class AppUpdater: ObservableObject {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
             process.arguments = ["--verify", "--deep", appURL.path]
+            process.standardOutput = FileHandle.nullDevice
             let stderr = Pipe()
             process.standardError = stderr
             try process.run()
+            let stderrData = stderr.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             if process.terminationStatus != 0 {
-                let msg = String(
-                    data: stderr.fileHandleForReading.readDataToEndOfFile(),
-                    encoding: .utf8
-                )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "codesign verify failed"
+                let msg = String(data: stderrData, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? "codesign verify failed"
                 throw AppUpdaterError.invalidBundle(msg)
             }
         }

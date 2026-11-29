@@ -24,6 +24,11 @@ final class VaultCoordinator {
         self.settings = settings
     }
 
+    deinit {
+        flushTimer?.invalidate()
+        watcher = nil
+    }
+
     static func make(bookPath: String, linkedFolder: String? = nil) -> (coordinator: VaultCoordinator?, notice: String?) {
         let fs = LocalFileSystem()
         let location: VaultLocation
@@ -56,7 +61,9 @@ final class VaultCoordinator {
         session.vaultEnabled = settings.enabled
         session.vaultLoose = VaultFinder.classify(bookFolder: location.bookFolder, fs: fs) == .loose
         session.tutorAvailable = fs.exists(Paths.join(location.bookFolder, "CLAUDE.md"))
-        if session.tutorAvailable, session.askChoice.isEmpty { session.askChoice = "tutor" }
+        if session.tutorAvailable, session.askTarget == .provider(session.settings.defaultProvider) {
+            session.askTarget = .tutor
+        }
         session.claudeSessionID = settings.claudeSessionID
         reload(into: session, mergePending: false)
         session.vaultFallbackState = { [weak self] in
@@ -301,7 +308,7 @@ final class VaultCoordinator {
             guard var kept = oldNotes[id] else {
                 return NoteEntry(id: id, page: page, cfi: cfi, quote: quote, section: section, body: body)
             }
-            if kept.body != body { kept.updated = ISO8601DateFormatter().string(from: Date()) }
+            if kept.body != body { kept.updated = ISO8601Clock.string() }
             kept.page = page
             kept.cfi = cfi
             kept.quote = quote
@@ -498,7 +505,6 @@ final class VaultCoordinator {
 
 final class VaultFolderWatcher {
     private var sources: [DispatchSourceFileSystemObject] = []
-    private var descriptors: [Int32] = []
     private var timer: Timer?
     private let onChange: () -> Void
 
@@ -514,12 +520,15 @@ final class VaultFolderWatcher {
             Paths.join(bookFolder, "curriculum/concepts.md"),
             Paths.join(bookFolder, "learning/events.jsonl"),
         ]
-        for path in paths where FileManager.default.fileExists(atPath: path) {
+        var seen = Set<String>()
+        for path in paths where seen.insert(path).inserted && FileManager.default.fileExists(atPath: path) {
             let fd = open(path, O_EVTONLY)
             if fd < 0 { continue }
-            descriptors.append(fd)
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete, .extend], queue: .main)
             source.setEventHandler { [weak self] in self?.schedule() }
+            source.setCancelHandler {
+                close(fd)
+            }
             source.resume()
             sources.append(source)
         }
@@ -533,7 +542,7 @@ final class VaultFolderWatcher {
     }
 
     deinit {
+        timer?.invalidate()
         sources.forEach { $0.cancel() }
-        descriptors.forEach { close($0) }
     }
 }
