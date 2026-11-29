@@ -102,6 +102,14 @@ export function BookReader({
   const openedRef = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backLocatorRef = useRef<Locator | null>(null);
+  const lastLocationRef = useRef<{
+    format?: string;
+    page?: number;
+    pageCount?: number;
+    section?: string;
+    cfi?: string;
+    progression?: number;
+  }>({});
   const [shelf, setShelf] = useState<BookShelf>(emptyShelf());
   const [uri, setUri] = useState<string | null>(null);
   const [base64, setBase64] = useState<string | null>(null);
@@ -128,9 +136,41 @@ export function BookReader({
   }
 
   async function publishShelf(previous: BookShelf, next: BookShelf) {
-    if (!sync) return;
+    const controller = syncRef.current;
+    if (!controller) return;
     const bookId = book.fingerprint;
-    await sync.ensureBook({
+    const prevHighlights = new Map(previous.highlights.map((highlight) => [highlight.id, highlight]));
+    const nextHighlights = new Map(next.highlights.map((highlight) => [highlight.id, highlight]));
+    const prevNotes = new Map(previous.notes.map((note) => [note.id, note]));
+    const nextNotes = new Map(next.notes.map((note) => [note.id, note]));
+
+    const deletedHighlights: string[] = [];
+    for (const id of prevHighlights.keys()) {
+      if (!nextHighlights.has(id)) deletedHighlights.push(id);
+    }
+    const deletedNotes: string[] = [];
+    for (const id of prevNotes.keys()) {
+      if (!nextNotes.has(id) && nextHighlights.has(id)) deletedNotes.push(id);
+    }
+    const changedHighlights = next.highlights.filter((highlight) => {
+      const prev = prevHighlights.get(highlight.id);
+      return !prev || JSON.stringify(prev) !== JSON.stringify(highlight);
+    });
+    const changedNotes = next.notes.filter((note) => {
+      const prev = prevNotes.get(note.id);
+      return !prev || JSON.stringify(prev) !== JSON.stringify(note);
+    });
+
+    if (
+      deletedHighlights.length === 0 &&
+      deletedNotes.length === 0 &&
+      changedHighlights.length === 0 &&
+      changedNotes.length === 0
+    ) {
+      return;
+    }
+
+    await controller.ensureBook({
       sha256: book.sha256,
       size: bookBytesRef.current || book.size,
       format: book.format,
@@ -138,18 +178,10 @@ export function BookReader({
       title: book.title,
       filename: book.filename,
     });
-    const previousIds = new Set(previous.highlights.map((highlight) => highlight.id));
-    const nextIds = new Set(next.highlights.map((highlight) => highlight.id));
-    for (const id of previousIds) {
-      if (!nextIds.has(id)) await sync.deleteHighlight(bookId, id);
-    }
-    const previousNotes = new Set(previous.notes.map((note) => note.id));
-    const nextNotes = new Set(next.notes.map((note) => note.id));
-    for (const id of previousNotes) {
-      if (!nextNotes.has(id) && nextIds.has(id)) await sync.deleteNote(bookId, id);
-    }
-    for (const highlight of next.highlights) await sync.putHighlight(bookId, highlight);
-    for (const note of next.notes) await sync.putNote(bookId, note);
+    for (const id of deletedHighlights) await controller.deleteHighlight(bookId, id);
+    for (const id of deletedNotes) await controller.deleteNote(bookId, id);
+    for (const highlight of changedHighlights) await controller.putHighlight(bookId, highlight);
+    for (const note of changedNotes) await controller.putNote(bookId, note);
   }
 
   async function commit(next: BookShelf, options?: { skipSync?: boolean }) {
@@ -189,6 +221,7 @@ export function BookReader({
         bookBytesRef.current = byteLengthFromBase64(encoded);
         shelfRef.current = saved;
         progressRef.current = progress;
+        lastLocationRef.current = {};
         setShelf(saved);
         setBase64(encoded);
         setWorkerSource(worker);
@@ -206,11 +239,12 @@ export function BookReader({
     const controller = syncRef.current;
     if (!controller) return;
     const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
-    if (serializeShelf(merged) === serializeShelf(shelfRef.current)) return;
+    const serialized = serializeShelf(merged);
+    if (serialized === serializeShelf(shelfRef.current)) return;
     void (async () => {
       shelfRef.current = merged;
       setShelf(merged);
-      await AsyncStorage.setItem(shelfKey(book.fingerprint), serializeShelf(merged));
+      await AsyncStorage.setItem(shelfKey(book.fingerprint), serialized);
       const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
       webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
     })();
@@ -312,7 +346,8 @@ export function BookReader({
         restored.reanchoredIds.length > 0
           ? { ...current, highlights: restored.highlights, notes: restored.notes }
           : current;
-      if (restored.reanchoredIds.length > 0) void commit(next);
+      // SYNC_SPEC §3.2: automatic re-anchors on open stay local until the user edits the record.
+      if (restored.reanchoredIds.length > 0) void commit(next, { skipSync: true });
       send({ type: "restore", highlights: next.highlights.map(toViewer) });
       void applyResume();
       return;
@@ -327,22 +362,53 @@ export function BookReader({
         if (!arrived) return;
         backLocatorRef.current = null;
       }
-      setLocation({
-        page: message.page,
-        pageCount: message.pageCount,
-        section: message.section,
-        cfi: message.cfi,
-      });
-      if (message.format === "pdf" && typeof message.page === "number") {
+      const prevLocation = lastLocationRef.current;
+      if (message.format === "pdf") {
+        if (
+          prevLocation.format === "pdf" &&
+          prevLocation.page === message.page &&
+          prevLocation.pageCount === message.pageCount
+        ) {
+          return;
+        }
+        lastLocationRef.current = {
+          format: "pdf",
+          page: message.page,
+          pageCount: message.pageCount,
+        };
+        setLocation({
+          page: message.page,
+          pageCount: message.pageCount,
+        });
         void persistProgress(
           { page: message.page, pageCount: message.pageCount },
           { format: "pdf", page: message.page },
         );
-      } else if (message.format === "epub" && typeof message.cfi === "string") {
-        void persistProgress(
-          { chapterKey: epubChapterKey(message.cfi), progression: message.progression },
-          { format: "epub", cfi: message.cfi, progression: message.progression },
-        );
+      } else {
+        if (
+          prevLocation.format === "epub" &&
+          prevLocation.section === message.section &&
+          prevLocation.cfi === message.cfi &&
+          prevLocation.progression === message.progression
+        ) {
+          return;
+        }
+        lastLocationRef.current = {
+          format: "epub",
+          section: message.section,
+          cfi: message.cfi,
+          progression: message.progression,
+        };
+        setLocation({
+          section: message.section,
+          cfi: message.cfi,
+        });
+        if (typeof message.cfi === "string") {
+          void persistProgress(
+            { chapterKey: epubChapterKey(message.cfi), progression: message.progression },
+            { format: "epub", cfi: message.cfi, progression: message.progression },
+          );
+        }
       }
       return;
     }
@@ -394,7 +460,10 @@ export function BookReader({
         return;
       }
       const updated = persisted.highlights.find((highlight) => highlight.id === message.id);
-      void commit({ ...shelfRef.current, highlights: persisted.highlights, notes: persisted.notes });
+      void commit(
+        { ...shelfRef.current, highlights: persisted.highlights, notes: persisted.notes },
+        { skipSync: message.reason === "restore" },
+      );
       if (updated) send({ type: "paint", highlight: toViewer(updated) });
       if (message.reason !== "restore") {
         setNotice(book.format === "pdf" ? `Re-anchored on page ${updated?.page ?? "?"}` : "Re-anchored by quote");
@@ -404,37 +473,45 @@ export function BookReader({
 
   function chooseColor(color: number) {
     Keyboard.dismiss();
-    if (!active) return;
-    const highlights = shelf.highlights.map((highlight) =>
-      highlight.id === active.id ? { ...highlight, color } : highlight,
+    const targetId = active?.id;
+    if (!targetId) return;
+    const current = shelfRef.current;
+    const highlights = current.highlights.map((highlight) =>
+      highlight.id === targetId ? { ...highlight, color } : highlight,
     );
-    const next = { ...shelf, highlights, lastColor: color };
+    const next = { ...current, highlights, lastColor: color };
     void commit(next);
-    const updated = highlights.find((highlight) => highlight.id === active.id);
+    const updated = highlights.find((highlight) => highlight.id === targetId);
     if (updated) send({ type: "paint", highlight: toViewer(updated) });
   }
 
   function saveActiveNote() {
-    if (!active) return;
-    const saved = saveNote(shelf.highlights, shelf.notes, active.id, draft, new Date().toISOString());
+    const targetId = active?.id;
+    if (!targetId) return;
+    const current = shelfRef.current;
+    const saved = saveNote(current.highlights, current.notes, targetId, draft, new Date().toISOString());
     if (!saved) return;
-    void commit({ ...shelf, highlights: saved.highlights, notes: saved.notes });
+    void commit({ ...current, highlights: saved.highlights, notes: saved.notes });
     setNotice(draft.trim() ? "Note saved as its own record" : "Note removed");
   }
 
   function removeActive() {
-    if (!active) return;
-    const removed = removeHighlight(shelf.highlights, shelf.notes, active.id);
-    void commit({ ...shelf, highlights: removed.highlights, notes: removed.notes });
-    send({ type: "remove", id: active.id });
+    const targetId = active?.id;
+    if (!targetId) return;
+    const current = shelfRef.current;
+    const removed = removeHighlight(current.highlights, current.notes, targetId);
+    void commit({ ...current, highlights: removed.highlights, notes: removed.notes });
+    send({ type: "remove", id: targetId });
     setActiveId(null);
     setDraft("");
   }
 
   function scramble() {
-    if (!active) return;
-    const highlights = shelf.highlights.map((highlight) =>
-      highlight.id === active.id
+    const targetId = active?.id;
+    if (!targetId) return;
+    const current = shelfRef.current;
+    const highlights = current.highlights.map((highlight) =>
+      highlight.id === targetId
         ? {
             ...highlight,
             page: book.format === "pdf" ? 99 : highlight.page,
@@ -442,7 +519,7 @@ export function BookReader({
           }
         : highlight,
     );
-    void commit({ ...shelf, highlights });
+    void commit({ ...current, highlights });
     setNotice("Hint scrambled. Re-anchor by quote to find the passage again.");
   }
 

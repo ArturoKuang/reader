@@ -103,15 +103,17 @@ export function NotebookScreen({
             <Pressable
               key={`${item.tab}-${item.id}`}
               testID={`notebook-item-${item.id}`}
-              onPress={() =>
-                onJump({
-                  highlightId: item.tab === "words" ? undefined : item.id,
-                  locator:
-                    book.format === "pdf" && item.locationLabel.startsWith("p. ")
-                      ? { format: "pdf", page: Number(item.locationLabel.slice(3)) }
-                      : undefined,
-                })
-              }
+              onPress={() => {
+                const locator =
+                  book.format === "pdf" && item.locationLabel.startsWith("p. ")
+                    ? ({ format: "pdf", page: Number(item.locationLabel.slice(3)) } as const)
+                    : undefined;
+                if (item.tab !== "words") {
+                  onJump(locator ? { highlightId: item.id, locator } : { highlightId: item.id });
+                } else if (locator) {
+                  onJump({ locator });
+                }
+              }}
               style={styles.row}
             >
               <View

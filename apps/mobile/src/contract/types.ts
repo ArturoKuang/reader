@@ -36,8 +36,21 @@ export const HIGHLIGHT_PALETTE = [
 
 export const HIGHLIGHT_OPACITY = 0.38;
 
-export function isHighlightColor(color: number): boolean {
+export type HighlightColor = 1 | 2 | 3 | 4 | 5 | 6;
+
+export function isHighlightColor(color: number): color is HighlightColor {
   return Number.isInteger(color) && color >= 1 && color <= HIGHLIGHT_PALETTE.length;
+}
+
+export function clampHighlightColor(color: number): HighlightColor {
+  return isHighlightColor(color) ? color : 1;
+}
+
+/** Content-addressed book fingerprint (`sha256:` + 64 lowercase hex digits). */
+export type Fingerprint = `sha256:${string}`;
+
+export function isFingerprint(value: string): value is Fingerprint {
+  return /^sha256:[0-9a-f]{64}$/.test(value);
 }
 
 /** Quote + prefix + suffix are the anchor of record. Page, CFI, and rects are hints. */

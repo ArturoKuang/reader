@@ -24,13 +24,19 @@ export type RecordKind = "highlight" | "note" | "word" | "lookup" | "position" |
 /** Kinds a phone may push. Book records are server-written. */
 export type ClientKind = Exclude<RecordKind, "book">;
 
-export type DeviceKind = "mac" | "phone";
+export type KnownDeviceKind = "mac" | "phone";
+/** Open device kind preserving autocomplete while allowing future devices (e.g. "ipad"). */
+export type DeviceKind = KnownDeviceKind | (string & {});
+
+export type KnownBookFormat = "pdf" | "epub";
+/** Open wire book format so future formats synced by Mac do not break deserialization. */
+export type WireBookFormat = KnownBookFormat | (string & {});
 
 /**
  * HTTP error codes from spec rev 3, plus the per-change codes the push
  * rules name (`use_register`, `unknown_book`, `bad_base`, `not_owner`).
  */
-export type ErrorCode =
+export type KnownErrorCode =
   | "unauthorized"
   | "forbidden"
   | "not_found"
@@ -50,8 +56,11 @@ export type ErrorCode =
   | "disk_full"
   | "quota_exceeded";
 
+/** Open error code preserving autocomplete for known codes while tolerating future server codes. */
+export type ErrorCode = KnownErrorCode | (string & {});
+
 export interface ApiErrorBody {
-  error: { code: ErrorCode | string; message: string };
+  error: { code: ErrorCode; message: string };
 }
 
 export interface ExtrasCarrier {
@@ -202,18 +211,36 @@ export interface PushRequest {
 export type ChangeStatus = "applied" | "noop" | "conflict" | "rejected";
 
 export interface ChangeError {
-  code: string;
+  code: ErrorCode;
   message: string;
 }
 
-export interface ChangeResult {
-  changeId: string;
-  status: ChangeStatus;
-  version?: number;
-  seq?: number;
-  conflictId?: string;
-  error?: ChangeError;
-}
+/** Discriminated per-change result preventing illegal combinations of status and fields. */
+export type ChangeResult =
+  | {
+      changeId: string;
+      status: "applied";
+      version: number;
+      seq?: number;
+    }
+  | {
+      changeId: string;
+      status: "noop";
+      version?: number;
+      seq?: number;
+    }
+  | {
+      changeId: string;
+      status: "conflict";
+      conflictId?: string;
+      version?: number;
+      seq?: number;
+    }
+  | {
+      changeId: string;
+      status: "rejected";
+      error?: ChangeError;
+    };
 
 export interface PushResponse {
   batchId: string;

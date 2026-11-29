@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseHostMessage, parseViewerMessage } from "../reader/bridge";
 import { viewportRectToPdfRect } from "../reader/pdfRects";
 import { applyLocated } from "../reader/applyLocated";
-import { epubViewerHtml } from "../reader/viewerHtml";
+import { epubViewerHtml, pdfViewerHtml } from "../reader/viewerHtml";
 import { emptyShelf, parseShelf, serializeShelf } from "../reader/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
 import type { HighlightRecord } from "../contract/types";
@@ -20,6 +20,23 @@ describe("viewer bridge", () => {
     expect(parseHostMessage("{")).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "open-pdf" }))).toBeNull();
     expect(parseHostMessage(JSON.stringify({ type: "nope" }))).toBeNull();
+    // Discriminated union runtime validation rejects illegal field mixes
+    expect(parseHostMessage(JSON.stringify({ type: "goto" }))).toBeNull();
+    expect(parseHostMessage(JSON.stringify({ type: "goto", page: 2, cfi: "epubcfi(/6/2!)" }))).toBeNull();
+    expect(parseHostMessage(JSON.stringify({ type: "goto", page: 2 }))).toEqual({ type: "goto", page: 2 });
+    expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf" }))).toBeNull();
+    expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf", page: 4, pageCount: 10 }))).toEqual({
+      type: "location",
+      format: "pdf",
+      page: 4,
+      pageCount: 10,
+    });
+    expect(
+      parseViewerMessage(JSON.stringify({ type: "located", id: "h1", found: false, page: 3, prefix: "", suffix: "", rects: [] })),
+    ).toBeNull();
+    expect(
+      parseViewerMessage(JSON.stringify({ type: "located", id: "h1", found: false, prefix: "", suffix: "", rects: [] })),
+    ).toMatchObject({ type: "located", id: "h1", found: false });
   });
 });
 
@@ -156,5 +173,11 @@ describe("epub viewer HTML", () => {
     const html = epubViewerHtml();
     expect(html).toContain(String.raw`/epubcfi\(\/6\/(\d+)/`);
     expect(html).not.toContain("/epubcfi(/6/(d+)/");
+  });
+
+  test("the PDF viewer tags restore re-anchors with reason restore", () => {
+    const html = pdfViewerHtml();
+    expect(html).toContain('reason: "restore"');
+    expect(html).toContain("escapeAttrValue");
   });
 });

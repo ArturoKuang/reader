@@ -109,22 +109,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
     void (async () => {
-      const deviceId = await loadOrCreateDeviceId(credentials);
-      if (cancelled) return;
-      const { engine } = createLiveEngine({
-        credentials,
-        device: {
-          deviceId,
-          name: "Reader phone",
-          platform: Platform.OS,
-          appVersion: "1.0.0",
-        },
-      });
-      engineRef.current = engine;
-      unsubscribe = engine.subscribe(() => {
-        if (!cancelled) refreshRef.current();
-      });
       try {
+        const deviceId = await loadOrCreateDeviceId(credentials);
+        if (cancelled) return;
+        const { engine } = createLiveEngine({
+          credentials,
+          device: {
+            deviceId,
+            name: "Reader phone",
+            platform: Platform.OS,
+            appVersion: "1.0.0",
+          },
+        });
+        engineRef.current = engine;
+        unsubscribe = engine.subscribe(() => {
+          if (!cancelled) refreshRef.current();
+        });
         await engine.start();
         if (cancelled) return;
         startedRef.current = true;
@@ -155,7 +155,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       lastUrl = url;
       void pairRef.current(url);
     };
-    void Linking.getInitialURL().then(takeUrl);
+    void Linking.getInitialURL().then(takeUrl).catch(() => {});
     const subscription = Linking.addEventListener("url", (event) => takeUrl(event.url));
     return () => subscription.remove();
   }, []);
@@ -165,9 +165,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       const engine = engineRef.current;
       if (!engine || !startedRef.current) return;
       if (state === "active") {
-        void engine.onForeground().then(() => refreshRef.current());
+        void engine.onForeground().then(
+          () => refreshRef.current(),
+          () => refreshRef.current(),
+        );
       } else if (state === "background") {
-        void engine.onBackground();
+        void engine.onBackground().catch(() => {});
       }
     });
     return () => subscription.remove();

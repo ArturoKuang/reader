@@ -616,4 +616,46 @@ describe("unpair and library download", () => {
     expect(downloaded.sha256).toBe(SHA);
     expect(new TextDecoder().decode(downloaded.bytes)).toBe("abc");
   });
+
+  it("splits more than 500 pending changes into <=500-item batches", async () => {
+    const env = harness();
+    await pair(env);
+    await track(env);
+    for (let i = 0; i < 505; i += 1) {
+      await env.engine.putHighlight(BOOK, highlight(`h_${i.toString(16).padStart(32, "0")}`, `quote-${i}`));
+    }
+    const before = env.server.pushes.length;
+    await env.engine.flush();
+    const batches = env.server.pushes.slice(before);
+    expect(batches.length).toBeGreaterThanOrEqual(2);
+    expect(batches.every((batch) => batch.changes.length <= 500)).toBe(true);
+    expect(env.engine.status().pendingCount).toBe(0);
+  });
+
+  it("falls back gracefully in openBook when offline and device name is uncached", async () => {
+    const env = harness();
+    await pair(env);
+    await track(env);
+    const mac = env.server.pairDevice({ deviceId: "mac-offline", name: "Offline Mac", platform: "mac", kind: "mac" });
+    await pushRaw(env.server, mac, {
+      changeId: crypto.randomUUID(),
+      bookId: BOOK,
+      kind: "position",
+      id: `p_${BOOK}_mac-offline`,
+      baseVersion: 0,
+      deleted: false,
+      clientTime: "2026-01-01T00:00:02.000Z",
+      payload: {
+        bookId: BOOK,
+        deviceId: "mac-offline",
+        locator: { format: "pdf", page: 22 },
+        extras: {},
+      },
+    });
+    await env.engine.pull();
+    env.server.offline = true;
+    const offer = await env.engine.openBook(BOOK, { page: 1 });
+    expect(offer?.locator).toEqual({ format: "pdf", page: 22 });
+    expect(offer?.deviceName).toBe("another device");
+  });
 });

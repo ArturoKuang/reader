@@ -1,10 +1,10 @@
 import type { Locator } from "../sync/wire";
 import type { LibraryBook } from "../library/catalog";
 
-export interface JumpTo {
-  highlightId?: string;
-  locator?: Locator;
-}
+/** Non-empty reader jump destination: either a highlight id, a locator, or both. */
+export type JumpTo =
+  | { highlightId: string; locator?: Locator }
+  | { highlightId?: undefined; locator: Locator };
 
 export type AppRoute =
   | { name: "library" }
