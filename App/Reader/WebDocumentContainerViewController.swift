@@ -1212,7 +1212,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         for item in items {
             let index = spineIndexByID[item.id] ?? 0
             let chapter = placements.indices.contains(index) ? placements[index].chapter : nil
-            body += "<section id=\"spine-\(escapeHTML(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
+            body += "<section id=\"spine-\(MarkdownHTMLRenderer.escape(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
         }
         applySection(target)
         let appearance = epubAppearance()
@@ -1243,18 +1243,9 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
 
     /// What goes inside a spine item's `<section>`: a heading when the chapter has none, then its body.
     func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook) -> String {
-        let html = epub.xhtml(for: item.href) ?? "<p>Missing \(escapeHTML(item.href))</p>"
-        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(escapeHTML(item.title))</h2>"
+        let html = epub.xhtml(for: item.href) ?? "<p>Missing \(MarkdownHTMLRenderer.escape(item.href))</p>"
+        let heading = EPUBHeading.hasHeading(xhtml: html) ? "" : "<h2>\(MarkdownHTMLRenderer.escape(item.title))</h2>"
         return heading + html
-    }
-
-    private func escapeHTML(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
     }
 
     /// Selection, highlights, notes, and scroll reporting for both document kinds.
@@ -1351,7 +1342,6 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
           window.readerMarginNotes(notes);
           window.scrollTo(x, y);
         };
-        let lastScrollKey = "";
         let scrollRaf = 0;
         let dismissedBarInBurst = false;
         let barBurstTimer = 0;

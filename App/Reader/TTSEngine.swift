@@ -1076,20 +1076,3 @@ final class TTSEngine {
         )
     }
 }
-
-/// Kokoro-82M voice groups offered in the player menu and in Settings.
-enum TTSVoiceCatalog {
-    struct Group {
-        var title: String
-        var voices: [(identifier: String, label: String)]
-    }
-
-    static func groups() -> [Group] {
-        KokoroVoiceCatalog.groups().map { group in
-            Group(
-                title: group.title,
-                voices: group.voices.map { ($0.id, $0.label) }
-            )
-        }
-    }
-}
