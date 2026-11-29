@@ -750,19 +750,25 @@ public final class SyncStore: @unchecked Sendable {
     /// into the outbox instead of silently deleting unpushed user edits.
     public func resetForNewServer() {
         _ = try? inTransaction {
+            let ownDeviceId = deviceId
             var liveRecords: [LocalRecordState] = []
             var statement: OpaquePointer?
-            if sqlite3_prepare_v2(db, "SELECT book_id, kind, id, payload FROM records WHERE deleted = 0;", -1, &statement, nil) == SQLITE_OK {
+            if sqlite3_prepare_v2(db, "SELECT book_id, kind, id, payload FROM records WHERE deleted = 0 AND kind != 'book';", -1, &statement, nil) == SQLITE_OK {
                 while sqlite3_step(statement) == SQLITE_ROW {
                     guard let bookPtr = sqlite3_column_text(statement, 0),
                           let kindPtr = sqlite3_column_text(statement, 1),
                           let kind = RecordKind(rawValue: String(cString: kindPtr)),
                           let idPtr = sqlite3_column_text(statement, 2) else { continue }
+                    let bookId = String(cString: bookPtr)
+                    let recordId = String(cString: idPtr)
+                    if kind == .position, recordId != RecordAdapter.positionId(bookId: bookId, deviceId: ownDeviceId) {
+                        continue
+                    }
                     let payload: Data? = sqlite3_column_text(statement, 3).flatMap { String(cString: $0).data(using: .utf8) }
                     liveRecords.append(LocalRecordState(
-                        bookId: String(cString: bookPtr),
+                        bookId: bookId,
                         kind: kind,
-                        recordId: String(cString: idPtr),
+                        recordId: recordId,
                         serverVersion: 0,
                         dirty: true,
                         deleted: false,
@@ -775,7 +781,11 @@ public final class SyncStore: @unchecked Sendable {
             try exec("DELETE FROM outbox;")
             try exec("DELETE FROM conflicts;")
             try exec("DELETE FROM books;")
-            try exec("DELETE FROM records WHERE deleted = 1;")
+            try exec("DELETE FROM records WHERE deleted = 1 OR kind = 'book';")
+            try exec(
+                "DELETE FROM records WHERE kind = 'position' AND id != ('p_' || book_id || '_' || ?1);",
+                binds: [valueParam(ownDeviceId)]
+            )
             try exec("UPDATE records SET server_version = 0, dirty = 1, seq = NULL, pending_projection = 0;")
 
             let batchId = newBatchId()
