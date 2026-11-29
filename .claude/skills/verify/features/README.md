@@ -43,3 +43,6 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Open books and sidecar storage](./open-book-and-storage.md) covers opening PDF, EPUB, and Markdown books, sibling `.reader` packages, read-only fallback storage, opening a `.reader` package directly, broken-book errors, and book-bytes immutability.
+- [Reading, navigation, layout, appearance, and split panes](./reading-navigation-and-layout.md) covers sidebar modes, page layouts, zoom and PDF rotation, Find, page/chapter/history navigation, EPUB/Markdown appearance themes and typography, and split panes.
+- [Highlights, notes, selection bar, and annotation browser](./highlights-and-notes.md) covers the floating selection bar, six highlight colors, note popover editing and persistence, the annotation browser, margin notes, and Markdown export.
+- [Vim marks and bookmarks](./vim-marks-and-bookmarks.md) covers local and cross-book global vim marks, jump-back history, Marks and Bookmarks sidebars, `marks.md`, `global-marks.md`, and `state.json` bookmarks.
