@@ -22,7 +22,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
     private var didEmitFirstDrawn = false
     private var displayedSpineIndex = 0
     private var loadedLayout: PageLayout?
-    private var watcher: MarkdownFileWatcher?
+    private(set) var watcher: MarkdownFileWatcher?
     private var keyMonitor: Any?
     private var acceptSpineReports = false
     private var chapterIndex = 0

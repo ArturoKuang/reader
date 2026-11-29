@@ -26,8 +26,15 @@ extension ReaderSession {
     }
 
     func reanchor() {
-        guard let bookText else { return }
-        let report = Reanchorer.apply(package: &package, corpus: bookText.corpus())
+        let corpus: TextCorpus
+        if let model = markdown {
+            corpus = model.textCorpus()
+        } else if let bookText {
+            corpus = bookText.corpus()
+        } else {
+            return
+        }
+        let report = Reanchorer.apply(package: &package, corpus: corpus)
         needsReanchor = false
         if report.unresolvedIDs.isEmpty {
             notice = "Re-anchored every note, highlight, word, and mark."
@@ -286,6 +293,20 @@ extension ReaderSession {
         package.state.rotations[String(page)] = next
         dirty()
         publishAnnotationsChanged()
+    }
+
+    func unlockPDF(password: String) -> Bool {
+        guard isPDF, let document = pdfDocument else { return false }
+        if !document.isLocked { return true }
+        guard document.unlock(withPassword: password) else { return false }
+        pdfPassword = password
+        pageCount = document.pageCount
+        outline = Self.outline(of: document)
+        applyRotations()
+        prepareBookText()
+        onPageChange?()
+        objectWillChange.send()
+        return true
     }
 
     func applyRotations() {
