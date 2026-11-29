@@ -57,8 +57,8 @@ export READER_APPTEST_ARTIFACT_DIR="$ARTIFACT_DIR"
 export READER_ISO_HOME
 export READER_ISO_TMP="${READER_ISO_TMP}/"
 
-echo "==> [apptest] generating Reader.xcodeproj"
-xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet
+echo "==> [apptest] ensuring Reader.xcodeproj"
+"$ROOT/Scripts/ci/ensure-xcodeproj.sh"
 
 echo "==> [apptest] building ReaderTests (bundle id: $READER_ISO_BUNDLE_ID)"
 xcodebuild \

@@ -1,10 +1,9 @@
 name: Formal Verification & Static Analysis
 
-# Runs G0 -> G1 -> G2 -> G3 on PRs, manual dispatch, and nightly deep schedule.
-# Pushes to main are intentionally NOT triggered here because release-main.yml already runs
-# formal-verify as its blocking prerequisite gate before building and publishing a release.
+# Runs deep/on-demand G0 -> G1 -> G2 -> G3 formal verification on nightly schedule and manual dispatch.
+# Pull requests run G0/G1/G2/G3 directly inside checks.yml (one single runner job, zero duplicate
+# Swift/mobile builds), and pushes to main run G0/G1/G2/G3 inside release-main.yml before shipping.
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
       mode:

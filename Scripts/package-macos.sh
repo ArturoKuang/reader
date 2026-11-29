@@ -21,15 +21,31 @@ if ! command -v xcodegen >/dev/null 2>&1; then
     exit 1
 fi
 
-derived_data=$(mktemp -d "${TMPDIR:-/tmp}/reader-build.XXXXXX")
-cleanup() {
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
-        -u "$derived_data/Build/Products/Release/Reader.app" >/dev/null 2>&1 || true
-    rm -rf "$derived_data"
-}
+if [ -n "${READER_RELEASE_DERIVED_DIR:-}" ]; then
+    derived_data="$READER_RELEASE_DERIVED_DIR"
+    mkdir -p "$derived_data"
+    # Invalidate cached Release DerivedData automatically whenever project.yml or Package.resolved changes.
+    deps_key=$(cat "$repo_root/project.yml" "$repo_root/Packages/ReaderKokoro/Package.resolved" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+    stamp_file="$derived_data/.reader-release-deps-key"
+    if [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file" 2>/dev/null || true)" != "$deps_key" ]; then
+        rm -rf "${derived_data:?}/Build" "${derived_data:?}/ModuleCache.noindex"
+        printf '%s\n' "$deps_key" > "$stamp_file"
+    fi
+    cleanup() {
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+            -u "$derived_data/Build/Products/Release/Reader.app" >/dev/null 2>&1 || true
+    }
+else
+    derived_data=$(mktemp -d "${TMPDIR:-/tmp}/reader-build.XXXXXX")
+    cleanup() {
+        /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+            -u "$derived_data/Build/Products/Release/Reader.app" >/dev/null 2>&1 || true
+        rm -rf "$derived_data"
+    }
+fi
 trap cleanup EXIT
 
-xcodegen generate
+"$repo_root/Scripts/ci/ensure-xcodeproj.sh"
 
 if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
     xcodebuild \

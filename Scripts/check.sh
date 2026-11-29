@@ -49,6 +49,7 @@ FULL_DEVICES=0
 FULL_LIVE_SYNC=0
 SUGGEST_FULL=""
 DOCS_ONLY=0
+RUN_RELEASE_GUARD=1
 RESULTS=""
 FAILED=0
 SKIPPED=0
@@ -205,11 +206,18 @@ EOF
   fi
 
   # Non-docs PR: always run all fast checks (they execute in parallel in ~15-20s with caches).
+  # Narrow Release build + E2E symbol guard on PRs to build/E2E/entitlements changes (release-main.yml
+  # always enforces it before packaging any release).
+  RUN_RELEASE_GUARD=0
   # shellcheck disable=SC2086
   add $FAST_CHECKS
 
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    case "$f" in
+      project.yml|App/Reader/E2E/*|App/Reader/AppDelegate.swift|App/Reader/main.swift|App/Reader/Reader.entitlements|Scripts/check-release-driver.sh|Scripts/package-macos.sh|.github/workflows/release-main.yml)
+        RUN_RELEASE_GUARD=1 ;;
+    esac
     case "$f" in
       testdata/matrix.json|Scripts/matrix-plan.py) ;;
       testdata/*)
@@ -287,6 +295,7 @@ PY
     {
       echo "fast_checks=$fast_sel"
       echo "run_app=$run_app"
+      echo "run_release_guard=$([ "$RUN_RELEASE_GUARD" = 1 ] && echo true || echo false)"
       echo "run_apptest=$run_apptest"
       echo "run_e2e=$run_e2e"
       echo "run_bench=$run_bench"
@@ -376,12 +385,12 @@ swift_test_pkg() {
   fi
 }
 
-check_core() { swift_test_pkg "$ROOT/Packages/ReaderCore" "ReaderCore"; }
-check_sync() { swift_test_pkg "$ROOT/Packages/ReaderSync" "ReaderSync"; }
+check_core() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1337}" swift_test_pkg "$ROOT/Packages/ReaderCore" "ReaderCore"; }
+check_sync() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1337}" swift_test_pkg "$ROOT/Packages/ReaderSync" "ReaderSync"; }
 
 check_mobile() {
   local m="$ROOT/apps/mobile"
-  npm --prefix "$m" run typecheck && npm --prefix "$m" test && npm --prefix "$m" run lint
+  npm --prefix "$m" run typecheck && npm --prefix "$m" test && npm --prefix "$m" run test:formal && npm --prefix "$m" run lint
 }
 
 check_spec() {
@@ -423,11 +432,15 @@ check_app() {
   if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
     pkg_args=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
   fi
-  xcodegen generate --spec "$ROOT/project.yml" --project "$ROOT" --quiet || return 1
+  "$ROOT/Scripts/ci/ensure-xcodeproj.sh" || return 1
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
     ${pkg_args[@]+"${pkg_args[@]}"} \
     CODE_SIGN_IDENTITY=- build || return 1
+  if [ "${READER_SKIP_RELEASE_CHECK:-0}" = "1" ]; then
+    echo "app: skipping Release build on PR (no E2E/build-config files changed; release-main.yml enforces before release)"
+    return 0
+  fi
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
     ${pkg_args[@]+"${pkg_args[@]}"} \

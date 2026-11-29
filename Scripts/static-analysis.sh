@@ -151,15 +151,23 @@ if [[ "$STAGED_ONLY" -eq 0 ]] || has_staged_match '\.swift$|Package\.swift$'; th
   RUN_SWIFT=1
 fi
 if [[ "$RUN_SWIFT" -eq 1 ]]; then
-  if swift build --package-path "$ROOT/Packages/ReaderCore" --build-tests >/dev/null; then
-    step_ok "swift build (Packages/ReaderCore + tests)"
-  else
-    step_fail "swift build failed for Packages/ReaderCore"
-  fi
-  if swift build --package-path "$ROOT/Packages/ReaderSync" --build-tests >/dev/null; then
-    step_ok "swift build (Packages/ReaderSync + tests)"
-  else
-    step_fail "swift build failed for Packages/ReaderSync"
+  if [[ "${READER_STATIC_SKIP_BUILDS:-0}" != "1" ]]; then
+    CORE_BUILD_ARGS=()
+    SYNC_BUILD_ARGS=()
+    if [[ -n "${READER_SWIFTPM_CACHE:-}" ]]; then
+      CORE_BUILD_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderCore")
+      SYNC_BUILD_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync")
+    fi
+    if swift build --package-path "$ROOT/Packages/ReaderCore" ${CORE_BUILD_ARGS[@]+"${CORE_BUILD_ARGS[@]}"} --build-tests >/dev/null; then
+      step_ok "swift build (Packages/ReaderCore + tests)"
+    else
+      step_fail "swift build failed for Packages/ReaderCore"
+    fi
+    if swift build --package-path "$ROOT/Packages/ReaderSync" ${SYNC_BUILD_ARGS[@]+"${SYNC_BUILD_ARGS[@]}"} --build-tests >/dev/null; then
+      step_ok "swift build (Packages/ReaderSync + tests)"
+    else
+      step_fail "swift build failed for Packages/ReaderSync"
+    fi
   fi
   if command -v swiftlint >/dev/null 2>&1; then
     if [[ "$STAGED_ONLY" -eq 1 ]]; then
@@ -192,7 +200,7 @@ fi
 
 # 6. Mobile TypeScript typecheck & eslint
 RUN_MOBILE=0
-if [[ "$STAGED_ONLY" -eq 0 ]] || has_staged_match '^apps/mobile/'; then
+if [[ "${READER_STATIC_SKIP_BUILDS:-0}" != "1" ]] && { [[ "$STAGED_ONLY" -eq 0 ]] || has_staged_match '^apps/mobile/'; }; then
   RUN_MOBILE=1
 fi
 if [[ "$RUN_MOBILE" -eq 1 && -f "apps/mobile/package.json" ]]; then
