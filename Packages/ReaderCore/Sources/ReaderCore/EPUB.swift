@@ -41,10 +41,12 @@ public enum SpineChapters {
     /// (`Chapter N`, or the introduction as chapter 0). A spine item with no
     /// TOC entry of its own keeps the previous chapter.
     public static func placements(spine: [EPUBSpineItem], toc: [EPUBTOCItem]) -> [SpinePlacement] {
+        let index = TOCIndex(toc: toc)
         var placements: [SpinePlacement] = []
+        placements.reserveCapacity(spine.count)
         var carried = SpinePlacement(title: "", chapter: nil)
         for item in spine {
-            if let match = entry(for: item.href, in: toc) {
+            if let match = index.entry(for: item.href) {
                 let chapter = ChapterFiles.number(in: match.title) ?? carried.chapter
                 carried = SpinePlacement(title: match.title, chapter: chapter)
             } else if !carried.title.isEmpty {
@@ -57,11 +59,58 @@ public enum SpineChapters {
         return placements
     }
 
-    /// The TOC entry that names a spine item: the first one pointing at the whole
-    /// file, otherwise the first one pointing inside it.
-    static func entry(for spineHref: String, in toc: [EPUBTOCItem]) -> EPUBTOCItem? {
-        let matches = toc.filter { hrefsMatch(spineHref, $0.href) }
-        return matches.first { !$0.href.contains("#") } ?? matches.first
+    /// O(N) index matching `hrefsMatch` (exact or path-suffix), preferring the first
+    /// whole-file TOC entry over fragmented ones.
+    struct TOCIndex {
+        private struct Slot { var whole: (Int, EPUBTOCItem)?; var any: (Int, EPUBTOCItem) }
+        private let byPath: [String: Slot]
+        private let bySuffix: [String: Slot]
+
+        init(toc: [EPUBTOCItem]) {
+            var exact: [String: Slot] = [:], suffix: [String: Slot] = [:]
+            exact.reserveCapacity(toc.count)
+            func record(_ key: String, _ idx: Int, _ item: EPUBTOCItem, _ isWhole: Bool, _ table: inout [String: Slot]) {
+                if var slot = table[key] {
+                    if isWhole, slot.whole == nil { slot.whole = (idx, item); table[key] = slot }
+                } else {
+                    table[key] = Slot(whole: isWhole ? (idx, item) : nil, any: (idx, item))
+                }
+            }
+            for (idx, item) in toc.enumerated() {
+                let key = SpineChapters.bare(item.href)
+                guard !key.isEmpty else { continue }
+                let isWhole = !item.href.contains("#")
+                record(key, idx, item, isWhole, &exact)
+                var pos = key.firstIndex(of: "/")
+                while let slash = pos {
+                    let next = key.index(after: slash)
+                    if next < key.endIndex { record(String(key[next...]), idx, item, isWhole, &suffix) }
+                    pos = key[next...].firstIndex(of: "/")
+                }
+            }
+            self.byPath = exact
+            self.bySuffix = suffix
+        }
+
+        func entry(for spineHref: String) -> EPUBTOCItem? {
+            let left = SpineChapters.bare(spineHref)
+            guard !left.isEmpty else { return nil }
+            var bestWhole: (Int, EPUBTOCItem)?, bestAny: (Int, EPUBTOCItem)?
+            func consider(_ slot: Slot?) {
+                guard let slot else { return }
+                if let w = slot.whole, bestWhole.map({ w.0 < $0.0 }) ?? true { bestWhole = w }
+                if bestAny.map({ slot.any.0 < $0.0 }) ?? true { bestAny = slot.any }
+            }
+            consider(byPath[left])
+            consider(bySuffix[left])
+            var pos = left.firstIndex(of: "/")
+            while let slash = pos {
+                let next = left.index(after: slash)
+                if next < left.endIndex { consider(byPath[String(left[next...])]) }
+                pos = left[next...].firstIndex(of: "/")
+            }
+            return bestWhole?.1 ?? bestAny?.1
+        }
     }
 
     static func hrefsMatch(_ spineHref: String, _ tocHref: String) -> Bool {
@@ -71,14 +120,14 @@ public enum SpineChapters {
         return left == right || left.hasSuffix("/" + right) || right.hasSuffix("/" + left)
     }
 
-    private static func bare(_ href: String) -> String {
-        let noHash = href.split(separator: "#").first.map(String.init) ?? href
-        let value = noHash.removingPercentEncoding ?? noHash
+    static func bare(_ href: String) -> String {
+        let noHash = href.firstIndex(of: "#").map { href[..<$0] } ?? href[...]
+        let value = noHash.contains("%") ? (String(noHash).removingPercentEncoding ?? String(noHash)) : String(noHash)
+        guard value.contains("./") || value == "." || value == ".." else { return value }
         var segments: [Substring] = []
         for segment in value.split(separator: "/", omittingEmptySubsequences: false) {
             switch segment {
             case ".": continue
-            // A leading ".." climbs out of the TOC file's folder, which suffix matching covers.
             case "..": _ = segments.popLast()
             default: segments.append(segment)
             }
@@ -134,9 +183,10 @@ public struct EPUBBook: Equatable, Sendable {
             if let id = element.attributes["idref"] { spineIDs.append(id) }
         }
         let toc = Self.tableOfContents(opf: opf, manifest: manifest, files: files, prefix: prefix)
+        let tocIndex = SpineChapters.TOCIndex(toc: toc)
         let spine = spineIDs.compactMap { id -> EPUBSpineItem? in
             guard let item = manifest[id] else { return nil }
-            return EPUBSpineItem(id: id, href: item.href, mediaType: item.type, title: SpineChapters.entry(for: item.href, in: toc)?.title ?? item.href)
+            return EPUBSpineItem(id: id, href: item.href, mediaType: item.type, title: tocIndex.entry(for: item.href)?.title ?? item.href)
         }
         self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         self.identifier = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
