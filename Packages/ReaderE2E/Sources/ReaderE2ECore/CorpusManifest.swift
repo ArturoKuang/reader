@@ -79,6 +79,45 @@ public struct CorpusExpect: Codable, Equatable, Sendable {
         self.text = text
         self.quotes = quotes
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case opens, error, pages, toc, text, quotes
+    }
+
+    private struct TOCEntryObject: Decodable {
+        var title: String
+    }
+
+    private enum TOCEntry: Decodable {
+        case string(String)
+        case object(TOCEntryObject)
+
+        var title: String {
+            switch self {
+            case .string(let value): return value
+            case .object(let obj): return obj.title
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let single = try decoder.singleValueContainer()
+            if let str = try? single.decode(String.self) {
+                self = .string(str)
+            } else {
+                self = .object(try single.decode(TOCEntryObject.self))
+            }
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        opens = try c.decodeIfPresent(Bool.self, forKey: .opens)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        pages = try c.decodeIfPresent(Int.self, forKey: .pages)
+        toc = try c.decodeIfPresent([TOCEntry].self, forKey: .toc)?.map(\.title)
+        text = try c.decodeIfPresent([CorpusTextExpect].self, forKey: .text)
+        quotes = try c.decodeIfPresent([CorpusQuote].self, forKey: .quotes)
+    }
 }
 
 public struct CorpusBook: Codable, Equatable, Sendable, Identifiable {

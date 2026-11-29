@@ -23,7 +23,9 @@ struct SettingsView: View {
             Form {
                 Section("General") {
                     Toggle("Show the annotation bar when selecting text", isOn: $settings.showSelectionBar)
+                        .accessibilityIdentifier(AccessibilityID.settingsSelectionBarToggle)
                     Toggle("Open the inspector for notes and lookups", isOn: $openInspector)
+                        .accessibilityIdentifier(AccessibilityID.settingsOpenInspectorToggle)
                         .onChange(of: openInspector) { _, value in
                             UserDefaults.standard.set(value, forKey: "reader.openInspector")
                         }
@@ -66,12 +68,14 @@ struct SettingsView: View {
                 Task { kokoroStatus = await KokoroEngineService.shared.currentStatus() }
             }
             .tabItem { Text("General") }
+            .accessibilityIdentifier(AccessibilityID.settingsGeneralTab)
 
             Form {
                 Section("Default") {
                     Picker("Provider", selection: $settings.defaultProvider) {
                         ForEach(ProviderID.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    .accessibilityIdentifier(AccessibilityID.settingsDefaultProviderPicker)
                     Text("Choose your default provider for Ask AI. Installed CLIs (Claude Code, Codex, Gemini CLI) are detected automatically.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("API keys") {
@@ -132,14 +136,19 @@ struct SettingsView: View {
                 }
             }
             .tabItem { Text("AI") }
+            .accessibilityIdentifier(AccessibilityID.settingsAITab)
 
             VaultLibrarySettings()
                 .tabItem { Text("Vault") }
+                .accessibilityIdentifier(AccessibilityID.settingsVaultTab)
             PhoneSettingsView()
                 .tabItem { Text("Phone") }
+                .accessibilityIdentifier(AccessibilityID.settingsPhoneTab)
             ShortcutList()
                 .tabItem { Text("Shortcuts") }
+                .accessibilityIdentifier(AccessibilityID.settingsShortcutsTab)
         }
+        .accessibilityIdentifier(AccessibilityID.settingsTabView)
         .onChange(of: settings) { oldValue, newValue in
             SettingsStore.save(newValue)
             if abs(oldValue.ttsRateMultiplier - newValue.ttsRateMultiplier) > 0.0001
@@ -283,7 +292,7 @@ struct SettingsView: View {
                     keyStatus = "Ready (\(provider.label))"
                 }
             } catch {
-                let message = (error as? AIError)?.userMessage ?? (error as? ReaderFailure)?.message ?? error.localizedDescription
+                let message = AIError.displayMessage(for: error)
                 await MainActor.run {
                     keyStatus = message
                 }

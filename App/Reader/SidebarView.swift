@@ -79,12 +79,17 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 0) {
             Picker("Sidebar", selection: sidebarPick) {
                 Text("Pages").tag(Optional(SidebarMode.thumbnails))
+                    .accessibilityIdentifier(AccessibilityID.sidebarTabPages)
                 Text("Contents").tag(Optional(SidebarMode.tableOfContents))
+                    .accessibilityIdentifier(AccessibilityID.sidebarTabContents)
                 Text("Marks").tag(Optional(SidebarMode.marks))
+                    .accessibilityIdentifier(AccessibilityID.sidebarTabMarks)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .controlSize(.small)
+            .accessibilityIdentifier(AccessibilityID.sidebarPicker)
+            .accessibilityLabel("Sidebar mode")
             .help("Switch sidebar view between Pages, Contents, and Marks")
             .background(ClearSegmentSelection(clear: session.sidebar == .highlightsAndNotes))
             .padding(.horizontal, 8)
@@ -96,17 +101,21 @@ struct SidebarView: View {
                     HStack {
                         if session.needsReanchor {
                             Button("Re-anchor") { session.reanchor() }
+                                .accessibilityIdentifier(AccessibilityID.sidebarReanchorButton)
                                 .help("Match existing notes and highlights to the updated book text")
                         }
                         if session.offerMoveTo != nil {
                             Button("Move notes") { session.acceptMove() }
+                                .accessibilityIdentifier(AccessibilityID.sidebarMoveNotesButton)
                                 .help("Move sidecar notes next to the book file")
                         }
                         Button("Dismiss") { session.dismissNotice() }
+                            .accessibilityIdentifier(AccessibilityID.sidebarDismissNoticeButton)
                             .help("Dismiss this notice")
                     }
                 }
                 .padding(8)
+                .accessibilityIdentifier(AccessibilityID.sidebarNotice)
             }
             switch session.sidebar {
             case .hidden, .contactSheet:

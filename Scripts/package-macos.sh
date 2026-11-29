@@ -50,6 +50,8 @@ if [ ! -d "$built_app" ]; then
     exit 1
 fi
 
+"$repo_root/Scripts/check-release-driver.sh" "$built_app"
+
 mkdir -p "$out_dir"
 app_bundle="$out_dir/Reader.app"
 rm -rf "$app_bundle"

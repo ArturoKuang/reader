@@ -76,6 +76,8 @@ final class PDFContainerViewController: NSViewController {
         pdfView.backgroundColor = .windowBackgroundColor
         pdfView.minScaleFactor = 0.1
         pdfView.maxScaleFactor = 8
+        pdfView.setAccessibilityIdentifier(AccessibilityID.readerSurface)
+        pdfView.setAccessibilityLabel("Document content")
         // Each pane owns a document. A shared PDFDocument only redraws annotations in one PDFView.
         let doc = PDFDocument(data: session.bookData) ?? session.pdfDocument
         if let password = session.pdfPassword, doc?.isLocked == true {

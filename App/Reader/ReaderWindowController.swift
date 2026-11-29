@@ -351,12 +351,19 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     private func restoreWindowFrame(_ window: NSWindow) {
-        guard session.hasSavedViewState, let frame = session.package.state.windowFrame else { return }
-        let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
-        guard rect.width > 400, rect.height > 300 else { return }
-        // A saved frame is exact; don't let showWindow offset it from other open windows.
-        shouldCascadeWindows = false
-        window.setFrame(rect, display: false)
+        if session.hasSavedViewState, let frame = session.package.state.windowFrame {
+            let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
+            guard rect.width > 400, rect.height > 300 else { return }
+            // A saved frame is exact; don't let showWindow offset it from other open windows.
+            shouldCascadeWindows = false
+            window.setFrame(rect, display: false)
+            return
+        }
+        let maxSize = window.screen?.visibleFrame.size ?? NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 840)
+        let target = NSSize(width: min(1280, maxSize.width), height: min(840, maxSize.height))
+        if window.frame.width < target.width || window.frame.height < target.height {
+            window.setContentSize(target)
+        }
     }
 
     private func storeWindowFrame() {

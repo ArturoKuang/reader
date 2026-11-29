@@ -110,6 +110,8 @@ extension ReaderWindowController {
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             let hosting = NSHostingView(rootView: SyncStatusChipView())
             hosting.sizingOptions = [.intrinsicContentSize]
+            hosting.setAccessibilityIdentifier(AccessibilityID.syncStatusChip)
+            hosting.setAccessibilityLabel("Sync status")
             item.view = hosting
             item.isBordered = true
             item.label = "Sync"
@@ -153,6 +155,8 @@ extension ReaderWindowController {
         control.setWidth(22, forSegment: 1)
         control.setToolTip("Toggle Sidebar (⌥⌘1)", forSegment: 0)
         control.setToolTip("Sidebar & Page Layout Options", forSegment: 1)
+        control.setAccessibilityIdentifier(AccessibilityID.toolbarSidebar)
+        control.setAccessibilityLabel("Sidebar")
         control.target = self
         control.action = #selector(sidebarSegmentClicked(_:))
         return control
@@ -169,6 +173,8 @@ extension ReaderWindowController {
         control.setWidth(18, forSegment: 1)
         control.setToolTip("Highlight Selection with Last Color (⌃⌘H)", forSegment: 0)
         control.setToolTip("Choose Highlight Color or Remove Highlight", forSegment: 1)
+        control.setAccessibilityIdentifier(AccessibilityID.toolbarHighlight)
+        control.setAccessibilityLabel("Highlight")
         control.target = self
         control.action = #selector(highlightSegment(_:))
         return control
@@ -214,6 +220,8 @@ extension ReaderWindowController {
         control.setWidth(36, forSegment: 1)
         control.setToolTip("Go Back (⌘[)", forSegment: 0)
         control.setToolTip("Go Forward (⌘])", forSegment: 1)
+        control.setAccessibilityIdentifier(AccessibilityID.toolbarBackForward)
+        control.setAccessibilityLabel("History")
         control.target = self
         control.action = #selector(backForwardClicked(_:))
         return control
@@ -379,17 +387,17 @@ extension ReaderWindowController {
 }
 
 extension NSToolbarItem.Identifier {
-    static let sidebarModes = NSToolbarItem.Identifier("sidebarModes")
-    static let backForward = NSToolbarItem.Identifier("backForward")
+    static let sidebarModes = NSToolbarItem.Identifier(AccessibilityID.toolbarSidebar)
+    static let backForward = NSToolbarItem.Identifier(AccessibilityID.toolbarBackForward)
     static let search = NSToolbarItem.Identifier("search")
     static let findCount = NSToolbarItem.Identifier("findCount")
-    static let highlight = NSToolbarItem.Identifier("highlight")
+    static let highlight = NSToolbarItem.Identifier(AccessibilityID.toolbarHighlight)
     static let addNote = NSToolbarItem.Identifier("addNote")
-    static let zoomIn = NSToolbarItem.Identifier("zoomIn")
-    static let zoomOut = NSToolbarItem.Identifier("zoomOut")
-    static let appearance = NSToolbarItem.Identifier("appearance")
-    static let inspector = NSToolbarItem.Identifier("inspector")
-    static let syncStatus = NSToolbarItem.Identifier("syncStatus")
-    static let vault = NSToolbarItem.Identifier("vault")
-    static let listen = NSToolbarItem.Identifier("listen")
+    static let zoomIn = NSToolbarItem.Identifier(AccessibilityID.toolbarZoomIn)
+    static let zoomOut = NSToolbarItem.Identifier(AccessibilityID.toolbarZoomOut)
+    static let appearance = NSToolbarItem.Identifier(AccessibilityID.toolbarAppearance)
+    static let inspector = NSToolbarItem.Identifier(AccessibilityID.toolbarInspector)
+    static let syncStatus = NSToolbarItem.Identifier(AccessibilityID.syncStatusChip)
+    static let vault = NSToolbarItem.Identifier(AccessibilityID.toolbarVault)
+    static let listen = NSToolbarItem.Identifier(AccessibilityID.toolbarReadAloud)
 }

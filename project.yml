@@ -55,8 +55,10 @@ targets:
         Debug:
           CODE_SIGN_ENTITLEMENTS: App/Reader/ReaderDebug.entitlements
           ENABLE_TESTABILITY: YES
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) READER_E2E"
         Release:
           CODE_SIGN_ENTITLEMENTS: App/Reader/Reader.entitlements
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited)"
   ReaderAppTests:
     type: bundle.unit-test
     platform: macOS

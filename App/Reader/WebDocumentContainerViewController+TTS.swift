@@ -85,7 +85,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                   let rows = object["sections"] as? [[String: Any]] else { return completion([]) }
             self.ttsViewport = self.viewportPosition(object["viewport"])
             let sources = rows.compactMap { row -> TTSTextPlanner.WebSectionSource? in
-                guard let index = self.integer(row["index"]), let text = row["text"] as? String else { return nil }
+                guard let index = WebBridgeMessage.parseInt(row["index"]), let text = row["text"] as? String else { return nil }
                 return TTSTextPlanner.WebSectionSource(sectionIndex: index, title: titles(index), text: text)
             }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -102,7 +102,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         let loaded = loadedSpineIndices
         return epub.spine.enumerated().compactMap { index, item in
             guard !loaded.contains(index), epub.xhtml(for: item.href) != nil else { return nil }
-            return ["index": index, "html": spineSectionHTML(item, in: epub)]
+            return ["index": index, "html": WebHTMLBuilder.spineSectionHTML(item, in: epub)]
         }
     }
 
@@ -162,9 +162,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
     }
 
     private func viewportPosition(_ value: Any?) -> (section: Int, offset: Int)? {
-        guard let object = value as? [String: Any],
-              let section = integer(object["sectionIndex"]), let offset = integer(object["offset"]) else { return nil }
-        return (section, offset)
+        WebBridgeMessage.parseTTSPosition(value).map { ($0.pageOrSection, $0.utf16Offset) }
     }
 
     // MARK: Highlight
@@ -310,34 +308,24 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                 }
                 return
             }
-            self.startReading(atPageHit: object, in: window)
+            self.startReading(atPageHit: WebBridgeMessage.parseTTSHit(object), in: window)
         }
     }
 
     /// A plain click on the page while this pane is being read.
-    func seekReadAloud(toClick hit: [String: Any]) {
+    func seekReadAloud(toClick hit: WebTTSHit) {
         guard ttsBottomInset > 0, let window = view.window?.windowController as? ReaderWindowController else { return }
         clearTTSSelection()
         startReading(atPageHit: hit, in: window)
     }
 
     /// Starts at the position `readerTTSOffsetAt` found, with the word there as the fallback.
-    private func startReading(atPageHit object: [String: Any], in window: ReaderWindowController) {
-        let position = ttsPosition(object["position"])
-        let text = object["text"] as? String ?? ""
-        let section = integer(object["sectionIndex"])
-        let quote = TTSQuoteAnchor(
-            text: text, prefix: object["prefix"] as? String ?? "", suffix: object["suffix"] as? String ?? "",
-            pageOrSection: section
-        )
-        let anchor: TTSStartAnchor = section.map {
-            .position(pageOrSection: $0, utf16Offset: position?.utf16Offset, fallback: quote)
+    private func startReading(atPageHit hit: WebTTSHit, in window: ReaderWindowController) {
+        let quote = TTSQuoteAnchor(text: hit.text, prefix: hit.prefix, suffix: hit.suffix, pageOrSection: hit.sectionIndex)
+        let anchor: TTSStartAnchor = hit.sectionIndex.map {
+            .position(pageOrSection: $0, utf16Offset: hit.position?.utf16Offset, fallback: quote)
         } ?? .quote(quote)
-        window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
-    }
-
-    /// A `{ sectionIndex, offset }` the page worked out from its section table.
-    func ttsPosition(_ value: Any?) -> TTSTextPosition? {
-        viewportPosition(value).map { TTSTextPosition(pageOrSection: $0.section, utf16Offset: $0.offset) }
+        let key = TTSStartKey(pane: ObjectIdentifier(self), position: hit.position, text: hit.text)
+        window.startReading(anchor, in: self, key: key)
     }
 }
