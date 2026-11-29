@@ -142,7 +142,7 @@ public struct KokoroSpeedPlan: Equatable, Sendable {
 /// `AVAudioPlayerNode.playerTime(forNodeTime:)` directly regardless of any downstream
 /// `AVAudioUnitTimePitch` rate.
 public struct KokoroWordTiming: Equatable, Sendable {
-    /// Word range relative to the full `TTSDocumentSegment.text`.
+    /// Word range relative to the text passed to synthesis.
     public let utf16Range: TTSUTF16Range
     public let startTime: TimeInterval
     public let endTime: TimeInterval

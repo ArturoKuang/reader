@@ -221,9 +221,9 @@ public enum TTSTextPlanner {
         return pieces
     }
 
-    private static let latinTerminators: Set<Character> = [".", "!", "?", "…", "؟", "।"]
-    private static let wideTerminators: Set<Character> = ["。", "！", "？", "｡"]
-    private static let closers: Set<Character> = ["\"", "'", "”", "’", ")", "]", "}", "»", "」", "』", "）"]
+    static let latinTerminators: Set<Character> = [".", "!", "?", "…", "؟", "।"]
+    static let wideTerminators: Set<Character> = ["。", "！", "？", "｡"]
+    static let closers: Set<Character> = ["\"", "'", "”", "’", ")", "]", "}", "»", "」", "』", "）"]
 
     private static func sentenceBounds(_ c: [Character], lineBreaks: LineBreaks) -> [Range<Int>] {
         var result: [Range<Int>] = []

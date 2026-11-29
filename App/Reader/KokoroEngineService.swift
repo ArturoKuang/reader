@@ -32,7 +32,13 @@ struct KokoroSynthesizedClip: Sendable {
     let samples: [Float]
     let sampleRate: Int
     let speedPlan: KokoroSpeedPlan
+    /// Ranges relative to the synthesized text.
     let timings: [KokoroWordTiming]
+    /// Model frames before any trailing pause is trimmed.
+    let acousticFrames: Int
+    let usedFastVocoder: Bool
+    /// True when the clip came from the `KokoroShortClipPadding` retry.
+    let wasPadded: Bool
 
     var rawAudioDuration: TimeInterval {
         guard sampleRate > 0 else { return 0 }
@@ -40,7 +46,7 @@ struct KokoroSynthesizedClip: Sendable {
     }
 }
 
-/// Errors classified so `TTSEngine` can skip a segment that cannot be spoken
+/// Errors classified so `TTSEngine` can skip text that cannot be spoken
 /// without aborting the entire playback session.
 enum KokoroServiceError: LocalizedError {
     case unpronounceableText(String)
@@ -268,13 +274,14 @@ actor KokoroEngineService {
         }
     }
 
-    /// Synthesizes a document slice with Kokoro-82M and aligns its predicted durations
-    /// back onto UTF-16 word ranges in the owning segment.
+    /// Synthesizes `text` with Kokoro-82M and aligns its predicted durations back onto
+    /// UTF-16 word ranges in `text`. `allowShortClipPadding` permits the silent-pause
+    /// retry, which drops the normalized text the aligner needs on multi-segment text.
     func synthesize(
-        sliceText: String,
-        sliceUTF16Offset: Int,
+        text: String,
         voiceID: String,
-        rate: Double
+        rate: Double,
+        allowShortClipPadding: Bool
     ) async throws -> KokoroSynthesizedClip {
         try Task.checkCancellation()
         inFlightSyntheses += 1
@@ -292,21 +299,18 @@ actor KokoroEngineService {
 
         // Failed attempts count too: they run the model on a new input shape.
         synthesesSinceLoad += 1
+        let started = DispatchTime.now()
         let primaryFailure: String
         do {
             let result = try await mgr.synthesizeDetailed(
-                text: sliceText,
+                text: text,
                 voice: resolvedVoice,
                 speed: speedPlan.kokoroSpeed
             )
             try Task.checkCancellation()
-            return buildClip(
-                from: result,
-                sliceText: sliceText,
-                sliceUTF16Offset: sliceUTF16Offset,
-                speedPlan: speedPlan,
-                trimTrailingPause: false
-            )
+            let clip = buildClip(from: result, text: text, speedPlan: speedPlan, wasPadded: false)
+            logSynthesized(clip, textLength: text.utf16.count, since: started)
+            return clip
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -316,6 +320,9 @@ actor KokoroEngineService {
             }
             try Task.checkCancellation()
             primaryFailure = error.localizedDescription
+            guard allowShortClipPadding else {
+                throw KokoroServiceError.synthesisFailed(primaryFailure)
+            }
             Self.log.notice(
                 "Primary synthesis failed at native speed \(speedPlan.kokoroSpeed); retrying with silent pause padding: \(primaryFailure, privacy: .public)"
             )
@@ -325,7 +332,7 @@ actor KokoroEngineService {
         // so KokoroSourceGenerator accepts short clips without switching to time-stretching.
         synthesesSinceLoad += 1
         do {
-            let basePhonemes = try await mgr.phonemes(for: sliceText)
+            let basePhonemes = try await mgr.phonemes(for: text)
             try Task.checkCancellation()
             guard let padPlan = KokoroShortClipPadding.plan(forPhonemes: basePhonemes) else {
                 throw KokoroServiceError.synthesisFailed(primaryFailure)
@@ -344,13 +351,9 @@ actor KokoroEngineService {
             }
             await mgr.setPunctuationPauses([:])
             try Task.checkCancellation()
-            return buildClip(
-                from: paddedResult,
-                sliceText: sliceText,
-                sliceUTF16Offset: sliceUTF16Offset,
-                speedPlan: speedPlan,
-                trimTrailingPause: true
-            )
+            let clip = buildClip(from: paddedResult, text: text, speedPlan: speedPlan, wasPadded: true)
+            logSynthesized(clip, textLength: text.utf16.count, since: started)
+            return clip
         } catch is CancellationError {
             throw CancellationError()
         } catch let serviceError as KokoroServiceError {
@@ -368,14 +371,13 @@ actor KokoroEngineService {
 
     private func buildClip(
         from result: KokoroAneSynthesisResult,
-        sliceText: String,
-        sliceUTF16Offset: Int,
+        text: String,
         speedPlan: KokoroSpeedPlan,
-        trimTrailingPause: Bool
+        wasPadded: Bool
     ) -> KokoroSynthesizedClip {
         let rawTimings = KokoroWordAligner.align(
-            sliceText: sliceText,
-            sliceUTF16Offset: sliceUTF16Offset,
+            sliceText: text,
+            sliceUTF16Offset: 0,
             rawAudioDuration: result.durationSeconds,
             inputIds: result.inputIds,
             predictedDurations: result.predictedDurations,
@@ -383,7 +385,7 @@ actor KokoroEngineService {
         )
         let trimmedSamples: [Float]
         let timings: [KokoroWordTiming]
-        if trimTrailingPause {
+        if wasPadded {
             trimmedSamples = KokoroShortClipPadding.trimTrailingPause(
                 samples: result.samples,
                 sampleRate: result.sampleRate,
@@ -411,7 +413,18 @@ actor KokoroEngineService {
             samples: samples,
             sampleRate: result.sampleRate,
             speedPlan: speedPlan,
-            timings: timings
+            timings: timings,
+            acousticFrames: result.acousticFrames,
+            usedFastVocoder: result.usedFastVocoder,
+            wasPadded: wasPadded
+        )
+    }
+
+    /// Metrics only. Document text never goes to the log.
+    private func logSynthesized(_ clip: KokoroSynthesizedClip, textLength: Int, since started: DispatchTime) {
+        let milliseconds = (DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000
+        Self.log.notice(
+            "Synthesized clip: utf16=\(textLength) frames=\(clip.acousticFrames) fastVocoder=\(clip.usedFastVocoder, privacy: .public) padded=\(clip.wasPadded, privacy: .public) synthMs=\(milliseconds) audioSec=\(clip.rawAudioDuration, format: .fixed(precision: 2))"
         )
     }
 
