@@ -95,6 +95,9 @@ final class TTSEngine {
     private var finishedWhilePaused = false
     private var needsSynthesisOnResume = false
     private var syncTimer: Timer?
+    /// Segments skipped in a row because synthesis failed; playback pauses at the limit.
+    private var consecutiveSynthesisFailures = 0
+    private static let synthesisFailureLimit = 3
 
     init(
         loadSettings: @escaping () -> AISettings = SettingsStore.load,
@@ -233,6 +236,8 @@ final class TTSEngine {
         clearPrefetchCache()
         if audioEngine.isRunning { audioEngine.stop() }
         isLoading = false
+        let svc = service
+        Task { await svc.scheduleIdleUnload() }
         guard state.isPresented else { return }
         bridge?.clearTTSHighlight()
         bridge?.setTTSBottomInset(0)
@@ -242,6 +247,7 @@ final class TTSEngine {
         reachedEnd = false
         finishedWhilePaused = false
         needsSynthesisOnResume = false
+        consecutiveSynthesisFailures = 0
         state = TTSEngineState(rate: state.rate, voiceIdentifier: state.voiceIdentifier)
         publish()
     }
@@ -596,10 +602,11 @@ final class TTSEngine {
                     self.activeSynthesisTask = nil
                     switch error {
                     case .unpronounceableText:
-                        let length = self.chapters[self.chapterIndex].segments[self.segmentIndex].utf16Length
-                        self.move(chapter: self.chapterIndex, segment: self.segmentIndex, offset: length, play: true, preservePrefetch: true)
+                        self.advanceAfterCurrentSegment()
+                    case .synthesisFailed(let detail):
+                        self.skipFailedSegment(detail)
                     case .modelUnavailable(let detail):
-                        self.handleSynthesisFailure(detail)
+                        self.handleSynthesisFailure("Kokoro TTS unavailable: \(detail)")
                     }
                 }
             } catch {
@@ -608,18 +615,30 @@ final class TTSEngine {
                     guard let self, self.generation == gen,
                           self.state.isPresented, self.state.status == .playing else { return }
                     self.activeSynthesisTask = nil
-                    self.handleSynthesisFailure(error.localizedDescription)
+                    self.handleSynthesisFailure("Read Aloud paused: \(error.localizedDescription)")
                 }
             }
         }
     }
 
-    private func handleSynthesisFailure(_ detail: String) {
+    private func skipFailedSegment(_ detail: String) {
+        consecutiveSynthesisFailures += 1
+        guard consecutiveSynthesisFailures < Self.synthesisFailureLimit else {
+            // Start over so that pressing Play can retry, then skip past the bad stretch.
+            consecutiveSynthesisFailures = 0
+            handleSynthesisFailure("Read Aloud paused: \(detail)")
+            return
+        }
+        onToast?("Skipped unreadable sentence")
+        advanceAfterCurrentSegment()
+    }
+
+    private func handleSynthesisFailure(_ message: String) {
         state.status = .paused
         state.statusDetail = nil
         needsSynthesisOnResume = true
         stopSyncTimer()
-        onToast?("Kokoro TTS unavailable: \(detail)")
+        onToast?(message)
         publish()
     }
 
@@ -655,7 +674,7 @@ final class TTSEngine {
 
     private func ensureAudioGraph(sampleRate: Int) throws -> AVAudioFormat {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1) else {
-            throw KokoroServiceError.modelUnavailable("Invalid audio sample rate \(sampleRate)")
+            throw KokoroServiceError.synthesisFailed("Invalid audio sample rate \(sampleRate)")
         }
         if !audioGraphAttached {
             audioEngine.attach(playerNode)
@@ -692,7 +711,7 @@ final class TTSEngine {
                 pcmFormat: format,
                 frameCapacity: AVAudioFrameCount(clip.samples.count)
             ) else {
-                handleSynthesisFailure("Could not allocate audio buffer")
+                handleSynthesisFailure("Read Aloud paused: Could not allocate audio buffer")
                 return
             }
             buffer.frameLength = AVAudioFrameCount(clip.samples.count)
@@ -745,11 +764,12 @@ final class TTSEngine {
                 }
             }
             playerNode.play()
+            consecutiveSynthesisFailures = 0
             startSyncTimer()
             publish()
             schedulePrefetch(afterChapter: chapterIndex, segment: segmentIndex)
         } catch {
-            handleSynthesisFailure(error.localizedDescription)
+            handleSynthesisFailure("Read Aloud paused: \(error.localizedDescription)")
         }
     }
 

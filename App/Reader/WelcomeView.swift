@@ -1,26 +1,16 @@
 import AppKit
 import PDFKit
 import ReaderCore
+import ReaderSync
 import SwiftUI
-
-private enum WelcomeThumbnailCache {
-    static let cache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 48
-        return cache
-    }()
-}
-
-private struct WelcomeBookMeta: Equatable {
-    var vaultBacked: Bool
-    var progress: String?
-}
 
 struct WelcomeView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @State private var selection: String?
     @State private var recentURLs: [URL] = Array(NSDocumentController.shared.recentDocumentURLs.prefix(12))
-    @State private var metadataByPath: [String: WelcomeBookMeta] = [:]
+    @State private var shelf: [String: LibraryShelfSummary] = [:]
+    /// Bumped when a window becomes key, so recents, progress, and covers are read again.
+    @State private var refresh = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -39,8 +29,9 @@ struct WelcomeView: View {
                     ForEach(recentURLs, id: \.path) { url in
                         WelcomeTile(
                             url: url,
-                            selected: selection == url.path,
-                            meta: metadataByPath[url.path]
+                            summary: shelf[url.path],
+                            refresh: refresh,
+                            selected: selection == url.path
                         )
                         .onTapGesture { selection = url.path }
                         .focusable()
@@ -52,8 +43,9 @@ struct WelcomeView: View {
                 }
             }
         }
-        .task {
-            await loadMetadata()
+        .task(id: refresh) { await loadShelf() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            refresh &+= 1
         }
         .onKeyPress(keys: [.return], phases: .down) { _ in
             guard let selection else { return .ignored }
@@ -78,36 +70,16 @@ struct WelcomeView: View {
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
     }
 
-    private func loadMetadata() async {
+    private func loadShelf() async {
         let urls = Array(NSDocumentController.shared.recentDocumentURLs.prefix(12))
         recentURLs = urls
-        let indexPath = AppPaths.indexFile
-        let computed: [String: WelcomeBookMeta] = await Task.detached(priority: .utility) {
+        let paths = urls.map(\.path)
+        let indexFile = AppPaths.indexFile
+        let loaded = await Task.detached(priority: .userInitiated) {
             let fs = LocalFileSystem()
-            let index = LibraryIndex.load(from: indexPath, fs: fs)
-            let byPath = Dictionary(index.documents.map { ($0.bookPath, $0) }, uniquingKeysWith: { first, _ in first })
-            var map: [String: WelcomeBookMeta] = [:]
-            for url in urls {
-                guard let entry = byPath[url.path] else { continue }
-                let vaultBacked = entry.vaultBookFolder != nil
-                    || fs.exists(Paths.join(entry.sidecarPath, ".reader-state.json"))
-                var progress: String?
-                let statePath = Paths.join(entry.sidecarPath, "state.json")
-                if let data = try? fs.read(statePath),
-                   let state = try? JSONDecoder().decode(ViewState.self, from: data),
-                   state.page > 1 {
-                    progress = "Page \(state.page)"
-                } else if vaultBacked {
-                    let vaultView = VaultBookSettings.load(bookFolder: entry.vaultBookFolder ?? entry.sidecarPath, fs: fs).view
-                    if vaultView.page > 1 {
-                        progress = "Page \(vaultView.page)"
-                    }
-                }
-                map[url.path] = WelcomeBookMeta(vaultBacked: vaultBacked, progress: progress)
-            }
-            return map
+            return LibraryShelfSummary.summaries(for: paths, index: LibraryIndex.load(from: indexFile, fs: fs), fs: fs)
         }.value
-        metadataByPath = computed
+        if !Task.isCancelled { shelf = loaded }
     }
 }
 
@@ -188,9 +160,10 @@ private struct WelcomeUpdateBanner: View {
 
 private struct WelcomeTile: View {
     var url: URL
+    var summary: LibraryShelfSummary?
+    var refresh: Int
     var selected: Bool
-    var meta: WelcomeBookMeta?
-    @State private var thumbnail: NSImage?
+    @State private var cover: NSImage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -198,15 +171,15 @@ private struct WelcomeTile: View {
                 tileImage
                     .frame(maxWidth: .infinity, minHeight: 88, maxHeight: 112)
                     .background(Color(nsColor: .textBackgroundColor))
-                if meta?.vaultBacked == true {
+                if summary?.vaultBacked == true {
                     Image(systemName: "link")
                         .font(.caption)
                         .padding(4)
                 }
             }
             Text(url.deletingPathExtension().lastPathComponent).font(.callout).lineLimit(2)
-            if let progress = meta?.progress {
-                Text(progress).font(.caption).foregroundStyle(.secondary)
+            if let page = summary?.page {
+                Text("Page \(page)").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(8)
@@ -218,32 +191,43 @@ private struct WelcomeTile: View {
         .onTapGesture {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }
         }
-        .task(id: url) {
-            guard url.pathExtension.lowercased() == "pdf" else { return }
-            let key = url.path as NSString
-            if let cached = WelcomeThumbnailCache.cache.object(forKey: key) {
-                thumbnail = cached
-                return
-            }
-            let rendered: NSImage? = await Task.detached(priority: .utility) {
-                guard let page = PDFDocument(url: url)?.page(at: 0) else { return nil }
-                return page.thumbnail(of: NSSize(width: 160, height: 200), for: .mediaBox)
-            }.value
-            if let rendered {
-                WelcomeThumbnailCache.cache.setObject(rendered, forKey: key)
-                thumbnail = rendered
-            }
-        }
     }
 
     @ViewBuilder private var tileImage: some View {
-        if let thumbnail {
-            Image(nsImage: thumbnail).resizable().scaledToFit()
-        } else {
-            Image(systemName: BookKind.from(path: url.path) == .markdown ? "doc.richtext" : "book.closed")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 88)
+        Group {
+            if let cover {
+                Image(nsImage: cover).resizable().scaledToFit()
+            } else {
+                Image(systemName: BookKind.from(path: url.path) == .markdown ? "doc.richtext" : "book.closed")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 88)
+            }
         }
+        .task(id: "\(refresh)|\(url.path)") { loadCover() }
+    }
+
+    /// Shows the PDF's first page, rendering it off the main thread if it is not cached.
+    private func loadCover() {
+        guard url.pathExtension.lowercased() == "pdf", let stamp = BookFileStamp(url: url) else { return }
+        let spec = ThumbnailSpec(
+            documentID: "welcome|\(url.path)|\(stamp.size)|\(stamp.modified.timeIntervalSince1970)",
+            pageIndex: 0, rotation: 0, pointWidth: 160, pointHeight: 200,
+            scale: Double(NSScreen.main?.backingScaleFactor ?? 2)
+        )
+        if let stored = ThumbnailRenderer.shared.cachedImage(for: spec.cacheKey) {
+            cover = stored
+            return
+        }
+        let bookURL = url
+        // Not withdrawn when the tile goes away: the result is cached for the next showing.
+        _ = ThumbnailRenderer.shared.request(key: spec.cacheKey, cost: spec.byteCost, render: {
+            guard let document = PDFDocument(url: bookURL), let page = document.page(at: 0) else { return nil }
+            return withExtendedLifetime(document) {
+                page.thumbnail(of: NSSize(width: spec.pixelWidth, height: spec.pixelHeight), for: .mediaBox)
+            }
+        }, completion: { image in
+            if let image { cover = image }
+        })
     }
 }

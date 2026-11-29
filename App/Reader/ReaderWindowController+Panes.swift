@@ -49,7 +49,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
         let index = paneHost.activeIndex
         let closing = readingPanes[index]
         guard paneHost.closeActive() else { return }
-        closing.controller.tearDown()
+        retire(closing)
         readingPanes.remove(at: index)
         releaseIfUnused(closing)
         activateCurrentPane()
@@ -140,7 +140,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
         if readingPanes.count > 1, let index = readingPanes.indices.first(where: { $0 != paneHost.activeIndex }) {
             let old = readingPanes[index]
             if old.session !== book {
-                old.controller.tearDown()
+                retire(old)
                 let pane = Self.makePane(session: book, document: document, publishes: false)
                 readingPanes[index] = pane
                 paneHost.replace(at: index, with: pane.viewController)
@@ -178,6 +178,15 @@ extension ReaderWindowController: ReaderSessionPresenting {
             document.removeWindowController(self)
         }
         document.saveForPaneClose()
+    }
+
+    /// Frees what a pane removed from this window still holds.
+    private func retire(_ pane: ReadingPane) {
+        if let bridge = tts.bridge, bridge === (pane.pdf as TTSDocumentBridge?) || bridge === (pane.web as TTSDocumentBridge?) {
+            tts.stop()
+            tts.bridge = nil
+        }
+        pane.controller.tearDown()
     }
 
     private func adoptActiveDocument() {

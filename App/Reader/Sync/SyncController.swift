@@ -30,6 +30,18 @@ final class SyncController: ObservableObject {
     private var timer: Timer?
     private var openSessions: [ObjectIdentifier: WeakSession] = [:]
     private var debouncedSyncTask: Task<Void, Never>?
+    private var isSyncing = false
+    /// A book changed while a pass was running, so one more pass follows it.
+    private var syncAgain = false
+    /// Changed books the next pass must ingest, held so one closed in the meantime is not lost.
+    private var changedSessions: [ObjectIdentifier: ReaderSession] = [:]
+    /// What was last ingested for each open book, so unchanged books are not ingested again.
+    private var ingested: [ObjectIdentifier: IngestedBook] = [:]
+
+    private struct IngestedBook {
+        var signature: BookIngestSignature
+        var sha256: String
+    }
 
     private struct WeakSession {
         weak var session: ReaderSession?
@@ -87,6 +99,7 @@ final class SyncController: ObservableObject {
     func register(_ session: ReaderSession) {
         let key = ObjectIdentifier(session)
         let alreadyRegistered = openSessions[key]?.session != nil
+        ingested[key] = nil
         openSessions[key] = WeakSession(session: session)
         if !alreadyRegistered {
             session.onSyncNeeded = { [weak self, weak session] in
@@ -101,6 +114,7 @@ final class SyncController: ObservableObject {
 
     func unregister(_ session: ReaderSession) {
         openSessions.removeValue(forKey: ObjectIdentifier(session))
+        ingested[ObjectIdentifier(session)] = nil
         session.onSyncNeeded = nil
     }
 
@@ -114,13 +128,38 @@ final class SyncController: ObservableObject {
         }
     }
 
+    /// Runs one sync pass. A call made while a pass is running returns at once, and
+    /// another pass follows if a book changed.
     func syncNow() async {
         guard let engine else { return }
+        if isSyncing {
+            if !changedSessions.isEmpty { syncAgain = true }
+            return
+        }
         debouncedSyncTask?.cancel()
         debouncedSyncTask = nil
+        isSyncing = true
+        defer { isSyncing = false }
+        repeat {
+            syncAgain = false
+            await runSyncPass(engine)
+        } while syncAgain
+    }
+
+    private func runSyncPass(_ engine: SyncEngine) async {
+        // Every open book, plus changed books that were closed before this pass.
+        var sessions = changedSessions
+        changedSessions = [:]
+        for session in liveSessions() {
+            sessions[ObjectIdentifier(session)] = session
+        }
+        let pending = sessions.compactMapValues { pendingIngest(for: $0, engine: engine) }
         do {
-            let snapshots = liveSessions().compactMap { snapshot(from: $0) }
-            try await engine.sync(snapshots: snapshots)
+            // Ingest what changed, then push/pull.
+            try await engine.sync(snapshots: pending.values.map(\.snapshot))
+            for (id, item) in pending where openSessions[id] != nil {
+                ingested[id] = item.record
+            }
             lastMessage = ""
             for session in liveSessions() {
                 await applyPulledRecords(to: session)
@@ -215,32 +254,26 @@ final class SyncController: ObservableObject {
     // MARK: - Session
 
     private func scheduleDebouncedSync(for session: ReaderSession) {
+        guard engine != nil else { return }
+        changedSessions[ObjectIdentifier(session)] = session
         debouncedSyncTask?.cancel()
-        debouncedSyncTask = Task { @MainActor [weak self, weak session] in
+        debouncedSyncTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled, let self else { return }
-            if let session {
-                await self.sessionDidChange(session)
-            } else {
-                await self.syncNow()
-            }
+            // Cleared first, so the pass does not cancel the task it runs in.
+            self.debouncedSyncTask = nil
+            await self.syncNow()
         }
     }
 
-    private func sessionDidChange(_ session: ReaderSession) async {
-        guard let engine, let snapshot = snapshot(from: session) else { return }
-        do {
-            try await engine.sync(snapshot: snapshot)
-            lastMessage = ""
-            for open in liveSessions() {
-                await applyPulledRecords(to: open)
-            }
-        } catch let error as SyncAPIError {
-            lastMessage = error.message
-        } catch {
-            lastMessage = error.localizedDescription
-        }
-        refreshStatus()
+    /// The book's snapshot, if its file or annotations changed since it was last
+    /// ingested, or the engine still owes the server something from it.
+    private func pendingIngest(for session: ReaderSession, engine: SyncEngine) -> (snapshot: BookSyncSnapshot, record: IngestedBook)? {
+        guard let stamp = BookFileStamp(url: session.bookURL), let snapshot = snapshot(from: session) else { return nil }
+        let record = IngestedBook(signature: BookIngestSignature(file: stamp, snapshot: snapshot), sha256: snapshot.sha256)
+        if let last = ingested[ObjectIdentifier(session)], last.signature == record.signature,
+           !engine.needsReingest(sha256: last.sha256) { return nil }
+        return (snapshot, record)
     }
 
     private func liveSessions() -> [ReaderSession] {
@@ -259,6 +292,7 @@ final class SyncController: ObservableObject {
         return result
     }
 
+    /// Nil for books that do not sync. Never reads the file's bytes.
     private func snapshot(from session: ReaderSession) -> BookSyncSnapshot? {
         guard !session.isMarkdown else { return nil }
         let url = session.bookURL

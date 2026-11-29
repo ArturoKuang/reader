@@ -3,7 +3,8 @@ import ReaderCore
 import SwiftUI
 import WebKit
 
-/// Weak proxy breaking the retain cycle between `WKUserContentController` and its handler.
+/// `WKUserContentController` retains its handlers, and the web view the controller owns
+/// retains that. This weak proxy breaks the cycle back to the view controller.
 final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     private weak var target: WKScriptMessageHandler?
 
@@ -27,6 +28,12 @@ final class LookupPopoverController {
         self.popover = nil
         session.dismissLookup()
         return true
+    }
+
+    /// Closes the popover without dismissing the session's lookup, which other panes may show.
+    func close() {
+        popover?.close()
+        popover = nil
     }
 
     func show(session: ReaderSession, relativeTo rect: NSRect?, of targetView: NSView, onDismiss: (() -> Void)? = nil) {

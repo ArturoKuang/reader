@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ReaderCore
 import ReaderKokoro
 
@@ -39,16 +40,20 @@ struct KokoroSynthesizedClip: Sendable {
     }
 }
 
-/// Errors classified so `TTSEngine` can skip unpronounceable punctuation segments
+/// Errors classified so `TTSEngine` can skip a segment that cannot be spoken
 /// without aborting the entire playback session.
 enum KokoroServiceError: LocalizedError {
     case unpronounceableText(String)
+    /// The model could not be downloaded, loaded, or initialized.
     case modelUnavailable(String)
+    /// The model is loaded but one clip failed at every speed attempt.
+    case synthesisFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .unpronounceableText(let detail): return detail
         case .modelUnavailable(let detail): return detail
+        case .synthesisFailed(let detail): return detail
         }
     }
 }
@@ -57,6 +62,7 @@ enum KokoroServiceError: LocalizedError {
 /// across all open Reader windows.
 actor KokoroEngineService {
     static let shared = KokoroEngineService()
+    private static let log = Logger(subsystem: "com.reader.Reader", category: "kokoro")
 
     nonisolated static var modelsDirectory: URL {
         let url = URL(fileURLWithPath: AppPaths.support, isDirectory: true)
@@ -91,12 +97,86 @@ actor KokoroEngineService {
     private var initTask: Task<KokoroAneManager, Error>?
     private var status: KokoroModelStatus
 
+    private let memoryPolicy = KokoroMemoryPolicy()
+    /// `synthesize` calls that have not returned. The model is only released at zero.
+    private var inFlightSyntheses = 0
+    private var synthesesSinceLoad = 0
+    private var hasRecycled = false
+    private var idleUnloadTask: Task<Void, Never>?
+
     init() {
         self.status = Self.isModelCachedOnDisk() ? .cached : .notDownloaded
     }
 
     func currentStatus() -> KokoroModelStatus {
         status
+    }
+
+    /// The process's physical footprint, the figure Activity Monitor shows as memory.
+    /// Zero when the kernel does not report it.
+    nonisolated static func currentPhysicalFootprintBytes() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), rebound, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// (Re)starts the countdown after which an unused model is released.
+    func scheduleIdleUnload() {
+        idleUnloadTask?.cancel()
+        let seconds = memoryPolicy.idleUnloadSeconds
+        idleUnloadTask = Task {
+            do {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            } catch {
+                return
+            }
+            self.unloadIfIdle()
+        }
+    }
+
+    /// Releases the model, and the Core ML caches it holds, when nothing is synthesizing.
+    /// The next clip loads it again.
+    func unloadIfIdle() {
+        guard inFlightSyntheses == 0, manager != nil else { return }
+        Self.log.notice("Unloading idle Kokoro model (footprint \(Self.currentPhysicalFootprintBytes()) bytes)")
+        releaseManager()
+    }
+
+    private func recycleIfOverBudget() {
+        guard manager != nil else { return }
+        let footprint = Self.currentPhysicalFootprintBytes()
+        guard memoryPolicy.shouldRecycle(
+            footprintBytes: footprint,
+            inFlightSyntheses: inFlightSyntheses,
+            synthesesSinceLoad: synthesesSinceLoad,
+            hasRecycledBefore: hasRecycled
+        ) else { return }
+        Self.log.notice(
+            "Recycling Kokoro model: footprint \(footprint) bytes exceeds \(self.memoryPolicy.footprintBudgetBytes) after \(self.synthesesSinceLoad) syntheses"
+        )
+        hasRecycled = true
+        releaseManager()
+    }
+
+    /// Callers must have checked that no synthesis is using the manager.
+    private func releaseManager() {
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        manager = nil
+        synthesesSinceLoad = 0
+        updateStatus(Self.isModelCachedOnDisk() ? .cached : .notDownloaded)
+    }
+
+    private func synthesisDidEnd() {
+        inFlightSyntheses -= 1
+        guard inFlightSyntheses == 0 else { return }
+        recycleIfOverBudget()
+        if manager != nil { scheduleIdleUnload() }
     }
 
     /// Quietly warms up Core ML models in the background only if already downloaded on disk.
@@ -144,7 +224,10 @@ actor KokoroEngineService {
         switch result {
         case .success(let readyManager):
             manager = readyManager
+            synthesesSinceLoad = 0
             updateStatus(.ready)
+            // A prewarm with no clip after it must not hold the model forever.
+            if inFlightSyntheses == 0 { scheduleIdleUnload() }
             try Task.checkCancellation()
             return readyManager
         case .failure(let error):
@@ -167,47 +250,64 @@ actor KokoroEngineService {
         rate: Double
     ) async throws -> KokoroSynthesizedClip {
         try Task.checkCancellation()
+        inFlightSyntheses += 1
+        idleUnloadTask?.cancel()
+        idleUnloadTask = nil
+        defer { synthesisDidEnd() }
         let resolvedVoice = KokoroVoiceCatalog.resolve(voiceID).id
         let mgr = try await ensureReady(voiceID: resolvedVoice)
         try Task.checkCancellation()
 
-        let speedPlan = KokoroSpeedPlan(rate: rate)
-        do {
-            let result = try await mgr.synthesizeDetailed(
-                text: sliceText,
-                voice: resolvedVoice,
-                speed: speedPlan.kokoroSpeed
-            )
+        var failureDetail = "Speech synthesis failed"
+        for speedPlan in KokoroSpeedPlan.attempts(rate: rate) {
             try Task.checkCancellation()
-            let timings = KokoroWordAligner.align(
-                sliceText: sliceText,
-                sliceUTF16Offset: sliceUTF16Offset,
-                rawAudioDuration: result.durationSeconds,
-                inputIds: result.inputIds,
-                predictedDurations: result.predictedDurations,
-                normalizedText: result.normalizedText
-            )
-            // FluidAudio ANE-v3 fast vocoder (<=200 frames) renders ~3.5 dB hotter than the base chain.
-            // Attenuate fast-vocoder clips by -3.5 dB so short and long sentences play at uniform volume.
-            let samples: [Float]
-            if result.usedFastVocoder {
-                let gain: Float = 0.6683439
-                samples = result.samples.map { $0 * gain }
-            } else {
-                samples = result.samples
+            // Failed attempts count too: they run the model on a new input shape.
+            synthesesSinceLoad += 1
+            do {
+                let result = try await mgr.synthesizeDetailed(
+                    text: sliceText,
+                    voice: resolvedVoice,
+                    speed: speedPlan.kokoroSpeed
+                )
+                try Task.checkCancellation()
+                let timings = KokoroWordAligner.align(
+                    sliceText: sliceText,
+                    sliceUTF16Offset: sliceUTF16Offset,
+                    rawAudioDuration: result.durationSeconds,
+                    inputIds: result.inputIds,
+                    predictedDurations: result.predictedDurations,
+                    normalizedText: result.normalizedText
+                )
+                // FluidAudio ANE-v3 fast vocoder (<=200 frames) renders ~3.5 dB hotter than the base chain.
+                // Attenuate fast-vocoder clips by -3.5 dB so short and long sentences play at uniform volume.
+                let samples: [Float]
+                if result.usedFastVocoder {
+                    let gain: Float = 0.6683439
+                    samples = result.samples.map { $0 * gain }
+                } else {
+                    samples = result.samples
+                }
+                return KokoroSynthesizedClip(
+                    samples: samples,
+                    sampleRate: result.sampleRate,
+                    speedPlan: speedPlan,
+                    timings: timings
+                )
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if let aneError = error as? KokoroAneError,
+                   case .inputProcessingFailed(let detail) = aneError {
+                    throw KokoroServiceError.unpronounceableText(detail)
+                }
+                try Task.checkCancellation()
+                failureDetail = error.localizedDescription
+                Self.log.error(
+                    "Synthesis failed at model speed \(speedPlan.kokoroSpeed): \(failureDetail, privacy: .public)"
+                )
             }
-            return KokoroSynthesizedClip(
-                samples: samples,
-                sampleRate: result.sampleRate,
-                speedPlan: speedPlan,
-                timings: timings
-            )
-        } catch let error as KokoroAneError {
-            if case .inputProcessingFailed(let detail) = error {
-                throw KokoroServiceError.unpronounceableText(detail)
-            }
-            throw error
         }
+        throw KokoroServiceError.synthesisFailed(failureDetail)
     }
 
     private func updateStatus(_ next: KokoroModelStatus) {
