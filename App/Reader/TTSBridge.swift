@@ -15,6 +15,8 @@ protocol TTSDocumentBridge: AnyObject {
     /// `intent` says whether this paint may scroll; `.none` never moves the view.
     func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, intent: TTSScrollIntent)
     func clearTTSHighlight()
+    /// Removes the document's own text selection, so only the spoken highlight shows.
+    func clearTTSSelection()
     /// Centers the painted position because the reader asked to see it.
     func scrollToActiveTTSHighlight(animated: Bool)
     /// Extra bottom scroll padding while the player covers the pane; 0 restores it.

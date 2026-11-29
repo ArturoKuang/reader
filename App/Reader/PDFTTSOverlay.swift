@@ -29,6 +29,15 @@ final class PDFTTSOverlay: NSView {
     private let wordFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.28)
     private let cornerRadius: CGFloat = 3
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        // Invalidation stops at the bounds, so anything drawn outside them would stay.
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
 
@@ -41,7 +50,8 @@ final class PDFTTSOverlay: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let highlight else { return }
+        // A page that is off screen still converts to view coordinates, on top of the one shown.
+        guard let highlight, let pdfView, pdfView.visiblePages.contains(highlight.page) else { return }
         sentenceFill.setFill()
         for rect in viewRects(highlight.sentence, on: highlight.page) where rect.intersects(dirtyRect) {
             NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()

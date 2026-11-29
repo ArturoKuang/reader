@@ -26,8 +26,8 @@ final class PDFContainerViewController: NSViewController {
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     var ttsFollowPlanner = TTSFollowPlanner()
     var ttsScrollTimer: Timer?
-    private var observesLiveScroll = false
-    private var observesClipBounds = false
+    private weak var observedClip: NSClipView?
+    private var observesScrolling = false
     private var matches: [PDFSelection] = []
     private var pendingSearchHits: [SearchHit] = []
     private var findFlushTimer: Timer?
@@ -134,6 +134,8 @@ final class PDFContainerViewController: NSViewController {
         }
         pdfView.session = session
         pdfView.prepareSelection = { [weak self] in self?.captureSelection(showBar: false) }
+        pdfView.onReadAloud = { [weak self] point in self?.readAloud(at: point) }
+        NotificationCenter.default.addObserver(self, selector: #selector(visiblePagesChanged), name: .PDFViewVisiblePagesChanged, object: pdfView)
         pdfView.beginFind = { [weak self] in self?.toggleFind() }
         session.watchAnnotations(self) { [weak self] in
             self?.refreshAnnotations()
@@ -192,16 +194,30 @@ final class PDFContainerViewController: NSViewController {
             self.stickJump = nil
             self.didFinishOpeningLayout = true
         }
-        guard let clip = enclosingScrollClip(in: pdfView) else { return }
-        if !observesClipBounds {
-            observesClipBounds = true
-            clip.postsBoundsChangedNotifications = true
-            NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        observesScrolling = true
+        observeScrollClip()
+    }
+
+    /// PDFKit can rebuild its scroll views, so this follows the current one.
+    private func observeScrollClip() {
+        guard observesScrolling, let clip = enclosingScrollClip(in: pdfView), clip !== observedClip else { return }
+        let center = NotificationCenter.default
+        if let old = observedClip {
+            center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
+            if let scroll = old.enclosingScrollView {
+                center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            }
         }
-        if !observesLiveScroll, let scroll = clip.enclosingScrollView {
-            observesLiveScroll = true
-            NotificationCenter.default.addObserver(self, selector: #selector(userBeganScrolling), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        observedClip = clip
+        clip.postsBoundsChangedNotifications = true
+        center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        if let scroll = clip.enclosingScrollView {
+            center.addObserver(self, selector: #selector(userBeganScrolling), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
         }
+    }
+
+    @objc private func visiblePagesChanged() {
+        ttsOverlay.needsDisplay = true
     }
 
     /// Fit modes track the view size, the way Preview's Zoom to Fit does.
@@ -350,6 +366,12 @@ final class PDFContainerViewController: NSViewController {
         case (false, false): pdfView.displayMode = .singlePage
         case (true, true): pdfView.displayMode = .twoUpContinuous
         case (false, true): pdfView.displayMode = .twoUp
+        }
+        ttsOverlay.needsDisplay = true
+        // The new layout exists only after this pass.
+        DispatchQueue.main.async { [weak self] in
+            self?.observeScrollClip()
+            self?.ttsOverlay.needsDisplay = true
         }
     }
 
@@ -617,7 +639,10 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func captureSelection(showBar: Bool = true) {
-        guard let selection = pdfView.currentSelection, let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+        guard let selection = pdfView.currentSelection, let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            session.selection = nil
+            return
+        }
         let page = selection.pages.first
         let pageNumber = page.flatMap { pdfView.document?.index(for: $0) }.map { $0 + 1 }
         let pageText = page?.string ?? ""
@@ -636,7 +661,8 @@ final class PDFContainerViewController: NSViewController {
             prefix: span?.prefix ?? "",
             suffix: span?.suffix ?? "",
             sentence: span?.sentence ?? text,
-            rects: rects
+            rects: rects,
+            ttsStart: ttsPosition(of: selection)
         )
         if showBar, session.settings.showSelectionBar, let union = selectionBounds(of: pdfView.currentSelection) {
             (view.window?.windowController as? ReaderWindowController)?.showSelectionBar(relativeTo: union, in: pdfView)
@@ -657,6 +683,8 @@ final class PDFContainerViewController: NSViewController {
 
     func refreshAnnotations() {
         applyDisplayedRotations()
+        // A rotated page moves its text without scrolling.
+        ttsOverlay.needsDisplay = true
         for annotation in annotations {
             annotation.page?.removeAnnotation(annotation)
         }
@@ -880,6 +908,8 @@ final class PDFContainerViewController: NSViewController {
     }
 
     @objc private func pageChanged() {
+        // Every pane repaints, including one that does not publish its position.
+        ttsOverlay.needsDisplay = true
         overlay.needsLayout = true
         refreshPaneTitle()
         // A page turn the voice did not make detaches follow-text, even if nothing scrolled.
@@ -908,7 +938,6 @@ final class PDFContainerViewController: NSViewController {
         session.updatePage(number, count: document.pageCount, section: section)
         session.rememberScroll(currentPosition())
         overlay.needsLayout = true
-        ttsOverlay.needsDisplay = true
     }
 
     @objc private func scrolled() {
@@ -983,6 +1012,8 @@ final class ReaderPDFView: PDFView {
     private let highlightMenu = HighlightContextMenuBuilder()
     var onOpenHighlight: ((String, Bool) -> Void)?
     var prepareSelection: (() -> Void)?
+    /// "Read Aloud from Here", with the clicked point in view coordinates.
+    var onReadAloud: ((NSPoint) -> Void)?
     var beginFind: (() -> Void)?
 
     override func mouseDown(with event: NSEvent) {
@@ -1022,14 +1053,12 @@ final class ReaderPDFView: PDFView {
             // No selection: read from the word under the pointer.
             let base = super.menu(for: event) ?? NSMenu()
             if !base.items.isEmpty { base.addItem(.separator()) }
-            let item = readAloudItem(action: #selector(readAloudFromPoint(_:)))
-            item.representedObject = NSValue(point: point)
-            base.addItem(item)
+            base.addItem(readAloudItem(at: point))
             return base
         }
         for title in ["Highlight", "Note", "Look Up", "Ask AI", "Read Aloud from Here", "Copy"] {
             let item = title == "Read Aloud from Here"
-                ? readAloudItem(action: #selector(selectionMenu(_:)))
+                ? readAloudItem(at: point)
                 : NSMenuItem(title: title, action: #selector(selectionMenu(_:)), keyEquivalent: "")
             item.target = self
             menu.addItem(item)
@@ -1047,32 +1076,23 @@ final class ReaderPDFView: PDFView {
         return menu
     }
 
-    private func readAloudItem(action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: "Read Aloud from Here", action: action, keyEquivalent: "r")
+    private func readAloudItem(at point: NSPoint) -> NSMenuItem {
+        let item = NSMenuItem(title: "Read Aloud from Here", action: #selector(readAloudFromPoint(_:)), keyEquivalent: "r")
         item.keyEquivalentModifierMask = [.command, .option]
+        item.representedObject = NSValue(point: point)
         item.target = self
         return item
     }
 
     @objc private func readAloudFromPoint(_ sender: NSMenuItem) {
-        guard let session else { return }
-        let point = (sender.representedObject as? NSValue)?.pointValue ?? .zero
-        if let page = page(for: point, nearest: true),
-           let word = page.selectionForWord(at: convert(point, to: page)),
-           word.string?.contains(where: { !$0.isWhitespace }) == true {
-            setCurrentSelection(word, animate: false)
-            prepareSelection?()
-        } else {
-            session.selection = nil
-        }
-        session.onReadFromSelection?()
+        guard let point = (sender.representedObject as? NSValue)?.pointValue else { return }
+        onReadAloud?(point)
     }
 
     @objc private func selectionMenu(_ sender: NSMenuItem) {
         guard let session else { return }
         let title = sender.title
-        if title == "Read Aloud from Here" { session.onReadFromSelection?() }
-        else if title == "Highlight" { session.highlight(color: session.package.state.lastHighlightColor) }
+        if title == "Highlight" { session.highlight(color: session.package.state.lastHighlightColor) }
         else if title == "Note" { session.addNote() }
         else if title.hasPrefix("Look Up") { session.lookUp() }
         else if title == "Ask AI" { session.show(tab: .askAI) }

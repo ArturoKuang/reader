@@ -233,6 +233,10 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         webView?.evaluateJavaScript("window.readerTTSClear && window.readerTTSClear()")
     }
 
+    func clearTTSSelection() {
+        webView?.evaluateJavaScript("window.getSelection().removeAllRanges()")
+    }
+
     func scrollToActiveTTSHighlight(animated: Bool) {
         guard let highlight = ttsActiveHighlight, let webView else { return }
         webView.callAsyncJavaScript("return window.readerTTSScrollToActive ? window.readerTTSScrollToActive(animated) : false;", arguments: ["animated": animated], in: nil, in: .page) { [weak self] result in
@@ -253,19 +257,43 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         (view.window?.effectiveAppearance ?? view.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
-    // MARK: Context menu
+    // MARK: Read from here
 
-    /// Selects the word under the pointer unless there is a selection, then reads from it.
+    /// Reads from the selection if the point is inside it, otherwise from the text at the
+    /// point. A selection somewhere else is never reused.
     func readAloudFromContextMenu(at point: CGPoint) {
         guard let webView else { return }
         webView.callAsyncJavaScript(
-            "return window.readerTTSSelectAt ? window.readerTTSSelectAt(x, y) : false;",
+            "return window.readerTTSOffsetAt ? window.readerTTSOffsetAt(x, y) : null;",
             arguments: ["x": Double(point.x), "y": Double(point.y)], in: nil, in: .page
-        ) { [weak self] _ in
-            guard let self else { return }
-            // A selection from an earlier click must not become the start.
-            self.session.selection = nil
-            self.captureSelection { [weak self] in self?.session.onReadFromSelection?() }
+        ) { [weak self] result in
+            guard let self, let window = self.view.window?.windowController as? ReaderWindowController else { return }
+            guard case .success(let value) = result, let object = value as? [String: Any] else {
+                return window.startReading(.viewport, in: self, key: nil)
+            }
+            if object["inSelection"] as? Bool == true {
+                self.captureSelection { [weak self, weak window] in
+                    guard let self, let selection = self.session.selection else { return }
+                    window?.startReading(from: selection, in: self)
+                }
+                return
+            }
+            let position = self.ttsPosition(object["position"])
+            let text = object["text"] as? String ?? ""
+            let section = self.integer(object["sectionIndex"])
+            let quote = TTSQuoteAnchor(
+                text: text, prefix: object["prefix"] as? String ?? "", suffix: object["suffix"] as? String ?? "",
+                pageOrSection: section
+            )
+            let anchor: TTSStartAnchor = section.map {
+                .position(pageOrSection: $0, utf16Offset: position?.utf16Offset, fallback: quote)
+            } ?? .quote(quote)
+            window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
         }
+    }
+
+    /// A `{ sectionIndex, offset }` the page worked out from its section table.
+    func ttsPosition(_ value: Any?) -> TTSTextPosition? {
+        viewportPosition(value).map { TTSTextPosition(pageOrSection: $0.section, utf16Offset: $0.offset) }
     }
 }

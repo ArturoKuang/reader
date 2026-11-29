@@ -3,30 +3,26 @@ import Foundation
 /// The page-side half of Read Aloud for EPUB and Markdown.
 ///
 /// Nothing here edits the article DOM. Text is read through a per-section table
-/// of `{ node, start, end }` entries, and the sentence and word are painted with
-/// the CSS Custom Highlight API (`::highlight(tts-sentence)` / `tts-word`).
-/// Browsers without it (macOS 14.0-14.1) get absolutely positioned rects in a
-/// pointer-transparent layer outside the article.
+/// of `{ node, start, end }` entries, and the sentence and word are painted as
+/// absolutely positioned rects in a pointer-transparent layer outside the article.
+///
+/// The CSS Custom Highlight API is deliberately not used: WebKit can leave old
+/// paint behind when a highlight is removed or replaced (bugs 266250, 259897,
+/// 307491). Removing an element always repaints what it covered.
 enum WebTTSScript {
     /// Highlight colors for the four themes, SPEC.md Part 2 §3. They are indigo
     /// washes, so they stay apart from the six highlight swatches and the
     /// selection blue. `data-tts-theme` is set on `<html>` by `readerTTSSetTheme`.
     static let css = #"""
-    ::highlight(tts-sentence) { background-color: rgba(67, 83, 255, 0.08); }
-    ::highlight(tts-word) { background-color: rgba(67, 83, 255, 0.24); }
+    #reader-tts-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; pointer-events: none; -webkit-user-select: none; z-index: 2147483000; }
+    #reader-tts-layer div { position: absolute; margin: 0; padding: 0; border-radius: 3px; pointer-events: none; background: var(--tts-sentence-bg, rgba(67, 83, 255, 0.08)); }
+    #reader-tts-layer div.word { background: var(--tts-word-bg, rgba(67, 83, 255, 0.24)); }
     @media (prefers-color-scheme: dark) {
-      :root[data-tts-theme="original"] ::highlight(tts-sentence) { background-color: rgba(129, 146, 255, 0.14); }
-      :root[data-tts-theme="original"] ::highlight(tts-word) { background-color: rgba(129, 146, 255, 0.34); color: #ffffff; }
+      :root[data-tts-theme="original"] { --tts-sentence-bg: rgba(129, 146, 255, 0.14); --tts-word-bg: rgba(129, 146, 255, 0.34); }
     }
-    :root[data-tts-theme="paper"] ::highlight(tts-sentence) { background-color: rgba(58, 78, 176, 0.09); }
-    :root[data-tts-theme="paper"] ::highlight(tts-word) { background-color: rgba(58, 78, 176, 0.23); color: #1f1810; }
-    :root[data-tts-theme="quiet"] ::highlight(tts-sentence) { background-color: rgba(58, 76, 210, 0.09); }
-    :root[data-tts-theme="quiet"] ::highlight(tts-word) { background-color: rgba(58, 76, 210, 0.24); color: #141416; }
-    :root[data-tts-theme="night"] ::highlight(tts-sentence) { background-color: rgba(136, 152, 255, 0.14); }
-    :root[data-tts-theme="night"] ::highlight(tts-word) { background-color: rgba(136, 152, 255, 0.34); color: #ffffff; }
-    #reader-tts-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 2147483000; }
-    #reader-tts-layer div { position: absolute; border-radius: 3px; background: rgba(67, 83, 255, 0.08); }
-    #reader-tts-layer div.word { background: rgba(67, 83, 255, 0.24); }
+    :root[data-tts-theme="paper"] { --tts-sentence-bg: rgba(58, 78, 176, 0.09); --tts-word-bg: rgba(58, 78, 176, 0.23); }
+    :root[data-tts-theme="quiet"] { --tts-sentence-bg: rgba(58, 76, 210, 0.09); --tts-word-bg: rgba(58, 76, 210, 0.24); }
+    :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(136, 152, 255, 0.14); --tts-word-bg: rgba(136, 152, 255, 0.34); }
     """#
 
     /// The script text, with the highlight CSS embedded.
@@ -42,7 +38,6 @@ enum WebTTSScript {
       const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-copy-btn, .reader-copy, script, style, noscript, template, title';
       const BLOCKS = new Set(["address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul"]);
       const SECTIONS = "section[data-tts-section], section[id^='spine-']";
-      const hasHighlights = !!(window.CSS && CSS.highlights && typeof Highlight !== "undefined");
 
       // sectionIndex -> { el, text, table: [{ node, start, end, atomic? }], stale }
       const cache = new Map();
@@ -64,6 +59,8 @@ enum WebTTSScript {
 
       window.readerTTSSetTheme = function (theme) {
         document.documentElement.dataset.ttsTheme = ["original", "paper", "quiet", "night"].includes(theme) ? theme : "original";
+        // Set after every restyle, which can move the text under the painted rects.
+        scheduleRepaint();
       };
 
       function post(message) {
@@ -228,31 +225,68 @@ enum WebTTSScript {
         return true;
       }
 
-      function paintFallback(a) {
+      // One rect per run of text. A range's own rects would also include those of the
+      // elements it spans, which doubles the tint.
+      function textRects(range) {
+        const root = range.commonAncestorContainer;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        const rects = [];
+        let node = root;
+        while (node) {
+          let skip = false;
+          if (node.nodeType === 1 && node !== root && node.matches(EXCLUDE)) skip = true;
+          else if (node.nodeType === 1 && node.localName === "math") {
+            if (range.intersectsNode(node)) rects.push(...node.getClientRects());
+            skip = true;
+          } else if (node.nodeType === 3 && range.intersectsNode(node)) {
+            const part = document.createRange();
+            part.setStart(node, node === range.startContainer ? range.startOffset : 0);
+            part.setEnd(node, node === range.endContainer ? range.endOffset : node.nodeValue.length);
+            if (!part.collapsed) rects.push(...part.getClientRects());
+          }
+          if (skip) {
+            // Past this subtree: the next sibling of it or of an ancestor.
+            while (walker.currentNode !== root && !walker.nextSibling()) walker.parentNode();
+            node = walker.currentNode === root ? null : walker.currentNode;
+          } else node = walker.nextNode();
+        }
+        return rects.filter(rect => rect.width > 0 && rect.height > 0);
+      }
+
+      // Replaces every painted rect, so nothing from an earlier position can remain.
+      function paint(a) {
         let layer = document.getElementById("reader-tts-layer");
         if (!layer) {
+          if (!a) return;
           layer = document.createElement("div");
           layer.id = "reader-tts-layer";
           layer.dataset.ttsExclude = "true";
+          layer.setAttribute("aria-hidden", "true");
           document.body.appendChild(layer);
         }
         layer.textContent = "";
-        const add = (range, className) => {
-          if (!range) return;
-          for (const rect of range.getClientRects()) {
+        if (!a) return;
+        // Measured from the layer itself, whatever the page makes its containing block.
+        const origin = layer.getBoundingClientRect();
+        for (const [range, className] of [[a.sentRange, "sentence"], [a.wordRange, "word"]]) {
+          if (!range) continue;
+          for (const rect of textRects(range)) {
             const box = document.createElement("div");
             box.className = className;
-            box.style.cssText = "left:" + (rect.left + window.scrollX) + "px;top:" + (rect.top + window.scrollY) + "px;width:" + rect.width + "px;height:" + rect.height + "px";
+            box.style.cssText = "left:" + (rect.left - origin.left) + "px;top:" + (rect.top - origin.top) + "px;width:" + rect.width + "px;height:" + rect.height + "px";
             layer.appendChild(box);
           }
-        };
-        if (a) { add(a.sentRange, "sentence"); add(a.wordRange, "word"); }
+        }
       }
 
-      function paint(a) {
-        if (!hasHighlights) return paintFallback(a);
-        if (a && a.sentRange) CSS.highlights.set("tts-sentence", new Highlight(a.sentRange)); else CSS.highlights.delete("tts-sentence");
-        if (a && a.wordRange) CSS.highlights.set("tts-word", new Highlight(a.wordRange)); else CSS.highlights.delete("tts-word");
+      let repaintQueued = false;
+      function scheduleRepaint() {
+        if (repaintQueued || !active) return;
+        repaintQueued = true;
+        requestAnimationFrame(() => {
+          repaintQueued = false;
+          if (active) paint(active);
+        });
       }
 
       function apply(args, intent) {
@@ -283,9 +317,7 @@ enum WebTTSScript {
         last = null;
         active = null;
         handledLine = null;
-        if (hasHighlights) { CSS.highlights.delete("tts-sentence"); CSS.highlights.delete("tts-word"); }
-        const layer = document.getElementById("reader-tts-layer");
-        if (layer) layer.textContent = "";
+        paint(null);
       };
 
       // Painting or replacing the article rewrites text nodes. Drop the table and repaint.
@@ -308,6 +340,7 @@ enum WebTTSScript {
         window.__readerTTSActive = px > 0;
         bottomInset = Math.max(0, px);
         document.body.style.paddingBottom = px > 0 ? (px + 40) + "px" : "";
+        scheduleRepaint();
       };
 
       // The first text on screen, as a section index and an offset into that section's text.
@@ -345,20 +378,69 @@ enum WebTTSScript {
         return null;
       };
 
-      // Selects the word at a point, so "Read Aloud from Here" has a start to read from.
-      window.readerTTSSelectAt = function (x, y) {
-        const selection = window.getSelection();
-        if (selection && !selection.isCollapsed && selection.toString().trim()) return true;
-        const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
-        if (!caret || !selection) return false;
-        selection.removeAllRanges();
-        selection.addRange(caret);
-        if (selection.modify) {
-          selection.modify("move", "forward", "character");
-          selection.modify("move", "backward", "word");
-          selection.modify("extend", "forward", "word");
+      // A DOM boundary as a section index and an offset into that section's planned text.
+      function positionOf(container, offset) {
+        const host = container.nodeType === 1 ? container : container.parentElement;
+        const section = host && host.closest ? host.closest(SECTIONS) : null;
+        if (!section) return null;
+        const index = sectionIndex(section);
+        const data = dataFor(index);
+        if (!data || data.stale) return null;
+        const point = document.createRange();
+        point.setStart(container, offset);
+        point.collapse(true);
+        for (const entry of data.table) {
+          // Spoken math has no offsets inside it, so any point in it is its start.
+          if (entry.atomic ? entry.node.contains(container) : entry.node === container) {
+            return { sectionIndex: index, offset: entry.start + (entry.atomic ? 0 : Math.min(offset, entry.end - entry.start)) };
+          }
+          // Otherwise the point is in something the voice skips: the next spoken text.
+          if (point.comparePoint(entry.node, 0) >= 0) return { sectionIndex: index, offset: entry.start };
         }
-        return !selection.isCollapsed;
+        return null;
+      }
+
+      window.readerTTSSelectionStart = function () {
+        const selection = window.getSelection();
+        if (!selection || !selection.rangeCount || selection.isCollapsed) return null;
+        const range = selection.getRangeAt(0);
+        return positionOf(range.startContainer, range.startOffset);
+      };
+
+      function covers(range, x, y) {
+        return [...range.getClientRects()].some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+      }
+
+      // What is under a point, for "Read Aloud from Here": whether it is inside the live
+      // selection, its exact position, and the word there with its surroundings as a fallback.
+      window.readerTTSOffsetAt = function (x, y) {
+        const selection = window.getSelection();
+        if (selection && selection.rangeCount && !selection.isCollapsed && selection.toString().trim()
+            && covers(selection.getRangeAt(0), x, y)) return { inSelection: true };
+        const caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+        if (!caret) return null;
+        const node = caret.startContainer;
+        let offset = caret.startOffset;
+        const value = node.nodeType === 3 ? node.nodeValue || "" : "";
+        // The caret snaps to the nearer edge, so a click on the right half of a word's
+        // last letter lands after the word. Step back onto the letter under the pointer.
+        if (value && offset > 0) {
+          const letter = document.createRange();
+          letter.setStart(node, offset - 1);
+          letter.setEnd(node, offset);
+          if (covers(letter, x, y)) offset -= 1;
+        }
+        const position = positionOf(node, offset);
+        const host = node.nodeType === 1 ? node : node.parentElement;
+        const section = host && host.closest ? host.closest(SECTIONS) : null;
+        const sectionNumber = position ? position.sectionIndex : (section ? sectionIndex(section) : null);
+        let from = offset, to = offset;
+        while (from > 0 && !/\s/.test(value[from - 1])) from -= 1;
+        while (to < value.length && !/\s/.test(value[to])) to += 1;
+        return {
+          inSelection: false, position, sectionIndex: sectionNumber,
+          text: value.slice(from, to), prefix: value.slice(Math.max(0, from - 40), from), suffix: value.slice(to, to + 40)
+        };
       };
 
       // Scrolls the user does themselves detach follow-text. The bridge's own smooth
@@ -383,8 +465,14 @@ enum WebTTSScript {
       }, { passive: true });
       window.addEventListener("resize", () => {
         window.__readerTTSProgrammaticUntil = Math.max(window.__readerTTSProgrammaticUntil, performance.now() + 300);
-        if (!hasHighlights && active) paintFallback(active);
+        scheduleRepaint();
       });
+      // The rects are positioned once, so repaint when the text under them moves: a reflow,
+      // a late image or font, or a scrolling table or code block.
+      if (window.ResizeObserver) new ResizeObserver(scheduleRepaint).observe(document.body);
+      if (document.fonts) document.fonts.addEventListener("loadingdone", scheduleRepaint);
+      document.addEventListener("load", scheduleRepaint, true);
+      document.addEventListener("scroll", event => { if (event.target !== document) scheduleRepaint(); }, { capture: true, passive: true });
     })();
     """#
 }

@@ -332,7 +332,8 @@ enum WebAnnotationScript {
           const to = context.text.indexOf("\n", context.end);
           sentence = context.text.slice(from, to < 0 ? context.text.length : to).trim() || text;
         }
-        return { text, index, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, prefix, suffix, sentence, cfi: section && section.dataset.anchor ? "mdloc(s=" + index + ",a=" + section.dataset.anchor + ",o=" + offset + ",e=" + (offset + text.length) + ")" : "epubcfi(/6/" + ((index + 1) * 2) + "!/4,/1:" + start + ",/1:" + (start + text.length) + ")" };
+        const tts = window.readerTTSSelectionStart ? window.readerTTSSelectionStart() : null;
+        return { text, index, tts, rect: { x: box.left, y: box.top, width: box.width, height: box.height }, prefix, suffix, sentence, cfi: section && section.dataset.anchor ? "mdloc(s=" + index + ",a=" + section.dataset.anchor + ",o=" + offset + ",e=" + (offset + text.length) + ")" : "epubcfi(/6/" + ((index + 1) * 2) + "!/4,/1:" + start + ",/1:" + (start + text.length) + ")" };
       };
     })();
     """#

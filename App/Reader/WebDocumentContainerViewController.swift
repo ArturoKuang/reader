@@ -527,19 +527,25 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
             DispatchQueue.main.async {
                 if let self, let object = result as? [String: Any], let text = object["text"] as? String, !text.isEmpty {
                     if let index = self.integer(object["index"]) { self.applySection(index) }
-                    self.session.selection = SelectionContext(
-                        text: text,
-                        cfi: object["cfi"] as? String,
-                        section: self.session.sectionTitle,
-                        prefix: object["prefix"] as? String ?? "",
-                        suffix: object["suffix"] as? String ?? "",
-                        sentence: object["sentence"] as? String ?? text,
-                        rects: []
-                    )
+                    self.session.selection = self.selectionContext(object, text: text)
                 }
                 completion()
             }
         }
+    }
+
+    /// What `window.readerSelection()` reports, for the session.
+    private func selectionContext(_ object: [String: Any], text: String) -> SelectionContext {
+        SelectionContext(
+            text: text,
+            cfi: object["cfi"] as? String,
+            section: session.sectionTitle,
+            prefix: object["prefix"] as? String ?? "",
+            suffix: object["suffix"] as? String ?? "",
+            sentence: object["sentence"] as? String ?? text,
+            rects: [],
+            ttsStart: ttsPosition(object["tts"])
+        )
     }
 
     func reveal(_ position: ReadingPosition) {
@@ -901,15 +907,7 @@ final class WebDocumentContainerViewController: NSViewController, WKScriptMessag
         }
         guard let text = body["text"] as? String else { return }
         if let index = integer(body["index"]) { applySection(index) }
-        session.selection = SelectionContext(
-            text: text,
-            cfi: body["cfi"] as? String,
-            section: session.sectionTitle,
-            prefix: body["prefix"] as? String ?? "",
-            suffix: body["suffix"] as? String ?? "",
-            sentence: body["sentence"] as? String ?? text,
-            rects: []
-        )
+        session.selection = selectionContext(body, text: text)
         if let webView, let rect = cssSelectionRect(body["rect"], in: webView) {
             lastSelectionRect = rect
             if session.settings.showSelectionBar {

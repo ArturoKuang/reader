@@ -76,6 +76,10 @@ extension PDFContainerViewController: TTSDocumentBridge {
         cancelTTSScrollAnimation()
     }
 
+    func clearTTSSelection() {
+        pdfView.clearSelection()
+    }
+
     func scrollToActiveTTSHighlight(animated: Bool) {
         revealTTSHighlight(.recenter, animated: animated)
     }
@@ -93,6 +97,46 @@ extension PDFContainerViewController: TTSDocumentBridge {
     /// PDF pages stay white, so the pill only follows the window's appearance.
     var preferredTTSAppearanceIsDark: Bool {
         view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    // MARK: Read from here
+
+    /// Reads from the selection if the point is inside it, otherwise from the word at the point.
+    /// A selection somewhere else is never reused.
+    func readAloud(at point: NSPoint) {
+        guard let window = view.window?.windowController as? ReaderWindowController else { return }
+        if let selection = pdfView.currentSelection, hasActiveSelection, contains(selection, point: point) {
+            captureSelection(showBar: false)
+            if let context = session.selection { return window.startReading(from: context, in: self) }
+        }
+        guard let document = pdfView.document, let page = pdfView.page(for: point, nearest: true),
+              let word = page.selectionForWord(at: pdfView.convert(point, to: page)),
+              let text = word.string, text.contains(where: { !$0.isWhitespace }) else {
+            return window.startReading(.viewport, in: self, key: nil)
+        }
+        let pageIndex = document.index(for: page)
+        let position = ttsPosition(of: word)
+        let anchor = TTSStartAnchor.position(
+            pageOrSection: pageIndex, utf16Offset: position?.utf16Offset,
+            fallback: TTSQuoteAnchor(text: text, pageOrSection: pageIndex)
+        )
+        window.startReading(anchor, in: self, key: TTSStartKey(pane: ObjectIdentifier(self), position: position, text: text))
+    }
+
+    /// Where a selection starts in its page's text. `PDFPage.characterIndex(at:)` is not
+    /// used: it skips the line breaks that `string` contains, so it drifts down the page.
+    func ttsPosition(of selection: PDFSelection) -> TTSTextPosition? {
+        guard let document = pdfView.document, let page = selection.pages.first,
+              selection.numberOfTextRanges(on: page) > 0, let selected = selection.string, let text = page.string,
+              let offset = TTSStartResolver.verifiedOffset(selection.range(at: 0, on: page).location, of: selected, in: text)
+        else { return nil }
+        return TTSTextPosition(pageOrSection: document.index(for: page), utf16Offset: offset)
+    }
+
+    private func contains(_ selection: PDFSelection, point: NSPoint) -> Bool {
+        selection.selectionsByLine().contains { line in
+            line.pages.contains { pdfView.convert(line.bounds(for: $0), from: $0).insetBy(dx: -2, dy: -2).contains(point) }
+        }
     }
 
     // MARK: Scrolling
