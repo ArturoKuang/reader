@@ -469,7 +469,7 @@ final class ReaderSession: ObservableObject {
                 guard let document = PDFDocument(data: data) else { return nil }
                 var pages: [BookPage] = []
                 pages.reserveCapacity(document.pageCount)
-                let sections = Self.sectionByPage(outline: capturedOutline, count: document.pageCount)
+                let sections = WordPositionResolver.sectionByPage(outline: capturedOutline, count: document.pageCount)
                 for index in 0..<document.pageCount {
                     if Task.isCancelled { return nil }
                     let string = document.page(at: index)?.string ?? ""
@@ -508,29 +508,6 @@ final class ReaderSession: ObservableObject {
                 ]
             )
         }
-    }
-
-    static func sectionByPage(outline: [OutlineRow], count: Int) -> [String?] {
-        var sections = [String?](repeating: nil, count: count)
-        var current: String?
-        var cursor = 0
-        let sorted = outline.compactMap { row -> (Int, String)? in
-            guard let page = row.page else { return nil }
-            return (page, row.title)
-        }.sorted { $0.0 < $1.0 }
-        for (page, title) in sorted {
-            let start = max(page - 1, 0)
-            while cursor < start && cursor < count {
-                sections[cursor] = current
-                cursor += 1
-            }
-            current = title
-        }
-        while cursor < count {
-            sections[cursor] = current
-            cursor += 1
-        }
-        return sections
     }
 
     private static func outline(of document: PDFDocument?) -> [OutlineRow] {

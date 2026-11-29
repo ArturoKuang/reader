@@ -70,6 +70,36 @@ public enum WordStore {
         word.trimmingCharacters(in: trimCharacterSet).lowercased()
     }
 
+    /// Best available definition text for display or export, falling back to the AI
+    /// plain-language explanation when `definition` is blank or an old placeholder.
+    public static func effectiveDefinition(for word: WordEntry) -> String {
+        let trimmed = word.definition.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && trimmed != "No dictionary entry." {
+            return trimmed
+        }
+        return word.explanation?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// Maps Obsidian vault vocabulary entries into `WordEntry` rows for the session.
+    public static func fromVault(_ entries: [VocabEntry]) -> [WordEntry] {
+        entries.map { entry in
+            WordEntry(
+                id: entry.readerOwned ? entry.id : "hand_\(entry.word.lowercased())",
+                word: entry.word,
+                definition: entry.meaning,
+                explanation: entry.plainLanguage,
+                lookups: [LookupEntry(
+                    id: "l_\(entry.id)",
+                    page: entry.page,
+                    section: entry.chapter.map { "Chapter \($0)" },
+                    quote: entry.word,
+                    sentence: entry.bookContext,
+                    date: entry.added
+                )]
+            )
+        }
+    }
+
     private static func replace(_ words: inout [WordEntry], _ entry: WordEntry) {
         if let index = words.firstIndex(where: { normalize($0.word) == normalize(entry.word) }) {
             words[index] = entry

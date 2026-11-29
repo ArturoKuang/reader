@@ -283,7 +283,7 @@ struct SettingsView: View {
                     keyStatus = "Ready (\(provider.label))"
                 }
             } catch {
-                let message = (error as? AIError)?.userMessage ?? (error as? ReaderFailure)?.message ?? error.localizedDescription
+                let message = AIError.displayMessage(for: error)
                 await MainActor.run {
                     keyStatus = message
                 }

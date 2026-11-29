@@ -101,7 +101,7 @@ struct WordsBrowser: View {
                         rows.append(WordRow(
                             id: "\(entry.bookPath)::\(word.id)",
                             word: word.word,
-                            definition: ReaderSession.effectiveDefinition(for: word),
+                            definition: WordStore.effectiveDefinition(for: word),
                             sentence: lookup?.sentence ?? "",
                             book: entry.title,
                             location: location,

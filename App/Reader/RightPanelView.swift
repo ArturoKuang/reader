@@ -299,7 +299,7 @@ struct WordList: View {
                         }
                         Divider()
                         Button("Copy Word & Definition") {
-                            let def = ReaderSession.effectiveDefinition(for: word)
+                            let def = WordStore.effectiveDefinition(for: word)
                             copy(def.isEmpty ? word.word : "\(word.word): \(def)")
                         }
                         Button("Copy with Sentence") { copy("\(word.word) — \(word.lookups.first?.sentence ?? "")") }
@@ -334,7 +334,7 @@ struct WordList: View {
     @ViewBuilder
     private func wordRowView(_ word: WordEntry) -> some View {
         let isExpanded = expandedWords.contains(word.id)
-        let definition = ReaderSession.effectiveDefinition(for: word)
+        let definition = WordStore.effectiveDefinition(for: word)
         let explanation = word.explanation?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let hasDistinctExplanation = !explanation.isEmpty && explanation.caseInsensitiveCompare(definition) != .orderedSame
         let sentence = word.lookups.first?.sentence.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -515,7 +515,7 @@ struct WordList: View {
 
     private var ordered: [WordEntry] {
         var rows = session.words.filter { word in
-            let def = ReaderSession.effectiveDefinition(for: word)
+            let def = WordStore.effectiveDefinition(for: word)
             let explanation = word.explanation ?? ""
             let sentence = word.lookups.first?.sentence ?? ""
             let matchesQuery = query.isEmpty
