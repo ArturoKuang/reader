@@ -6,6 +6,7 @@ extension ReaderWindowController {
     var isTTSPresented: Bool { tts.state.isPresented }
 
     func configureReadAloud() {
+        readingPanes.forEach(watchReadAloudContent)
         pointReadAloudAtActivePane()
         tts.onToast = { [weak self] text in self?.session.showToast(text) }
         tts.onStateChange = { [weak self] state in self?.renderReadAloud(state) }
@@ -23,15 +24,17 @@ extension ReaderWindowController {
         }
     }
 
+    /// Every pane added to the window reports when the text being read changes underneath it.
+    func watchReadAloudContent(of pane: ReadingPane) {
+        pane.web?.onTTSContentInvalidated = { [weak self, weak web = pane.web] in
+            guard let self, self.tts.isActive, let web, self.tts.bridge === web else { return }
+            self.tts.stop()
+            self.session.showToast("Read Aloud stopped — the document changed")
+        }
+    }
+
     /// Read Aloud follows the active pane. A pane that is playing keeps the voice until it stops.
     func pointReadAloudAtActivePane() {
-        for pane in readingPanes {
-            pane.web?.onTTSContentInvalidated = { [weak self, weak web = pane.web] in
-                guard let self, self.tts.isActive, let web, self.tts.bridge === web else { return }
-                self.tts.stop()
-                self.session.showToast("Read Aloud stopped — the document changed")
-            }
-        }
         guard !tts.isActive else { return }
         tts.bridge = activePaneController
         tts.documentPath = session.bookURL.path
@@ -49,7 +52,9 @@ extension ReaderWindowController {
     }
 
     func updateTTSTheme() {
-        let theme = session.isPDF ? nil : session.package.state.epubTheme
+        // The pill matches the book being read, which need not be in the active pane.
+        let book = readingPanes.first { $0.controller === tts.bridge }?.session ?? session
+        let theme = book.isPDF ? nil : book.package.state.epubTheme
         let resolved: TTSPlayerTheme
         switch theme {
         case "night": resolved = .dark
@@ -107,8 +112,8 @@ extension ReaderWindowController {
     /// Reads from `selection`, which was made in `pane`: by position, with its words as the fallback.
     func startReading(from selection: SelectionContext, in pane: any ReadingPaneContent) {
         let book = readingPanes.first { $0.controller === pane }?.session ?? session
-        // Locator indices are 0-based; Markdown has no page that maps onto its sections.
-        let page = book.isMarkdown ? nil : (book.isPDF ? selection.page : book.page)
+        // Locator indices are 0-based.
+        let page = book.isPDF ? selection.page : (selection.page ?? book.page)
         let quote = TTSQuoteAnchor(
             text: selection.text, prefix: selection.prefix, suffix: selection.suffix,
             pageOrSection: selection.ttsStart?.pageOrSection ?? page.map { $0 - 1 }

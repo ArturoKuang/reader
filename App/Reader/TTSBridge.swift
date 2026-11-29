@@ -5,6 +5,8 @@ import ReaderCore
 /// including the `buildTTSChapters` completion, happen on the main thread.
 @MainActor
 protocol TTSDocumentBridge: AnyObject {
+    /// True while the document cannot yet say what text it has.
+    var isTTSDocumentLoading: Bool { get }
     /// Chapter plans whose locators match the live rendered document.
     func buildTTSChapters(completion: @escaping ([TTSChapterPlan]) -> Void)
     /// The first visible position. `chapterIndex` indexes `chapters`.
@@ -27,6 +29,8 @@ protocol TTSDocumentBridge: AnyObject {
 }
 
 extension TTSDocumentBridge {
+    var isTTSDocumentLoading: Bool { false }
+
     func resolveCurrentTTSViewportStart(in chapters: [TTSChapterPlan], completion: @escaping ((chapterIndex: Int, segmentIndex: Int, utf16Offset: Int)) -> Void) {
         completion(currentTTSViewportStart(in: chapters))
     }

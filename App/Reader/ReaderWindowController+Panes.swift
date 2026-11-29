@@ -81,6 +81,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
         let wide = (window?.frame.width ?? 1000) >= 900
         let pane = Self.makePane(session: current.session, document: current.document, publishes: false)
         readingPanes.append(pane)
+        watchReadAloudContent(of: pane)
         paneHost.addPane(pane.viewController, sideBySide: sideBySide && wide)
         if let pdf = pane.pdf, let active = current.pdf {
             let position = active.currentPosition()
@@ -143,6 +144,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
                 retire(old)
                 let pane = Self.makePane(session: book, document: document, publishes: false)
                 readingPanes[index] = pane
+                watchReadAloudContent(of: pane)
                 paneHost.replace(at: index, with: pane.viewController)
                 releaseIfUnused(old)
             }
@@ -151,6 +153,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
         }
         let pane = Self.makePane(session: book, document: document, publishes: false)
         readingPanes.append(pane)
+        watchReadAloudContent(of: pane)
         let wide = (window?.frame.width ?? 1000) >= 900
         paneHost.addPane(pane.viewController, sideBySide: wide)
         show(position, in: pane)

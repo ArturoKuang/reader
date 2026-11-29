@@ -23,6 +23,10 @@ final class PDFContainerViewController: NSViewController {
     /// The player is open, so scrolls the user makes detach follow-text.
     var ttsSessionActive = false
     var ttsProgrammaticUntil = Date.distantPast
+    /// True only while the bridge is inside its own synchronous scroll call.
+    var isProgrammaticScrolling = false
+    /// Kept so a rebuilt scroll view gets the player's padding back.
+    var ttsBottomInset: CGFloat = 0
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     var ttsFollowPlanner = TTSFollowPlanner()
     var ttsScrollSpring = TTSScrollSpring()
@@ -143,6 +147,17 @@ final class PDFContainerViewController: NSViewController {
         pdfView.session = session
         pdfView.prepareSelection = { [weak self] in self?.captureSelection(showBar: false) }
         pdfView.onReadAloud = { [weak self] point in self?.readAloud(at: point) }
+        pdfView.isTTSActive = { [weak self] in self?.ttsSessionActive ?? false }
+        pdfView.onTTSMouseDown = { [weak self] in
+            self?.cancelTTSScrollAnimation()
+            self?.dismissSelectionBar()
+        }
+        pdfView.onTTSClickSeek = { [weak self] point in
+            self?.dismissSelectionBar()
+            // A click on blank paper must not restart from the top of the view.
+            self?.readAloud(at: point, fallingBackToViewport: false)
+        }
+        pdfView.containsSelectionAt = { [weak self] point in self?.selectionContains(point) ?? false }
         NotificationCenter.default.addObserver(self, selector: #selector(visiblePagesChanged), name: .PDFViewVisiblePagesChanged, object: pdfView)
         pdfView.beginFind = { [weak self] in self?.toggleFind() }
         pdfView.onPageDrawn = { [weak self] in self?.emitFirstDrawnIfNeeded() }
@@ -237,7 +252,9 @@ final class PDFContainerViewController: NSViewController {
 
     /// PDFKit can rebuild its scroll views, so this follows the current one.
     private func observeScrollClip() {
-        guard observesScrolling, let clip = enclosingScrollClip(in: pdfView), clip !== observedClip else { return }
+        guard observesScrolling, let clip = enclosingScrollClip(in: pdfView) else { return }
+        if ttsBottomInset > 0 { applyTTSBottomInset(to: clip) }
+        guard clip !== observedClip else { return }
         let center = NotificationCenter.default
         if let old = observedClip {
             center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
@@ -382,10 +399,18 @@ final class PDFContainerViewController: NSViewController {
         let index = document.index(for: page)
         guard index != NSNotFound else { return }
         let number = index + 1
-        let section = session.outline.last { ($0.page ?? 0) <= number }?.title
-        session.updatePage(number, count: document.pageCount, section: section)
+        session.updatePage(number, count: document.pageCount, section: outlineTitle(atPage: number))
         session.rememberZoom(Double(pdfView.scaleFactor), fit: lockedFit ?? session.fitMode)
         session.rememberScroll(currentPosition())
+    }
+
+    /// The last outline entry at or before `number`. Entries without a page never match.
+    private func outlineTitle(atPage number: Int) -> String? {
+        session.outline.last { row in row.page.map { $0 <= number } ?? false }?.title
+    }
+
+    private func dismissSelectionBar() {
+        (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
     }
 
     private func storeZoom(_ scale: CGFloat, fit: FitMode) {
@@ -476,17 +501,26 @@ final class PDFContainerViewController: NSViewController {
         storeZoom(pdfView.scaleFactor, fit: .custom)
     }
 
-    func nextPage() { pdfView.goToNextPage(nil) }
-    func previousPage() { pdfView.goToPreviousPage(nil) }
+    func nextPage() {
+        noteUserNavigation()
+        pdfView.goToNextPage(nil)
+    }
+
+    func previousPage() {
+        noteUserNavigation()
+        pdfView.goToPreviousPage(nil)
+    }
 
     func goBack() -> Bool {
         guard pdfView.canGoBack else { return false }
+        noteUserNavigation()
         pdfView.goBack(nil)
         return true
     }
 
     func goForward() -> Bool {
         guard pdfView.canGoForward else { return false }
+        noteUserNavigation()
         pdfView.goForward(nil)
         return true
     }
@@ -596,7 +630,7 @@ final class PDFContainerViewController: NSViewController {
         let copy = selection.copy() as? PDFSelection
         copy?.extendForLineBoundaries()
         let snippet = copy?.string ?? selection.string ?? session.findQuery
-        let section = session.outline.last { ($0.page ?? 0) <= page }?.title ?? ""
+        let section = outlineTitle(atPage: page) ?? ""
         return SearchHit(id: index, page: page, snippet: snippet, section: section)
     }
 
@@ -624,6 +658,7 @@ final class PDFContainerViewController: NSViewController {
 
     private func showCurrentMatch() {
         guard matches.indices.contains(matchIndex) else { return }
+        noteUserNavigation()
         session.searchIndex = matchIndex
         let selection = matches[matchIndex]
         pdfView.setCurrentSelection(selection, animate: true)
@@ -806,6 +841,7 @@ final class PDFContainerViewController: NSViewController {
         guard let document = pdfView.document else { return }
         let index = min(max((position.page ?? 1) - 1, 0), max(document.pageCount - 1, 0))
         guard let page = document.page(at: index) else { return }
+        noteUserNavigation()
         if let zoom = position.zoom {
             pdfView.autoScales = false
             pdfView.scaleFactor = zoom
@@ -891,6 +927,7 @@ final class PDFContainerViewController: NSViewController {
         guard let page = document.page(at: index) else { return }
         applyingJump = true
         defer { applyingJump = false }
+        noteUserNavigation()
         if let rect = unionRect(jump.rects) {
             pdfView.go(to: rect, on: page)
             if flash { flashRect(rect, on: page) }
@@ -902,8 +939,7 @@ final class PDFContainerViewController: NSViewController {
             reveal(ReadingPosition(page: document.index(for: page) + 1, scrollY: jump.scrollY, pdfY: jump.pdfY))
         }
         let number = document.index(for: page) + 1
-        let section = session.outline.last { ($0.page ?? 0) <= number }?.title
-        session.updatePage(number, count: document.pageCount, section: section)
+        session.updatePage(number, count: document.pageCount, section: outlineTitle(atPage: number))
         if didFinishOpeningLayout {
             stickJump = nil
         }
@@ -992,8 +1028,7 @@ final class PDFContainerViewController: NSViewController {
                 return
             }
         }
-        let section = session.outline.last { ($0.page ?? 0) <= number }?.title
-        session.updatePage(number, count: document.pageCount, section: section)
+        session.updatePage(number, count: document.pageCount, section: outlineTitle(atPage: number))
         session.rememberScroll(currentPosition())
         overlay.needsLayout = true
     }
@@ -1074,9 +1109,26 @@ final class ReaderPDFView: PDFView {
     var onReadAloud: ((NSPoint) -> Void)?
     var beginFind: (() -> Void)?
     var onPageDrawn: (() -> Void)?
+    /// While Read Aloud is open on this pane, a plain click seeks instead of selecting.
+    var isTTSActive: (() -> Bool)?
+    var onTTSMouseDown: (() -> Void)?
+    var onTTSClickSeek: ((NSPoint) -> Void)?
+    var containsSelectionAt: ((NSPoint) -> Bool)?
+    private static let ttsClickSlop: CGFloat = 6
+    /// Recorded on mouse down, because following a link changes what is under the pointer.
+    private var pressedOnLink = false
 
     override func mouseDown(with event: NSEvent) {
-        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        mouseDownPoint = point
+        pressedOnLink = areaOfInterest(for: point).contains(.linkArea)
+        if isTTSActive?() == true {
+            // First, so the page cannot scroll underneath the pointer.
+            onTTSMouseDown?()
+            // PDFKit would extend a retained selection anchor into a whole passage.
+            let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
+            if event.clickCount == 1, modifiers.isEmpty || modifiers == .shift { clearSelection() }
+        }
         super.mouseDown(with: event)
     }
 
@@ -1084,8 +1136,16 @@ final class ReaderPDFView: PDFView {
         super.mouseUp(with: event)
         let point = convert(event.locationInWindow, from: nil)
         defer { mouseDownPoint = nil }
+        let listening = isTTSActive?() == true
         // A drag that selected text is a selection, even when it began or ended on a highlight.
-        let dragged = mouseDownPoint.map { hypot(point.x - $0.x, point.y - $0.y) > Self.clickSlop } ?? false
+        let slop = listening ? Self.ttsClickSlop : Self.clickSlop
+        let dragged = mouseDownPoint.map { hypot(point.x - $0.x, point.y - $0.y) > slop } ?? false
+        if listening, !dragged, !pressedOnLink, event.clickCount == 1 {
+            clearSelection()
+            session?.selection = nil
+            onTTSClickSeek?(point)
+            return
+        }
         let selecting = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if !dragged, !selecting, let id = highlightIDAt?(point) {
             onOpenHighlight?(id, event.modifierFlags.contains(.option))
@@ -1107,9 +1167,11 @@ final class ReaderPDFView: PDFView {
         let menu = NSMenu()
         let point = convert(event.locationInWindow, from: nil)
         if highlightIDAt?(point) != nil { return nil }
-        prepareSelection?()
-        guard let session, let text = session.selection?.text, !text.isEmpty else {
-            // No selection: read from the word under the pointer.
+        // A selection somewhere else on screen does not belong to this click.
+        let onSelection = containsSelectionAt?(point) == true
+        if onSelection { prepareSelection?() }
+        guard onSelection, let session, let text = session.selection?.text, !text.isEmpty else {
+            // No selection here: read from the word under the pointer.
             let base = super.menu(for: event) ?? NSMenu()
             if !base.items.isEmpty { base.addItem(.separator()) }
             base.addItem(readAloudItem(at: point))
