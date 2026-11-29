@@ -22,6 +22,8 @@ struct SyncStatusChipView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(AccessibilityID.syncStatusChip)
+        .accessibilityLabel("Sync status: \(chipLabel)")
         .help(tooltipText)
         .sheet(isPresented: $showingConflictReview) {
             ConflictReviewView()
@@ -30,6 +32,7 @@ struct SyncStatusChipView: View {
             statusPopover
                 .padding(14)
                 .frame(width: 280)
+                .accessibilityIdentifier(AccessibilityID.syncStatusPopover)
         }
     }
 
@@ -78,18 +81,22 @@ struct SyncStatusChipView: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("Check again") { Task { await controller.checkAgain() } }
+                    .accessibilityIdentifier(AccessibilityID.syncCheckAgainButton)
                     .help("Check whether TailDrive storage has space available")
             } else if controller.status.state == .error {
                 Button("Retry") { Task { await controller.retry() } }
+                    .accessibilityIdentifier(AccessibilityID.syncRetryButton)
                     .help("Retry syncing with TailDrive")
             } else if controller.status.state == .conflict {
                 Button("Review versions") {
                     popoverVisible = false
                     showingConflictReview = true
                 }
+                .accessibilityIdentifier(AccessibilityID.syncReviewConflictsButton)
                 .help("Open conflict review to pick which version to keep")
             } else {
                 Button("Sync Now") { Task { await controller.syncNow() } }
+                    .accessibilityIdentifier(AccessibilityID.syncNowButton)
                     .help("Push local changes and pull updates now")
             }
         }

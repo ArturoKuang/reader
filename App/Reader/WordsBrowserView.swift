@@ -28,6 +28,8 @@ struct WordsBrowser: View {
             HStack(spacing: 10) {
                 TextField("Search words or definitions", text: $query)
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier(AccessibilityID.wordsSearchField)
+                    .accessibilityLabel("Search words or definitions")
                 Picker("Book", selection: $book) {
                     Text("All books").tag("All")
                     ForEach(Array(Set(books.map(\.title))).sorted(), id: \.self) { title in
@@ -57,6 +59,7 @@ struct WordsBrowser: View {
                     .tag(row.id)
                 }
                 .frame(minWidth: 280)
+                .accessibilityIdentifier(AccessibilityID.wordsList)
                 if let row = rows.first(where: { $0.id == selected }) ?? rows.first {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(row.word).font(.largeTitle)
@@ -87,6 +90,7 @@ struct WordsBrowser: View {
                 .padding(8)
             }
         }
+        .accessibilityIdentifier(AccessibilityID.wordsBrowser)
         .task {
             let entries = books
             let fs = AppEnvironment.current.fs

@@ -14,6 +14,8 @@ struct AnnotationBrowser: View {
             VStack(alignment: .leading, spacing: 6) {
                 TextField("Search notes…", text: $session.annotationQuery)
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier(AccessibilityID.annotationSearchField)
+                    .accessibilityLabel("Search notes")
                 Menu {
                     Section("Show") {
                         Button("All") { session.annotationFilter = .all }
@@ -33,6 +35,8 @@ struct AnnotationBrowser: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize(horizontal: true, vertical: false)
+                .accessibilityIdentifier(AccessibilityID.annotationFilterMenu)
+                .accessibilityLabel("Filter and sort annotations")
                 .help("Filter and sort highlights and notes")
             }
             .padding(.horizontal, 12)
@@ -117,9 +121,11 @@ struct AnnotationBrowser: View {
                     return .ignored
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier(AccessibilityID.annotationList)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityIdentifier(AccessibilityID.annotationBrowser)
         .onAppear {
             suppressJump = true
             if session.annotationSelection.isEmpty, let nearest = AnnotationIndex.nearest(session.annotations, to: session.page) {
@@ -252,6 +258,7 @@ struct AnnotationBrowser: View {
     private var selectionActions: some View {
         HStack(spacing: 10) {
             Button("Delete") { session.deleteSelectedAnnotations() }
+                .accessibilityIdentifier(AccessibilityID.annotationDeleteSelected)
                 .help("Delete all selected highlights and notes")
             Menu("Recolor") {
                 ForEach(1...6, id: \.self) { color in

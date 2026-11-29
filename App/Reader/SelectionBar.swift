@@ -192,6 +192,8 @@ private final class SelectionChrome: NSView {
         let content = row.fittingSize
         preferredSize = NSSize(width: content.width + 2 * size.padding, height: content.height + 8 + arrowHeight)
         super.init(frame: NSRect(origin: .zero, size: preferredSize))
+        setAccessibilityIdentifier(AccessibilityID.selectionBar)
+        setAccessibilityLabel("Selection actions")
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
@@ -268,6 +270,8 @@ private final class SelectionChrome: NSView {
             }
             let name = "Highlight \(HighlightCallout.name(for: color).capitalized)"
             swatch.toolTip = name
+            swatch.setAccessibilityIdentifier(AccessibilityID.highlightColor(color))
+            swatch.setAccessibilityLabel(name)
             swatch.target = target
             swatch.action = #selector(SelectionBarController.colorClicked(_:))
             views.append(swatch)
@@ -277,23 +281,27 @@ private final class SelectionChrome: NSView {
             remove.tag = 0
             remove.removeStyle = true
             remove.toolTip = "Remove Highlight"
+            remove.setAccessibilityIdentifier(AccessibilityID.highlightRemove)
+            remove.setAccessibilityLabel("Remove Highlight")
             remove.target = target
             remove.action = #selector(SelectionBarController.colorClicked(_:))
             views.append(remove)
         }
         views.append(DividerLine(frame: NSRect(x: 0, y: 0, width: size.divider, height: 24)))
-        let actions: [(String, String, String, Selector)] = [
-            ("note.text", "Note", "Add Note (⇧⌘N)", #selector(SelectionBarController.noteClicked(_:))),
-            ("character.book.closed", "Look Up", "Look Up Word (⌃⌘D)", #selector(SelectionBarController.lookUpClicked(_:))),
-            ("sparkles", "Ask AI", "Ask AI about Selection (⌘K)", #selector(SelectionBarController.askClicked(_:))),
-            ("speaker.wave.2", "Listen", "Read from Here (⌥⌘R)", #selector(SelectionBarController.listenClicked(_:))),
-            ("doc.on.doc", "Copy", "Copy Selection (⌘C)", #selector(SelectionBarController.copyClicked(_:))),
+        let actions: [(String, String, String, String, Selector)] = [
+            ("note.text", "Note", "Add Note (⇧⌘N)", AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
+            ("character.book.closed", "Look Up", "Look Up Word (⌃⌘D)", AccessibilityID.selectionLookupButton, #selector(SelectionBarController.lookUpClicked(_:))),
+            ("sparkles", "Ask AI", "Ask AI about Selection (⌘K)", AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
+            ("speaker.wave.2", "Listen", "Read from Here (⌥⌘R)", AccessibilityID.selectionListenButton, #selector(SelectionBarController.listenClicked(_:))),
+            ("doc.on.doc", "Copy", "Copy Selection (⌘C)", AccessibilityID.selectionCopyButton, #selector(SelectionBarController.copyClicked(_:))),
         ]
         for action in actions {
             let button = BarButton(symbol: action.0, title: action.1, showsTitle: size.showsTitles, iconWidth: size.iconButton)
             button.toolTip = action.2
+            button.setAccessibilityIdentifier(action.3)
+            button.setAccessibilityLabel(action.1)
             button.target = target
-            button.action = action.3
+            button.action = action.4
             views.append(button)
         }
         return Row(views: views)
@@ -351,8 +359,9 @@ final class SwatchControl: NSControl {
     override var intrinsicContentSize: NSSize { NSSize(width: side, height: side) }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { toolTip }
+    override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? toolTip }
     override func accessibilityValue() -> Any? { checked ? 1 : 0 }
+    override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
     override var focusRingMaskBounds: NSRect { bounds }
@@ -445,7 +454,8 @@ private final class BarButton: NSControl {
     override var fittingSize: NSSize { frame.size }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { toolTip ?? titleText }
+    override func accessibilityLabel() -> String? { super.accessibilityLabel() ?? toolTip ?? titleText }
+    override func accessibilityPerformPress() -> Bool { sendAction(action, to: target) }
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
     override var focusRingMaskBounds: NSRect { bounds }

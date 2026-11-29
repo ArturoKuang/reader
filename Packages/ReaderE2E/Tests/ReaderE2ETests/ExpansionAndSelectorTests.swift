@@ -245,4 +245,41 @@ final class ExpansionAndSelectorTests: XCTestCase {
         let hier = try ReaderFlowCLI.parseArguments(["hierarchy", "--socket", "/private/tmp/e2e.sock", "--json"])
         XCTAssertEqual(hier, .hierarchy(HierarchyOptions(socketPath: "/private/tmp/e2e.sock", window: nil, json: true)))
     }
+
+    func testCorpusManifestDecodesMixedStringAndObjectTOCEntries() throws {
+        let json = """
+        {
+          "version": 1,
+          "books": [
+            {
+              "id": "pdf-outline",
+              "file": "small/outline.pdf",
+              "format": "pdf",
+              "tier": "S",
+              "platforms": ["mac"],
+              "expect": {
+                "opens": true,
+                "pages": 6,
+                "toc": ["Chapter 1", {"title": "Section 1.1", "depth": 1}, {"title": "Section 1.2", "depth": 1}]
+              }
+            }
+          ]
+        }
+        """
+        let manifest = try CorpusManifest.parse(data: Data(json.utf8), rootDirectory: "/corpus")
+        XCTAssertEqual(manifest.books.count, 1)
+        XCTAssertEqual(manifest.books[0].expect?.toc, ["Chapter 1", "Section 1.1", "Section 1.2"])
+    }
+
+    func testPrepareSessionKeepsUnixSocketPathWithinSunPathLimit() throws {
+        let launcher = IsolatedAppLauncher(appBundlePath: "/nonexistent/Reader.app")
+        let session = try launcher.prepareSession(
+            label: "very-long-flow-name-highlight-save-reopen-pdf-text-10p-application-support-fallback",
+            book: nil,
+            corpusRoot: "/corpus",
+            storage: .sidecar
+        )
+        defer { launcher.cleanup(session: session, keepEvidence: false) }
+        XCTAssertLessThan(session.socketPath.utf8.count, 103, "Unix socket path exceeded sockaddr_un.sun_path limit: \(session.socketPath)")
+    }
 }

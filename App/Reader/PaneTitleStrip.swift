@@ -43,6 +43,8 @@ final class PaneTitleStrip: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityIdentifier(AccessibilityID.findBar)
+        setAccessibilityLabel("Find bar")
 
         findField.controlSize = .small
         findField.font = .systemFont(ofSize: 12)
@@ -51,18 +53,21 @@ final class PaneTitleStrip: NSView {
         findField.sendsWholeSearchString = false
         findField.placeholderString = "Find in book"
         findField.toolTip = "Search text in this book"
+        findField.setAccessibilityIdentifier(AccessibilityID.findField)
+        findField.setAccessibilityLabel("Find in book")
         findField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         findField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         countLabel.font = .systemFont(ofSize: 11)
         countLabel.textColor = .secondaryLabelColor
         countLabel.alignment = .right
+        countLabel.setAccessibilityIdentifier(AccessibilityID.findCountLabel)
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        configureButton(previousButton, symbol: "chevron.up", label: "Previous Match", tip: "Previous Match (⇧⌘G)", action: #selector(previousClicked))
-        configureButton(nextButton, symbol: "chevron.down", label: "Next Match", tip: "Next Match (⌘G)", action: #selector(nextClicked))
-        configureButton(closeButton, symbol: "xmark", label: "Close Find Bar", tip: "Close Find Bar (Esc)", action: #selector(closeClicked))
+        configureButton(previousButton, symbol: "chevron.up", label: "Previous Match", tip: "Previous Match (⇧⌘G)", id: AccessibilityID.findPreviousButton, action: #selector(previousClicked))
+        configureButton(nextButton, symbol: "chevron.down", label: "Next Match", tip: "Next Match (⌘G)", id: AccessibilityID.findNextButton, action: #selector(nextClicked))
+        configureButton(closeButton, symbol: "xmark", label: "Close Find Bar", tip: "Close Find Bar (Esc)", id: AccessibilityID.findCloseButton, action: #selector(closeClicked))
 
         let line = NSBox()
         line.boxType = .separator
@@ -137,12 +142,14 @@ final class PaneTitleStrip: NSView {
         countLabel.isHidden = !isFindVisible || !active || text.isEmpty
     }
 
-    private func configureButton(_ button: NSButton, symbol: String, label: String, tip: String, action: Selector) {
+    private func configureButton(_ button: NSButton, symbol: String, label: String, tip: String, id: String, action: Selector) {
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         button.bezelStyle = .accessoryBarAction
         button.isBordered = false
         button.toolTip = tip
+        button.setAccessibilityIdentifier(id)
+        button.setAccessibilityLabel(label)
         button.target = self
         button.action = action
     }

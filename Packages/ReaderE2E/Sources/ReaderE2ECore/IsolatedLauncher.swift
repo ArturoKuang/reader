@@ -194,7 +194,9 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         let fm = FileManager.default
         let stamp = Self.timestampStamp()
         let safeLabel = label.replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "-", options: .regularExpression)
-        let dirName = "reader-e2e-\(safeLabel)-\(stamp)-\(UUID().uuidString.prefix(6))"
+        // Keep scratchDir short so `<scratchDir>/e2e.sock` stays well within macOS's 103-byte sockaddr_un.sun_path limit.
+        let shortLabel = String(safeLabel.prefix(20))
+        let dirName = "r-e2e-\(shortLabel)-\(stamp)-\(UUID().uuidString.prefix(6))"
         let rawScratch = URL(fileURLWithPath: tmpRoot).appendingPathComponent(dirName)
         try fm.createDirectory(at: rawScratch, withIntermediateDirectories: true)
         let scratchDir = Self.canonicalRealPath(rawScratch.path)

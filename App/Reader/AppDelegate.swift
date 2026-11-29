@@ -33,11 +33,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if env.allowsCLIDiscovery {
             SettingsStore.autoConfigureCLIsInBackground()
         }
+        #if READER_E2E
+        E2ESocketServer.shared.startIfConfigured()
+        #endif
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if READER_E2E
+        E2ESocketServer.shared.stop()
+        #endif
         // Write every open note before sync stops and a staged update replaces the app.
         for case let document as ReaderDocument in NSDocumentController.shared.documents {
             document.flushForTermination()

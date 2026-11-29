@@ -10,12 +10,17 @@ struct RightPanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             Picker("Panel", selection: $session.panelTab) {
                 Text("Notes \(session.annotations.count)").tag(PanelTab.notes)
+                    .accessibilityIdentifier(AccessibilityID.inspectorTabNotes)
                 Text("Words \(session.words.count)").tag(PanelTab.words)
+                    .accessibilityIdentifier(AccessibilityID.inspectorTabWords)
                 Text("Ask AI").tag(PanelTab.askAI)
+                    .accessibilityIdentifier(AccessibilityID.inspectorTabAskAI)
             }
             .pickerStyle(.segmented)
             .padding(8)
             .labelsHidden()
+            .accessibilityIdentifier(AccessibilityID.inspectorPicker)
+            .accessibilityLabel("Inspector tab")
             .help("Switch inspector tab between Notes, Words, and Ask AI")
             Divider()
             switch session.panelTab {
@@ -53,10 +58,13 @@ struct RightPanelView: View {
             }
             ControlGroup {
                 Button("Explain") { session.withSelection { session.ask(purpose: .explainSimply) } }
+                    .accessibilityIdentifier(AccessibilityID.askAIExplainButton)
                     .help("Explain the selected passage in plain language")
                 Button("Summarize") { session.withSelection { session.ask(purpose: .summarizeSection) } }
+                    .accessibilityIdentifier(AccessibilityID.askAISummarizeButton)
                     .help("Summarize the current section")
                 Button("Define Terms") { session.withSelection { session.ask(purpose: .ask("Define the difficult terms in this passage.")) } }
+                    .accessibilityIdentifier(AccessibilityID.askAIDefineButton)
                     .help("Define unfamiliar terms in this passage")
             }
             if session.tutorAvailable {
@@ -126,6 +134,8 @@ struct RightPanelView: View {
                 TextEditor(text: $session.question)
                     .font(.body)
                     .focused($questionFocused)
+                    .accessibilityIdentifier(AccessibilityID.askAIInput)
+                    .accessibilityLabel("Ask AI question")
                     .frame(minHeight: 44, maxHeight: 80)
                     .onKeyPress(keys: [.return], phases: .down) { press in
                         if press.modifiers.contains(.shift) { return .ignored }
@@ -150,6 +160,8 @@ struct RightPanelView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .accessibilityIdentifier(AccessibilityID.askAIProviderPicker)
+                .accessibilityLabel("AI provider")
                 .help("Choose the AI provider for questions")
                 if session.askTarget == .tutor {
                     Text(session.claudeSessionID == nil ? "New session" : "Resumed")
