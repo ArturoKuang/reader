@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { buildNotebookItems, filterNotebook, notebookCounts, type NotebookItem, type NotebookTab } from "../notebook/items";
-import { hasPendingPublish, readShelf } from "../reader/shelfWrites";
+import { mergeSyncedShelf, readShelf } from "../reader/shelfWrites";
 import { ConflictCard } from "../sync/ConflictCard";
 import { useSync } from "../sync/SyncProvider";
 import { wordFromPayload } from "../sync/payload";
@@ -45,9 +45,9 @@ export function NotebookScreen({
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      // Also replays changes journaled before a restart; until they reach the outbox, skip the merge.
+      // Also replays changes journaled before a restart; merge per record so pending edits stay protected.
       const loaded = await readShelf(book.fingerprint, sync);
-      const shelf = hasPendingPublish(book.fingerprint) ? loaded : (sync?.mergeShelf(loaded, book.fingerprint) ?? loaded);
+      const shelf = sync ? mergeSyncedShelf(book.fingerprint, loaded, (current) => sync.mergeShelf(current, book.fingerprint)) : loaded;
       const records = sync?.recordsFor(book.fingerprint) ?? [];
       const conflicts = (sync?.conflicts ?? []).filter((conflict) => conflict.bookId === book.fingerprint || conflict.bookId === book.id);
       const built = buildNotebookItems({

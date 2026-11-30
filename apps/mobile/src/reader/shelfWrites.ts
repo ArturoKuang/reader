@@ -10,8 +10,8 @@ import { parseShelf, shelfKey, type BookShelf } from "./shelf";
  * Invariant: no change ever reaches the outbox after a newer change to the same record, and every
  * change stays journaled until it reaches the outbox or a newer change to that record got there
  * first. That holds across a slow, hung or failing publish, leaving and reopening the book, and
- * the process dying at any step. While anything is journaled, pulled sync copies are not merged
- * over the shelf.
+ * the process dying at any step. While a record is journaled, pulled sync copies never overwrite
+ * that record, while unrelated records in the same book still merge normally.
  *
  * How:
  * - Each change gets a revision, increasing per book. Its sync intent (the records to put or
@@ -227,6 +227,7 @@ async function apply(bookId: string, entry: BookLanes, publisher: ShelfPublisher
 function withTimeout(task: Promise<void>, ms: number): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new PublishTimeout()), ms);
+    (timer as ReturnType<typeof setTimeout> & { unref?: () => void }).unref?.();
     task.then(
       () => {
         clearTimeout(timer);
@@ -355,12 +356,78 @@ export function resumeShelfPublishes(bookId: string, publisher: ShelfPublisher):
 
 /**
  * True while local changes for the book have not reached the sync outbox yet (queued, running,
- * timed out or failed). Merging pulled sync records then would apply stale (not yet dirty) remote
- * copies over those changes. Call after `readShelf`, which loads the journal from before a restart.
+ * timed out or failed). Call after `readShelf`, which loads the journal from before a restart.
  */
 export function hasPendingPublish(bookId: string): boolean {
   const entry = books.get(bookId);
   return entry ? isPending(entry) : false;
+}
+
+/** Record ids for `bookId` with unpublished local changes in the journal. */
+export function pendingRecordIds(bookId: string): { highlights: Set<string>; notes: Set<string> } {
+  const highlights = new Set<string>();
+  const notes = new Set<string>();
+  const entry = books.get(bookId);
+  if (!entry) return { highlights, notes };
+  for (const change of entry.journal) {
+    for (const id of change.deleteHighlights) {
+      highlights.add(id);
+      notes.add(id);
+    }
+    for (const id of change.deleteNotes) notes.add(id);
+    for (const highlight of change.putHighlights) highlights.add(highlight.id);
+    for (const note of change.putNotes) notes.add(note.id);
+  }
+  return { highlights, notes };
+}
+
+function mergeRecordsWithPending<T extends { id: string }>(
+  local: T[],
+  remote: T[],
+  pending: Set<string>,
+): T[] {
+  if (pending.size === 0) return remote;
+  const localById = new Map(local.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of remote) {
+    if (pending.has(item.id)) {
+      const kept = localById.get(item.id);
+      if (kept) {
+        out.push(kept);
+        seen.add(kept.id);
+      }
+    } else {
+      out.push(item);
+      seen.add(item.id);
+    }
+  }
+  for (const item of local) {
+    if (pending.has(item.id) && !seen.has(item.id)) {
+      out.push(item);
+      seen.add(item.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Merges pulled sync records into `local` per record: records with unpublished journal entries
+ * keep their local state (including pending deletes), while unrelated remote records merge at once.
+ */
+export function mergeSyncedShelf(
+  bookId: string,
+  local: BookShelf,
+  merge: (shelf: BookShelf) => BookShelf,
+): BookShelf {
+  const remote = merge(local);
+  const pending = pendingRecordIds(bookId);
+  if (pending.highlights.size === 0 && pending.notes.size === 0) return remote;
+  return {
+    ...remote,
+    highlights: mergeRecordsWithPending(local.highlights, remote.highlights, pending.highlights),
+    notes: mergeRecordsWithPending(local.notes, remote.notes, pending.notes),
+  };
 }
 
 /** Calls `listener` each time the book's publish lane empties. Returns an unsubscribe. */

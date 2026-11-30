@@ -30,6 +30,7 @@ import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../reader/shelf";
 import {
   hasPendingPublish,
+  mergeSyncedShelf,
   onPublishDrained,
   queueShelfWrite,
   readShelf,
@@ -249,10 +250,10 @@ export function BookReader({
         // A save from an earlier visit may still be queued; it wins over what storage has.
         // Reading also loads changes journaled before a restart and starts replaying them.
         const loaded = await readShelf(book.fingerprint, syncRef.current);
-        // Until queued changes reach the outbox, pulled copies there are stale; merge after.
-        const saved = hasPendingPublish(book.fingerprint)
-          ? loaded
-          : (syncRef.current?.mergeShelf(loaded, book.fingerprint) ?? loaded);
+        // Protect unpublished records per-record while still merging unrelated remote records.
+        const saved = syncRef.current
+          ? mergeSyncedShelf(book.fingerprint, loaded, (current) => syncRef.current!.mergeShelf(current, book.fingerprint))
+          : loaded;
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
         const root = await viewerRoot();
         const encoded = await loadBase64();
@@ -290,12 +291,13 @@ export function BookReader({
     if (!controller) return;
     // Before the shelf loads, merging into the empty placeholder would write only remote records.
     if (!loadedRef.current) return;
-    // Changes not yet in the outbox (one may have failed): retry them, merge once they drain.
+    // Retry unpublished changes while still merging unrelated remote records per record.
     if (hasPendingPublish(book.fingerprint)) {
       resumeShelfPublishes(book.fingerprint, controller);
-      return;
     }
-    const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
+    const merged = mergeSyncedShelf(book.fingerprint, shelfRef.current, (current) =>
+      controller.mergeShelf(current, book.fingerprint),
+    );
     const serialized = serializeShelf(merged);
     if (serialized === serializeShelf(shelfRef.current)) return;
     shelfRef.current = merged;

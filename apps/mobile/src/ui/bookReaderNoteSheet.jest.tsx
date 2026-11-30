@@ -831,6 +831,113 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       }
     });
 
+    it("merges an unrelated remote note after one failed publish", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      const putSpy = jest.spyOn(mockSync, "putNote").mockRejectedValueOnce(new Error("offline"));
+      try {
+        let rendered = await openReader();
+        await openHighlight("h_first");
+        await typeNote("Saved locally offline");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await settle();
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+        mockEngineNotes.set("h_second", { note: { ...savedNote, id: "h_second", body: "New remote note" }, dirty: false });
+
+        rendered = await openReader();
+        await openHighlight("h_second");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("New remote note");
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+      } finally {
+        putSpy.mockRestore();
+      }
+    });
+
+    it("merges an unrelated remote note even while an earlier publish keeps failing", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      const putSpy = jest.spyOn(mockSync, "putNote").mockRejectedValue(new Error("offline"));
+      try {
+        let rendered = await openReader();
+        await openHighlight("h_first");
+        await typeNote("Saved locally offline");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await settle();
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+
+        mockEngineNotes.set("h_second", { note: { ...savedNote, id: "h_second", body: "Remote note while h_first failing" }, dirty: false });
+        rendered = await openReader();
+        await openHighlight("h_second");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Remote note while h_first failing");
+        await openHighlight("h_first");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Saved locally offline");
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+      } finally {
+        putSpy.mockRestore();
+      }
+    });
+
+    it("preserves a failed publish across process restart", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      const putSpy = jest.spyOn(mockSync, "putNote").mockRejectedValueOnce(new Error("offline"));
+      try {
+        let rendered = await openReader();
+        await openHighlight("h_first");
+        await typeNote("Saved locally offline");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await settle();
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+        resetShelfWritesForTests();
+
+        rendered = await openReader();
+        await openHighlight("h_first");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Saved locally offline");
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+      } finally {
+        putSpy.mockRestore();
+      }
+    });
+
+    it("preserves a failed publish across restart even if retry also fails, while merging unrelated remote notes", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      const putSpy = jest.spyOn(mockSync, "putNote").mockRejectedValue(new Error("offline"));
+      try {
+        let rendered = await openReader();
+        await openHighlight("h_first");
+        await typeNote("Still offline after restart");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await settle();
+        await rendered.unmount();
+        resetShelfWritesForTests();
+        mockEngineNotes.set("h_second", { note: { ...savedNote, id: "h_second", body: "Remote note after restart" }, dirty: false });
+
+        rendered = await openReader();
+        await openHighlight("h_first");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Still offline after restart");
+        await openHighlight("h_second");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Remote note after restart");
+        await rendered.unmount();
+      } finally {
+        putSpy.mockRestore();
+      }
+    });
+
     it("keeps the local save when a publish times out and sync still holds an older clean note", async () => {
       mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
       seed({ notes: [savedNote] });

@@ -10,7 +10,9 @@ import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "./shelf";
 import {
   hasPendingPublish,
   journalKey,
+  mergeSyncedShelf,
   onPublishDrained,
+  pendingRecordIds,
   PUBLISH_TIMEOUT_MS,
   queueShelfWrite,
   readShelf,
@@ -461,6 +463,55 @@ describe("shelfWrites", () => {
       await settledShelfWrites(BOOK);
       await restarted.engine.flush();
       expect(restarted.server.record(BOOK, "note", "h1")?.payload.body).toBe("Saved on phone");
+    });
+
+    it("merges unrelated remote records per-record while protecting pending local edits and deletes", async () => {
+      const failingPublisher: ShelfPublisher = {
+        ensureBook: async () => undefined,
+        putHighlight: async () => {
+          throw new Error("offline");
+        },
+        putNote: async () => {
+          throw new Error("offline");
+        },
+        deleteHighlight: async () => {
+          throw new Error("offline");
+        },
+        deleteNote: async () => {
+          throw new Error("offline");
+        },
+      };
+      const localEdited: BookShelf = {
+        lastColor: 1,
+        highlights: [highlight("h1")],
+        notes: [note("h1", "Local unsynced edit")],
+      };
+      // Edit h1 note and delete h_removed highlight+note; both fail to publish.
+      await queueShelfWrite(
+        BOOK,
+        serializeShelf(localEdited),
+        change({ putNotes: [note("h1", "Local unsynced edit")], deleteHighlights: ["h_removed"] }),
+        failingPublisher,
+      ).stored;
+      await settledShelfWrites(BOOK);
+
+      const pending = pendingRecordIds(BOOK);
+      expect(pending.notes.has("h1")).toBe(true);
+      expect(pending.highlights.has("h_removed")).toBe(true);
+      expect(pending.notes.has("h_removed")).toBe(true);
+      expect(pending.notes.has("h2")).toBe(false);
+
+      // Remote has stale h1, stale h_removed (not yet deleted remotely), plus brand-new unrelated h2 highlight+note.
+      const merged = mergeSyncedShelf(BOOK, localEdited, () => ({
+        lastColor: 1,
+        highlights: [highlight("h1"), highlight("h_removed"), highlight("h2")],
+        notes: [note("h1", "Stale remote h1"), note("h_removed", "Stale deleted note"), note("h2", "New remote h2")],
+      }));
+      expect(merged.highlights.map((item) => item.id)).toEqual(["h1", "h2"]);
+      expect(merged.notes.map((item) => [item.id, item.body])).toEqual([
+        ["h1", "Local unsynced edit"],
+        ["h2", "New remote h2"],
+      ]);
     });
   });
 });
