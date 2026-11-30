@@ -169,6 +169,7 @@ extension ReaderSession {
     private func noteEditFinished(_ result: NoteEditResult) {
         if let undo = result.undo { registerNoteRestore(undo) }
         if result.changed || result.undo != nil { annotationsDidChange() }
+        onNoteEditEnded?()
     }
 
     private func registerNoteRestore(_ state: NoteState) {

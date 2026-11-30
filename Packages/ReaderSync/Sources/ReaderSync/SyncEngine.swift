@@ -135,24 +135,14 @@ public final class SyncEngine: @unchecked Sendable {
         return _appliedRecords
     }
 
-    /// Returns newly pulled or conflict-resolved records waiting to be projected into open sessions.
-    /// Reads durable pending records from SQLite (surviving restarts) and clears their pending flag.
-    public func takePendingProjectionRecords(forBookIds bookIds: Set<String>) -> [RecordEnvelope] {
+    /// Returns newly pulled or conflict-resolved records waiting to be projected into open sessions
+    /// without clearing them from SQLite or memory.
+    public func peekPendingProjectionRecords(forBookIds bookIds: Set<String>) -> [RecordEnvelope] {
         guard !bookIds.isEmpty else { return [] }
         let persisted = store.pendingProjectionEnvelopes(forBookIds: bookIds)
-        store.clearPendingProjection(forBookIds: bookIds)
 
         lock.lock()
-        var matchedMemory: [RecordEnvelope] = []
-        var remaining: [RecordEnvelope] = []
-        for record in _pendingProjectionRecords {
-            if bookIds.contains(record.bookId) {
-                matchedMemory.append(record)
-            } else {
-                remaining.append(record)
-            }
-        }
-        _pendingProjectionRecords = remaining
+        let matchedMemory = _pendingProjectionRecords.filter { bookIds.contains($0.bookId) }
         lock.unlock()
 
         var byKey: [RecordKey: RecordEnvelope] = [:]
@@ -163,6 +153,110 @@ public final class SyncEngine: @unchecked Sendable {
             byKey[key] = envelope
         }
         return order.compactMap { byKey[$0] }
+    }
+
+    /// Marks the given records as projected, clearing only those keys from SQLite and memory.
+    /// Any other pending records stay queued so skipped records are never permanently dropped.
+    public func acknowledgeProjectedRecords(_ records: [RecordEnvelope]) {
+        guard !records.isEmpty else { return }
+        let keys = Set(records.map { RecordKey(bookId: $0.bookId, kind: $0.kind, recordId: $0.recordId) })
+        store.clearPendingProjection(keys: keys.map { ($0.bookId, $0.kind, $0.recordId) })
+
+        lock.lock()
+        _pendingProjectionRecords.removeAll { record in
+            keys.contains(RecordKey(bookId: record.bookId, kind: record.kind, recordId: record.recordId))
+        }
+        lock.unlock()
+    }
+
+    /// Requeues previously taken records that could not yet be projected.
+    public func requeuePendingProjectionRecords(_ records: [RecordEnvelope]) {
+        guard !records.isEmpty else { return }
+        for envelope in records where envelope.kind != .position && envelope.kind != .book {
+            store.setPendingProjection(
+                bookId: envelope.bookId,
+                kind: envelope.kind,
+                recordId: envelope.recordId,
+                pending: true
+            )
+        }
+        lock.lock()
+        var pendingIndex: [RecordKey: Int] = [:]
+        for (i, item) in _pendingProjectionRecords.enumerated() {
+            pendingIndex[RecordKey(bookId: item.bookId, kind: item.kind, recordId: item.recordId)] = i
+        }
+        for envelope in records where envelope.kind != .position && envelope.kind != .book {
+            let key = RecordKey(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId)
+            if let existing = pendingIndex[key] {
+                _pendingProjectionRecords[existing] = envelope
+            } else {
+                pendingIndex[key] = _pendingProjectionRecords.count
+                _pendingProjectionRecords.append(envelope)
+            }
+        }
+        lock.unlock()
+    }
+
+    /// Returns newly pulled or conflict-resolved records matching `shouldTake`.
+    /// Only accepted records are cleared from SQLite and memory; skipped records stay queued.
+    public func takePendingProjectionRecords(
+        forBookIds bookIds: Set<String>,
+        where shouldTake: (RecordEnvelope) -> Bool
+    ) -> [RecordEnvelope] {
+        let candidates = peekPendingProjectionRecords(forBookIds: bookIds)
+        let accepted = candidates.filter(shouldTake)
+        acknowledgeProjectedRecords(accepted)
+        return accepted
+    }
+
+    /// Returns newly pulled or conflict-resolved records waiting to be projected into open sessions.
+    /// Reads durable pending records from SQLite (surviving restarts) and clears their pending flag.
+    public func takePendingProjectionRecords(forBookIds bookIds: Set<String>) -> [RecordEnvelope] {
+        takePendingProjectionRecords(forBookIds: bookIds, where: { _ in true })
+    }
+
+    /// Stages a local edit or deletion that happened in memory while a sync pass was in flight,
+    /// using the record's pre-sync `baseVersion` so the next push opens a proper server conflict
+    /// instead of silently overwriting either the local edit or the newly pulled remote change.
+    public func stageMidPassLocalMutation(
+        bookId: String,
+        kind: RecordKind,
+        recordId: String,
+        baseVersion: Int,
+        deleted: Bool,
+        payload: JSONObject?
+    ) {
+        let payloadData = deleted ? nil : payload.map { JSONSupport.data($0) }
+        let item = OutboxItem(
+            changeId: newChangeId(),
+            batchId: newBatchId(),
+            bookId: bookId,
+            kind: kind,
+            recordId: recordId,
+            baseVersion: baseVersion,
+            deleted: deleted,
+            payloadJSON: payloadData,
+            clientTime: isoNow()
+        )
+        _ = try? store.inTransaction {
+            store.mergeOutbox(for: (bookId, kind, recordId), into: item)
+            store.upsertRecord(LocalRecordState(
+                bookId: bookId,
+                kind: kind,
+                recordId: recordId,
+                serverVersion: baseVersion,
+                dirty: true,
+                deleted: deleted,
+                payloadJSON: payloadData,
+                pendingProjection: false
+            ))
+        }
+        lock.lock()
+        _pendingProjectionRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
+        if deleted {
+            _appliedRecords.removeAll { $0.bookId == bookId && $0.kind == kind && $0.recordId == recordId }
+        }
+        lock.unlock()
     }
 
     /// Persisted position envelopes for opening-position restoration across restarts.
@@ -590,6 +684,7 @@ public final class SyncEngine: @unchecked Sendable {
         let batchId = newBatchId()
         let now = isoNow()
         var deletedKeys: [(RecordKind, String)] = []
+        var clearedPendingKeys = Set<RecordKey>()
 
         _ = try? store.inTransaction {
             func enqueue(kind: RecordKind, recordId: String, payload: JSONObject?, deleted: Bool = false) {
@@ -599,8 +694,109 @@ public final class SyncEngine: @unchecked Sendable {
                 }
                 let current = existingByKey[key]
                 let payloadData = payload.map { JSONSupport.data($0) }
-                if let current, !current.dirty, current.deleted == deleted, (deleted || current.payloadJSON == payloadData) {
-                    return
+                if let current, !current.dirty {
+                    if current.pendingProjection {
+                        // A pulled remote update (or delete) is waiting to project into the session.
+                        if let pinnedVersion = current.projectedVersion, let pinnedDeleted = current.projectedDeleted {
+                            // Compare the live session record against the pinned pre-projection baseline,
+                            // never against the unprojected remote version/payload.
+                            if pinnedDeleted == deleted && (deleted || current.projectedPayloadJSON == payloadData) {
+                                // Session is still at its pre-projection baseline (untouched locally):
+                                // leave the pending remote update/delete queued for projection.
+                                return
+                            }
+                            if current.deleted == deleted && (deleted || current.payloadJSON == payloadData) {
+                                // Session independently matches the pulled remote record; clear pending flag.
+                                store.clearPendingProjection(keys: [(bookId, kind, recordId)])
+                                var converged = current
+                                converged.pendingProjection = false
+                                converged.projectedVersion = nil
+                                converged.projectedDeleted = nil
+                                converged.projectedPayloadJSON = nil
+                                existingByKey[key] = converged
+                                clearedPendingKeys.insert(key)
+                                return
+                            }
+                            // Session diverged from the pinned pre-projection baseline (e.g. a flushed draft
+                            // edited against v1 while remote advanced to v2/v3 or deleted at v2):
+                            // stage against `pinnedVersion` so the server sees the true conflict.
+                            let item = OutboxItem(
+                                changeId: newChangeId(),
+                                batchId: batchId,
+                                bookId: bookId,
+                                kind: kind,
+                                recordId: recordId,
+                                baseVersion: pinnedVersion,
+                                deleted: deleted,
+                                payloadJSON: deleted ? nil : payloadData,
+                                clientTime: now
+                            )
+                            store.mergeOutbox(for: (bookId, kind, recordId), into: item)
+                            let updated = LocalRecordState(
+                                bookId: bookId,
+                                kind: kind,
+                                recordId: recordId,
+                                serverVersion: pinnedVersion,
+                                dirty: true,
+                                deleted: deleted,
+                                payloadJSON: deleted ? nil : payloadData,
+                                pendingProjection: false
+                            )
+                            store.upsertRecord(updated)
+                            existingByKey[key] = updated
+                            clearedPendingKeys.insert(key)
+                            if deleted {
+                                deletedKeys.append((kind, recordId))
+                            }
+                            return
+                        }
+                        // Legacy/unknown baseline (`projectedVersion == nil` or `projectedDeleted == nil`):
+                        // identical content converges cleanly; any differing local entry must push at
+                        // `baseVersion = 0` so the server opens a conflict instead of overwriting remote.
+                        if current.deleted == deleted && (deleted || current.payloadJSON == payloadData) {
+                            store.clearPendingProjection(keys: [(bookId, kind, recordId)])
+                            var converged = current
+                            converged.pendingProjection = false
+                            converged.projectedVersion = nil
+                            converged.projectedDeleted = nil
+                            converged.projectedPayloadJSON = nil
+                            existingByKey[key] = converged
+                            clearedPendingKeys.insert(key)
+                            return
+                        }
+                        let item = OutboxItem(
+                            changeId: newChangeId(),
+                            batchId: batchId,
+                            bookId: bookId,
+                            kind: kind,
+                            recordId: recordId,
+                            baseVersion: 0,
+                            deleted: deleted,
+                            payloadJSON: deleted ? nil : payloadData,
+                            clientTime: now
+                        )
+                        store.mergeOutbox(for: (bookId, kind, recordId), into: item)
+                        let updated = LocalRecordState(
+                            bookId: bookId,
+                            kind: kind,
+                            recordId: recordId,
+                            serverVersion: 0,
+                            dirty: true,
+                            deleted: deleted,
+                            payloadJSON: deleted ? nil : payloadData,
+                            pendingProjection: false
+                        )
+                        store.upsertRecord(updated)
+                        existingByKey[key] = updated
+                        clearedPendingKeys.insert(key)
+                        if deleted {
+                            deletedKeys.append((kind, recordId))
+                        }
+                        return
+                    }
+                    if current.deleted == deleted && (deleted || current.payloadJSON == payloadData) {
+                        return
+                    }
                 }
                 let base = current?.serverVersion ?? 0
                 let item = OutboxItem(
@@ -657,9 +853,12 @@ public final class SyncEngine: @unchecked Sendable {
 
             // Propagate local deletions as tombstones so deleted notes, highlights, and words
             // stay deleted instead of being resurrected by sync pulls. Never tombstone records
-            // that were freshly pulled and have not yet been projected into the open session.
+            // that were freshly pulled and never existed in the open session yet.
             let deletableKinds: Set<RecordKind> = [.highlight, .note, .word, .lookup]
-            for stored in existingRecords where deletableKinds.contains(stored.kind) && !stored.deleted && !stored.pendingProjection {
+            for stored in existingRecords where deletableKinds.contains(stored.kind) && !stored.deleted {
+                if stored.pendingProjection && (stored.projectedDeleted ?? true) {
+                    continue
+                }
                 let key = RecordKey(bookId: bookId, kind: stored.kind, recordId: stored.recordId)
                 if !liveKeys.contains(key) {
                     enqueue(kind: stored.kind, recordId: stored.recordId, payload: nil, deleted: true)
@@ -675,6 +874,13 @@ public final class SyncEngine: @unchecked Sendable {
             enqueue(kind: .position, recordId: positionId, payload: payload)
         }
 
+        if !clearedPendingKeys.isEmpty {
+            lock.lock()
+            _pendingProjectionRecords.removeAll { envelope in
+                clearedPendingKeys.contains(RecordKey(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId))
+            }
+            lock.unlock()
+        }
         for (kind, recordId) in deletedKeys {
             dropLocallyDeletedFromApplied(bookId: bookId, kind: kind, recordId: recordId)
         }
