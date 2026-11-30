@@ -47,6 +47,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
             return
         }
         let index = paneHost.activeIndex
+        guard readingPanes.indices.contains(index) else { return }
         let closing = readingPanes[index]
         guard paneHost.closeActive() else { return }
         retire(closing)
@@ -115,7 +116,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
             pane.controller.publishesPosition = active
             pane.controller.ownsFindSession = false
         }
-        let activeSession = session
+        guard let activeSession = session else { return }
         let activeSessionID = ObjectIdentifier(activeSession)
         if displayedSessionID != activeSessionID {
             displayedSessionID = activeSessionID
@@ -133,6 +134,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
     }
 
     private func place(session book: ReaderSession, document: ReaderDocument, position: ReadingPosition?) {
+        guard readingPanes.indices.contains(paneHost.activeIndex) else { return }
         bind(book)
         if let index = readingPanes.firstIndex(where: { $0.session === book && $0.viewController !== readingPanes[paneHost.activeIndex].viewController }) {
             show(position, in: readingPanes[index])
@@ -193,20 +195,21 @@ extension ReaderWindowController: ReaderSessionPresenting {
     }
 
     private func adoptActiveDocument() {
-        guard let doc = readingPanes[paneHost.activeIndex].document else { return }
+        guard readingPanes.indices.contains(paneHost.activeIndex),
+              let doc = readingPanes[paneHost.activeIndex].document else { return }
         adopt(doc)
     }
 
     private func adopt(_ document: ReaderDocument) {
         guard self.document !== document else {
-            session.undoManager = document.undoManager
+            session?.undoManager = document.undoManager
             document.refreshSubtitle()
             return
         }
         self.document?.removeWindowController(self)
         document.addWindowController(self)
         window?.isDocumentEdited = document.isDocumentEdited
-        session.undoManager = document.undoManager
+        session?.undoManager = document.undoManager
         document.refreshSubtitle()
     }
 

@@ -6,20 +6,22 @@ import UniformTypeIdentifiers
 extension ReaderWindowController {
     // MARK: - View Menu
 
-    @objc func hideSidebar(_ sender: Any?) { session.setSidebar(.hidden); applyChrome() }
-    @objc func showThumbnails(_ sender: Any?) { session.setSidebar(.thumbnails); applyChrome() }
-    @objc func showContents(_ sender: Any?) { session.setSidebar(.tableOfContents); applyChrome() }
-    @objc func showHighlightsAndNotes(_ sender: Any?) { session.setSidebar(.highlightsAndNotes); applyChrome() }
-    @objc func showBookmarks(_ sender: Any?) { session.setSidebar(.bookmarks); applyChrome() }
-    @objc func showMarks(_ sender: Any?) { session.setSidebar(.marks); applyChrome() }
+    @objc func hideSidebar(_ sender: Any?) { session?.setSidebar(.hidden); applyChrome() }
+    @objc func showThumbnails(_ sender: Any?) { session?.setSidebar(.thumbnails); applyChrome() }
+    @objc func showContents(_ sender: Any?) { session?.setSidebar(.tableOfContents); applyChrome() }
+    @objc func showHighlightsAndNotes(_ sender: Any?) { session?.setSidebar(.highlightsAndNotes); applyChrome() }
+    @objc func showBookmarks(_ sender: Any?) { session?.setSidebar(.bookmarks); applyChrome() }
+    @objc func showMarks(_ sender: Any?) { session?.setSidebar(.marks); applyChrome() }
 
     @objc func showContactSheet(_ sender: Any?) {
+        guard let session else { return }
         if session.sidebar != .contactSheet { previousSidebar = session.sidebar }
         session.setSidebar(.contactSheet)
         applyChrome()
     }
 
     @objc func toggleSidebar(_ sender: Any?) {
+        guard let session else { return }
         if session.sidebar == .hidden {
             session.setSidebar(previousSidebar == .hidden ? .thumbnails : previousSidebar)
         } else if session.sidebar == .contactSheet {
@@ -36,6 +38,7 @@ extension ReaderWindowController {
     @objc func twoPages(_ sender: Any?) { chooseLayout(.twoPages) }
 
     private func chooseLayout(_ layout: ReadingLayout) {
+        guard let session else { return }
         if session.sidebar == .contactSheet {
             let back = previousSidebar == .hidden || previousSidebar == .contactSheet ? SidebarMode.thumbnails : previousSidebar
             session.setSidebar(back)
@@ -61,33 +64,47 @@ extension ReaderWindowController {
     @objc func actualSize(_ sender: Any?) { pdfController?.actualSize(); webController?.actualSize() }
     @objc func zoomToFit(_ sender: Any?) { pdfController?.zoomToFit(); webController?.zoomToFit() }
     @objc func fitWidth(_ sender: Any?) { pdfController?.fitWidth(); webController?.fitWidth() }
-    @objc func zoomIn(_ sender: Any?) { pdfController?.zoomIn(); webController?.zoom(by: 1.15); session.showToast("\(Int((session.zoom * 100).rounded()))%") }
-    @objc func zoomOut(_ sender: Any?) { pdfController?.zoomOut(); webController?.zoom(by: 1 / 1.15); session.showToast("\(Int((session.zoom * 100).rounded()))%") }
+    @objc func zoomIn(_ sender: Any?) {
+        guard let session else { return }
+        pdfController?.zoomIn()
+        webController?.zoom(by: 1.15)
+        session.showToast("\(Int((session.zoom * 100).rounded()))%")
+    }
+    @objc func zoomOut(_ sender: Any?) {
+        guard let session else { return }
+        pdfController?.zoomOut()
+        webController?.zoom(by: 1 / 1.15)
+        session.showToast("\(Int((session.zoom * 100).rounded()))%")
+    }
     @objc func zoomToSelection(_ sender: Any?) { pdfController?.zoomToSelection() }
-    @objc func rotateLeft(_ sender: Any?) { session.rotate(clockwise: false); pdfController?.refreshAnnotations() }
-    @objc func rotateRight(_ sender: Any?) { session.rotate(clockwise: true); pdfController?.refreshAnnotations() }
-    @objc func togglePanel(_ sender: Any?) { session.togglePanel(); applyChrome() }
-    @objc func showNotesTab(_ sender: Any?) { session.show(tab: .notes); applyChrome() }
-    @objc func showWordsTab(_ sender: Any?) { session.show(tab: .words); applyChrome() }
-    @objc func showHighlightsTab(_ sender: Any?) { session.show(tab: .highlights); applyChrome() }
-    @objc func showAskTab(_ sender: Any?) { session.show(tab: .askAI); applyChrome() }
+    @objc func rotateLeft(_ sender: Any?) { session?.rotate(clockwise: false); pdfController?.refreshAnnotations() }
+    @objc func rotateRight(_ sender: Any?) { session?.rotate(clockwise: true); pdfController?.refreshAnnotations() }
+    @objc func togglePanel(_ sender: Any?) { session?.togglePanel(); applyChrome() }
+    @objc func showNotesTab(_ sender: Any?) { session?.show(tab: .notes); applyChrome() }
+    @objc func showWordsTab(_ sender: Any?) { session?.show(tab: .words); applyChrome() }
+    @objc func showHighlightsTab(_ sender: Any?) { session?.show(tab: .highlights); applyChrome() }
+    @objc func showAskTab(_ sender: Any?) { session?.show(tab: .askAI); applyChrome() }
 
     @objc func chooseLineSpacing(_ sender: NSMenuItem) {
+        guard let session else { return }
         session.package.state.epubLine = sender.tag
         appearanceDidChange(from: sender)
     }
 
     @objc func chooseMargin(_ sender: NSMenuItem) {
+        guard let session else { return }
         session.package.state.epubMargin = sender.tag
         appearanceDidChange(from: sender)
     }
 
     @objc func chooseJustify(_ sender: NSMenuItem) {
+        guard let session else { return }
         session.package.state.epubJustify.toggle()
         appearanceDidChange(from: sender)
     }
 
     @objc func showAppearance(_ sender: Any?) {
+        guard let session else { return }
         let menu = NSMenu()
         for theme in ["original", "paper", "quiet", "night"] {
             let item = NSMenuItem(title: theme.capitalized, action: #selector(chooseTheme(_:)), keyEquivalent: "")
@@ -108,31 +125,38 @@ extension ReaderWindowController {
     }
 
     @objc func chooseTheme(_ sender: NSMenuItem) {
+        guard let session else { return }
         session.package.state.epubTheme = sender.title.lowercased()
         appearanceDidChange(from: sender)
         updateTTSTheme()
     }
 
     @objc func chooseFont(_ sender: NSMenuItem) {
+        guard let session else { return }
         session.package.state.epubFont = sender.title
         appearanceDidChange(from: sender)
     }
 
-    @objc func showMarginNotes(_ sender: Any?) { session.toggleMarginNotes(); applyChrome() }
+    @objc func showMarginNotes(_ sender: Any?) { session?.toggleMarginNotes(); applyChrome() }
 
     @objc func exportNotes(_ sender: Any?) {
+        guard let session else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.plainText]
         panel.nameFieldStringValue = session.bookURL.deletingPathExtension().lastPathComponent + " notes.md"
         panel.begin { [weak self] response in
-            guard response == .OK, let self, let url = panel.url else { return }
-            try? self.session.annotationMarkdown(self.session.annotations).write(to: url, atomically: true, encoding: .utf8)
+            guard response == .OK, let session = self?.session, let url = panel.url else { return }
+            try? session.annotationMarkdown(session.annotations).write(to: url, atomically: true, encoding: .utf8)
         }
     }
 
     @objc override func selectAll(_ sender: Any?) {
         if let text = window?.firstResponder as? NSTextView, text.isEditable || text.isFieldEditor {
             text.selectAll(sender)
+            return
+        }
+        guard let session else {
+            (window?.firstResponder as? NSText)?.selectAll(sender)
             return
         }
         if session.sidebar == .marks, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: sidebarHost.view) {
@@ -161,6 +185,7 @@ extension ReaderWindowController {
             text.delete(sender)
             return
         }
+        guard let session else { return }
         if !session.markSelection.isEmpty && session.sidebar == .marks {
             session.deleteSelectedMarks()
             return
@@ -175,6 +200,7 @@ extension ReaderWindowController {
     }
 
     @objc func copyAllNotes(_ sender: Any?) {
+        guard let session else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(session.annotationMarkdown(session.annotations), forType: .string)
     }
@@ -182,6 +208,7 @@ extension ReaderWindowController {
     // MARK: - Popovers & Navigation
 
     func showSelectionBar(relativeTo rect: NSRect, in host: NSView) {
+        guard let session else { return }
         selectionBar.show(session: session, relativeTo: rect, of: host)
     }
 
@@ -203,6 +230,7 @@ extension ReaderWindowController {
     }
 
     private func showNote(_ id: String, relativeTo rect: NSRect?, of host: NSView) {
+        guard let session else { return }
         let anchor = rect ?? NSRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)
         notePopover.closeIfShown()
         guard let token = session.beginNoteEdit(id: id) else { return }
@@ -223,6 +251,7 @@ extension ReaderWindowController {
     }
 
     @objc func goBack(_ sender: Any?) {
+        guard let session else { return }
         let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
         if let position = session.backPosition(current: current) {
             reveal(position)
@@ -232,6 +261,7 @@ extension ReaderWindowController {
     }
 
     @objc func goForward(_ sender: Any?) {
+        guard let session else { return }
         let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
         if let position = session.forwardPosition(current: current) {
             reveal(position)
@@ -246,7 +276,7 @@ extension ReaderWindowController {
     @objc func previousChapter(_ sender: Any?) { webController?.previousPage() }
 
     @objc func goToPage(_ sender: Any?) {
-        guard let window else { return }
+        guard let session, let window else { return }
         let alert = NSAlert()
         alert.messageText = "Go to Page"
         alert.informativeText = session.isPDF ? "Enter a page from 1 to \(session.pageCount)." : "Enter a section number."
@@ -269,6 +299,7 @@ extension ReaderWindowController {
     }
 
     @objc func submitSearch(_ sender: Any?) {
+        guard let session else { return }
         let query = searchItem?.searchField.stringValue ?? ""
         session.findQuery = query
         for pane in readingPanes {
@@ -294,7 +325,7 @@ extension ReaderWindowController {
     }
 
     func searchFieldDidEndSearching(_ sender: NSSearchField) {
-        if let previous = session.sidebarBeforeSearch {
+        if let session, let previous = session.sidebarBeforeSearch {
             session.setSidebar(previous)
             session.sidebarBeforeSearch = nil
         }
@@ -313,24 +344,24 @@ extension ReaderWindowController {
     @objc func highlight4(_ sender: Any?) { highlight(4) }
     @objc func highlight5(_ sender: Any?) { highlight(5) }
     @objc func highlight6(_ sender: Any?) { highlight(6) }
-    @objc func highlightLast(_ sender: Any?) { session.highlightLast(); pdfController?.refreshAnnotations(); applyChrome() }
+    @objc func highlightLast(_ sender: Any?) { session?.highlightLast(); pdfController?.refreshAnnotations(); applyChrome() }
 
     func highlight(_ color: Int) {
-        session.withSelection { [weak self] in
-            guard let self else { return }
-            self.session.highlight(color: color)
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session else { return }
+            session.highlight(color: color)
             self.pdfController?.refreshAnnotations()
             self.applyChrome()
         }
     }
 
     @objc func addNote(_ sender: Any?) {
-        session.withSelection { [weak self] in
-            guard let self else { return }
-            if self.session.selection?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-                self.session.addNote()
-            } else if let hit = self.session.lastAnnotationHit {
-                self.session.openAnnotation(hit)
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session else { return }
+            if session.selection?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                session.addNote()
+            } else if let hit = session.lastAnnotationHit {
+                session.openAnnotation(hit)
             } else {
                 NSSound.beep()
             }
@@ -349,42 +380,42 @@ extension ReaderWindowController {
     }
 
     @objc func lookUp(_ sender: Any?) {
-        session.withSelection { [weak self] in
-            guard let self else { return }
-            self.session.lookUp()
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session else { return }
+            session.lookUp()
             self.applyChrome()
         }
     }
 
     @objc func askAI(_ sender: Any?) {
-        session.withSelection { [weak self] in
-            guard let self else { return }
-            self.session.show(tab: .askAI)
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session else { return }
+            session.show(tab: .askAI)
             self.applyChrome()
         }
     }
 
     @objc func explainSimply(_ sender: Any?) {
-        session.withSelection { [weak self] in
-            guard let self else { return }
-            self.session.ask(purpose: .explainSimply)
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session else { return }
+            session.ask(purpose: .explainSimply)
             self.applyChrome()
         }
     }
 
     @objc func summarizeSection(_ sender: Any?) {
-        session.withSelection { [weak self] in
-            guard let self else { return }
-            self.session.ask(purpose: .summarizeSection)
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session else { return }
+            session.ask(purpose: .summarizeSection)
             self.applyChrome()
         }
     }
 
-    @objc func bookmarkPage(_ sender: Any?) { session.addBookmark(); applyChrome() }
+    @objc func bookmarkPage(_ sender: Any?) { session?.addBookmark(); applyChrome() }
 
     @objc func copyCitation(_ sender: Any?) {
-        session.withSelection { [weak self] in
-            guard let self, let text = self.session.copyCitation() else { return }
+        session?.withSelection { [weak self] in
+            guard let text = self?.session?.copyCitation() else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
@@ -393,6 +424,7 @@ extension ReaderWindowController {
     // MARK: - Menu Validation & Vault Linking
 
     @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let session else { return false }
         switch menuItem.action {
         case #selector(hideSidebar(_:)): menuItem.state = session.sidebar == .hidden ? .on : .off
         case #selector(showThumbnails(_:)): menuItem.state = session.sidebar == .thumbnails ? .on : .off

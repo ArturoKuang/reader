@@ -53,7 +53,7 @@ extension ReaderWindowController {
         case .sidebarTrackingSeparator:
             return nil
         case .appearance:
-            guard !session.isPDF else { return nil }
+            guard let session, !session.isPDF else { return nil }
             let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
             item.image = NSImage(systemSymbolName: "textformat.size", accessibilityDescription: "Appearance")
             item.label = "Appearance"
@@ -119,6 +119,7 @@ extension ReaderWindowController {
             item.toolTip = "TailDrive Sync Status"
             return item
         case .vault:
+            guard let session else { return nil }
             let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
             let writing = session.usesVault && session.vaultEnabled
             let symbol = NSImage(systemSymbolName: "link", accessibilityDescription: "Vault")
@@ -204,7 +205,7 @@ extension ReaderWindowController {
     @objc private func highlightFromMenu(_ sender: NSMenuItem) { highlight(sender.tag) }
 
     @objc private func removeHighlightUnderSelection(_ sender: Any?) {
-        if let id = session.lastAnnotationHit {
+        if let session, let id = session.lastAnnotationHit {
             session.removeAnnotationCompletely(id: id)
         }
     }
@@ -247,6 +248,7 @@ extension ReaderWindowController {
 
     private func sidebarMenu() -> NSMenu {
         let menu = NSMenu()
+        guard let session else { return menu }
         let entries: [(String, Selector, SidebarMode?)] = [
             ("Hide Sidebar", #selector(hideSidebar(_:)), .hidden),
             ("Thumbnails", #selector(showThumbnails(_:)), .thumbnails),
@@ -275,6 +277,7 @@ extension ReaderWindowController {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = true
+        guard let session else { return menu }
         for theme in ["original", "paper", "quiet", "night"] {
             let item = NSMenuItem(title: theme.capitalized, action: #selector(chooseTheme(_:)), keyEquivalent: "")
             item.target = self
@@ -314,6 +317,7 @@ extension ReaderWindowController {
     /// The live checkmark for an appearance item, or nil for any other item. Fonts and
     /// themes both offer "Original", so only the action tells them apart.
     func appearanceState(for item: NSMenuItem) -> NSControl.StateValue? {
+        guard let session else { return nil }
         let state = session.package.state
         let checked: Bool
         switch item.action {
@@ -336,7 +340,7 @@ extension ReaderWindowController {
     /// Restyles the page, saves shortly after, and moves the checkmarks at once.
     func appearanceDidChange(from sender: NSMenuItem) {
         webController?.applyLiveStyle()
-        session.scheduleViewStateSave()
+        session?.scheduleViewStateSave()
         let toolbarMenu = (window?.toolbar?.items.first { $0.itemIdentifier == .appearance } as? NSMenuToolbarItem)?.menu
         for menu in [sender.menu, toolbarMenu].compactMap({ $0 }) { menuNeedsUpdate(menu) }
     }
@@ -346,7 +350,7 @@ extension ReaderWindowController {
         menu.addItem(withTitle: "Reveal Chapter", action: #selector(revealInObsidian(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Reveal Vocabulary", action: #selector(revealVocabulary(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Open Vault Folder", action: #selector(openVaultFolder(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: session.vaultEnabled ? "Pause Saving" : "Resume Saving", action: #selector(pauseVault(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: session?.vaultEnabled == true ? "Pause Saving" : "Resume Saving", action: #selector(pauseVault(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Vault Settings…", action: #selector(showVaultSettings(_:)), keyEquivalent: "")
         for item in menu.items {
             item.target = self
@@ -379,6 +383,7 @@ enum ReadingLayout: CaseIterable {
 
 extension ReaderWindowController {
     var readingLayout: ReadingLayout {
+        guard let session else { return .single }
         if session.sidebar == .contactSheet { return .contact }
         if session.twoPages { return .twoPages }
         if session.continuous { return .continuous }

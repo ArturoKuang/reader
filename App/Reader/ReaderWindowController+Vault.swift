@@ -6,7 +6,7 @@ extension ReaderWindowController {
     @objc func revealInObsidian(_ sender: Any?) { revealObsidian(id: nil) }
 
     func revealObsidian(id: String?) {
-        guard session.usesVault, let vault = session.vaultName, let root = session.vaultRoot, let folder = session.bookFolder else { return }
+        guard let session, session.usesVault, let vault = session.vaultName, let root = session.vaultRoot, let folder = session.bookFolder else { return }
         if session.vaultEnabled {
             session.onVaultSave?()
         }
@@ -83,7 +83,7 @@ extension ReaderWindowController {
     }
 
     @objc func showVaultSettings(_ sender: Any?) {
-        guard session.usesVault, let window, vaultSettingsSheet == nil else { return }
+        guard let session, session.usesVault, let window, vaultSettingsSheet == nil else { return }
         let host = NSHostingController(rootView: VaultBookSettingsForm(session: session) { [weak self] in
             guard let self, let sheet = self.vaultSettingsSheet else { return }
             self.window?.endSheet(sheet)
@@ -97,7 +97,7 @@ extension ReaderWindowController {
     }
 
     func revealVocabularyInObsidian() {
-        guard session.usesVault, let vault = session.vaultName, let root = session.vaultRoot, let folder = session.bookFolder else { return }
+        guard let session, session.usesVault, let vault = session.vaultName, let root = session.vaultRoot, let folder = session.bookFolder else { return }
         if session.vaultEnabled {
             session.onVaultSave?()
         }
@@ -119,16 +119,18 @@ extension ReaderWindowController {
     }
 
     @objc func openVaultFolder(_ sender: Any?) {
-        guard let folder = session.bookFolder else { return }
+        guard let folder = session?.bookFolder else { return }
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
     }
 
     @objc func pauseVault(_ sender: Any?) {
+        guard let session else { return }
         session.vaultEnabled.toggle()
         session.onSaveVaultState?()
     }
 
     @objc func linkVaultFolder(_ sender: Any?) {
+        guard let session else { return }
         if session.usesVault {
             var paths = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults") ?? []
             if !paths.contains(session.bookURL.path) { paths.append(session.bookURL.path) }
@@ -150,6 +152,7 @@ extension ReaderWindowController {
 
     @discardableResult
     func applyVaultLink(folderPath: String) -> Bool {
+        guard let session else { return false }
         let fs = AppEnvironment.current.fs
         switch VaultFinder.resolve(bookPath: session.bookURL.path, linkedFolder: folderPath, fs: fs) {
         case .vault(let location):
@@ -168,6 +171,7 @@ extension ReaderWindowController {
     }
 
     private func storeVaultLink(_ folder: String?) {
+        guard let session else { return }
         let env = AppEnvironment.current
         let fs = env.fs
         var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
@@ -178,6 +182,7 @@ extension ReaderWindowController {
     }
 
     private func mergeSidecarIntoVault(_ location: VaultLocation) {
+        guard let session else { return }
         session.flushNoteBodies()
         let fs = AppEnvironment.current.fs
         let directory = VaultPaths.notesDirectory(bookFolder: location.bookFolder, settings: VaultBookSettings.load(bookFolder: location.bookFolder, fs: fs))
@@ -190,7 +195,7 @@ extension ReaderWindowController {
     }
 
     func offerVaultSave() {
-        guard session.usesVault, session.vaultLoose, !session.vaultEnabled else { return }
+        guard let session, session.usesVault, session.vaultLoose, !session.vaultEnabled else { return }
         let key = "reader.vaultOffer." + session.bookURL.path
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
@@ -201,7 +206,7 @@ extension ReaderWindowController {
     }
 
     private func presentVaultSaveOffer() {
-        guard session.usesVault, session.vaultLoose, !session.vaultEnabled else { return }
+        guard let session, session.usesVault, session.vaultLoose, !session.vaultEnabled else { return }
         guard let window else { return }
         let alert = NSAlert()
         alert.messageText = "This file is in your Obsidian vault"
@@ -209,9 +214,9 @@ extension ReaderWindowController {
         alert.addButton(withTitle: "Save to Vault")
         alert.addButton(withTitle: "Not Now")
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            self?.session.vaultEnabled = true
-            self?.session.onSaveVaultState?()
+            guard response == .alertFirstButtonReturn, let session = self?.session else { return }
+            session.vaultEnabled = true
+            session.onSaveVaultState?()
         }
     }
 }
