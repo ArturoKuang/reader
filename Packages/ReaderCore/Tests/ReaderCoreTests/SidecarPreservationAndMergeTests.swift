@@ -322,4 +322,144 @@ final class SidecarPreservationAndMergeTests: XCTestCase {
         // External mark kept
         XCTAssertEqual(Set(saved.marks.marks.map(\.symbol)), ["a", "b"])
     }
+
+    func testDeletingWholeSidecarDirectoryRespectsExternalDeletionsAndKeepsLocalEdits() throws {
+        let fs = MemoryFileSystem()
+        let dir = "/books/essay.reader"
+        let identity = FrontMatter(kind: "notes", document: "essay.pdf", fingerprint: "sha256:abc")
+        var base = SidecarPackage.empty(identity: identity)
+        base.notes.notes = [
+            NoteEntry(id: "n_unchanged", page: 1, quote: "q1", prefix: "", suffix: "", body: "Old note"),
+            NoteEntry(id: "n_edited", page: 2, quote: "q2", prefix: "", suffix: "", body: "Before local edit"),
+        ]
+        base.highlights.highlights = [
+            HighlightEntry(id: "h_unchanged", color: 1, page: 1, quote: "q1", prefix: "", suffix: ""),
+            HighlightEntry(id: "h_edited", color: 2, page: 2, quote: "q2", prefix: "", suffix: ""),
+        ]
+        try base.write(to: dir, fs: fs)
+        let baseSnapshot = SidecarDiskSnapshot.capture(directory: dir, fs: fs)
+
+        // Delete the entire `.reader` package directory while the book is open.
+        try fs.remove(dir)
+        XCTAssertFalse(fs.isDirectory(dir))
+
+        // Local edits: edit n_edited and h_edited, add n_new; leave n_unchanged and h_unchanged untouched.
+        var local = base
+        local.notes.notes[1].body = "Locally edited after package deletion"
+        local.notes.notes.append(NoteEntry(id: "n_new", page: 4, quote: "q4", prefix: "", suffix: "", body: "New note"))
+        local.highlights.highlights[1].color = 5
+
+        let result = try SidecarMerge.saveMergingExternal(
+            directory: dir,
+            base: base,
+            baseSnapshot: baseSnapshot,
+            local: local,
+            fs: fs
+        )
+
+        XCTAssertTrue(result.merge.didMergeExternalChanges)
+        XCTAssertEqual(result.merge.conflictCount, 2, "Locally edited note and highlight deleted externally should count as conflicts")
+        let saved = try SidecarPackage.read(from: dir, fs: fs)
+        // Unchanged old entries must NOT be resurrected.
+        XCTAssertFalse(saved.notes.notes.contains(where: { $0.id == "n_unchanged" }))
+        XCTAssertFalse(saved.highlights.highlights.contains(where: { $0.id == "h_unchanged" }))
+        // Locally edited and newly added entries MUST be preserved.
+        XCTAssertEqual(Set(saved.notes.notes.map(\.id)), ["n_edited", "n_new"])
+        XCTAssertEqual(saved.notes.notes.first(where: { $0.id == "n_edited" })?.body, "Locally edited after package deletion")
+        XCTAssertEqual(saved.highlights.highlights.map(\.id), ["h_edited"])
+        XCTAssertEqual(saved.highlights.highlights.first?.color, 5)
+    }
+
+    func testDamagedBlocksPreserveCRLFBytesVerbatimAcrossSave() throws {
+        // Notes with CRLF inside damaged block and heading
+        let damagedNoteBlock = "## p. 3 · Chapter 1\r\n<!-- reader {\"id\":\"n_crlf\", broken -->\r\n> quoted CRLF line\r\n\r\nHand-written CRLF body.\r\n"
+        let notesInput = "---\r\nreader: notes\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Notes · essay\r\n\r\n" + damagedNoteBlock
+        var notesDoc = NotesDocument.parse(notesInput)
+        XCTAssertEqual(notesDoc.warnings.count, 1)
+        notesDoc.notes.append(NoteEntry(id: "n_valid", page: 1, quote: "valid", prefix: "", suffix: "", body: "OK"))
+        let notesRendered = notesDoc.render()
+        XCTAssertTrue(notesRendered.contains(damagedNoteBlock), "Damaged note CRLF bytes must survive save verbatim")
+        // Second round-trip must be byte-identical
+        let notesRendered2 = NotesDocument.parse(notesRendered).render()
+        XCTAssertEqual(notesRendered2, notesRendered)
+
+        // Highlights with CRLF inside damaged block
+        let damagedHighlightBlock = "## p. 4\r\n<!-- reader {\"id\":\"h_crlf\", bad -->\r\n> crlf highlight\r\n"
+        let highlightsInput = "---\r\nreader: highlights\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Highlights · essay\r\n\r\n" + damagedHighlightBlock
+        let highlightsDoc = HighlightsDocument.parse(highlightsInput)
+        let highlightsRendered = highlightsDoc.render()
+        XCTAssertTrue(highlightsRendered.contains(damagedHighlightBlock), "Damaged highlight CRLF bytes must survive save verbatim")
+        XCTAssertEqual(HighlightsDocument.parse(highlightsRendered).render(), highlightsRendered)
+
+        // Words with CRLF inside damaged entry and sighting
+        let damagedWordBlock = "## laconic\r\n<!-- reader {bad word -->\r\nUsing few words.\r\n"
+        let damagedSighting = "- p. 2 — \"kept crlf\"\r\n  <!-- reader {bad sighting -->\r\n"
+        let wordsInput = "---\r\nreader: words\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Words · essay\r\n\r\n## lucid\r\n<!-- reader {\"id\":\"w_lucid\",\"learned\":false} -->\r\nClear.\r\n\r\n" + damagedSighting + "\r\n" + damagedWordBlock
+        let wordsDoc = WordsDocument.parse(wordsInput)
+        let wordsRendered = wordsDoc.render()
+        XCTAssertTrue(wordsRendered.contains(damagedWordBlock), "Damaged word CRLF bytes must survive save verbatim")
+        XCTAssertTrue(wordsRendered.contains(damagedSighting), "Damaged word sighting CRLF bytes must survive save verbatim")
+        XCTAssertEqual(WordsDocument.parse(wordsRendered).render(), wordsRendered)
+
+        // Marks with CRLF inside damaged section
+        let damagedMarkBlock = "## x\r\n<!-- reader {\"symbol\":\"x\", bad -->\r\n> crlf mark\r\n"
+        let marksInput = "---\r\nreader: marks\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Marks · essay\r\n\r\n" + damagedMarkBlock
+        let marksDoc = MarksDocument.parse(marksInput, forcedScope: .local)
+        let marksRendered = marksDoc.render()
+        XCTAssertTrue(marksRendered.contains(damagedMarkBlock), "Damaged mark CRLF bytes must survive save verbatim")
+        XCTAssertEqual(MarksDocument.parse(marksRendered, forcedScope: .local).render(), marksRendered)
+    }
+
+    func testQuietViewStateSaveMergesExternalBookmarkAndRotationEdits() throws {
+        let fs = MemoryFileSystem()
+        let dir = "/books/essay.reader"
+        let identity = FrontMatter(kind: "notes", document: "essay.pdf", fingerprint: "sha256:abc")
+        var base = SidecarPackage.empty(identity: identity)
+        let bmKeep = Bookmark(id: "b_keep", page: 2, title: "Intro")
+        let bmRename = Bookmark(id: "b_rename", page: 5, title: "Old Title")
+        let bmDelete = Bookmark(id: "b_del", page: 7, title: "Remove Me")
+        base.state.page = 1
+        base.state.zoom = 1.0
+        base.state.bookmarks = [bmKeep, bmRename, bmDelete]
+        base.state.rotations = ["1": 90]
+        try base.write(to: dir, fs: fs)
+        let baseDigest = SidecarDiskSnapshot.capture(directory: dir, fs: fs).digests[.state]
+
+        // External edit to state.json while book is open: rename b_rename, delete b_del, add b_ext, rotate page 3.
+        var diskState = base.state
+        diskState.bookmarks = [
+            bmKeep,
+            Bookmark(id: "b_rename", page: 5, title: "External Title"),
+            Bookmark(id: "b_ext", page: 9, title: "External Bookmark"),
+        ]
+        diskState.rotations["3"] = 180
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try fs.write(Paths.join(dir, "state.json"), try encoder.encode(diskState))
+
+        // Local scroll/zoom triggers quiet view-state save (page 1 -> 4, zoom 1.0 -> 1.5), bookmarks untouched locally.
+        var localState = base.state
+        localState.page = 4
+        localState.zoom = 1.5
+
+        let result = try SidecarMerge.saveStateMergingExternal(
+            directory: dir,
+            baseState: base.state,
+            baseDigest: baseDigest,
+            localState: localState,
+            fs: fs
+        )
+
+        XCTAssertTrue(result.didMergeExternalChanges)
+        XCTAssertEqual(result.conflictCount, 0)
+        XCTAssertEqual(result.savedState.page, 4, "Live scroll page should be saved")
+        XCTAssertEqual(result.savedState.zoom, 1.5, "Live zoom should be saved")
+        XCTAssertEqual(Set(result.savedState.bookmarks.map { $0.id }), ["b_keep", "b_rename", "b_ext"])
+        XCTAssertEqual(result.savedState.bookmarks.first(where: { $0.id == "b_rename" })?.title, "External Title")
+        XCTAssertEqual(result.savedState.rotations, ["1": 90, "3": 180])
+
+        // Re-read state.json from disk to verify persistence.
+        let reloaded = try JSONDecoder().decode(ViewState.self, from: try fs.read(Paths.join(dir, "state.json")))
+        XCTAssertEqual(reloaded, result.savedState)
+    }
 }

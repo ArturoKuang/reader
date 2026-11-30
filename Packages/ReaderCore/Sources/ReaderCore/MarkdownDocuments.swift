@@ -1,22 +1,56 @@
 import Foundation
 
 enum MarkdownText {
-    static func lines(_ text: String) -> [String] {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
+    struct RawLine {
+        let text: String
+        let lineEnding: String
     }
 
-    static func splitFrontMatter(_ text: String) -> (FrontMatter?, [String], [String]) {
-        let all = lines(text)
-        guard all.first == "---" else {
+    static func rawLines(_ text: String) -> [RawLine] {
+        var result: [RawLine] = []
+        let scalars = text.unicodeScalars
+        var lineStart = scalars.startIndex
+        var idx = scalars.startIndex
+        while idx < scalars.endIndex {
+            let scalar = scalars[idx]
+            if scalar == "\r" {
+                let next = scalars.index(after: idx)
+                if next < scalars.endIndex, scalars[next] == "\n" {
+                    let afterCRLF = scalars.index(after: next)
+                    result.append(RawLine(text: String(scalars[lineStart..<idx]), lineEnding: "\r\n"))
+                    lineStart = afterCRLF
+                    idx = afterCRLF
+                } else {
+                    result.append(RawLine(text: String(scalars[lineStart..<idx]), lineEnding: "\r"))
+                    lineStart = next
+                    idx = next
+                }
+            } else if scalar == "\n" {
+                let next = scalars.index(after: idx)
+                result.append(RawLine(text: String(scalars[lineStart..<idx]), lineEnding: "\n"))
+                lineStart = next
+                idx = next
+            } else {
+                idx = scalars.index(after: idx)
+            }
+        }
+        result.append(RawLine(text: String(scalars[lineStart..<scalars.endIndex]), lineEnding: ""))
+        return result
+    }
+
+    static func lines(_ text: String) -> [String] {
+        rawLines(text).map(\.text)
+    }
+
+    static func splitFrontMatterRaw(_ text: String) -> (FrontMatter?, [RawLine], [String]) {
+        let all = rawLines(text)
+        guard all.first?.text == "---" else {
             return (nil, all, ["Missing front matter"])
         }
         var index = 1
         var fields: [String: String] = [:]
-        while index < all.count, all[index] != "---" {
-            let line = all[index]
+        while index < all.count, all[index].text != "---" {
+            let line = all[index].text
             if let colon = line.firstIndex(of: ":") {
                 let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces)
                 let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
@@ -24,7 +58,7 @@ enum MarkdownText {
             }
             index += 1
         }
-        if index < all.count, all[index] == "---" { index += 1 }
+        if index < all.count, all[index].text == "---" { index += 1 }
         let matter = FrontMatter(
             kind: fields["reader"] ?? "",
             version: Int(fields["version"] ?? "") ?? 1,
@@ -34,6 +68,45 @@ enum MarkdownText {
             epubID: fields["epub-id"]
         )
         return (matter, Array(all.dropFirst(index)), [])
+    }
+
+    static func splitFrontMatter(_ text: String) -> (FrontMatter?, [String], [String]) {
+        let (matter, rawBody, warnings) = splitFrontMatterRaw(text)
+        return (matter, rawBody.map(\.text), warnings)
+    }
+
+    static func trimBlankRawEdges(_ lines: [RawLine]) -> [RawLine] {
+        var result = lines
+        while result.first?.text.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            result.removeFirst()
+        }
+        while result.last?.text.trimmingCharacters(in: .whitespaces).isEmpty == true {
+            result.removeLast()
+        }
+        return result
+    }
+
+    static func joinRawPreservingEndings(_ lines: [RawLine]) -> String {
+        let trimmed = trimBlankRawEdges(lines)
+        guard !trimmed.isEmpty else { return "" }
+        var out = ""
+        for (offset, line) in trimmed.enumerated() {
+            out += line.text
+            if offset < trimmed.count - 1 {
+                out += line.lineEnding.isEmpty ? "\n" : line.lineEnding
+            } else if line.lineEnding == "\r\n" || line.lineEnding == "\r" {
+                out += line.lineEnding
+            }
+        }
+        return out
+    }
+
+    static func normalizedHeadingEnding(_ ending: String) -> String {
+        ending.isEmpty ? "\n" : ending
+    }
+
+    static func endsWithLineBreak(_ text: String) -> Bool {
+        text.hasSuffix("\n") || text.hasSuffix("\r")
     }
 
     static func renderFrontMatter(_ matter: FrontMatter) -> String {
@@ -107,10 +180,12 @@ enum MarkdownText {
 public struct PreservedSidecarBlock: Equatable, Sendable {
     public var heading: String?
     public var raw: String
+    public var headingEnding: String
 
-    public init(heading: String? = nil, raw: String) {
+    public init(heading: String? = nil, raw: String, headingEnding: String = "\n") {
         self.heading = heading
         self.raw = raw
+        self.headingEnding = headingEnding
     }
 }
 
@@ -133,13 +208,15 @@ public struct NotesDocument: Equatable, Sendable {
     }
 
     public static func parse(_ text: String) -> NotesDocument {
-        let (matter, body, warnings) = MarkdownText.splitFrontMatter(text)
+        let (matter, rawBody, warnings) = MarkdownText.splitFrontMatterRaw(text)
+        let body = rawBody.map(\.text)
         var notes: [NoteEntry] = []
         var extraWarnings = warnings
         var preserved: [PreservedSidecarBlock] = []
         var sectionFromHeading: String?
         var pageFromHeading: Int?
         var currentHeadingLine: String?
+        var currentHeadingEnding = "\n"
         var index = 0
         while index < body.count {
             let line = body[index]
@@ -148,6 +225,7 @@ public struct NotesDocument: Equatable, Sendable {
                 pageFromHeading = parsed.page
                 sectionFromHeading = parsed.section
                 currentHeadingLine = line
+                currentHeadingEnding = MarkdownText.normalizedHeadingEnding(rawBody[index].lineEnding)
                 index += 1
                 continue
             }
@@ -166,9 +244,9 @@ public struct NotesDocument: Equatable, Sendable {
                     extraWarnings.append("Ignored a note block with no reader anchor.")
                     consumeNoteBlockBody(body, index: &index)
                 }
-                let rawLines = MarkdownText.trimBlankEdges(Array(body[start..<index]))
-                if !rawLines.isEmpty {
-                    preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: rawLines.joined(separator: "\n")))
+                let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[start..<index]))
+                if !raw.isEmpty {
+                    preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: raw, headingEnding: currentHeadingEnding))
                 }
                 continue
             }
@@ -239,7 +317,7 @@ public struct NotesDocument: Equatable, Sendable {
         out += "\n\n# Notes · \(frontMatter.displayTitle)\n"
         for block in preservedBlocks where block.heading == nil {
             out += "\n" + block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         let sorted = notes.sorted { lhs, rhs in
             let lp = lhs.page ?? Int.max
@@ -257,8 +335,8 @@ public struct NotesDocument: Equatable, Sendable {
             }
         }
         for block in preservedBlocks where block.heading != nil {
-            out += "\n" + block.heading! + "\n" + block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            out += "\n" + block.heading! + block.headingEnding + block.raw
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         return out
     }
@@ -333,13 +411,15 @@ public struct HighlightsDocument: Equatable, Sendable {
     }
 
     public static func parse(_ text: String) -> HighlightsDocument {
-        let (matter, body, warnings) = MarkdownText.splitFrontMatter(text)
+        let (matter, rawBody, warnings) = MarkdownText.splitFrontMatterRaw(text)
+        let body = rawBody.map(\.text)
         var highlights: [HighlightEntry] = []
         var extra = warnings
         var preserved: [PreservedSidecarBlock] = []
         var headingPage: Int?
         var headingSection: String?
         var currentHeadingLine: String?
+        var currentHeadingEnding = "\n"
         var index = 0
         while index < body.count {
             let line = body[index]
@@ -348,6 +428,7 @@ public struct HighlightsDocument: Equatable, Sendable {
                 headingPage = parsed.page
                 headingSection = parsed.section
                 currentHeadingLine = line
+                currentHeadingEnding = MarkdownText.normalizedHeadingEnding(rawBody[index].lineEnding)
                 index += 1
                 continue
             }
@@ -380,9 +461,9 @@ public struct HighlightsDocument: Equatable, Sendable {
                         index += 1
                     }
                 }
-                let rawLines = MarkdownText.trimBlankEdges(Array(body[start..<index]))
-                if !rawLines.isEmpty {
-                    preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: rawLines.joined(separator: "\n")))
+                let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[start..<index]))
+                if !raw.isEmpty {
+                    preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: raw, headingEnding: currentHeadingEnding))
                 }
                 continue
             }
@@ -397,9 +478,9 @@ public struct HighlightsDocument: Equatable, Sendable {
             }
             guard let color = object["color"]?.int, HighlightPalette.isValid(color) else {
                 extra.append("Ignored a highlight with a missing or invalid color.")
-                let rawLines = MarkdownText.trimBlankEdges(Array(body[commentStart..<index]))
-                if !rawLines.isEmpty {
-                    preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: rawLines.joined(separator: "\n")))
+                let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[commentStart..<index]))
+                if !raw.isEmpty {
+                    preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: raw, headingEnding: currentHeadingEnding))
                 }
                 continue
             }
@@ -414,7 +495,7 @@ public struct HighlightsDocument: Equatable, Sendable {
         out += "\n\n# Highlights · \(frontMatter.displayTitle)\n"
         for block in preservedBlocks where block.heading == nil {
             out += "\n" + block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         let sorted = highlights.sorted { lhs, rhs in
             let lp = lhs.page ?? Int.max
@@ -436,13 +517,13 @@ public struct HighlightsDocument: Equatable, Sendable {
         for block in preservedBlocks where block.heading != nil {
             let headingLine = block.heading!
             if headingLine != lastHeading {
-                out += "\n\(headingLine)\n"
+                out += "\n\(headingLine)\(block.headingEnding)"
                 lastHeading = headingLine
             } else if !block.raw.trimmingCharacters(in: .whitespaces).hasPrefix("<!--") {
                 out += "\n"
             }
             out += block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         return out
     }
@@ -513,31 +594,31 @@ public struct WordsDocument: Equatable, Sendable {
     }
 
     public static func parse(_ text: String) -> WordsDocument {
-        let (matter, body, warnings) = MarkdownText.splitFrontMatter(text)
+        let (matter, rawBody, warnings) = MarkdownText.splitFrontMatterRaw(text)
         var words: [WordEntry] = []
         var extra = warnings
         var preserved: [PreservedSidecarBlock] = []
         var preservedSightings: [String: [String]] = [:]
-        let chunks = splitSections(body)
+        let chunks = splitSections(rawBody)
         for chunk in chunks {
             guard chunk.heading.hasPrefix("## ") else {
-                let rawLines = MarkdownText.trimBlankEdges(chunk.lines)
-                if !rawLines.isEmpty {
+                let raw = MarkdownText.joinRawPreservingEndings(chunk.lines)
+                if !raw.isEmpty {
                     extra.append("Ignored a word block with no reader anchor.")
-                    preserved.append(PreservedSidecarBlock(heading: nil, raw: rawLines.joined(separator: "\n")))
+                    preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
                 }
                 continue
             }
             let word = String(chunk.heading.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             var sightings: [String] = []
-            if let entry = parseWord(word, lines: chunk.lines, warnings: &extra, preservedSightings: &sightings) {
+            if let entry = parseWord(word, rawLines: chunk.lines, warnings: &extra, preservedSightings: &sightings) {
                 words.append(entry)
                 if !sightings.isEmpty {
                     preservedSightings[entry.id, default: []].append(contentsOf: sightings)
                 }
             } else {
-                let rawLines = MarkdownText.trimBlankEdges(chunk.lines)
-                preserved.append(PreservedSidecarBlock(heading: chunk.heading, raw: rawLines.joined(separator: "\n")))
+                let raw = MarkdownText.joinRawPreservingEndings(chunk.lines)
+                preserved.append(PreservedSidecarBlock(heading: chunk.heading, raw: raw, headingEnding: chunk.headingEnding))
             }
         }
         let front = matter ?? FrontMatter(kind: "words", document: "", fingerprint: "")
@@ -555,7 +636,7 @@ public struct WordsDocument: Equatable, Sendable {
         out += "\n\n# Words · \(frontMatter.displayTitle)\n"
         for block in preservedBlocks where block.heading == nil {
             out += "\n" + block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         let sorted = words.sorted { lhs, rhs in
             let lp = lhs.lookups.first?.page ?? Int.max
@@ -578,15 +659,15 @@ public struct WordsDocument: Equatable, Sendable {
             if let extras = preservedSightings[word.id] {
                 for raw in extras {
                     out += "\n" + raw
-                    if !raw.hasSuffix("\n") { out += "\n" }
+                    if !MarkdownText.endsWithLineBreak(raw) { out += "\n" }
                 }
             }
         }
         for block in preservedBlocks where block.heading != nil {
-            out += "\n" + block.heading! + "\n"
+            out += "\n" + block.heading! + block.headingEnding
             if !block.raw.isEmpty {
                 out += block.raw
-                if !block.raw.hasSuffix("\n") { out += "\n" }
+                if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
             }
         }
         return out
@@ -594,20 +675,25 @@ public struct WordsDocument: Equatable, Sendable {
 
     private struct Section {
         var heading: String
-        var lines: [String]
+        var headingEnding: String
+        var lines: [MarkdownText.RawLine]
     }
 
-    private static func splitSections(_ lines: [String]) -> [Section] {
+    private static func splitSections(_ lines: [MarkdownText.RawLine]) -> [Section] {
         var sections: [Section] = []
         var current: Section?
         for line in lines {
-            if line.hasPrefix("## ") {
+            if line.text.hasPrefix("## ") {
                 if let current { sections.append(current) }
-                current = Section(heading: line, lines: [])
-            } else if line.hasPrefix("# ") {
+                current = Section(
+                    heading: line.text,
+                    headingEnding: MarkdownText.normalizedHeadingEnding(line.lineEnding),
+                    lines: []
+                )
+            } else if line.text.hasPrefix("# ") {
                 continue
             } else {
-                if current == nil { current = Section(heading: "", lines: []) }
+                if current == nil { current = Section(heading: "", headingEnding: "\n", lines: []) }
                 current?.lines.append(line)
             }
         }
@@ -615,7 +701,8 @@ public struct WordsDocument: Equatable, Sendable {
         return sections
     }
 
-    private static func parseWord(_ word: String, lines: [String], warnings: inout [String], preservedSightings: inout [String]) -> WordEntry? {
+    private static func parseWord(_ word: String, rawLines: [MarkdownText.RawLine], warnings: inout [String], preservedSightings: inout [String]) -> WordEntry? {
+        let lines = rawLines.map(\.text)
         var meta: [String: JSONValue]?
         var lookups: [LookupEntry] = []
         var prose: [String] = []
@@ -645,16 +732,16 @@ public struct WordsDocument: Equatable, Sendable {
                 if peek < lines.count, lines[peek].trimmingCharacters(in: .whitespaces).hasPrefix("<!--") {
                     index = peek + 1
                 }
-                let rawLines = MarkdownText.trimBlankEdges(Array(lines[start..<index]))
-                if !rawLines.isEmpty {
-                    preservedSightings.append(rawLines.joined(separator: "\n"))
+                let raw = MarkdownText.joinRawPreservingEndings(Array(rawLines[start..<index]))
+                if !raw.isEmpty {
+                    preservedSightings.append(raw)
                 }
                 continue
             }
             if trimmed.hasPrefix("<!--") {
                 if meta != nil {
                     warnings.append("Ignored a malformed reader anchor in \(word).")
-                    preservedSightings.append(line)
+                    preservedSightings.append(MarkdownText.joinRawPreservingEndings([rawLines[index]]))
                 }
                 index += 1
                 continue
@@ -860,14 +947,16 @@ public struct MarksDocument: Equatable, Sendable {
     ]
 
     public static func parse(_ text: String, forcedScope: MarkScope? = nil) -> MarksDocument {
-        let (matter, body, warnings) = MarkdownText.splitFrontMatter(text)
+        let (matter, rawBody, warnings) = MarkdownText.splitFrontMatterRaw(text)
+        let body = rawBody.map(\.text)
         var marks: [MarkEntry] = []
         var extra = warnings
         var preserved: [PreservedSidecarBlock] = []
         var inSection = false
         var sectionHeading: String?
-        var sectionRawLines: [String] = []
-        var sectionInvalidLines: [String] = []
+        var sectionHeadingEnding = "\n"
+        var sectionRawLines: [MarkdownText.RawLine] = []
+        var sectionInvalidLines: [MarkdownText.RawLine] = []
         var sectionHasMark = false
         var sectionWarned = false
         var sectionHasNonBlank = false
@@ -878,13 +967,17 @@ public struct MarksDocument: Equatable, Sendable {
                 if !sectionWarned && sectionHasNonBlank {
                     extra.append("Ignored a mark block with no reader anchor.")
                 }
-                let rawLines = MarkdownText.trimBlankEdges(sectionRawLines)
-                if !rawLines.isEmpty {
-                    preserved.append(PreservedSidecarBlock(heading: sectionHeading, raw: rawLines.joined(separator: "\n")))
+                let raw = MarkdownText.joinRawPreservingEndings(sectionRawLines)
+                if !raw.isEmpty {
+                    preserved.append(PreservedSidecarBlock(heading: sectionHeading, raw: raw, headingEnding: sectionHeadingEnding))
                 }
             } else if !sectionInvalidLines.isEmpty {
-                for line in sectionInvalidLines {
-                    preserved.append(PreservedSidecarBlock(heading: sectionHeading, raw: line))
+                for rawLine in sectionInvalidLines {
+                    preserved.append(PreservedSidecarBlock(
+                        heading: sectionHeading,
+                        raw: MarkdownText.joinRawPreservingEndings([rawLine]),
+                        headingEnding: sectionHeadingEnding
+                    ))
                 }
             }
         }
@@ -892,11 +985,13 @@ public struct MarksDocument: Equatable, Sendable {
         var index = 0
         while index < body.count {
             let line = body[index]
+            let rawLine = rawBody[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("## ") {
                 finishSection()
                 inSection = true
                 sectionHeading = line
+                sectionHeadingEnding = MarkdownText.normalizedHeadingEnding(rawLine.lineEnding)
                 sectionRawLines = []
                 sectionInvalidLines = []
                 sectionHasMark = false
@@ -910,7 +1005,7 @@ public struct MarksDocument: Equatable, Sendable {
                 continue
             }
             if trimmed.isEmpty {
-                if inSection { sectionRawLines.append(line) }
+                if inSection { sectionRawLines.append(rawLine) }
                 index += 1
                 continue
             }
@@ -919,10 +1014,10 @@ public struct MarksDocument: Equatable, Sendable {
                     extra.append("Ignored a mark with no symbol.")
                     sectionWarned = true
                     if inSection {
-                        sectionRawLines.append(line)
-                        sectionInvalidLines.append(line)
+                        sectionRawLines.append(rawLine)
+                        sectionInvalidLines.append(rawLine)
                     } else {
-                        preserved.append(PreservedSidecarBlock(heading: nil, raw: line))
+                        preserved.append(PreservedSidecarBlock(heading: nil, raw: MarkdownText.joinRawPreservingEndings([rawLine])))
                     }
                     index += 1
                     continue
@@ -959,17 +1054,17 @@ public struct MarksDocument: Equatable, Sendable {
                 extra.append("Ignored a mark block with no readable reader anchor.")
                 sectionWarned = true
                 if inSection {
-                    sectionRawLines.append(line)
-                    sectionInvalidLines.append(line)
+                    sectionRawLines.append(rawLine)
+                    sectionInvalidLines.append(rawLine)
                 } else {
-                    preserved.append(PreservedSidecarBlock(heading: nil, raw: line))
+                    preserved.append(PreservedSidecarBlock(heading: nil, raw: MarkdownText.joinRawPreservingEndings([rawLine])))
                 }
                 index += 1
                 continue
             }
             if inSection {
                 sectionHasNonBlank = true
-                sectionRawLines.append(line)
+                sectionRawLines.append(rawLine)
                 index += 1
             } else {
                 let start = index
@@ -982,9 +1077,9 @@ public struct MarksDocument: Equatable, Sendable {
                     }
                     index += 1
                 }
-                let rawLines = MarkdownText.trimBlankEdges(Array(body[start..<index]))
-                if !rawLines.isEmpty {
-                    preserved.append(PreservedSidecarBlock(heading: nil, raw: rawLines.joined(separator: "\n")))
+                let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[start..<index]))
+                if !raw.isEmpty {
+                    preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
                 }
             }
         }
@@ -999,7 +1094,7 @@ public struct MarksDocument: Equatable, Sendable {
         out += "\n\n# Marks · \(title)\n"
         for block in preservedBlocks where block.heading == nil {
             out += "\n" + block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         let sorted = marks.sorted { $0.symbol < $1.symbol }
         for mark in sorted {
@@ -1011,8 +1106,8 @@ public struct MarksDocument: Equatable, Sendable {
             out += "\n\(MarkdownText.headingLocation(page: mark.position.page, section: mark.position.section))\n"
         }
         for block in preservedBlocks where block.heading != nil {
-            out += "\n" + block.heading! + "\n" + block.raw
-            if !block.raw.hasSuffix("\n") { out += "\n" }
+            out += "\n" + block.heading! + block.headingEnding + block.raw
+            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         return out
     }

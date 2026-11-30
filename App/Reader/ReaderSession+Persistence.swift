@@ -108,6 +108,7 @@ extension ReaderSession {
             package = updated
             annotationRevision += 1
             publishAnnotationsChanged()
+            onSyncNeeded?()
             objectWillChange.send()
             let mergeMessage: String
             if result.merge.conflictCount > 0 {
@@ -204,14 +205,26 @@ extension ReaderSession {
             onSaveVaultState?()
             return
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(package.state) {
-            let statePath = Paths.join(directory, "state.json")
-            if (try? AppEnvironment.current.fs.write(statePath, data)) != nil {
-                lastSidecarDiskSnapshot.digests[.state] = SHA256.hex(data)
-                lastSyncedSidecarPackage.state = package.state
+        guard let result = try? SidecarMerge.saveStateMergingExternal(
+            directory: directory,
+            baseState: lastSyncedSidecarPackage.state,
+            baseDigest: lastSidecarDiskSnapshot.digests[.state],
+            localState: package.state,
+            fs: AppEnvironment.current.fs
+        ) else {
+            return
+        }
+        lastSidecarDiskSnapshot.digests[.state] = result.stateDigest
+        lastSyncedSidecarPackage.state = result.savedState
+        if result.didMergeExternalChanges {
+            let rotationsChanged = package.state.rotations != result.savedState.rotations
+            package.state.bookmarks = result.savedState.bookmarks
+            package.state.rotations = result.savedState.rotations
+            if rotationsChanged {
+                applyRotations()
+                publishAnnotationsChanged()
             }
+            objectWillChange.send()
         }
     }
 

@@ -64,6 +64,20 @@ public struct SidecarSaveResult: Equatable, Sendable {
     }
 }
 
+public struct SidecarStateSaveResult: Equatable, Sendable {
+    public var savedState: ViewState
+    public var stateDigest: String
+    public var didMergeExternalChanges: Bool
+    public var conflictCount: Int
+
+    public init(savedState: ViewState, stateDigest: String, didMergeExternalChanges: Bool = false, conflictCount: Int = 0) {
+        self.savedState = savedState
+        self.stateDigest = stateDigest
+        self.didMergeExternalChanges = didMergeExternalChanges
+        self.conflictCount = conflictCount
+    }
+}
+
 /// 3-way merge of `.reader` sidecar packages when files changed on disk while a book was open.
 public enum SidecarMerge {
     public static func merge(
@@ -194,8 +208,16 @@ public enum SidecarMerge {
         }
 
         let mergeResult: SidecarMergeResult
-        if !changedFiles.isEmpty && fs.isDirectory(directory) {
-            let diskPackage = try SidecarPackage.read(from: directory, fs: fs)
+        if !changedFiles.isEmpty {
+            let diskPackage: SidecarPackage
+            if fs.isDirectory(directory) {
+                diskPackage = try SidecarPackage.read(from: directory, fs: fs)
+            } else {
+                // The entire `.reader` package directory was deleted externally while the book was open.
+                // Treat on-disk state as empty so unchanged entries are respected as deleted while
+                // locally edited or newly created entries are preserved per the merge rules.
+                diskPackage = SidecarPackage.empty(identity: local.notes.frontMatter)
+            }
             mergeResult = merge(
                 base: base,
                 local: local,
@@ -213,6 +235,82 @@ public enum SidecarMerge {
             savedPackage: mergeResult.package,
             diskSnapshot: savedSnapshot,
             merge: mergeResult
+        )
+    }
+
+    /// Saves `localState` to `state.json` while merging any external bookmark or rotation
+    /// edits made on disk since `baseDigest`.
+    public static func saveStateMergingExternal(
+        directory: String,
+        baseState: ViewState,
+        baseDigest: String?,
+        localState: ViewState,
+        fs: FileSystem,
+        makeID: (String) -> String = { IDs.make($0) }
+    ) throws -> SidecarStateSaveResult {
+        let statePath = Paths.join(directory, SidecarFileKind.state.rawValue)
+        let existingData: Data? = fs.exists(statePath) ? (try? fs.read(statePath)) : nil
+        let currentDigest = existingData.map { SHA256.hex($0) }
+
+        var mergedState = localState
+        var didMerge = false
+        var conflicts = 0
+
+        if currentDigest != baseDigest {
+            if let existingData, let diskState = try? JSONDecoder().decode(ViewState.self, from: existingData) {
+                let (bookmarks, c) = mergeEntries(
+                    base: baseState.bookmarks,
+                    local: localState.bookmarks,
+                    disk: diskState.bookmarks,
+                    id: \.id,
+                    rekeyCopy: { entry in
+                        var copy = entry
+                        copy.id = makeID("b")
+                        return copy
+                    }
+                )
+                mergedState.bookmarks = bookmarks
+                mergedState.rotations = mergeDictionary(
+                    base: baseState.rotations,
+                    local: localState.rotations,
+                    disk: diskState.rotations
+                )
+                conflicts = c
+                didMerge = true
+            } else if existingData == nil && baseDigest != nil {
+                // `state.json` (or the whole `.reader` package) was deleted externally.
+                let (bookmarks, c) = mergeEntries(
+                    base: baseState.bookmarks,
+                    local: localState.bookmarks,
+                    disk: [],
+                    id: \.id,
+                    rekeyCopy: { entry in
+                        var copy = entry
+                        copy.id = makeID("b")
+                        return copy
+                    }
+                )
+                mergedState.bookmarks = bookmarks
+                mergedState.rotations = mergeDictionary(
+                    base: baseState.rotations,
+                    local: localState.rotations,
+                    disk: [:]
+                )
+                conflicts = c
+                didMerge = true
+            }
+        }
+
+        try fs.createDirectory(directory)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(mergedState)
+        try fs.write(statePath, data)
+        return SidecarStateSaveResult(
+            savedState: mergedState,
+            stateDigest: SHA256.hex(data),
+            didMergeExternalChanges: didMerge,
+            conflictCount: conflicts
         )
     }
 

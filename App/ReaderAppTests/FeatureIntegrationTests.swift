@@ -414,6 +414,22 @@ final class FeatureIntegrationTests: XCTestCase {
         XCTAssertEqual(session.notes.first(where: { $0.id == "n_orig" })?.body, "Edited outside Reader.")
         XCTAssertEqual(session.notes.first(where: { $0.id == "n_local" })?.body, "Added in Reader.")
 
+        // External bookmark edit in state.json must survive a quiet scroll/zoom view save.
+        let statePath = sidecarDir.appendingPathComponent("state.json")
+        var diskState = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: statePath))
+        diskState.bookmarks.append(Bookmark(id: "b_ext", page: 4, title: "External Bookmark"))
+        let stateEncoder = JSONEncoder()
+        stateEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try stateEncoder.encode(diskState).write(to: statePath, options: .atomic)
+
+        session.viewRestorePending = false
+        session.page = 5
+        session.saveViewNow()
+        let savedState = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: statePath))
+        XCTAssertEqual(savedState.page, 5)
+        XCTAssertTrue(savedState.bookmarks.contains(where: { $0.id == "b_ext" && $0.title == "External Bookmark" }), "Quiet view save must not overwrite external bookmark edit")
+        XCTAssertTrue(session.package.state.bookmarks.contains(where: { $0.id == "b_ext" }))
+
         try staged.hashGuard.verify()
         AppTestHarness.closeDocument(doc, windowController: wc)
     }
