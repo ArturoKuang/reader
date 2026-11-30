@@ -26,7 +26,6 @@ jobs:
     env:
       CI: "true"
       JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-      TLA2TOOLS_JAR: /Users/arturokuang/ci/tools/tla2tools.jar
       TLC_WORKERS: "4"
     steps:
       - name: 1. Checkout repository
