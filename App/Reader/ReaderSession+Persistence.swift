@@ -18,6 +18,7 @@ extension ReaderSession {
             try index.save(to: env.paths.indexFile, fs: fs)
             directory = destination
             placement = .sibling
+            lastSidecarDiskSnapshot = SidecarDiskSnapshot.capture(directory: directory, fs: fs)
             offerMoveTo = nil
             notice = "Moved the notes next to this book."
         } catch {
@@ -62,6 +63,7 @@ extension ReaderSession {
             let digest = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : SHA256.hex(bookData)
             directory = Paths.join(Paths.join(support, "Sidecars"), digest + ".reader")
             placement = .applicationSupport
+            lastSidecarDiskSnapshot = SidecarDiskSnapshot.capture(directory: directory, fs: fs)
             try writeSidecar(fs: fs)
         }
         globalHub.publish(globalMarks, source: globalObserver, applicationSupport: support, fs: fs)
@@ -84,7 +86,40 @@ extension ReaderSession {
     }
 
     private func writeSidecar(fs: FileSystem) throws {
-        try package.pruningBlankNotes().write(to: directory, fs: fs)
+        let localPruned = package.pruningBlankNotes()
+        let result = try SidecarMerge.saveMergingExternal(
+            directory: directory,
+            base: lastSyncedSidecarPackage,
+            baseSnapshot: lastSidecarDiskSnapshot,
+            local: localPruned,
+            fs: fs
+        )
+        lastSyncedSidecarPackage = result.savedPackage
+        lastSidecarDiskSnapshot = result.diskSnapshot
+        if result.merge.didMergeExternalChanges {
+            let savedNoteIDs = Set(result.savedPackage.notes.notes.map(\.id))
+            let blankDrafts = package.notes.notes.filter {
+                $0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !savedNoteIDs.contains($0.id)
+            }
+            var updated = result.savedPackage
+            if !blankDrafts.isEmpty {
+                updated.notes.notes.append(contentsOf: blankDrafts)
+            }
+            package = updated
+            annotationRevision += 1
+            publishAnnotationsChanged()
+            objectWillChange.send()
+            let mergeMessage: String
+            if result.merge.conflictCount > 0 {
+                let count = result.merge.conflictCount
+                mergeMessage = "Merged outside edits to the notes package and kept both copies of \(count) conflicting \(count == 1 ? "entry" : "entries")."
+            } else {
+                mergeMessage = "Merged outside edits into the notes package."
+            }
+            notice = [mergeMessage, result.savedPackage.warningSummary].compactMap { $0 }.joined(separator: " ")
+        } else if let warning = result.savedPackage.warningSummary, notice == nil {
+            notice = warning
+        }
         if usesVault {
             var state = vaultFallbackState?() ?? PausedVaultState(authoritative: true)
             state.authoritative = true
@@ -172,7 +207,11 @@ extension ReaderSession {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? encoder.encode(package.state) {
-            try? AppEnvironment.current.fs.write(Paths.join(directory, "state.json"), data)
+            let statePath = Paths.join(directory, "state.json")
+            if (try? AppEnvironment.current.fs.write(statePath, data)) != nil {
+                lastSidecarDiskSnapshot.digests[.state] = SHA256.hex(data)
+                lastSyncedSidecarPackage.state = package.state
+            }
         }
     }
 

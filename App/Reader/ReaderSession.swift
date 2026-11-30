@@ -21,6 +21,10 @@ final class ReaderSession: ObservableObject {
     var bookData: Data
     var fingerprint: String
     var package: SidecarPackage
+    /// Last sidecar state loaded from or written to disk, used as the 3-way merge baseline.
+    var lastSyncedSidecarPackage: SidecarPackage
+    /// Per-file SHA-256 digests at the last load or save of `directory`.
+    var lastSidecarDiskSnapshot: SidecarDiskSnapshot
     var directory: String
     var placement: Placement
     var globalMarks: [MarkEntry]
@@ -187,7 +191,11 @@ final class ReaderSession: ObservableObject {
         self.bookKind = BookKind.from(path: bookURL.path) ?? .pdf
         self.bookData = bookData
         self.fingerprint = fingerprint ?? SHA256.fingerprint(bookData)
+        let env = AppEnvironment.current
+        let fs = env.fs
         self.package = open.package
+        self.lastSyncedSidecarPackage = open.package.pruningBlankNotes()
+        self.lastSidecarDiskSnapshot = SidecarDiskSnapshot.capture(directory: open.directory, fs: fs)
         self.directory = open.directory
         self.placement = open.placement
         self.notice = open.notice
@@ -208,13 +216,11 @@ final class ReaderSession: ObservableObject {
         self.pageCount = 1
         self.sectionTitle = ""
         self.outline = []
-        let env = AppEnvironment.current
         let loadedSettings = env.settings.load()
         self.settings = loadedSettings
         self.provider = loadedSettings.defaultProvider
         self.askTarget = .provider(loadedSettings.defaultProvider)
         self.loadedDocument = .failed(kind: self.bookKind, message: "")
-        let fs = env.fs
         globalHub.ensureLoaded(applicationSupport: env.ensureDirectory(env.paths.support), fs: fs)
         self.globalMarks = globalHub.marks
         self.settingsObserver = NotificationCenter.default.addObserver(
