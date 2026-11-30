@@ -132,4 +132,106 @@ final class MemoryAndLeaksTests: XCTestCase {
         XCTAssertFalse(otherEval.passed)
         XCTAssertEqual(otherEval.unallowed.count, 1)
     }
+
+    func testProductionAllowlistBoundsMauiRuleBySizeCountAndNeverSuppressesReaderFrames() throws {
+        // Locate the repo's real Tests/E2E/leaks-allowlist.txt relative to this test file.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // ReaderE2ETests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // ReaderE2E
+            .deletingLastPathComponent() // Packages
+            .deletingLastPathComponent() // repo root
+        let allowlistPath = repoRoot.appendingPathComponent("Tests/E2E/leaks-allowlist.txt").path
+        let allowlist = try LeaksAllowlist.load(from: allowlistPath)
+
+        let apple = "0x27440ff30 (com.apple.ax.MauiTTSSupport) loadVQQuantizedCepFile | 0x188cc584c (libsystem_malloc.dylib) _calloc"
+        let reader = "0x106100000 (Reader) Reader.SystemVoiceController.render"
+
+        // 1. Single known 96-byte (lite logging) or 80-byte (raw) Apple-only allocation passes.
+        for knownSize in [80, 96] {
+            let knownOutput = """
+            Process 10187: 1 leak for \(knownSize) total leaked bytes.
+            Leak: 0x1000  size=\(knownSize)  zone: MallocStackLoggingLiteZone
+            \tCall stack: \(apple)
+            """
+            let eval = LeaksChecker.evaluate(output: knownOutput, allowlist: allowlist)
+            XCTAssertTrue(eval.passed, "Expected single \(knownSize)B Apple-only Maui allocation to pass: \(eval.failureSummary)")
+            XCTAssertEqual(eval.allowed.count, 1)
+            XCTAssertEqual(eval.unallowed.count, 0)
+        }
+
+        // 2. Stack containing BOTH Maui and a Reader frame MUST be rejected (even at 96B or 512B).
+        for size in [96, 512] {
+            let mixedOutput = """
+            Process 10187: 1 leak for \(size) total leaked bytes.
+            Leak: 0x1000  size=\(size)  zone: MallocStackLoggingLiteZone
+            \tCall stack: \(apple) | \(reader)
+            """
+            let eval = LeaksChecker.evaluate(output: mixedOutput, allowlist: allowlist)
+            XCTAssertFalse(eval.passed, "Stack containing a Reader frame must never be allowlisted (size=\(size))")
+            XCTAssertEqual(eval.allowed.count, 0)
+            XCTAssertEqual(eval.unallowed.count, 1)
+        }
+
+        // 3. Any ReaderCore / ReaderSync / Reader.debug.dylib frame alongside ANY allowlisted Apple frame must fail.
+        for readerFrame in [
+            "0x1000 (Reader.debug.dylib) ReaderSession.save()",
+            "0x1000 (ReaderCore) SidecarStore.open()",
+            "0x1000 (ReaderSync) SyncEngine.sync()",
+            "0x1000 Reader ReaderSession.loadHighlights()",
+        ] {
+            let mixedSavePanel = """
+            Process 10187: 1 leak for 176 total leaked bytes.
+            Leak: 0x1000  size=176  zone: DefaultMallocZone
+            \tCall stack: 0x1800 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | \(readerFrame)
+            """
+            let eval = LeaksChecker.evaluate(output: mixedSavePanel, allowlist: allowlist)
+            XCTAssertFalse(eval.passed, "Reader frame '\(readerFrame)' must never be suppressed by an Apple allowlist rule")
+            XCTAssertEqual(eval.allowed.count, 0)
+        }
+
+        // 4. Oversized or undersized Maui allocation (e.g. 512B or 32B) MUST be rejected.
+        for badSize in [32, 512] {
+            let badSizeOutput = """
+            Process 10187: 1 leak for \(badSize) total leaked bytes.
+            Leak: 0x1000  size=\(badSize)  zone: MallocStackLoggingLiteZone
+            \tCall stack: \(apple)
+            """
+            let eval = LeaksChecker.evaluate(output: badSizeOutput, allowlist: allowlist)
+            XCTAssertFalse(eval.passed, "Unexpected size=\(badSize) Maui allocation must not be allowlisted")
+            XCTAssertEqual(eval.allowed.count, 0)
+            XCTAssertEqual(eval.unallowed.count, 1)
+        }
+
+        // 5. Two matching 96-byte Maui allocations MUST fail (bounded to max_count=1).
+        let twoLeaksOutput = """
+        Process 10187: 2 leaks for 192 total leaked bytes.
+        Leak: 0x1000  size=96  zone: MallocStackLoggingLiteZone
+        \tCall stack: \(apple)
+        Leak: 0x1001  size=96  zone: MallocStackLoggingLiteZone
+        \tCall stack: \(apple)
+        """
+        let twoEval = LeaksChecker.evaluate(output: twoLeaksOutput, allowlist: allowlist)
+        XCTAssertFalse(twoEval.passed, "Second matching Maui allocation must exceed max_count=1 and fail")
+        XCTAssertEqual(twoEval.allowed.count, 1)
+        XCTAssertEqual(twoEval.unallowed.count, 1)
+
+        // 6. Grouped STACK OF 2 INSTANCES without a bounded size must also fail closed.
+        let groupedOutput = """
+        Process 10187: 2 leaks for 192 total leaked bytes.
+        STACK OF 2 INSTANCES OF 'ROOT LEAK: malloc':
+        1   com.apple.ax.MauiTTSSupport  0x27440ff30 loadVQQuantizedCepFile + 12
+        """
+        let groupedEval = LeaksChecker.evaluate(output: groupedOutput, allowlist: allowlist)
+        XCTAssertFalse(groupedEval.passed, "Grouped multi-instance or unsized stack must fail closed")
+
+        // 7. Apple symbol containing 'Reader' substring (e.g. CGPDFReader) must NOT false-positive as a Reader app frame.
+        let appleSubstrOutput = """
+        Process 10187: 1 leak for 96 total leaked bytes.
+        Leak: 0x1000  size=96  zone: MallocStackLoggingLiteZone
+        \tCall stack: 0x1800 (com.apple.CoreGraphics) CGPDFReaderCreate | \(apple)
+        """
+        let appleSubstrEval = LeaksChecker.evaluate(output: appleSubstrOutput, allowlist: allowlist)
+        XCTAssertTrue(appleSubstrEval.passed, "Apple symbol CGPDFReaderCreate should not be misclassified as a Reader frame")
+    }
 }
