@@ -681,4 +681,128 @@ final class SidecarPreservationAndMergeTests: XCTestCase {
         )
         XCTAssertEqual(MarksDocument.parse(marksRendered, forcedScope: .local).render(), marksRendered, "Marks round-trip must be idempotent")
     }
+
+    func testPropertyRoundTripPreservesLineEndingsAndTrailingBlankLinesAcrossAllFourSidecarFiles() {
+        let headingEndings = ["\n", "\r\n"]
+        let leadingGaps = ["", "\n", "\r\n", "\r\n\r\n"]
+        let trailingEndings = [
+            "",
+            "\n",
+            "\r\n",
+            "\n\n",
+            "\r\n\r\n",
+            "\r\n\n",
+            "\n\r\n",
+            "\r\n\r\n\r\n",
+            "\r\n \t\r\n",
+            "\r\n \t\r\n\r\n",
+        ]
+
+        let highlightsPrefix = "---\nreader: highlights\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Highlights · essay\n\n## p. 5\n<!-- reader {\"color\":1,\"id\":\"h_good\",\"page\":5,\"prefix\":\"\",\"quote\":\"Valid\",\"suffix\":\"\"} -->\n> Valid\n\n"
+        let notesPrefix = "---\nreader: notes\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Notes · essay\n\n## p. 5\n<!-- reader {\"id\":\"n_good\",\"page\":5,\"prefix\":\"\",\"quote\":\"Valid\",\"suffix\":\"\"} -->\n> Valid\n\nOriginal.\n\n"
+        let wordsPrefix = "---\nreader: words\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Words · essay\n\n## lucid\n<!-- reader {\"id\":\"w_lucid\",\"learned\":false} -->\nClear.\n\n"
+        let marksPrefix = "---\nreader: marks\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Marks · essay\n\n## a\n<!-- reader {\"id\":\"m_a\",\"page\":1,\"quote\":\"valid\",\"scope\":\"local\",\"setAt\":\"2026-11-15T00:00:00Z\",\"symbol\":\"a\"} -->\n> valid\n\np. 1\n\n"
+
+        for headingEnding in headingEndings {
+            for gap in leadingGaps {
+                for ending in trailingEndings {
+                    let desc = "heading=\(headingEnding.debugDescription) gap=\(gap.debugDescription) ending=\(ending.debugDescription)"
+
+                    // 1. Highlights (malformed comment + invalid color)
+                    let damagedHighlight = "## p. 5\(headingEnding)\(gap)<!-- reader {\"id\":\"h_bad\", broken -->\(headingEnding)> Broken highlight\(ending)"
+                    var hDoc = HighlightsDocument.parse(highlightsPrefix + damagedHighlight)
+                    XCTAssertEqual(hDoc.highlights.count, 1, desc)
+                    hDoc.highlights[0].color = 4
+                    let hRendered = hDoc.render()
+                    XCTAssertTrue(hRendered.hasSuffix(damagedHighlight), "Highlights lost bytes (\(desc)): tail=\(String(hRendered.suffix(40)).debugDescription)")
+                    XCTAssertEqual(HighlightsDocument.parse(hRendered).render(), hRendered, "Highlights not idempotent (\(desc))")
+
+                    let invalidColorHighlight = "## p. 5\(headingEnding)\(gap)<!-- reader {\"color\":99,\"id\":\"h_col\",\"page\":5,\"prefix\":\"\",\"quote\":\"Bad color\",\"suffix\":\"\"} -->\(headingEnding)> Bad color\(ending)"
+                    var hColDoc = HighlightsDocument.parse(highlightsPrefix + invalidColorHighlight)
+                    hColDoc.highlights[0].color = 3
+                    let hColRendered = hColDoc.render()
+                    XCTAssertTrue(hColRendered.hasSuffix(invalidColorHighlight), "Invalid-color highlight lost bytes (\(desc)): tail=\(String(hColRendered.suffix(40)).debugDescription)")
+                    XCTAssertEqual(HighlightsDocument.parse(hColRendered).render(), hColRendered, "Invalid-color highlight not idempotent (\(desc))")
+
+                    // 2. Notes
+                    let damagedNote = "## p. 5\(headingEnding)\(gap)<!-- reader {\"id\":\"n_bad\", broken -->\(headingEnding)> Broken quote\(headingEnding)\(headingEnding)Broken body\(ending)"
+                    var nDoc = NotesDocument.parse(notesPrefix + damagedNote)
+                    XCTAssertEqual(nDoc.notes.count, 1, desc)
+                    nDoc.notes[0].body = "Updated."
+                    let nRendered = nDoc.render()
+                    XCTAssertTrue(nRendered.hasSuffix(damagedNote), "Notes lost bytes (\(desc)): tail=\(String(nRendered.suffix(40)).debugDescription)")
+                    XCTAssertEqual(NotesDocument.parse(nRendered).render(), nRendered, "Notes not idempotent (\(desc))")
+
+                    // 3. Words (damaged word section)
+                    let damagedWord = "## laconic\(headingEnding)\(gap)<!-- reader {\"id\":\"w_bad\", broken -->\(headingEnding)Brief.\(ending)"
+                    var wDoc = WordsDocument.parse(wordsPrefix + damagedWord)
+                    XCTAssertEqual(wDoc.words.count, 1, desc)
+                    wDoc.words[0].learned = true
+                    let wRendered = wDoc.render()
+                    XCTAssertTrue(wRendered.hasSuffix(damagedWord), "Words lost bytes (\(desc)): tail=\(String(wRendered.suffix(40)).debugDescription)")
+                    XCTAssertEqual(WordsDocument.parse(wRendered).render(), wRendered, "Words not idempotent (\(desc))")
+
+                    // 4. Marks (damaged mark section, colliding heading "## a")
+                    let damagedMark = "## a\(headingEnding)\(gap)<!-- reader {\"symbol\":\"a\", broken -->\(headingEnding)> Broken mark\(ending)"
+                    var mDoc = MarksDocument.parse(marksPrefix + damagedMark, forcedScope: .local)
+                    XCTAssertEqual(mDoc.marks.count, 1, desc)
+                    mDoc.marks[0].position.page = 9
+                    let mRendered = mDoc.render()
+                    XCTAssertTrue(mRendered.hasSuffix(damagedMark), "Marks lost bytes (\(desc)): tail=\(String(mRendered.suffix(40)).debugDescription)")
+                    XCTAssertEqual(MarksDocument.parse(mRendered, forcedScope: .local).render(), mRendered, "Marks not idempotent (\(desc))")
+                }
+            }
+        }
+
+        // Also check same-heading trailing damaged highlight (probe65 case), damaged word sighting at EOF inside a valid word, and heading-less blocks at EOF across all 4 files.
+        for ending in trailingEndings {
+            let sameHeadingHighlight = "<!-- reader {\"id\":\"h_bad\", broken -->\r\n> Broken highlight" + ending
+            var hSameDoc = HighlightsDocument.parse(highlightsPrefix + sameHeadingHighlight)
+            XCTAssertEqual(hSameDoc.highlights.count, 1)
+            hSameDoc.highlights[0].color = 4
+            let hSameRendered = hSameDoc.render()
+            XCTAssertTrue(hSameRendered.hasSuffix(sameHeadingHighlight), "Same-heading highlight at EOF lost bytes (ending=\(ending.debugDescription)): tail=\(String(hSameRendered.suffix(40)).debugDescription)")
+            XCTAssertEqual(HighlightsDocument.parse(hSameRendered).render(), hSameRendered)
+
+            let sameHeadingNote = "<!-- reader {\"id\":\"n_bad\", broken -->\r\n> Broken quote\r\n\r\nBroken body" + ending
+            var nSameDoc = NotesDocument.parse(notesPrefix + sameHeadingNote)
+            XCTAssertEqual(nSameDoc.notes.count, 1)
+            nSameDoc.notes[0].body = "Updated."
+            let nSameRendered = nSameDoc.render()
+            XCTAssertTrue(nSameRendered.hasSuffix(sameHeadingNote), "Same-heading note at EOF lost bytes (ending=\(ending.debugDescription)): tail=\(String(nSameRendered.suffix(40)).debugDescription)")
+            XCTAssertEqual(NotesDocument.parse(nSameRendered).render(), nSameRendered)
+
+            let sameHeadingMark = "<!-- reader {\"symbol\":\"a\", broken -->" + ending
+            var mSameDoc = MarksDocument.parse(marksPrefix + sameHeadingMark, forcedScope: .local)
+            XCTAssertEqual(mSameDoc.marks.count, 1)
+            mSameDoc.marks[0].position.page = 9
+            let mSameRendered = mSameDoc.render()
+            XCTAssertTrue(mSameRendered.hasSuffix(sameHeadingMark), "Same-heading mark at EOF lost bytes (ending=\(ending.debugDescription)): tail=\(String(mSameRendered.suffix(40)).debugDescription)")
+            XCTAssertEqual(MarksDocument.parse(mSameRendered, forcedScope: .local).render(), mSameRendered)
+
+            let damagedSighting = "- p. 2 · \"broken\"\r\n  <!-- reader {bad sighting -->" + ending
+            var wDoc = WordsDocument.parse(wordsPrefix + damagedSighting)
+            wDoc.words[0].learned = true
+            let wRendered = wDoc.render()
+            XCTAssertTrue(wRendered.hasSuffix(damagedSighting), "Word sighting at EOF lost bytes (ending=\(ending.debugDescription)): tail=\(String(wRendered.suffix(40)).debugDescription)")
+            XCTAssertEqual(WordsDocument.parse(wRendered).render(), wRendered)
+
+            let bareBlock = "Handwritten bare block" + ending
+            let nBare = NotesDocument.parse("---\nreader: notes\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Notes · essay\n\n" + bareBlock).render()
+            XCTAssertTrue(nBare.hasSuffix(bareBlock), "Heading-less note at EOF lost bytes (ending=\(ending.debugDescription))")
+            XCTAssertEqual(NotesDocument.parse(nBare).render(), nBare)
+
+            let hBare = HighlightsDocument.parse("---\nreader: highlights\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Highlights · essay\n\n" + bareBlock).render()
+            XCTAssertTrue(hBare.hasSuffix(bareBlock), "Heading-less highlight at EOF lost bytes (ending=\(ending.debugDescription))")
+            XCTAssertEqual(HighlightsDocument.parse(hBare).render(), hBare)
+
+            let wBare = WordsDocument.parse("---\nreader: words\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Words · essay\n\n" + bareBlock).render()
+            XCTAssertTrue(wBare.hasSuffix(bareBlock), "Heading-less word at EOF lost bytes (ending=\(ending.debugDescription))")
+            XCTAssertEqual(WordsDocument.parse(wBare).render(), wBare)
+
+            let mBare = MarksDocument.parse("---\nreader: marks\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Marks · essay\n\n" + bareBlock, forcedScope: .local).render()
+            XCTAssertTrue(mBare.hasSuffix(bareBlock), "Heading-less mark at EOF lost bytes (ending=\(ending.debugDescription))")
+            XCTAssertEqual(MarksDocument.parse(mBare, forcedScope: .local).render(), mBare)
+        }
+    }
 }
