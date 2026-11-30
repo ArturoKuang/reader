@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType, type Ref } from "react
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
+  AppState,
   BackHandler,
   Keyboard,
   KeyboardAvoidingView,
@@ -15,7 +16,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WebView, { type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
-import type { HighlightRecord } from "../contract/types";
+import type { HighlightRecord, NoteRecord } from "../contract/types";
 import { captureAnchor } from "../highlight/selection";
 import { normalizeEpubSection } from "../highlight/epubSection";
 import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHighlight, saveNote } from "../highlight/store";
@@ -26,16 +27,17 @@ import { isTestSelectEnabled, SHOW_HIGHLIGHT_HARNESS } from "./devFlags";
 import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
-import { emptyShelf, parseShelf, serializeShelf, shelfKey } from "../reader/shelf";
+import { emptyShelf, serializeShelf } from "../reader/shelf";
+import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import type { BookShelf } from "../reader/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
 import type { LibraryBook } from "../library/catalog";
-import { epubChapterKey } from "../sync/engine";
+import { epubChapterKey, type LocalShelfPatch } from "../sync/engine";
 import { useSync } from "../sync/SyncProvider";
 import { SyncStatusChip } from "../sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
-import type { Locator } from "../sync/wire";
+import type { Locator, RegisterBookRequest } from "../sync/wire";
 import { tokens } from "./tokens";
 import type { JumpTo } from "./navigation";
 import { PositionToast } from "./ResumeToast";
@@ -73,6 +75,23 @@ function toViewer(highlight: HighlightRecord): ViewerHighlight {
   };
 }
 
+/** How long the "Highlight removed · Undo" toast stays up. */
+export const UNDO_REMOVE_MS = 8000;
+
+/** What "Remove highlight" took away, so Undo can put both records back where they were. */
+interface RemovedHighlight {
+  highlight: HighlightRecord;
+  highlightIndex: number;
+  note: NoteRecord | null;
+  noteIndex: number;
+}
+
+function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
+  const next = [...items];
+  next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
+  return next;
+}
+
 function nowMs(): number {
   return Date.now();
 }
@@ -106,6 +125,10 @@ export function BookReader({
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+  const draftRef = useRef("");
+  const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
     format?: string;
@@ -120,7 +143,8 @@ export function BookReader({
   const [base64, setBase64] = useState<string | null>(null);
   const [workerSource, setWorkerSource] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState("");
+  const [removed, setRemoved] = useState<RemovedHighlight | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
@@ -140,61 +164,62 @@ export function BookReader({
     else send({ type: "goto", cfi: locator.cfi });
   }
 
-  async function publishShelf(previous: BookShelf, next: BookShelf) {
-    const controller = syncRef.current;
-    if (!controller) return;
-    const bookId = book.fingerprint;
+  /** The sync intent of going from `previous` to `next`, or null when nothing syncable changed. */
+  function shelfChange(previous: BookShelf, next: BookShelf): { book: RegisterBookRequest; patch: LocalShelfPatch } | null {
     const prevHighlights = new Map(previous.highlights.map((highlight) => [highlight.id, highlight]));
     const nextHighlights = new Map(next.highlights.map((highlight) => [highlight.id, highlight]));
     const prevNotes = new Map(previous.notes.map((note) => [note.id, note]));
     const nextNotes = new Map(next.notes.map((note) => [note.id, note]));
 
-    const deletedHighlights: string[] = [];
+    const deleteHighlights: string[] = [];
     for (const id of prevHighlights.keys()) {
-      if (!nextHighlights.has(id)) deletedHighlights.push(id);
+      if (!nextHighlights.has(id)) deleteHighlights.push(id);
     }
-    const deletedNotes: string[] = [];
+    const deleteNotes: string[] = [];
     for (const id of prevNotes.keys()) {
-      if (!nextNotes.has(id) && nextHighlights.has(id)) deletedNotes.push(id);
+      if (!nextNotes.has(id) && nextHighlights.has(id)) deleteNotes.push(id);
     }
-    const changedHighlights = next.highlights.filter((highlight) => {
+    const putHighlights = next.highlights.filter((highlight) => {
       const prev = prevHighlights.get(highlight.id);
       return !prev || JSON.stringify(prev) !== JSON.stringify(highlight);
     });
-    const changedNotes = next.notes.filter((note) => {
+    const putNotes = next.notes.filter((note) => {
       const prev = prevNotes.get(note.id);
       return !prev || JSON.stringify(prev) !== JSON.stringify(note);
     });
-
-    if (
-      deletedHighlights.length === 0 &&
-      deletedNotes.length === 0 &&
-      changedHighlights.length === 0 &&
-      changedNotes.length === 0
-    ) {
-      return;
-    }
-
-    await controller.ensureBook({
-      sha256: book.sha256,
-      size: bookBytesRef.current || book.size,
-      format: book.format,
-      docId: book.docId,
-      title: book.title,
-      filename: book.filename,
-    });
-    for (const id of deletedHighlights) await controller.deleteHighlight(bookId, id);
-    for (const id of deletedNotes) await controller.deleteNote(bookId, id);
-    for (const highlight of changedHighlights) await controller.putHighlight(bookId, highlight);
-    for (const note of changedNotes) await controller.putNote(bookId, note);
+    if (deleteHighlights.length + deleteNotes.length + putHighlights.length + putNotes.length === 0) return null;
+    return {
+      book: {
+        sha256: book.sha256,
+        size: bookBytesRef.current || book.size,
+        format: book.format,
+        docId: book.docId,
+        title: book.title,
+        filename: book.filename,
+      },
+      patch: {
+        deleteHighlights,
+        deleteNotes,
+        putHighlights,
+        putNotes,
+      },
+    };
   }
 
-  async function commit(next: BookShelf, options?: { skipSync?: boolean }) {
+  /**
+   * Shows the change at once, stages it synchronously into the sync engine outbox before any await,
+   * and queues the local shelf write after engine persistence on the book's storage lane.
+   */
+  function commit(next: BookShelf, options?: { skipSync?: boolean }): Promise<void> {
     const previous = shelfRef.current;
     shelfRef.current = next;
     setShelf(next);
-    await AsyncStorage.setItem(shelfKey(book.fingerprint), serializeShelf(next));
-    if (!options?.skipSync) await publishShelf(previous, next);
+    const controller = syncRef.current;
+    const change = options?.skipSync || !controller ? null : shelfChange(previous, next);
+    const enginePromise = change
+      ? controller!.applyLocalShelf(book.fingerprint, change.book, change.patch)
+      : undefined;
+    return queueShelfWrite(book.fingerprint, serializeShelf(next), enginePromise);
   }
 
   async function persistProgress(update: Omit<BookProgress, "updatedAt">, locator?: Locator) {
@@ -216,8 +241,10 @@ export function BookReader({
     let cancelled = false;
     void (async () => {
       try {
-        const loaded = parseShelf(await AsyncStorage.getItem(shelfKey(book.fingerprint)));
-        const saved = syncRef.current?.mergeShelf(loaded, book.fingerprint) ?? loaded;
+        // A save from an earlier visit may still be queued; the overlay wins over stale disk state.
+        const loaded = await readShelf(book.fingerprint);
+        // Dirty records in the engine stay protected while unrelated remote records merge in.
+        const saved = syncRef.current ? syncRef.current.mergeShelf(loaded, book.fingerprint) : loaded;
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
         const root = await viewerRoot();
         const encoded = await loadBase64();
@@ -225,6 +252,7 @@ export function BookReader({
         if (cancelled) return;
         bookBytesRef.current = byteLengthFromBase64(encoded);
         shelfRef.current = saved;
+        loadedRef.current = true;
         progressRef.current = progress;
         lastLocationRef.current = {};
         corpusReadyRef.current = false;
@@ -239,49 +267,107 @@ export function BookReader({
     })();
     return () => {
       cancelled = true;
+      loadedRef.current = false;
     };
   }, [book.fingerprint, book.format, loadBase64]);
 
   useEffect(() => {
     const controller = syncRef.current;
     if (!controller) return;
+    // Before the shelf loads, merging into the empty placeholder would write only remote records.
+    if (!loadedRef.current) return;
     const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
     const serialized = serializeShelf(merged);
     if (serialized === serializeShelf(shelfRef.current)) return;
-    void (async () => {
-      shelfRef.current = merged;
-      setShelf(merged);
-      await AsyncStorage.setItem(shelfKey(book.fingerprint), serialized);
-      const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
-      webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
-    })();
-  }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt]);
+    shelfRef.current = merged;
+    setShelf(merged);
+    void queueShelfWrite(book.fingerprint, serialized);
+    const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
+    webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
+  }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
-  function openSheet(id: string, notes = shelfRef.current.notes) {
+  function setDraft(text: string) {
+    draftRef.current = text;
+    setDraftState(text);
+  }
+
+  function setActive(id: string | null) {
+    activeIdRef.current = id;
     setActiveId(id);
-    setDraft(notes.find((note) => note.id === id)?.body ?? "");
+  }
+
+  /**
+   * Saves the open sheet's draft when it differs from the stored note.
+   * Implicit dismissals never delete a note: an emptied draft is only
+   * applied by the explicit "Remove note" button.
+   */
+  function flushDraft(): boolean {
+    const targetId = activeIdRef.current;
+    if (!targetId) return false;
+    const body = draftRef.current;
+    if (body.trim().length === 0) return false;
+    const current = shelfRef.current;
+    const stored = current.notes.find((note) => note.id === targetId)?.body ?? "";
+    if (body.trim() === stored.trim()) return false;
+    const saved = saveNote(current.highlights, current.notes, targetId, body, new Date().toISOString());
+    if (!saved) return false;
+    void commit({ ...current, highlights: saved.highlights, notes: saved.notes });
+    setNotice("Note saved");
+    return true;
+  }
+
+  /** Opens (or switches) the sheet. Switching saves the previous highlight's draft first. */
+  function openSheet(id: string) {
+    if (activeIdRef.current && activeIdRef.current !== id) flushDraft();
+    setActive(id);
+    setDraft(shelfRef.current.notes.find((note) => note.id === id)?.body ?? "");
   }
 
   function dismissSheet() {
-    setActiveId(null);
+    flushDraft();
+    setActive(null);
     setDraft("");
+  }
+
+  // Listeners registered once call the latest render's closures through these refs.
+  const flushDraftRef = useRef(flushDraft);
+  const dismissSheetRef = useRef(dismissSheet);
+  useEffect(() => {
+    flushDraftRef.current = flushDraft;
+    dismissSheetRef.current = dismissSheet;
+  });
+
+  function leaveReader(go: () => void) {
+    flushDraft();
+    go();
   }
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (activeId) {
-        dismissSheet();
+      if (activeIdRef.current) {
+        dismissSheetRef.current();
         return true;
       }
       onBack();
       return true;
     });
     return () => subscription.remove();
-  }, [activeId, onBack]);
+  }, [onBack]);
+
+  useEffect(() => {
+    // Android can kill a backgrounded app; keep the draft before that happens.
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") flushDraftRef.current();
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     return () => {
+      // Leaving by any route (navigation, book switch) keeps the open sheet's draft.
+      flushDraftRef.current();
       if (toastTimer.current) clearTimeout(toastTimer.current);
+      if (undoTimer.current) clearTimeout(undoTimer.current);
     };
   }, []);
 
@@ -489,7 +575,7 @@ export function BookReader({
       void commit(next);
       if (added.entry) {
         send({ type: "paint", highlight: toViewer(added.entry) });
-        openSheet(added.entry.id, next.notes);
+        openSheet(added.entry.id);
         setNotice(null);
       }
       return;
@@ -551,12 +637,44 @@ export function BookReader({
   function removeActive() {
     const targetId = active?.id;
     if (!targetId) return;
-    const current = shelfRef.current;
-    const removed = removeHighlight(current.highlights, current.notes, targetId);
-    void commit({ ...current, highlights: removed.highlights, notes: removed.notes });
+    // Removal takes the note with it; fold an unsaved draft in first so Undo brings it back too.
+    flushDraft();
+    const latest = shelfRef.current;
+    const highlightIndex = latest.highlights.findIndex((highlight) => highlight.id === targetId);
+    if (highlightIndex < 0) return;
+    const noteIndex = latest.notes.findIndex((note) => note.id === targetId);
+    const snapshot: RemovedHighlight = {
+      highlight: latest.highlights[highlightIndex],
+      highlightIndex,
+      note: noteIndex >= 0 ? latest.notes[noteIndex] : null,
+      noteIndex,
+    };
+    const next = removeHighlight(latest.highlights, latest.notes, targetId);
+    void commit({ ...latest, highlights: next.highlights, notes: next.notes });
     send({ type: "remove", id: targetId });
-    setActiveId(null);
+    setActive(null);
     setDraft("");
+    setNotice(null);
+    setRemoved(snapshot);
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = setTimeout(() => setRemoved(null), UNDO_REMOVE_MS);
+  }
+
+  function undoRemove() {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    const snapshot = removed;
+    setRemoved(null);
+    if (!snapshot) return;
+    const current = shelfRef.current;
+    if (current.highlights.some((highlight) => highlight.id === snapshot.highlight.id)) return;
+    const highlights = insertAt(current.highlights, snapshot.highlightIndex, snapshot.highlight);
+    const notes =
+      snapshot.note && !current.notes.some((note) => note.id === snapshot.note?.id)
+        ? insertAt(current.notes, snapshot.noteIndex, snapshot.note)
+        : current.notes;
+    void commit({ ...current, highlights, notes });
+    send({ type: "paint", highlight: toViewer(snapshot.highlight) });
   }
 
   function scramble() {
@@ -597,13 +715,13 @@ export function BookReader({
   return (
     <View style={styles.reader}>
       <View style={styles.header}>
-        <Pressable testID="reader-library" accessibilityLabel="Library" onPress={onBack} style={styles.back}>
+        <Pressable testID="reader-library" accessibilityLabel="Library" onPress={() => leaveReader(onBack)} style={styles.back}>
           <Text style={styles.buttonLabelDark}>‹</Text>
         </Pressable>
         <Text testID="reader-title" style={styles.readerTitle} numberOfLines={1}>
           {book.title}
         </Text>
-        <Pressable testID="reader-notebook" accessibilityLabel="Notebook" onPress={onOpenNotebook} style={styles.back}>
+        <Pressable testID="reader-notebook" accessibilityLabel="Notebook" onPress={() => leaveReader(onOpenNotebook)} style={styles.back}>
           <Text style={styles.notebookLabel}>Notebook</Text>
         </Pressable>
         <SyncStatusChip status={status} />
@@ -653,6 +771,22 @@ export function BookReader({
             }}
             onDismiss={() => setToast(null)}
           />
+        ) : null}
+        {removed ? (
+          <View testID="undo-remove-toast" style={[styles.undoToast, { bottom: insets.bottom + 32 }]}>
+            <Text style={styles.undoLead}>
+              {removed.note ? "Highlight and note removed" : "Highlight removed"}
+            </Text>
+            <Pressable
+              testID="undo-remove-highlight"
+              accessibilityRole="button"
+              accessibilityLabel="Undo remove highlight"
+              onPress={undoRemove}
+              style={styles.undoButton}
+            >
+              <Text style={styles.undoAction}>Undo</Text>
+            </Pressable>
+          </View>
         ) : null}
         {active ? (
           <KeyboardAvoidingView
@@ -713,7 +847,12 @@ export function BookReader({
                     {draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
                   </Text>
                 </Pressable>
-                <Pressable testID="remove-highlight" onPress={removeActive} style={styles.buttonSecondary}>
+                <Pressable
+                  testID="remove-highlight"
+                  accessibilityLabel="Remove highlight"
+                  onPress={removeActive}
+                  style={styles.buttonSecondary}
+                >
                   <Text style={styles.buttonLabelDark}>Remove highlight</Text>
                 </Pressable>
                 {SHOW_HIGHLIGHT_HARNESS ? (
@@ -783,6 +922,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#8E8E93",
   },
+  undoToast: {
+    position: "absolute",
+    left: 14,
+    right: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: tokens.radius.card,
+    backgroundColor: tokens.ink,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  undoLead: { flex: 1, fontSize: 13, color: tokens.paper },
+  undoButton: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
+  undoAction: { color: tokens.paper, fontWeight: "700", fontSize: 14 },
   sheetOverlay: {
     ...StyleSheet.absoluteFill,
     justifyContent: "flex-end",
