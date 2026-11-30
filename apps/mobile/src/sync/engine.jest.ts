@@ -316,6 +316,48 @@ describe("sync engine", () => {
     expect(batch?.changes.map((change) => change.deleted)).toEqual([true, true]);
   });
 
+  it("restores a removed highlight and its note (Undo) after and before the delete was pushed", async () => {
+    const noteRecord: NoteRecord = {
+      id: HID,
+      quote: "quoted",
+      prefix: "pre",
+      suffix: "suf",
+      ai: false,
+      scope: "passage",
+      body: "kept",
+      extras: {},
+    };
+    await env.engine.putHighlight(BOOK, highlight(HID, "quoted"));
+    await env.engine.putNote(BOOK, noteRecord);
+    await env.engine.flush();
+
+    // Delete reaches the server as tombstones, then Undo puts both back.
+    await env.engine.deleteHighlight(BOOK, HID);
+    await env.engine.flush();
+    expect(env.server.record(BOOK, "highlight", HID)?.deleted).toBe(true);
+    expect(env.server.record(BOOK, "note", HID)?.deleted).toBe(true);
+    await env.engine.putHighlight(BOOK, highlight(HID, "quoted"));
+    await env.engine.putNote(BOOK, noteRecord);
+    await env.engine.flush();
+    expect(env.server.record(BOOK, "highlight", HID)?.deleted).toBe(false);
+    expect(env.server.record(BOOK, "note", HID)?.deleted).toBe(false);
+    expect(env.server.record(BOOK, "note", HID)?.payload.body).toBe("kept");
+
+    // Undo before the delete is pushed coalesces into live records: no tombstone leaves the phone.
+    const before = env.server.pushes.length;
+    await env.engine.deleteHighlight(BOOK, HID);
+    await env.engine.putHighlight(BOOK, highlight(HID, "quoted"));
+    await env.engine.putNote(BOOK, noteRecord);
+    await env.engine.flush();
+    const sent = env.server.pushes.slice(before).flatMap((batch) => batch.changes);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((change) => change.deleted === false)).toBe(true);
+    expect(env.server.record(BOOK, "highlight", HID)?.deleted).toBe(false);
+    expect(env.server.record(BOOK, "note", HID)?.payload.body).toBe("kept");
+    const local = env.engine.exportState().records.filter((record) => record.id === HID);
+    expect(local.map((record) => record.deleted)).toEqual([false, false]);
+  });
+
   it("rejects a position the device does not own, and debounces its own", async () => {
     await env.transport.registerBook({ sha256: SHA, size: 3, format: "pdf", title: "Book A", filename: "a.pdf", docId: "doc-a" });
     const foreign = await pushRaw(env.server, env.session.credential ?? "", {
