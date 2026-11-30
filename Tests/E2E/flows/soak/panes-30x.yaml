@@ -9,7 +9,7 @@ storage: [sidecar]
     clearState: true
     env:
       MallocStackLogging: "0"
-- runFlow: common/open-book.yaml
+- runFlow: ../common/open-book.yaml
 - repeat:
     times: 30
     commands:
