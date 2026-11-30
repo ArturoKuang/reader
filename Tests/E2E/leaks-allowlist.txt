@@ -1,8 +1,8 @@
 # Leaks allowlist for Reader Mac E2E flows (testing spec §7.9.2).
 #
 # Format (one rule per line; blank lines and leading '#' comments are ignored):
-#   <stack-frame-substring> [min_size=<B>,max_size=<B>,max_count=<N>] # <reason>
-#   re:<regex> [min_size=<B>,max_size=<B>,max_count=<N>] # <reason>
+#   <stack-frame-substring> [min_size=<B>,max_size=<B>,max_count=<N>,type=<T1|T2>] # <reason>
+#   re:<regex> [min_size=<B>,max_size=<B>,max_count=<N>,type=<T1|T2>] # <reason>
 #
 # Policy:
 #   - ONLY allowlist leaks originating inside Apple system frameworks that are
@@ -10,6 +10,6 @@
 #   - NEVER allowlist leaks in Reader's own code (`Reader`, `ReaderCore`,
 #     `ReaderSync`, `ReaderKokoro`). LeaksChecker enforces this unconditionally.
 
-__22+[NSSavePanel _warmUp]_block_invoke [min_size=48,max_size=64,max_count=3] # macOS 26.2 AppKit one-time NSSavePanel warmup leaks _NSIdleTimer (64B), __NSMallocBlock__ (48B), and __NSExactBlockVariable__ (64B)
+__22+[NSSavePanel _warmUp]_block_invoke [min_size=48,max_size=64,max_count=3,type=__NSMallocBlock__|_NSIdleTimer|__NSExactBlockVariable__] # macOS 26.2 AppKit one-time NSSavePanel warmup leaks _NSIdleTimer (64B), __NSMallocBlock__ (48B), and __NSExactBlockVariable__ (64B)
 (com.apple.ax.MauiTTSSupport) loadVQQuantizedCepFile [min_size=80,max_size=96,max_count=1] # macOS 26.2 system TTS Maui voice loader one-time calloc in loadVQQuantizedCepFile (80B raw / 96B in MallocStackLoggingLiteZone)
-DCSCopyTextDefinition [min_size=48,max_size=64,max_count=1] # macOS 26.2 DictionaryServices one-time active dictionary cache leaks 48B DCSDictionary in DCSEnvironment::cachedDictionariesInfo (Reader releases returned CFStringRef via __bridge_transfer in DictionaryBridge.m)
+DCSCopyTextDefinition [min_size=48,max_size=64,max_count=1,type=DCSDictionary] # macOS 26.2 DictionaryServices one-time active dictionary cache leaks 48B DCSDictionary in DCSEnvironment::cachedDictionariesInfo (Reader releases returned CFStringRef via __bridge_transfer in DictionaryBridge.m)

@@ -330,5 +330,36 @@ final class MemoryAndLeaksTests: XCTestCase {
         XCTAssertFalse(fourEval.passed, "4th NSSavePanel leak must exceed max_count=3")
         XCTAssertEqual(fourEval.allowed.count, 3)
         XCTAssertEqual(fourEval.unallowed.count, 1)
+
+        // Captured DCS fixture with its summary type changed from DCSDictionary to CFString MUST fail.
+        let dcsAsCFString = realWordLookup.replacingOccurrences(
+            of: "DCSDictionary  CFType  DictionaryServices",
+            with: "CFString  CFType  CoreFoundation"
+        )
+        let dcsCFStringEval = LeaksChecker.evaluate(output: dcsAsCFString, allowlist: allowlist)
+        XCTAssertFalse(dcsCFStringEval.passed, "DCSCopyTextDefinition rule must require DCSDictionary allocation type, not CFString")
+        XCTAssertEqual(dcsCFStringEval.allowed.count, 0)
+        XCTAssertEqual(dcsCFStringEval.unallowed.count, 1)
+
+        // Cross-rule bypass check: dyld -> NSSavePanel warmup -> Reader callback -> DCSCopyTextDefinition -> allocator
+        // with a 48B CFString leak MUST fail (rejected by NSSavePanel due to Reader frame below it, and NOT accepted by DCS).
+        let crossRuleCFString = """
+        Process 47453: 1 leak for 48 total leaked bytes.
+        Leak: 0x9437e8480  size=48  zone: MallocStackLoggingLiteZone_0x1027e4000   CFString  CFType  CoreFoundation
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x105165764 (Reader.debug.dylib) ReaderSession.performLookUp(term:selection:recordOccurrence:) | 0x199e4bd98 (com.apple.DictionaryServices) DCSCopyTextDefinition | 0x188ef4910 (com.apple.CoreFoundation) _CFRuntimeCreateInstance | 0x188cc59d0 (libsystem_malloc.dylib) _malloc_zone_malloc
+        """
+        let crossRuleEval = LeaksChecker.evaluate(output: crossRuleCFString, allowlist: allowlist)
+        XCTAssertFalse(crossRuleEval.passed, "Reader callback below NSSavePanel calling DCSCopyTextDefinition leaking CFString must fail")
+        XCTAssertEqual(crossRuleEval.allowed.count, 0)
+        XCTAssertEqual(crossRuleEval.unallowed.count, 1)
+
+        // Even with a custom allowlist where a second rule omits an explicit allocation type,
+        // a stack rejected by an earlier rule due to a Reader frame below an Apple frame MUST NOT be accepted.
+        let untypedCrossList = LeaksAllowlist.parse("""
+        __22+[NSSavePanel _warmUp]_block_invoke [min_size=48,max_size=64,max_count=3] # warmup
+        DCSCopyTextDefinition [min_size=48,max_size=64,max_count=1] # untyped rule
+        """)
+        let untypedCrossEval = LeaksChecker.evaluate(output: crossRuleCFString, allowlist: untypedCrossList)
+        XCTAssertFalse(untypedCrossEval.passed, "An untyped rule must never accept a stack tainted by a Reader frame below another allowlisted Apple frame")
     }
 }
