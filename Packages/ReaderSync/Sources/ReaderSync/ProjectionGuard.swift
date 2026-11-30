@@ -72,17 +72,20 @@ public struct SessionSyncBaseline: Sendable {
 public struct SessionProjectionPlan: Sendable {
     public var recordsToProject: [RecordEnvelope]
     public var skippedPendingRecords: [RecordEnvelope]
+    public var deferredForActiveEditors: [RecordEnvelope]
     public var stagedConflictRecordIds: [String]
     public var needsFollowUpSync: Bool
 
     public init(
         recordsToProject: [RecordEnvelope] = [],
         skippedPendingRecords: [RecordEnvelope] = [],
+        deferredForActiveEditors: [RecordEnvelope] = [],
         stagedConflictRecordIds: [String] = [],
         needsFollowUpSync: Bool = false
     ) {
         self.recordsToProject = recordsToProject
         self.skippedPendingRecords = skippedPendingRecords
+        self.deferredForActiveEditors = deferredForActiveEditors
         self.stagedConflictRecordIds = stagedConflictRecordIds
         self.needsFollowUpSync = needsFollowUpSync
     }
@@ -133,6 +136,7 @@ extension SyncEngine {
         var toProject: [RecordEnvelope] = []
         var toAcknowledge: [RecordEnvelope] = []
         var skipped: [RecordEnvelope] = []
+        var deferredEditors: [RecordEnvelope] = []
         var stagedConflictIds: [String] = []
         var needsFollowUp = false
 
@@ -150,9 +154,11 @@ extension SyncEngine {
             }
 
             // 2. Never clobber a note while the user has an active uncommitted editor open on it.
+            // Keep it queued without requesting an immediate follow-up sync (which would loop
+            // while the editor stays open); retry projection once the editor closes.
             if record.kind == .note && activeEditingNoteIDs.contains(record.recordId) {
                 skipped.append(record)
-                needsFollowUp = true
+                deferredEditors.append(record)
                 continue
             }
 
@@ -197,6 +203,7 @@ extension SyncEngine {
         return SessionProjectionPlan(
             recordsToProject: toProject,
             skippedPendingRecords: skipped,
+            deferredForActiveEditors: deferredEditors,
             stagedConflictRecordIds: stagedConflictIds,
             needsFollowUpSync: needsFollowUp
         )

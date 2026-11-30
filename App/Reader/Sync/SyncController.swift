@@ -37,6 +37,8 @@ final class SyncController: ObservableObject {
     private var changedSessions: [ObjectIdentifier: ReaderSession] = [:]
     /// What was last ingested for each open book, so unchanged books are not ingested again.
     private var ingested: [ObjectIdentifier: IngestedBook] = [:]
+    /// Pre-sync baseline retained while a pulled note waits for an open note editor to close.
+    private var deferredEditorBaselines: [ObjectIdentifier: SessionSyncBaseline] = [:]
 
     private struct IngestedBook {
         var signature: BookIngestSignature
@@ -130,14 +132,23 @@ final class SyncController: ObservableObject {
                     self.scheduleDebouncedSync(for: session)
                 }
             }
+            session.onNoteEditEnded = { [weak self, weak session] in
+                guard let self, let session else { return }
+                Task { @MainActor in
+                    await self.retryDeferredProjectionAfterNoteEditClosed(for: session)
+                }
+            }
         }
         Task { await applyPulledRecords(to: session) }
     }
 
     func unregister(_ session: ReaderSession) {
-        openSessions.removeValue(forKey: ObjectIdentifier(session))
-        ingested[ObjectIdentifier(session)] = nil
+        let key = ObjectIdentifier(session)
+        openSessions.removeValue(forKey: key)
+        ingested[key] = nil
+        deferredEditorBaselines.removeValue(forKey: key)
         session.onSyncNeeded = nil
+        session.onNoteEditEnded = nil
     }
 
     func refreshStatus() {
@@ -329,6 +340,7 @@ final class SyncController: ObservableObject {
         }
         for key in staleKeys {
             openSessions.removeValue(forKey: key)
+            deferredEditorBaselines.removeValue(forKey: key)
         }
         return result
     }
@@ -357,8 +369,16 @@ final class SyncController: ObservableObject {
         )
     }
 
+    private func retryDeferredProjectionAfterNoteEditClosed(for session: ReaderSession) async {
+        guard !isSyncing else { return }
+        let key = ObjectIdentifier(session)
+        guard let savedBaseline = deferredEditorBaselines[key] else { return }
+        await applyPulledRecords(to: session, baseline: savedBaseline)
+    }
+
     private func applyPulledRecords(to session: ReaderSession, baseline: SessionSyncBaseline? = nil) async {
         guard let engine, !session.isMarkdown else { return }
+        let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
@@ -366,22 +386,36 @@ final class SyncController: ObservableObject {
         // in SQLite/memory so they are never permanently dropped.
         let bookIds: Set<String> = [bookId, fingerprint]
         let activeNoteIDs = Set(session.noteEdits.tokens.compactMap { token -> String? in
-            guard let key = session.noteEdits.annotationID(for: token) else { return nil }
-            return AnnotationIndex.resolve(id: key, in: session.package)?.note?.id ?? key
+            guard let editKey = session.noteEdits.annotationID(for: token) else { return nil }
+            return AnnotationIndex.resolve(id: editKey, in: session.package)?.note?.id ?? editKey
         })
+        let effectiveBaseline = deferredEditorBaselines[key] ?? baseline
         let plan = engine.planSessionProjection(
             bookIds: bookIds,
-            baseline: baseline,
+            baseline: effectiveBaseline,
             liveHighlights: session.package.highlights.highlights,
             liveNotes: session.package.notes.notes,
             liveWords: session.package.words.words,
             activeEditingNoteIDs: activeNoteIDs
         )
+        if !plan.deferredForActiveEditors.isEmpty {
+            if deferredEditorBaselines[key] == nil {
+                deferredEditorBaselines[key] = effectiveBaseline ?? SessionSyncBaseline(
+                    highlights: session.package.highlights.highlights,
+                    notes: session.package.notes.notes,
+                    words: session.package.words.words,
+                    store: engine.store,
+                    bookIds: bookIds
+                )
+            }
+        } else {
+            deferredEditorBaselines.removeValue(forKey: key)
+        }
         if !plan.recordsToProject.isEmpty {
             VaultRecordProjector.shared.apply(records: plan.recordsToProject, to: session)
         }
         if plan.needsFollowUpSync {
-            changedSessions[ObjectIdentifier(session)] = session
+            changedSessions[key] = session
             if isSyncing {
                 syncAgain = true
             } else {

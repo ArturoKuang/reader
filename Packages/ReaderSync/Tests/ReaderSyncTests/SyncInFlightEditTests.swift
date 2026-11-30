@@ -276,7 +276,8 @@ final class SyncInFlightEditTests: XCTestCase {
 
         try await engine.sync()
 
-        // While active editor is open on n_edit, do not project and do not drop.
+        // While active editor is open on n_edit, do not project, do not drop, and do NOT request
+        // an immediate follow-up sync (which would spin in SyncController's syncAgain loop).
         let whileEditing = engine.planSessionProjection(
             bookIds: [bookId],
             baseline: baseline,
@@ -287,9 +288,24 @@ final class SyncInFlightEditTests: XCTestCase {
         )
         XCTAssertTrue(whileEditing.recordsToProject.isEmpty)
         XCTAssertEqual(whileEditing.skippedPendingRecords.map(\.recordId), ["n_edit"])
-        XCTAssertTrue(whileEditing.needsFollowUpSync)
+        XCTAssertEqual(whileEditing.deferredForActiveEditors.map(\.recordId), ["n_edit"])
+        XCTAssertFalse(whileEditing.needsFollowUpSync, "Open unchanged editor must not trigger an immediate follow-up sync loop")
 
-        // Once the user closes the editor without modifying the note, the queued remote record projects!
+        // Repeating projection while the editor remains open must also keep it queued with no retry loop.
+        let whileStillEditing = engine.planSessionProjection(
+            bookIds: [bookId],
+            baseline: baseline,
+            liveHighlights: [],
+            liveNotes: [original],
+            liveWords: [],
+            activeEditingNoteIDs: ["n_edit"]
+        )
+        XCTAssertTrue(whileStillEditing.recordsToProject.isEmpty)
+        XCTAssertEqual(whileStillEditing.skippedPendingRecords.map(\.recordId), ["n_edit"])
+        XCTAssertEqual(whileStillEditing.deferredForActiveEditors.map(\.recordId), ["n_edit"])
+        XCTAssertFalse(whileStillEditing.needsFollowUpSync)
+
+        // Once the user closes the editor without modifying the note, retrying projection applies it!
         let afterClosing = engine.planSessionProjection(
             bookIds: [bookId],
             baseline: baseline,
@@ -300,6 +316,85 @@ final class SyncInFlightEditTests: XCTestCase {
         )
         XCTAssertEqual(afterClosing.recordsToProject.map(\.recordId), ["n_edit"])
         XCTAssertTrue(afterClosing.skippedPendingRecords.isEmpty)
+        XCTAssertTrue(afterClosing.deferredForActiveEditors.isEmpty)
+        XCTAssertFalse(afterClosing.needsFollowUpSync)
+        XCTAssertTrue(engine.peekPendingProjectionRecords(forBookIds: [bookId]).isEmpty)
+    }
+
+    /// If the user edits the note while the editor was open and then closes the editor,
+    /// retrying projection against the saved pre-sync baseline stages a conflict instead of overwriting.
+    func testActiveNoteEditorClosedWithLocalEditStagesConflictAgainstSavedBaseline() async throws {
+        let (engine, transport, dir) = try makeMockServerAndEngine()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bookId = "book-1"
+        let original = NoteEntry(id: "n_edit", page: 1, quote: "q", prefix: "", suffix: "", body: "v1")
+        engine.store.upsertRecord(LocalRecordState(
+            bookId: bookId,
+            kind: .note,
+            recordId: "n_edit",
+            serverVersion: 1,
+            dirty: false,
+            deleted: false,
+            payloadJSON: JSONSupport.data(RecordAdapter.notePayload(original, highlightId: nil))
+        ))
+        let baseline = SessionSyncBaseline(highlights: [], notes: [original], words: [], store: engine.store, bookIds: [bookId])
+
+        transport.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["serverId": "srv_1", "ok": true]) }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "GET" {
+                return jsonResponse(200, [
+                    "serverId": "srv_1",
+                    "cursor": 5,
+                    "hasMore": false,
+                    "changes": [[
+                        "bookId": bookId,
+                        "kind": "note",
+                        "id": "n_edit",
+                        "version": 2,
+                        "seq": 5,
+                        "deviceId": "dev-phone",
+                        "deleted": false,
+                        "payload": ["quote": "q", "prefix": "", "suffix": "", "body": "Phone v2", "ai": false, "scope": "passage", "extras": [:]],
+                    ]],
+                ])
+            }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        try await engine.sync()
+
+        // Step 1: editor is open — deferred without triggering a sync loop.
+        let deferred = engine.planSessionProjection(
+            bookIds: [bookId],
+            baseline: baseline,
+            liveHighlights: [],
+            liveNotes: [original],
+            liveWords: [],
+            activeEditingNoteIDs: ["n_edit"]
+        )
+        XCTAssertTrue(deferred.recordsToProject.isEmpty)
+        XCTAssertEqual(deferred.deferredForActiveEditors.map(\.recordId), ["n_edit"])
+        XCTAssertFalse(deferred.needsFollowUpSync)
+
+        // Step 2: user finishes typing and closes the editor.
+        let edited = NoteEntry(id: "n_edit", page: 1, quote: "q", prefix: "", suffix: "", body: "Mac editor save")
+        let afterCloseWithEdit = engine.planSessionProjection(
+            bookIds: [bookId],
+            baseline: baseline,
+            liveHighlights: [],
+            liveNotes: [edited],
+            liveWords: [],
+            activeEditingNoteIDs: []
+        )
+        XCTAssertTrue(afterCloseWithEdit.recordsToProject.isEmpty)
+        XCTAssertEqual(afterCloseWithEdit.stagedConflictRecordIds, ["n_edit"])
+        XCTAssertTrue(afterCloseWithEdit.needsFollowUpSync)
+        let outbox = try XCTUnwrap(engine.store.outbox().first { $0.recordId == "n_edit" })
+        XCTAssertEqual(outbox.baseVersion, 1, "Deferred editor edit must still stage against pre-sync baseVersion 1")
     }
 
     /// Mid-pass local delete, highlight color change, and word edit must all be protected.
