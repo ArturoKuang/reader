@@ -22,10 +22,13 @@ interface BookLanes {
   latest: string | null;
   pendingStorage: number;
   pendingPublish: number;
+  /** True once a publish has failed or timed out, so remote merges never overwrite local saves. */
+  failedPublish: boolean;
   drained: Set<() => void>;
 }
 
 const books = new Map<string, BookLanes>();
+const activeTimers = new Set<ReturnType<typeof setTimeout>>();
 
 function lanes(bookId: string): BookLanes {
   let entry = books.get(bookId);
@@ -36,6 +39,7 @@ function lanes(bookId: string): BookLanes {
       latest: null,
       pendingStorage: 0,
       pendingPublish: 0,
+      failedPublish: false,
       drained: new Set(),
     };
     books.set(bookId, entry);
@@ -45,14 +49,21 @@ function lanes(bookId: string): BookLanes {
 
 function withTimeout(task: Promise<void>, ms: number): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("shelf publish timed out")), ms);
+    const timer = setTimeout(() => {
+      activeTimers.delete(timer);
+      reject(new Error("shelf publish timed out"));
+    }, ms);
+    (timer as { unref?: () => void }).unref?.();
+    activeTimers.add(timer);
     task.then(
       () => {
         clearTimeout(timer);
+        activeTimers.delete(timer);
         resolve();
       },
       (cause: unknown) => {
         clearTimeout(timer);
+        activeTimers.delete(timer);
         reject(cause);
       },
     );
@@ -88,10 +99,14 @@ export function queueShelfWrite(
   entry.pendingPublish += 1;
   const published = entry.publish.then(() => withTimeout(publish(), PUBLISH_TIMEOUT_MS));
   entry.publish = published
-    .catch(() => undefined)
+    .catch(() => {
+      entry.failedPublish = true;
+    })
     .finally(() => {
       entry.pendingPublish -= 1;
-      if (entry.pendingPublish === 0) for (const listener of [...entry.drained]) listener();
+      if (entry.pendingPublish === 0 && !entry.failedPublish) {
+        for (const listener of [...entry.drained]) listener();
+      }
     });
   return { stored, published };
 }
@@ -103,15 +118,22 @@ export async function readShelf(bookId: string): Promise<BookShelf> {
   return parseShelf(await AsyncStorage.getItem(shelfKey(bookId)));
 }
 
-/**
- * True while local changes for the book have not reached the sync outbox yet. Merging pulled sync
- * records then would apply stale (not yet dirty) remote copies over those changes.
- */
+/** True while a publish task is still queued or running for the book. */
 export function hasPendingPublish(bookId: string): boolean {
   return (books.get(bookId)?.pendingPublish ?? 0) > 0;
 }
 
-/** Calls `listener` each time the book's publish lane empties. Returns an unsubscribe. */
+/**
+ * True while local changes for the book have not reached the sync outbox (still queued, or an
+ * earlier publish failed/timed out). Merging pulled sync records then would overwrite local saves
+ * with stale (not yet dirty) remote copies.
+ */
+export function hasUnpublishedChanges(bookId: string): boolean {
+  const entry = books.get(bookId);
+  return entry != null && (entry.pendingPublish > 0 || entry.failedPublish);
+}
+
+/** Calls `listener` each time the book's publish lane empties cleanly. Returns an unsubscribe. */
 export function onPublishDrained(bookId: string, listener: () => void): () => void {
   const entry = lanes(bookId);
   entry.drained.add(listener);
@@ -127,7 +149,9 @@ export async function settledShelfWrites(bookId: string): Promise<void> {
   await Promise.all([entry.storage, entry.publish]);
 }
 
-/** Test-only: forget all queues. */
+/** Test-only: forget all queues and clear pending timeout timers. */
 export function resetShelfWritesForTests(): void {
+  for (const timer of activeTimers) clearTimeout(timer);
+  activeTimers.clear();
   books.clear();
 }

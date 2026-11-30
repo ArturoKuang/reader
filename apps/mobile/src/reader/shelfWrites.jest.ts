@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals
 import { serializeShelf, shelfKey, type BookShelf } from "./shelf";
 import {
   hasPendingPublish,
+  hasUnpublishedChanges,
   onPublishDrained,
   PUBLISH_TIMEOUT_MS,
   queueShelfWrite,
@@ -129,6 +130,22 @@ describe("shelfWrites", () => {
     await settledShelfWrites("b");
     await flush();
     expect(drained).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("keeps unpublished changes flagged and skips drained callbacks after a failed publish", async () => {
+    const drained = jest.fn();
+    const stop = onPublishDrained("b", drained);
+    const failed = queueShelfWrite("b", shelf(1), async () => {
+      throw new Error("offline");
+    });
+    queueShelfWrite("b", shelf(2), async () => undefined);
+    await expect(failed.published).rejects.toThrow("offline");
+    await settledShelfWrites("b");
+    await flush();
+    expect(hasPendingPublish("b")).toBe(false);
+    expect(hasUnpublishedChanges("b")).toBe(true);
+    expect(drained).not.toHaveBeenCalled();
     stop();
   });
 });

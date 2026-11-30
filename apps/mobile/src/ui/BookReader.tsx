@@ -28,7 +28,7 @@ import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../reader/shelf";
-import { hasPendingPublish, onPublishDrained, queueShelfWrite, readShelf } from "../reader/shelfWrites";
+import { hasUnpublishedChanges, onPublishDrained, queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import type { BookShelf } from "../reader/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
@@ -252,8 +252,8 @@ export function BookReader({
       try {
         // A save from an earlier visit may still be queued; it wins over what storage has.
         const loaded = await readShelf(book.fingerprint);
-        // Until queued changes reach the outbox, pulled copies there are stale; merge after.
-        const saved = hasPendingPublish(book.fingerprint)
+        // Until queued changes reach the outbox (or if an earlier publish failed), pulled copies are stale.
+        const saved = hasUnpublishedChanges(book.fingerprint)
           ? loaded
           : (syncRef.current?.mergeShelf(loaded, book.fingerprint) ?? loaded);
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
@@ -293,7 +293,7 @@ export function BookReader({
     if (!controller) return;
     // Before the shelf loads, merging into the empty placeholder would write only remote records.
     if (!loadedRef.current) return;
-    if (hasPendingPublish(book.fingerprint)) return;
+    if (hasUnpublishedChanges(book.fingerprint)) return;
     const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
     const serialized = serializeShelf(merged);
     if (serialized === serializeShelf(shelfRef.current)) return;

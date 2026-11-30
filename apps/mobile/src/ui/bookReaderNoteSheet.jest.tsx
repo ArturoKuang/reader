@@ -6,7 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../reader/shelf";
-import { resetShelfWritesForTests } from "../reader/shelfWrites";
+import { PUBLISH_TIMEOUT_MS, resetShelfWritesForTests } from "../reader/shelfWrites";
 import { BookReader, UNDO_REMOVE_MS } from "./BookReader";
 
 const injectedScripts: string[] = [];
@@ -271,6 +271,10 @@ async function settle() {
 }
 
 describe("BookReader note sheet keeps drafts and offers Undo", () => {
+  afterEach(() => {
+    resetShelfWritesForTests();
+  });
+
   beforeEach(() => {
     injectedScripts.length = 0;
     mockSyncCalls.length = 0;
@@ -699,6 +703,113 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       await rendered.unmount();
       await settle();
       expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Unmounted with sheet open");
+    });
+
+    it("keeps a newer edit across leaving and immediately reopening the book", async () => {
+      seed({ notes: [savedNote] });
+      const before = await openReader();
+      let releasePublish: () => void = () => undefined;
+      const firstPublish = new Promise<undefined>((resolve) => {
+        releasePublish = () => resolve(undefined);
+      });
+      const ensureSpy = jest.spyOn(mockSync, "ensureBook").mockReturnValueOnce(firstPublish);
+      try {
+        await openHighlight("h_second");
+        await typeNote("An unrelated edit");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await openHighlight("h_first");
+        await typeNote("Older draft");
+        await leaveToLibrary();
+        await before.unmount();
+
+        const after = await openReader();
+        await openHighlight("h_first");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Older draft");
+        await typeNote("Newer draft");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await settle();
+        await act(async () => {
+          releasePublish();
+        });
+        await settle();
+        expect({
+          disk: stored().notes.find((note) => note.id === "h_first")?.body,
+          sync: mockSyncCalls.at(-1)?.body,
+        }).toEqual({
+          disk: "Newer draft",
+          sync: "Newer draft",
+        });
+        await after.unmount();
+      } finally {
+        ensureSpy.mockRestore();
+      }
+    });
+
+    it("keeps the local save when a publish fails and sync still holds an older clean note", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      const putSpy = jest.spyOn(mockSync, "putNote").mockRejectedValueOnce(new Error("offline"));
+      try {
+        let rendered = await openReader();
+        await openHighlight("h_first");
+        await typeNote("Saved locally offline");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await settle();
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+
+        rendered = await openReader();
+        await openHighlight("h_first");
+        expect(screen.getByTestId("highlight-note-input").props.value).toBe("Saved locally offline");
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
+        await rendered.unmount();
+      } finally {
+        putSpy.mockRestore();
+      }
+    });
+
+    it("keeps the local save when a publish times out and sync still holds an older clean note", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      const rendered = await openReader();
+      jest.useFakeTimers();
+      const ensureSpy = jest.spyOn(mockSync, "ensureBook").mockReturnValueOnce(new Promise<undefined>(() => undefined));
+      try {
+        await openHighlight("h_first");
+        await typeNote("Saved before timeout");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(PUBLISH_TIMEOUT_MS + 1);
+          for (let index = 0; index < 10; index += 1) await Promise.resolve();
+        });
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved before timeout");
+
+        await openHighlight("h_second");
+        await typeNote("Second note after timeout");
+        await act(async () => {
+          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+        });
+        await act(async () => {
+          for (let index = 0; index < 10; index += 1) await Promise.resolve();
+        });
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved before timeout");
+        expect(stored().notes.find((note) => note.id === "h_second")?.body).toBe("Second note after timeout");
+        expect(mockSyncCalls.filter((call) => call.op === "putNote").map((call) => [call.id, call.body])).toEqual([
+          ["h_second", "Second note after timeout"],
+        ]);
+      } finally {
+        ensureSpy.mockRestore();
+        jest.useRealTimers();
+        await rendered.unmount();
+      }
     });
   });
 });
