@@ -430,6 +430,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
 
     public func cleanup(session: IsolatedSession, keepEvidence: Bool) {
         cleanBundleState(bundleID: session.bundleID)
+        unregisterScratchApp(scratchDir: session.scratchDir)
         guard !keepEvidence else { return }
         restoreWritablePermissions(under: session.booksDir)
         try? FileManager.default.removeItem(atPath: session.scratchDir)
@@ -473,6 +474,25 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
                 _ = try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: full)
             }
         }
+    }
+
+    static let lsregisterPath =
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+    /// Launching the scratch copy registers it with LaunchServices. Deleting the scratch folder does
+    /// not remove that record, so every launch used to leave one behind; with ~1,900 stale records on
+    /// the CI Mac mini, cold launch slowed by ~70 ms. Unregister the copy before it is deleted
+    /// (and even when evidence is kept, since nothing launches it again).
+    private func unregisterScratchApp(scratchDir: String) {
+        guard !scratchDir.isEmpty,
+              FileManager.default.isExecutableFile(atPath: Self.lsregisterPath) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: Self.lsregisterPath)
+        proc.arguments = ["-u", scratchDir + "/Reader.app"]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        guard (try? proc.run()) != nil else { return }
+        proc.waitUntilExit()
     }
 
     private func cleanBundleState(bundleID: String) {
