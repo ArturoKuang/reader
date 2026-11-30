@@ -54,7 +54,7 @@ const mockSync = {
   },
   isPaired: true,
   mergeShelf: (shelf: BookShelf) => mockMergeShelf(shelf),
-  ensureBook: async () => undefined,
+  ensureBook: async (): Promise<void> => undefined,
   openBook: async () => null,
   updatePosition: () => undefined,
   putHighlight: async (_bookId: string, highlight: HighlightRecord) => {
@@ -441,7 +441,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     seed({ notes: [savedNote] });
     const rendered = await openReader();
     await openHighlight("h_first");
-    jest.useFakeTimers();
+    jest.useFakeTimers({ doNotFake: ["setImmediate"] });
     await act(async () => {
       fireEvent.press(screen.getByTestId("remove-highlight"));
     });
@@ -593,6 +593,63 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
         "Newer draft",
       ]);
       await rendered.unmount();
+    });
+
+    it("a timed-out draft cannot replace a later outbox note", async () => {
+      seed({});
+      const rendered = await openReader();
+      jest.useFakeTimers({ doNotFake: ["setImmediate"] });
+      const oldEnsureBook = jest.spyOn(mockSync, "ensureBook").mockImplementationOnce(mockPublishGate);
+      try {
+        mockHoldPublish = true;
+        await openHighlight("h_first");
+        await typeNote("Older");
+        await act(async () => fireEvent.press(screen.getByTestId("save-note")));
+        await settle();
+        expect(mockHeldPublishes).toHaveLength(1);
+        mockHoldPublish = false;
+        await openHighlight("h_first");
+        await typeNote("Newer");
+        await act(async () => fireEvent.press(screen.getByTestId("save-note")));
+        await act(async () => { jest.advanceTimersByTime(PUBLISH_TIMEOUT_MS + 1); });
+        await settle();
+        expect(mockEngineNotes.get("h_first")?.note.body).toBe("Newer");
+        await releasePublishes();
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Newer");
+        expect(mockEngineNotes.get("h_first")?.note.body).toBe("Newer");
+      } finally {
+        oldEnsureBook.mockRestore();
+        await rendered.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("recovers a local draft whose publish never reached the outbox before process restart", async () => {
+      seed({});
+      const rendered = await openReader();
+      mockEngineNotes.set("h_first", { note: { id: "h_first", body: "Remote" } as NoteRecord, dirty: false });
+      const oldEnsureBook = jest.spyOn(mockSync, "ensureBook").mockImplementationOnce(mockPublishGate);
+      try {
+        mockHoldPublish = true;
+        await openHighlight("h_first");
+        await typeNote("Saved on phone");
+        await act(async () => fireEvent.press(screen.getByTestId("save-note")));
+        await settle();
+        expect(mockHeldPublishes).toHaveLength(1);
+        expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved on phone");
+        await rendered.unmount();
+        resetShelfWritesForTests();
+        const reopened = await openReader();
+        try {
+          await openHighlight("h_first");
+          expect(screen.getByTestId("highlight-note-input").props.value).toBe("Saved on phone");
+        } finally {
+          await reopened.unmount();
+        }
+      } finally {
+        oldEnsureBook.mockRestore();
+        await releasePublishes();
+      }
     });
 
     it("shows a save whose storage write is still pending when the book is reopened", async () => {

@@ -28,7 +28,14 @@ import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../reader/shelf";
-import { hasUnpublishedChanges, onPublishDrained, queueShelfWrite, readShelf } from "../reader/shelfWrites";
+import {
+  hasPendingPublish,
+  onPublishDrained,
+  queueShelfWrite,
+  readShelf,
+  resumeShelfPublishes,
+  type ShelfChange,
+} from "../reader/shelfWrites";
 import type { BookShelf } from "../reader/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
@@ -165,69 +172,58 @@ export function BookReader({
     else send({ type: "goto", cfi: locator.cfi });
   }
 
-  async function publishShelf(previous: BookShelf, next: BookShelf) {
-    const controller = syncRef.current;
-    if (!controller) return;
-    const bookId = book.fingerprint;
+  /** The sync intent of going from `previous` to `next`, or null when nothing syncable changed. */
+  function shelfChange(previous: BookShelf, next: BookShelf): ShelfChange | null {
     const prevHighlights = new Map(previous.highlights.map((highlight) => [highlight.id, highlight]));
     const nextHighlights = new Map(next.highlights.map((highlight) => [highlight.id, highlight]));
     const prevNotes = new Map(previous.notes.map((note) => [note.id, note]));
     const nextNotes = new Map(next.notes.map((note) => [note.id, note]));
 
-    const deletedHighlights: string[] = [];
+    const deleteHighlights: string[] = [];
     for (const id of prevHighlights.keys()) {
-      if (!nextHighlights.has(id)) deletedHighlights.push(id);
+      if (!nextHighlights.has(id)) deleteHighlights.push(id);
     }
-    const deletedNotes: string[] = [];
+    const deleteNotes: string[] = [];
     for (const id of prevNotes.keys()) {
-      if (!nextNotes.has(id) && nextHighlights.has(id)) deletedNotes.push(id);
+      if (!nextNotes.has(id) && nextHighlights.has(id)) deleteNotes.push(id);
     }
-    const changedHighlights = next.highlights.filter((highlight) => {
+    const putHighlights = next.highlights.filter((highlight) => {
       const prev = prevHighlights.get(highlight.id);
       return !prev || JSON.stringify(prev) !== JSON.stringify(highlight);
     });
-    const changedNotes = next.notes.filter((note) => {
+    const putNotes = next.notes.filter((note) => {
       const prev = prevNotes.get(note.id);
       return !prev || JSON.stringify(prev) !== JSON.stringify(note);
     });
-
-    if (
-      deletedHighlights.length === 0 &&
-      deletedNotes.length === 0 &&
-      changedHighlights.length === 0 &&
-      changedNotes.length === 0
-    ) {
-      return;
-    }
-
-    await controller.ensureBook({
-      sha256: book.sha256,
-      size: bookBytesRef.current || book.size,
-      format: book.format,
-      docId: book.docId,
-      title: book.title,
-      filename: book.filename,
-    });
-    for (const id of deletedHighlights) await controller.deleteHighlight(bookId, id);
-    for (const id of deletedNotes) await controller.deleteNote(bookId, id);
-    for (const highlight of changedHighlights) await controller.putHighlight(bookId, highlight);
-    for (const note of changedNotes) await controller.putNote(bookId, note);
+    if (deleteHighlights.length + deleteNotes.length + putHighlights.length + putNotes.length === 0) return null;
+    return {
+      book: {
+        sha256: book.sha256,
+        size: bookBytesRef.current || book.size,
+        format: book.format,
+        docId: book.docId,
+        title: book.title,
+        filename: book.filename,
+      },
+      deleteHighlights,
+      deleteNotes,
+      putHighlights,
+      putNotes,
+    };
   }
 
   /**
-   * Shows the change at once, then queues its storage write and sync publish on the book's write
-   * queue (see shelfWrites.ts). The queue outlives this screen, so writes stay in action order
-   * even across leaving and reopening the book.
+   * Shows the change at once, then queues its storage write and sync intent on the book's write
+   * queue (see shelfWrites.ts). The queue outlives this screen and journals the intent, so writes
+   * reach storage and the outbox in action order, across reopening the book and restarts.
    */
   function commit(next: BookShelf, options?: { skipSync?: boolean }): Promise<void> {
     const previous = shelfRef.current;
     shelfRef.current = next;
     setShelf(next);
-    const queued = queueShelfWrite(
-      book.fingerprint,
-      serializeShelf(next),
-      options?.skipSync ? undefined : () => publishShelf(previous, next),
-    );
+    const controller = syncRef.current;
+    const change = options?.skipSync || !controller ? null : shelfChange(previous, next);
+    const queued = queueShelfWrite(book.fingerprint, serializeShelf(next), change ?? undefined, controller);
     return queued.stored;
   }
 
@@ -251,9 +247,10 @@ export function BookReader({
     void (async () => {
       try {
         // A save from an earlier visit may still be queued; it wins over what storage has.
-        const loaded = await readShelf(book.fingerprint);
-        // Until queued changes reach the outbox (or if an earlier publish failed), pulled copies are stale.
-        const saved = hasUnpublishedChanges(book.fingerprint)
+        // Reading also loads changes journaled before a restart and starts replaying them.
+        const loaded = await readShelf(book.fingerprint, syncRef.current);
+        // Until queued changes reach the outbox, pulled copies there are stale; merge after.
+        const saved = hasPendingPublish(book.fingerprint)
           ? loaded
           : (syncRef.current?.mergeShelf(loaded, book.fingerprint) ?? loaded);
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
@@ -293,7 +290,11 @@ export function BookReader({
     if (!controller) return;
     // Before the shelf loads, merging into the empty placeholder would write only remote records.
     if (!loadedRef.current) return;
-    if (hasUnpublishedChanges(book.fingerprint)) return;
+    // Changes not yet in the outbox (one may have failed): retry them, merge once they drain.
+    if (hasPendingPublish(book.fingerprint)) {
+      resumeShelfPublishes(book.fingerprint, controller);
+      return;
+    }
     const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
     const serialized = serializeShelf(merged);
     if (serialized === serializeShelf(shelfRef.current)) return;
