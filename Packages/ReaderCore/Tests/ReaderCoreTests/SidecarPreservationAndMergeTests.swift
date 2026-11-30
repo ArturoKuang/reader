@@ -543,4 +543,142 @@ final class SidecarPreservationAndMergeTests: XCTestCase {
         XCTAssertTrue(arbitraryHighlightRendered.contains(arbitraryHighlight), "Arbitrary damaged highlight with trailing space+tab CRLF lost:\n\(arbitraryHighlightRendered.debugDescription)")
         XCTAssertEqual(HighlightsDocument.parse(arbitraryHighlightRendered).render(), arbitraryHighlightRendered)
     }
+
+    func testDamagedBlocksPreserveSeparateHeadingsAndLeadingBlankLinesAcrossAllSidecarFiles() throws {
+        // 1. Highlights (QA repro a): valid highlight and malformed highlight under separate "## p. 5" headings
+        // with CRLF on the damaged one; changing valid highlight's color and saving must keep the damaged
+        // block's own "## p. 5\r\n" heading, CRLF blank lines, and body byte-for-byte.
+        let damagedHighlightSeparateHeading = "## p. 5\r\n<!-- reader {\"id\":\"h_bad\", broken -->\r\n> Broken highlight\r\n"
+        let damagedHighlightHeadingBlankLine = "## p. 5\r\n\r\n<!-- reader {\"color\":99,\"id\":\"h_badcol\",\"page\":5,\"prefix\":\"\",\"quote\":\"bad col\",\"suffix\":\"\"} -->\r\n\r\n> bad col\r\n"
+        let highlightsInput = """
+        ---
+        reader: highlights
+        version: 1
+        document: essay.pdf
+        fingerprint: sha256:abc
+        ---
+
+        # Highlights · essay
+
+        ## p. 5
+        <!-- reader {"color":1,"id":"h_good","page":5,"prefix":"","quote":"Valid","suffix":""} -->
+        > Valid
+
+        """ + damagedHighlightSeparateHeading + "\r\n" + damagedHighlightHeadingBlankLine
+        var highlightsDoc = HighlightsDocument.parse(highlightsInput)
+        XCTAssertEqual(highlightsDoc.highlights.map(\.id), ["h_good"])
+        XCTAssertEqual(highlightsDoc.warnings.count, 2)
+        highlightsDoc.highlights[0].color = 4
+        let highlightsRendered = highlightsDoc.render()
+        XCTAssertTrue(
+            highlightsRendered.contains("\"color\":4"),
+            "Valid highlight color edit must be saved"
+        )
+        XCTAssertTrue(
+            highlightsRendered.contains(damagedHighlightSeparateHeading),
+            "Damaged highlight separate '## p. 5\\r\\n' heading was dropped or merged:\n\(highlightsRendered.debugDescription)"
+        )
+        XCTAssertTrue(
+            highlightsRendered.contains(damagedHighlightHeadingBlankLine),
+            "Damaged highlight CRLF blank lines after heading/comment were dropped:\n\(highlightsRendered.debugDescription)"
+        )
+        XCTAssertEqual(HighlightsDocument.parse(highlightsRendered).render(), highlightsRendered, "Highlights round-trip must be idempotent")
+
+        // 2. Notes (QA repro b): CRLF blank line(s) between a damaged note's heading and metadata,
+        // plus CRLF blank line between malformed metadata and blockquote, even when a valid note shares "## p. 5".
+        let damagedNoteHeadingBlankLine = "## p. 5\r\n\r\n<!-- reader {\"id\":\"n_bad\", broken -->\r\n> Broken note quote\r\n\r\nDamaged body.\r\n"
+        let damagedNoteMetaGap = "## p. 6\r\n\r\n\r\n<!-- reader {\"id\":\"n_bad2\", broken -->\r\n\r\n> Quote after CRLF blank\r\n\r\nSecond damaged body.\r\n"
+        let notesInput = """
+        ---
+        reader: notes
+        version: 1
+        document: essay.pdf
+        fingerprint: sha256:abc
+        ---
+
+        # Notes · essay
+
+        ## p. 5
+        <!-- reader {"id":"n_good","page":5,"prefix":"","quote":"Valid","suffix":""} -->
+        > Valid
+
+        Original.
+
+        """ + damagedNoteHeadingBlankLine + "\r\n" + damagedNoteMetaGap
+        var notesDoc = NotesDocument.parse(notesInput)
+        XCTAssertEqual(notesDoc.notes.map(\.id), ["n_good"])
+        XCTAssertEqual(notesDoc.warnings.count, 2)
+        notesDoc.notes[0].body = "Updated."
+        let notesRendered = notesDoc.render()
+        XCTAssertTrue(
+            notesRendered.contains(damagedNoteHeadingBlankLine),
+            "Damaged note CRLF blank line between heading and metadata was dropped:\n\(notesRendered.debugDescription)"
+        )
+        XCTAssertTrue(
+            notesRendered.contains(damagedNoteMetaGap),
+            "Damaged note multiple CRLF blank lines after heading/comment were dropped:\n\(notesRendered.debugDescription)"
+        )
+        XCTAssertEqual(NotesDocument.parse(notesRendered).render(), notesRendered, "Notes round-trip must be idempotent")
+
+        // 3. Words: CRLF blank line between damaged word heading and metadata, plus whitespace-only line after heading.
+        let damagedWordHeadingBlankLine = "## laconic\r\n\r\n<!-- reader {\"id\":\"w_bad\", broken -->\r\nBrief.\r\n"
+        let wordsInput = """
+        ---
+        reader: words
+        version: 1
+        document: essay.pdf
+        fingerprint: sha256:abc
+        ---
+
+        # Words · essay
+
+        ## lucid
+        <!-- reader {"id":"w_lucid","learned":false} -->
+        Clear.
+
+        """ + damagedWordHeadingBlankLine
+        var wordsDoc = WordsDocument.parse(wordsInput)
+        XCTAssertEqual(wordsDoc.words.map(\.id), ["w_lucid"])
+        wordsDoc.words[0].learned = true
+        let wordsRendered = wordsDoc.render()
+        XCTAssertTrue(
+            wordsRendered.contains(damagedWordHeadingBlankLine),
+            "Damaged word CRLF blank line between heading and metadata was dropped:\n\(wordsRendered.debugDescription)"
+        )
+        XCTAssertEqual(WordsDocument.parse(wordsRendered).render(), wordsRendered, "Words round-trip must be idempotent")
+
+        // 4. Marks: CRLF blank line between damaged mark heading and metadata, including same heading as a valid mark.
+        let damagedMarkHeadingBlankLine = "## a\r\n\r\n<!-- reader {\"symbol\":\"a\", broken -->\r\n> Colliding mark\r\n\r\np. 2\r\n"
+        let damagedMarkSecond = "## b\r\n\r\n \t\r\n<!-- reader {\"symbol\":\"b\", broken -->\r\n> Second mark\r\n"
+        let marksInput = """
+        ---
+        reader: marks
+        version: 1
+        document: essay.pdf
+        fingerprint: sha256:abc
+        ---
+
+        # Marks · essay
+
+        ## a
+        <!-- reader {"id":"m_a","page":1,"quote":"valid","scope":"local","setAt":"2026-11-15T00:00:00Z","symbol":"a"} -->
+        > valid
+
+        p. 1
+
+        """ + damagedMarkHeadingBlankLine + "\r\n" + damagedMarkSecond
+        var marksDoc = MarksDocument.parse(marksInput, forcedScope: .local)
+        XCTAssertEqual(marksDoc.marks.map(\.id), ["m_a"])
+        marksDoc.marks[0].position.page = 9
+        let marksRendered = marksDoc.render()
+        XCTAssertTrue(
+            marksRendered.contains(damagedMarkHeadingBlankLine),
+            "Damaged mark CRLF blank line between heading and metadata was dropped:\n\(marksRendered.debugDescription)"
+        )
+        XCTAssertTrue(
+            marksRendered.contains(damagedMarkSecond),
+            "Damaged mark leading CRLF + whitespace-only line was dropped:\n\(marksRendered.debugDescription)"
+        )
+        XCTAssertEqual(MarksDocument.parse(marksRendered, forcedScope: .local).render(), marksRendered, "Marks round-trip must be idempotent")
+    }
 }
