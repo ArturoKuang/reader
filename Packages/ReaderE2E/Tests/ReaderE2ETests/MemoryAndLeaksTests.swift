@@ -98,4 +98,38 @@ final class MemoryAndLeaksTests: XCTestCase {
         XCTAssertTrue(report.failureSummary.contains("WebContent"))
         XCTAssertTrue(report.failureSummary.contains("total growth"))
     }
+
+    func testMauiTTSSupportAllowlistMatchesSpecificLoadVQFrameAndRejectsStacklessOrOtherLeaks() {
+        let allowlist = LeaksAllowlist.parse("""
+        (com.apple.ax.MauiTTSSupport) loadVQQuantizedCepFile # macOS 26.2 system TTS one-time calloc
+        """)
+
+        let capturedMauiLeak = """
+        Process 10187: 1 leak for 96 total leaked bytes.
+        Leak: 0x7393b3e40  size=96  zone: MallocStackLoggingLiteZone_0x1033d0000   calloc in loadVQQuantizedCepFile  C  TextToSpeechMauiSupport
+        \tCall stack: 0x2740e2940 (com.apple.ax.MauiTTSSupport) -[TTSMauiSpeechEngine initWithVoice:] | 0x27440ff30 (com.apple.ax.MauiTTSSupport) loadVQQuantizedCepFile | 0x188cc584c (libsystem_malloc.dylib) _calloc
+        """
+        let passEval = LeaksChecker.evaluate(output: capturedMauiLeak, allowlist: allowlist)
+        XCTAssertTrue(passEval.passed)
+        XCTAssertEqual(passEval.allowed.count, 1)
+
+        // Stackless 80-byte leak (when MallocStackLogging=0) must fail closed, never be allowlisted.
+        let stacklessLeak = """
+        Process 10351: 1 leak for 80 total leaked bytes.
+        Leak: 0xa13f5c500  size=80  zone: DefaultMallocZone_0x103360000
+        """
+        let stacklessEval = LeaksChecker.evaluate(output: stacklessLeak, allowlist: allowlist)
+        XCTAssertFalse(stacklessEval.passed)
+        XCTAssertEqual(stacklessEval.unallowed.count, 1)
+
+        // Any other leak in Reader or another framework frame must still fail.
+        let otherLeak = """
+        Process 10187: 1 leak for 80 total leaked bytes.
+        Leak: 0x7393b3f00  size=80  zone: MallocStackLoggingLiteZone_0x1033d0000
+        \tCall stack: 0x106100000 (Reader.debug.dylib) TTSEngine.speakWithSystemVoice | 0x188cc584c (libsystem_malloc.dylib) _calloc
+        """
+        let otherEval = LeaksChecker.evaluate(output: otherLeak, allowlist: allowlist)
+        XCTAssertFalse(otherEval.passed)
+        XCTAssertEqual(otherEval.unallowed.count, 1)
+    }
 }

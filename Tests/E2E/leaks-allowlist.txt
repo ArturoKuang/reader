@@ -11,5 +11,5 @@
 #     `ReaderSync`). Fix Reader leaks at the source.
 
 __22+[NSSavePanel _warmUp]_block_invoke # macOS 26.2 AppKit one-time NSSavePanel warmup leaks _NSIdleTimer and block (176 bytes)
-com.apple.ax.MauiTTSSupport # macOS 26.2 system TTS Maui voice loader leaks 96B in loadVQQuantizedCepFile
+(com.apple.ax.MauiTTSSupport) loadVQQuantizedCepFile # macOS 26.2 system TTS Maui voice loader one-time calloc in loadVQQuantizedCepFile (80B raw / 96B in MallocStackLoggingLiteZone)
 DCSCopyTextDefinition # macOS 26.2 DictionaryServices one-time active dictionary cache leaks 48B DCSDictionary in DCSEnvironment::cachedDictionariesInfo (Reader releases returned CFStringRef via __bridge_transfer in DictionaryBridge.m)

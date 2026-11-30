@@ -11,7 +11,9 @@ env:
 - launchApp:
     clearState: true
     env:
-      MallocStackLogging: "0"
+      # Lite stack logging tracks live allocations only (bounded footprint across 600 cycles)
+      # while preserving allocation stacks so `leaks` can verify Apple's allowlisted frame.
+      MallocStackLogging: "lite"
 - runFlow: ../common/open-book.yaml
 - tapOn:
     menu: [Tools, Read Aloud]
@@ -36,8 +38,5 @@ env:
           id: tts-play-pause-button
       - assertState:
           ttsStatus: playing
-# MallocStackLogging=0 disables call-stack frames needed to match Apple's allowlisted
-# MauiTTSSupport leak; leaks coverage for Read Aloud runs in Tests/E2E/flows/read-aloud.yaml.
-- stopApp:
-    checkLeaks: false
+- stopApp
 - assertBookUnchanged
