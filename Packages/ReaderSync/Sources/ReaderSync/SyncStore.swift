@@ -421,6 +421,23 @@ public final class SyncStore: @unchecked Sendable {
         }
     }
 
+    public func clearPendingProjection(keys: [(bookId: String, kind: RecordKind, recordId: String)]) {
+        guard !keys.isEmpty else { return }
+        withLock {
+            let sql = "UPDATE records SET pending_projection = 0 WHERE book_id = ?1 AND kind = ?2 AND id = ?3;"
+            for key in keys {
+                try? exec(sql, binds: [valueParam(key.bookId), valueParam(key.kind.rawValue), valueParam(key.recordId)])
+            }
+        }
+    }
+
+    public func setPendingProjection(bookId: String, kind: RecordKind, recordId: String, pending: Bool) {
+        withLock {
+            let sql = "UPDATE records SET pending_projection = ?1 WHERE book_id = ?2 AND kind = ?3 AND id = ?4;"
+            try? exec(sql, binds: [.int(pending ? 1 : 0), valueParam(bookId), valueParam(kind.rawValue), valueParam(recordId)])
+        }
+    }
+
     public func positions(forBookIds bookIds: Set<String>) -> [RecordEnvelope] {
         guard !bookIds.isEmpty else { return [] }
         return withLock {

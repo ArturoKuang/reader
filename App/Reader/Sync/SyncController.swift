@@ -176,15 +176,34 @@ final class SyncController: ObservableObject {
             sessions[ObjectIdentifier(session)] = session
         }
         let pending = sessions.compactMapValues { pendingIngest(for: $0, engine: engine) }
+        var preSyncBaselines: [ObjectIdentifier: SessionSyncBaseline] = [:]
+        for session in liveSessions() where !session.isMarkdown {
+            let fingerprint = session.fingerprint
+            let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
+            let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
+            preSyncBaselines[ObjectIdentifier(session)] = SessionSyncBaseline(
+                highlights: session.package.highlights.highlights,
+                notes: session.package.notes.notes,
+                words: session.package.words.words,
+                store: engine.store,
+                bookIds: [bookId, fingerprint]
+            )
+        }
         do {
             // Ingest what changed, then push/pull.
             try await engine.sync(snapshots: pending.values.map(\.snapshot))
             for (id, item) in pending where openSessions[id] != nil {
-                ingested[id] = item.record
+                // Only record `ingested` if the session was not modified again while sync was in flight.
+                if let live = openSessions[id]?.session,
+                   let stamp = BookFileStamp(url: live.bookURL),
+                   let currentSnap = snapshot(from: live),
+                   BookIngestSignature(file: stamp, snapshot: currentSnap) == item.record.signature {
+                    ingested[id] = item.record
+                }
             }
             lastMessage = ""
             for session in liveSessions() {
-                await applyPulledRecords(to: session)
+                await applyPulledRecords(to: session, baseline: preSyncBaselines[ObjectIdentifier(session)])
             }
         } catch let error as SyncAPIError {
             lastMessage = error.message
@@ -338,25 +357,37 @@ final class SyncController: ObservableObject {
         )
     }
 
-    private func applyPulledRecords(to session: ReaderSession) async {
+    private func applyPulledRecords(to session: ReaderSession, baseline: SessionSyncBaseline? = nil) async {
         guard let engine, !session.isMarkdown else { return }
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
-        // Apply only newly pulled records for this book, skipping any record that is
-        // currently locally deleted or dirty in SyncStore so deleted notes cannot resurrect.
+        // Protect in-flight edits made during the sync pass and leave skipped records queued
+        // in SQLite/memory so they are never permanently dropped.
         let bookIds: Set<String> = [bookId, fingerprint]
-        let pending = engine.takePendingProjectionRecords(forBookIds: bookIds)
-        guard !pending.isEmpty else { return }
-        let safeRecords = pending.filter { record in
-            if let local = engine.store.record(bookId: record.bookId, kind: record.kind, recordId: record.recordId) {
-                if local.dirty { return false }
-                if local.deleted && !record.deleted { return false }
-            }
-            return true
+        let activeNoteIDs = Set(session.noteEdits.tokens.compactMap { token -> String? in
+            guard let key = session.noteEdits.annotationID(for: token) else { return nil }
+            return AnnotationIndex.resolve(id: key, in: session.package)?.note?.id ?? key
+        })
+        let plan = engine.planSessionProjection(
+            bookIds: bookIds,
+            baseline: baseline,
+            liveHighlights: session.package.highlights.highlights,
+            liveNotes: session.package.notes.notes,
+            liveWords: session.package.words.words,
+            activeEditingNoteIDs: activeNoteIDs
+        )
+        if !plan.recordsToProject.isEmpty {
+            VaultRecordProjector.shared.apply(records: plan.recordsToProject, to: session)
         }
-        guard !safeRecords.isEmpty else { return }
-        VaultRecordProjector.shared.apply(records: safeRecords, to: session)
+        if plan.needsFollowUpSync {
+            changedSessions[ObjectIdentifier(session)] = session
+            if isSyncing {
+                syncAgain = true
+            } else {
+                scheduleDebouncedSync(for: session)
+            }
+        }
     }
 
     func applyOpeningPosition(to session: ReaderSession) {
