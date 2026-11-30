@@ -31,8 +31,13 @@ env:
       - assertState:
           ttsStatus: paused
       - tapOn:
+          id: tts-back-button
+      - tapOn:
           id: tts-play-pause-button
       - assertState:
           ttsStatus: playing
-- stopApp
+# MallocStackLogging=0 disables call-stack frames needed to match Apple's allowlisted
+# MauiTTSSupport leak; leaks coverage for Read Aloud runs in Tests/E2E/flows/read-aloud.yaml.
+- stopApp:
+    checkLeaks: false
 - assertBookUnchanged

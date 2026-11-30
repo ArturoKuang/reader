@@ -70,6 +70,22 @@ public enum StepFailureError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+public struct SyncServerRecordSummary: Codable, Equatable, Sendable {
+    public var bookId: String
+    public var kind: String
+    public var id: String
+    public var deleted: Bool
+    public var quote: String?
+
+    public init(bookId: String, kind: String, id: String, deleted: Bool = false, quote: String? = nil) {
+        self.bookId = bookId
+        self.kind = kind
+        self.id = id
+        self.deleted = deleted
+        self.quote = quote
+    }
+}
+
 public struct SyncServerState: Codable, Equatable, Sendable {
     public var serverId: String?
     public var seq: Int
@@ -78,6 +94,8 @@ public struct SyncServerState: Codable, Equatable, Sendable {
     public var records: Int
     public var blobs: Int
     public var validationFailures: Int?
+    public var recordCountsByKind: [String: Int]?
+    public var recordSummaries: [SyncServerRecordSummary]?
 
     public init(
         serverId: String? = nil,
@@ -86,7 +104,9 @@ public struct SyncServerState: Codable, Equatable, Sendable {
         devices: Int = 0,
         records: Int = 0,
         blobs: Int = 0,
-        validationFailures: Int? = 0
+        validationFailures: Int? = 0,
+        recordCountsByKind: [String: Int]? = nil,
+        recordSummaries: [SyncServerRecordSummary]? = nil
     ) {
         self.serverId = serverId
         self.seq = seq
@@ -95,6 +115,23 @@ public struct SyncServerState: Codable, Equatable, Sendable {
         self.records = records
         self.blobs = blobs
         self.validationFailures = validationFailures
+        self.recordCountsByKind = recordCountsByKind
+        self.recordSummaries = recordSummaries
+    }
+
+    public var liveHighlightCount: Int {
+        if let summaries = recordSummaries {
+            return summaries.filter { $0.kind == "highlight" && !$0.deleted }.count
+        }
+        return recordCountsByKind?["highlight"] ?? 0
+    }
+
+    public func hasLiveHighlight(containingQuote needle: String) -> Bool {
+        guard let summaries = recordSummaries else { return false }
+        return summaries.contains { summary in
+            summary.kind == "highlight" && !summary.deleted &&
+            (summary.quote?.localizedCaseInsensitiveContains(needle) == true)
+        }
     }
 }
 
@@ -877,12 +914,27 @@ public final class FlowRunner: @unchecked Sendable {
                     if let minBlobs = rawAssertion.minBlobs, serverState.blobs < minBlobs {
                         mismatches.append("blobs: expected >= \(minBlobs), actual \(serverState.blobs)")
                     }
+                    if let minHighlights = rawAssertion.minHighlights {
+                        let actualHighlights = serverState.liveHighlightCount
+                        if actualHighlights < minHighlights {
+                            mismatches.append("highlights: expected >= \(minHighlights), actual \(actualHighlights)")
+                        }
+                    }
+                    if let rawQuote = rawAssertion.highlightQuoteContains {
+                        let expectedQuote = sub(rawQuote)
+                        if !serverState.hasLiveHighlight(containingQuote: expectedQuote) {
+                            let quotes = (serverState.recordSummaries ?? [])
+                                .filter { $0.kind == "highlight" && !$0.deleted }
+                                .compactMap(\.quote)
+                            mismatches.append("highlightQuoteContains: expected '\(expectedQuote)', actual live highlights \(quotes)")
+                        }
+                    }
                     let valFailures = serverState.validationFailures ?? 0
                     if valFailures > rawAssertion.maxValidationFailures {
                         mismatches.append("validationFailures: expected <= \(rawAssertion.maxValidationFailures), actual \(valFailures)")
                     }
                     if mismatches.isEmpty {
-                        return "records=\(serverState.records) books=\(serverState.books) seq=\(serverState.seq)"
+                        return "records=\(serverState.records) highlights=\(serverState.liveHighlightCount) books=\(serverState.books) seq=\(serverState.seq)"
                     }
                     lastDetail = mismatches.joined(separator: "; ")
                 } catch {

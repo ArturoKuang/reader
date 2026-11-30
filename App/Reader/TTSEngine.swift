@@ -910,8 +910,12 @@ final class TTSEngine {
                 self.publish()
             },
             onFinish: { [weak self] in
-                guard let self, self.generation == gen, self.state.isPresented, self.state.status == .playing else { return }
-                self.advanceAfterCurrentPage()
+                guard let self, self.generation == gen, self.state.isPresented else { return }
+                if self.state.status == .playing {
+                    self.advanceAfterCurrentPage()
+                } else if self.state.status == .paused {
+                    self.finishedWhilePaused = true
+                }
             }
         )
     }

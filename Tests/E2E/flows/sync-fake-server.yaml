@@ -32,7 +32,10 @@ storage: [sidecar]
     url: "${env.READER_TEST_SYNC_URL}"
     minRecords: 1
     minBooks: 1
+    minHighlights: 1
+    highlightQuoteContains: "${book.quote}"
     maxValidationFailures: 0
     timeout: 15
+- pressKey: escape
 - stopApp
 - assertBookUnchanged

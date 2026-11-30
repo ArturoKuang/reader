@@ -319,6 +319,8 @@ public struct SyncServerAssertion: Equatable, Sendable {
     public var minDevices: Int?
     public var minSeq: Int?
     public var minBlobs: Int?
+    public var minHighlights: Int?
+    public var highlightQuoteContains: String?
     public var maxValidationFailures: Int
 
     public init(
@@ -328,6 +330,8 @@ public struct SyncServerAssertion: Equatable, Sendable {
         minDevices: Int? = nil,
         minSeq: Int? = nil,
         minBlobs: Int? = nil,
+        minHighlights: Int? = nil,
+        highlightQuoteContains: String? = nil,
         maxValidationFailures: Int = 0
     ) {
         self.url = url
@@ -336,6 +340,8 @@ public struct SyncServerAssertion: Equatable, Sendable {
         self.minDevices = minDevices
         self.minSeq = minSeq
         self.minBlobs = minBlobs
+        self.minHighlights = minHighlights
+        self.highlightQuoteContains = highlightQuoteContains
         self.maxValidationFailures = maxValidationFailures
     }
 }

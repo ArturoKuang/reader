@@ -771,6 +771,7 @@ public enum FlowParser {
             dict,
             allowed: [
                 "url", "minRecords", "minBooks", "minDevices", "minSeq", "minBlobs",
+                "minHighlights", "highlightQuoteContains",
                 "maxValidationFailures", "timeout", "when",
             ],
             step: "assertSyncServer",
@@ -784,6 +785,8 @@ public enum FlowParser {
             minDevices: parseInt(dict["minDevices"]),
             minSeq: parseInt(dict["minSeq"]),
             minBlobs: parseInt(dict["minBlobs"]),
+            minHighlights: parseInt(dict["minHighlights"]),
+            highlightQuoteContains: dict["highlightQuoteContains"].map(stringifyScalar),
             maxValidationFailures: parseInt(dict["maxValidationFailures"]) ?? 0
         )
         let timeout = parseDouble(dict["timeout"])

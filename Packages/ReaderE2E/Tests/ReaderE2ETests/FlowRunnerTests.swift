@@ -488,4 +488,115 @@ final class FlowRunnerTests: XCTestCase {
         XCTAssertFalse(failResult.passed)
         XCTAssertTrue(failResult.errorMessage?.contains("validationFailures") == true)
     }
+
+    func testAssertSyncServerRejectsReadingPositionOnlyWhenHighlightIsRequired() throws {
+        final class FakeSyncFetcher: SyncServerStateFetching, @unchecked Sendable {
+            var states: [SyncServerState]
+            var calls = 0
+            init(states: [SyncServerState]) { self.states = states }
+            func fetchAdminState(syncBaseURL: URL) throws -> SyncServerState {
+                calls += 1
+                let idx = min(calls - 1, states.count - 1)
+                return states[idx]
+            }
+        }
+
+        let driver = FakeE2EDriver()
+        let launcher = FakeAppLauncher(driver: driver, baseTmpDir: tempRoot.path)
+
+        let flow = try FlowParser.parse(yaml: """
+        appId: com.reader.Reader
+        name: Sync Highlight Assertion
+        ---
+        - assertSyncServer:
+            url: "http://127.0.0.1:43210/v1/reader"
+            minRecords: 1
+            minBooks: 1
+            minHighlights: 1
+            highlightQuoteContains: "brown fox"
+            timeout: 0.3
+        """, sourcePath: "sync-highlight.yaml")
+
+        // A server that only synced a reading position satisfies minRecords/minBooks,
+        // but must fail minHighlights and highlightQuoteContains.
+        let positionOnlyFetcher = FakeSyncFetcher(states: [
+            SyncServerState(
+                serverId: "srv_fake",
+                seq: 2,
+                books: 1,
+                devices: 1,
+                records: 1,
+                blobs: 1,
+                validationFailures: 0,
+                recordCountsByKind: ["reading_position": 1],
+                recordSummaries: [
+                    SyncServerRecordSummary(bookId: "b_1", kind: "reading_position", id: "rp_1", deleted: false, quote: nil),
+                ]
+            ),
+        ])
+        let positionOnlyRunner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            syncServerFetcher: positionOnlyFetcher,
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(defaultTimeoutSeconds: 0.3, pollIntervalSeconds: 0.1, runLeaksBeforeStop: false)
+        )
+        let positionOnlyResult = positionOnlyRunner.runCase(ExpandedFlowCase(flow: flow, book: nil, storage: .sidecar))
+        XCTAssertFalse(positionOnlyResult.passed)
+        XCTAssertTrue(positionOnlyResult.errorMessage?.contains("highlights") == true, "Expected highlight mismatch, got: \(positionOnlyResult.errorMessage ?? "nil")")
+        XCTAssertTrue(positionOnlyResult.errorMessage?.contains("highlightQuoteContains") == true)
+
+        // A deleted highlight must also fail.
+        let deletedFetcher = FakeSyncFetcher(states: [
+            SyncServerState(
+                serverId: "srv_fake",
+                seq: 3,
+                books: 1,
+                devices: 1,
+                records: 2,
+                blobs: 1,
+                validationFailures: 0,
+                recordCountsByKind: ["reading_position": 1],
+                recordSummaries: [
+                    SyncServerRecordSummary(bookId: "b_1", kind: "reading_position", id: "rp_1", deleted: false, quote: nil),
+                    SyncServerRecordSummary(bookId: "b_1", kind: "highlight", id: "h_1", deleted: true, quote: "brown fox"),
+                ]
+            ),
+        ])
+        let deletedRunner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            syncServerFetcher: deletedFetcher,
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(defaultTimeoutSeconds: 0.3, pollIntervalSeconds: 0.1, runLeaksBeforeStop: false)
+        )
+        XCTAssertFalse(deletedRunner.runCase(ExpandedFlowCase(flow: flow, book: nil, storage: .sidecar)).passed)
+
+        // A live highlight containing the expected quote must pass.
+        let okFetcher = FakeSyncFetcher(states: [
+            SyncServerState(
+                serverId: "srv_fake",
+                seq: 4,
+                books: 1,
+                devices: 1,
+                records: 2,
+                blobs: 1,
+                validationFailures: 0,
+                recordCountsByKind: ["reading_position": 1, "highlight": 1],
+                recordSummaries: [
+                    SyncServerRecordSummary(bookId: "b_1", kind: "reading_position", id: "rp_1", deleted: false, quote: nil),
+                    SyncServerRecordSummary(bookId: "b_1", kind: "highlight", id: "h_1", deleted: false, quote: "The quick brown fox"),
+                ]
+            ),
+        ])
+        let okRunner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            syncServerFetcher: okFetcher,
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(defaultTimeoutSeconds: 0.3, pollIntervalSeconds: 0.1, runLeaksBeforeStop: false)
+        )
+        let okResult = okRunner.runCase(ExpandedFlowCase(flow: flow, book: nil, storage: .sidecar))
+        XCTAssertTrue(okResult.passed, "Expected live highlight to pass, got: \(okResult.errorMessage ?? "nil")")
+    }
 }
