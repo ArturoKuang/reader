@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 import ReaderCore
 @testable import ReaderSync
 
@@ -910,5 +911,694 @@ final class SyncInFlightEditTests: XCTestCase {
         let reopenPlan = engine2.planSessionProjection(bookIds: [bookId], baseline: nil, liveHighlights: [], liveNotes: [nEditFlushed, nClean], liveWords: [])
         XCTAssertEqual(reopenPlan.recordsToProject.map(\.recordId), ["n_close_clean"])
         XCTAssertEqual(reopenPlan.recordsToProject.first?.deleted, true)
+    }
+
+    // MARK: - Legacy origin/main schema upgrade tests
+
+    /// Creates a `sync.sqlite` database using the exact schema from `origin/main` (before
+    /// `projected_version`, `projected_deleted`, and `projected_payload` existed), then runs
+    /// `seed` SQL statements against it before closing the handle.
+    private func createLegacyOriginMainDatabase(
+        in dir: URL,
+        extraDDL: [String] = [],
+        seedSQL: [String] = []
+    ) throws {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbPath = dir.appendingPathComponent("sync.sqlite").path
+        var db: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(dbPath, &db, flags, nil) == SQLITE_OK, let handle = db else {
+            if let db { sqlite3_close(db) }
+            XCTFail("Failed to create legacy sync.sqlite")
+            return
+        }
+        defer { sqlite3_close(handle) }
+
+        func run(_ sql: String) throws {
+            var errMsg: UnsafeMutablePointer<CChar>?
+            if sqlite3_exec(handle, sql, nil, nil, &errMsg) != SQLITE_OK {
+                let message = errMsg.map { String(cString: $0) } ?? "sqlite error"
+                sqlite3_free(errMsg)
+                throw NSError(domain: "LegacyDB", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(message) in: \(sql)"])
+            }
+        }
+
+        // Exact origin/main schema (no projected_version, projected_deleted, projected_payload).
+        try run("PRAGMA journal_mode=WAL;")
+        try run("PRAGMA synchronous=FULL;")
+        try run("""
+        CREATE TABLE meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        """)
+        try run("""
+        CREATE TABLE records (
+            book_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            id TEXT NOT NULL,
+            server_version INTEGER NOT NULL DEFAULT 0,
+            dirty INTEGER NOT NULL DEFAULT 0,
+            deleted INTEGER NOT NULL DEFAULT 0,
+            payload TEXT,
+            seq INTEGER,
+            device_id TEXT,
+            pending_projection INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (book_id, kind, id)
+        );
+        """)
+        try run("""
+        CREATE TABLE outbox (
+            change_id TEXT PRIMARY KEY,
+            batch_id TEXT NOT NULL,
+            book_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            id TEXT NOT NULL,
+            base_version INTEGER NOT NULL,
+            deleted INTEGER NOT NULL,
+            payload TEXT,
+            client_time TEXT NOT NULL
+        );
+        """)
+        try run("""
+        CREATE TABLE books (
+            sha256 TEXT PRIMARY KEY,
+            book_id TEXT,
+            format TEXT,
+            title TEXT,
+            filename TEXT,
+            doc_id TEXT,
+            size INTEGER,
+            waiting_for_space INTEGER NOT NULL DEFAULT 0,
+            file_path TEXT
+        );
+        """)
+        try run("""
+        CREATE TABLE conflicts (
+            conflict_id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            record_id TEXT NOT NULL,
+            base_version INTEGER NOT NULL,
+            json TEXT NOT NULL
+        );
+        """)
+        try run("CREATE INDEX idx_outbox_key ON outbox(book_id, kind, id);")
+        try run("CREATE INDEX idx_books_book_id ON books(book_id);")
+        try run("CREATE INDEX idx_books_waiting ON books(waiting_for_space);")
+        try run("CREATE INDEX idx_conflicts_record ON conflicts(book_id, kind, record_id);")
+        try run("CREATE INDEX idx_records_pending ON records(book_id, pending_projection) WHERE pending_projection = 1;")
+        try run("INSERT INTO meta(key, value) VALUES ('serverId', 'srv_1'), ('cursor', '20'), ('deviceId', 'dev-mac');")
+
+        for ddl in extraDDL { try run(ddl) }
+        for sql in seedSQL { try run(sql) }
+    }
+
+    private func sqlLiteral(_ string: String) -> String {
+        "'" + string.replacingOccurrences(of: "'", with: "''") + "'"
+    }
+
+    private func encodedNoteJSON(_ note: NoteEntry) -> String {
+        let data = JSONSupport.data(RecordAdapter.notePayload(note, highlightId: nil))
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
+    private func openMigratedEngine(in dir: URL, transport: MockTransport) throws -> SyncEngine {
+        let credentials = InMemoryCredentialStore()
+        try credentials.save(account: SyncKeychainAccount.credential, secret: "cred")
+        let config = SyncClientConfiguration(
+            baseURL: URL(string: "http://127.0.0.1:8789/v1/reader")!,
+            loopbackLogin: "arturo@local",
+            deviceName: "Mac",
+            appVersion: "1.0"
+        )
+        let engine = try SyncEngine(directory: dir, configuration: config, credentials: credentials, transport: transport)
+        engine.http.credential = "cred"
+        return engine
+    }
+
+    /// QA P1 reproduction: upgrading an `origin/main`-schema database that holds a pending v2
+    /// remote note (no `projected_*` columns) must NEVER overwrite a differing saved Mac draft
+    /// on reopen or silently push against v2 on the next sync — it must keep both via a conflict.
+    func testLegacySchemaPendingNoteDoesNotOverwriteDifferingLocalDraftAndStagesConflict() async throws {
+        let bookId = "book-legacy-upgrade"
+        let remoteV2 = NoteEntry(id: "n_legacy", page: 1, quote: "q", prefix: "", suffix: "", body: "Phone v2 remote")
+        let brandNewRemote = NoteEntry(id: "n_brand_new", page: 2, quote: "q2", prefix: "", suffix: "", body: "Brand new from phone")
+        let macDraft = NoteEntry(id: "n_legacy", page: 1, quote: "q", prefix: "", suffix: "", body: "Mac saved draft")
+
+        // Path 1: Reopen -> planSessionProjection(baseline: nil) (exact SyncController.register flow).
+        let dir1 = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-plan-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir1) }
+
+        try createLegacyOriginMainDatabase(
+            in: dir1,
+            seedSQL: [
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_legacy', 2, 0, 0, \(sqlLiteral(encodedNoteJSON(remoteV2))), 19, 'dev-phone', 1);
+                """,
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_brand_new', 1, 0, 0, \(sqlLiteral(encodedNoteJSON(brandNewRemote))), 20, 'dev-phone', 1);
+                """,
+            ]
+        )
+
+        var pushedNotes: [(id: String, baseVersion: Int, body: String?)] = []
+        var serverConflictOpened = false
+        let transport1 = MockTransport()
+        transport1.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["serverId": "srv_1", "ok": true]) }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "GET" {
+                return jsonResponse(200, ["serverId": "srv_1", "cursor": 20, "hasMore": false, "changes": []])
+            }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "POST" {
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+                let changes = body["changes"] as? [[String: Any]] ?? []
+                var results: [[String: Any]] = []
+                for c in changes {
+                    let cid = c["changeId"] as? String ?? ""
+                    let kind = c["kind"] as? String ?? ""
+                    let rid = c["id"] as? String ?? ""
+                    let base = c["baseVersion"] as? Int ?? -1
+                    if kind == "note" {
+                        let noteBody = (c["payload"] as? [String: Any])?["body"] as? String
+                        pushedNotes.append((rid, base, noteBody))
+                        if base < 2 {
+                            serverConflictOpened = true
+                            results.append(["changeId": cid, "status": "conflict", "conflictId": "cf_legacy"])
+                        } else {
+                            results.append(["changeId": cid, "status": "applied", "version": base + 1])
+                        }
+                    } else {
+                        results.append(["changeId": cid, "status": "applied", "version": base + 1])
+                    }
+                }
+                return jsonResponse(200, ["results": results])
+            }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let engine1 = try openMigratedEngine(in: dir1, transport: transport1)
+        let migratedRow = try XCTUnwrap(engine1.store.record(bookId: bookId, kind: .note, recordId: "n_legacy"))
+        XCTAssertTrue(migratedRow.pendingProjection)
+        XCTAssertNil(migratedRow.projectedVersion, "Legacy pending row must have unknown (nil) projected baseline after migration")
+
+        let plan = engine1.planSessionProjection(
+            bookIds: [bookId],
+            baseline: nil,
+            liveHighlights: [],
+            liveNotes: [macDraft],
+            liveWords: [],
+            activeEditingNoteIDs: []
+        )
+
+        // Brand-new remote note projects cleanly; differing local Mac draft MUST NOT be overwritten!
+        XCTAssertEqual(plan.recordsToProject.map(\.recordId), ["n_brand_new"])
+        XCTAssertEqual(plan.stagedConflictRecordIds, ["n_legacy"])
+        XCTAssertTrue(plan.needsFollowUpSync)
+
+        let outbox = try XCTUnwrap(engine1.store.outbox().first { $0.recordId == "n_legacy" })
+        XCTAssertEqual(outbox.baseVersion, 0, "Unknown-baseline conflict must stage at baseVersion 0 so server opens conflict")
+        XCTAssertFalse(outbox.deleted)
+
+        try await engine1.sync()
+        let pushed = try XCTUnwrap(pushedNotes.first { $0.id == "n_legacy" })
+        XCTAssertEqual(pushed.baseVersion, 0)
+        XCTAssertEqual(pushed.body, "Mac saved draft")
+        XCTAssertTrue(serverConflictOpened, "Server must open a conflict keeping both Phone v2 and Mac saved draft")
+
+        // Path 2: Sync with snapshot runs BEFORE planSessionProjection (enqueueLocalRecords path)
+        // AND a remote v3 arrives on top of the legacy pending v2 row before projection.
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-enqueue-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let bookURL = dir2.appendingPathComponent("book.pdf")
+        let bookBytes = Data("legacy-pdf-bytes".utf8)
+        let sha = SHA256.hex(bookBytes)
+
+        try createLegacyOriginMainDatabase(
+            in: dir2,
+            seedSQL: [
+                """
+                INSERT INTO books(sha256, book_id, format, title, filename, size, waiting_for_space)
+                VALUES ('\(sha)', '\(bookId)', 'pdf', 'Book', 'book.pdf', \(bookBytes.count), 0);
+                """,
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_legacy', 2, 0, 0, \(sqlLiteral(encodedNoteJSON(remoteV2))), 19, 'dev-phone', 1);
+                """,
+            ]
+        )
+        try bookBytes.write(to: bookURL)
+
+        var pushedEnqueue: [(id: String, baseVersion: Int, body: String?)] = []
+        let transport2 = MockTransport()
+        transport2.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["serverId": "srv_1", "ok": true]) }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "GET" {
+                return jsonResponse(200, ["serverId": "srv_1", "cursor": 20, "hasMore": false, "changes": []])
+            }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "POST" {
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+                let changes = body["changes"] as? [[String: Any]] ?? []
+                var results: [[String: Any]] = []
+                for c in changes {
+                    let cid = c["changeId"] as? String ?? ""
+                    let kind = c["kind"] as? String ?? ""
+                    let rid = c["id"] as? String ?? ""
+                    let base = c["baseVersion"] as? Int ?? -1
+                    if kind == "note" {
+                        let noteBody = (c["payload"] as? [String: Any])?["body"] as? String
+                        pushedEnqueue.append((rid, base, noteBody))
+                        results.append(["changeId": cid, "status": base < 2 ? "conflict" : "applied", "conflictId": "cf_enqueue"])
+                    } else {
+                        results.append(["changeId": cid, "status": "applied", "version": base + 1])
+                    }
+                }
+                return jsonResponse(200, ["results": results])
+            }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let engine2 = try openMigratedEngine(in: dir2, transport: transport2)
+        // First simulate a remote v3 pull arriving before projection: must keep baseline unknown (nil),
+        // never fabricate projectedVersion = 2 from the unprojected legacy v2 row.
+        let remoteV3 = NoteEntry(id: "n_legacy", page: 1, quote: "q", prefix: "", suffix: "", body: "Phone v3 remote")
+        engine2.store.recordPulled(
+            RecordEnvelope(
+                bookId: bookId,
+                kind: .note,
+                recordId: "n_legacy",
+                version: 3,
+                baseVersion: 2,
+                deleted: false,
+                deviceId: "dev-phone",
+                changeId: nil,
+                clientTime: nil,
+                seq: 21,
+                payload: RecordAdapter.notePayload(remoteV3, highlightId: nil),
+                conflict: nil
+            ),
+            payloadJSON: JSONSupport.data(RecordAdapter.notePayload(remoteV3, highlightId: nil)),
+            pendingProjection: true
+        )
+        XCTAssertNil(engine2.store.record(bookId: bookId, kind: .note, recordId: "n_legacy")?.projectedVersion)
+
+        let snap = BookSyncSnapshot(
+            fileURL: bookURL,
+            sha256: "sha256:\(sha)",
+            fileSize: bookBytes.count,
+            format: "pdf",
+            title: "Book",
+            docId: nil,
+            highlights: [],
+            notes: [macDraft],
+            words: [],
+            locator: .pdf(page: 1)
+        )
+        try await engine2.sync(snapshot: snap)
+        let enqueued = try XCTUnwrap(pushedEnqueue.first { $0.id == "n_legacy" })
+        XCTAssertEqual(enqueued.baseVersion, 0, "Legacy unknown-baseline enqueue must use baseVersion 0, never pulled v2/v3")
+        XCTAssertEqual(enqueued.body, "Mac saved draft")
+    }
+
+    /// Legacy pending remote delete (`pending_projection = 1, deleted = 1`, no `projected_*` columns):
+    /// - If a live local entry exists, NEVER delete it; keep both via a conflict at baseVersion 0.
+    /// - If local entry is already absent, acknowledge cleanly with no false conflict.
+    func testLegacySchemaPendingRemoteDeleteProtectsLiveLocalAndAcksAbsentLocal() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-del-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bookId = "book-legacy-del"
+        let liveLocal = NoteEntry(id: "n_del_live", page: 1, quote: "q1", prefix: "", suffix: "", body: "Mac local surviving note")
+
+        try createLegacyOriginMainDatabase(
+            in: dir,
+            seedSQL: [
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_del_live', 2, 0, 1, NULL, 19, 'dev-phone', 1);
+                """,
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_del_absent', 2, 0, 1, NULL, 20, 'dev-phone', 1);
+                """,
+            ]
+        )
+
+        let engine = try openMigratedEngine(in: dir, transport: MockTransport())
+        let plan = engine.planSessionProjection(
+            bookIds: [bookId],
+            baseline: nil,
+            liveHighlights: [],
+            liveNotes: [liveLocal],
+            liveWords: [],
+            activeEditingNoteIDs: []
+        )
+
+        XCTAssertTrue(plan.recordsToProject.isEmpty, "Legacy pending remote delete must not delete a live local entry")
+        XCTAssertEqual(plan.stagedConflictRecordIds, ["n_del_live"])
+        XCTAssertTrue(plan.needsFollowUpSync)
+
+        let outbox = engine.store.outbox()
+        XCTAssertEqual(outbox.map(\.recordId), ["n_del_live"])
+        XCTAssertEqual(outbox.first?.baseVersion, 0)
+        XCTAssertEqual(outbox.first?.deleted, false)
+
+        // n_del_absent converged (already absent locally) and must have been acknowledged cleanly.
+        let absentRow = try XCTUnwrap(engine.store.record(bookId: bookId, kind: .note, recordId: "n_del_absent"))
+        XCTAssertFalse(absentRow.pendingProjection)
+        XCTAssertFalse(absentRow.dirty)
+
+        // Also verify enqueueLocalRecords (`sync(snapshot:)`) on a legacy pending remote delete
+        // stages at baseVersion 0 (edit-vs-delete conflict) rather than fast-forwarding at v2.
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-del-enq-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let bookURL = dir2.appendingPathComponent("book.pdf")
+        let bookBytes = Data("legacy-del-pdf".utf8)
+        let sha = SHA256.hex(bookBytes)
+        try createLegacyOriginMainDatabase(
+            in: dir2,
+            seedSQL: [
+                """
+                INSERT INTO books(sha256, book_id, format, title, filename, size, waiting_for_space)
+                VALUES ('\(sha)', '\(bookId)', 'pdf', 'Book', 'book.pdf', \(bookBytes.count), 0);
+                """,
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_del_live', 2, 0, 1, NULL, 19, 'dev-phone', 1);
+                """,
+            ]
+        )
+        try bookBytes.write(to: bookURL)
+
+        var pushedDel: [(id: String, baseVersion: Int, deleted: Bool)] = []
+        let transport2 = MockTransport()
+        transport2.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["serverId": "srv_1", "ok": true]) }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "GET" {
+                return jsonResponse(200, ["serverId": "srv_1", "cursor": 20, "hasMore": false, "changes": []])
+            }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "POST" {
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+                let changes = body["changes"] as? [[String: Any]] ?? []
+                var results: [[String: Any]] = []
+                for c in changes {
+                    let cid = c["changeId"] as? String ?? ""
+                    let kind = c["kind"] as? String ?? ""
+                    let rid = c["id"] as? String ?? ""
+                    let base = c["baseVersion"] as? Int ?? -1
+                    let del = c["deleted"] as? Bool ?? false
+                    if kind == "note" {
+                        pushedDel.append((rid, base, del))
+                        results.append(["changeId": cid, "status": base < 2 ? "conflict" : "applied", "conflictId": "cf_del_enq"])
+                    } else {
+                        results.append(["changeId": cid, "status": "applied", "version": base + 1])
+                    }
+                }
+                return jsonResponse(200, ["results": results])
+            }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let engine2 = try openMigratedEngine(in: dir2, transport: transport2)
+        let snap = BookSyncSnapshot(
+            fileURL: bookURL,
+            sha256: "sha256:\(sha)",
+            fileSize: bookBytes.count,
+            format: "pdf",
+            title: "Book",
+            docId: nil,
+            highlights: [],
+            notes: [liveLocal],
+            words: [],
+            locator: .pdf(page: 1)
+        )
+        try await engine2.sync(snapshot: snap)
+        let pushed = try XCTUnwrap(pushedDel.first { $0.id == "n_del_live" })
+        XCTAssertEqual(pushed.baseVersion, 0)
+        XCTAssertFalse(pushed.deleted)
+    }
+
+    /// Legacy dirty rows (`dirty = 1`, with or without `pending_projection = 1`) must remain
+    /// protected across migration, never projected over, and push with their original outbox baseVersion.
+    func testLegacySchemaDirtyRowsRemainProtectedAndPreserveOutboxBaseVersion() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-dirty-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bookId = "book-legacy-dirty"
+        let dirtyNote1 = NoteEntry(id: "n_dirty_1", page: 1, quote: "q1", prefix: "", suffix: "", body: "Mac dirty edit 1")
+        let dirtyNote2 = NoteEntry(id: "n_dirty_2", page: 2, quote: "q2", prefix: "", suffix: "", body: "Mac dirty edit 2")
+
+        try createLegacyOriginMainDatabase(
+            in: dir,
+            seedSQL: [
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_dirty_1', 1, 1, 0, \(sqlLiteral(encodedNoteJSON(dirtyNote1))), 10, 'dev-mac', 0);
+                """,
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_dirty_2', 1, 1, 0, \(sqlLiteral(encodedNoteJSON(dirtyNote2))), 11, 'dev-mac', 1);
+                """,
+                """
+                INSERT INTO outbox(change_id, batch_id, book_id, kind, id, base_version, deleted, payload, client_time)
+                VALUES ('chg_1', 'batch_1', '\(bookId)', 'note', 'n_dirty_1', 1, 0, \(sqlLiteral(encodedNoteJSON(dirtyNote1))), '2026-11-29T00:00:00Z');
+                """,
+                """
+                INSERT INTO outbox(change_id, batch_id, book_id, kind, id, base_version, deleted, payload, client_time)
+                VALUES ('chg_2', 'batch_1', '\(bookId)', 'note', 'n_dirty_2', 1, 0, \(sqlLiteral(encodedNoteJSON(dirtyNote2))), '2026-11-29T00:00:00Z');
+                """,
+            ]
+        )
+
+        var pushed: [(id: String, baseVersion: Int)] = []
+        let transport = MockTransport()
+        transport.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["serverId": "srv_1", "ok": true]) }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "POST" {
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+                let changes = body["changes"] as? [[String: Any]] ?? []
+                var results: [[String: Any]] = []
+                for c in changes {
+                    let cid = c["changeId"] as? String ?? ""
+                    let rid = c["id"] as? String ?? ""
+                    let base = c["baseVersion"] as? Int ?? -1
+                    pushed.append((rid, base))
+                    results.append(["changeId": cid, "status": "conflict", "conflictId": "cf_\(rid)"])
+                }
+                return jsonResponse(200, ["results": results])
+            }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "GET" {
+                return jsonResponse(200, ["serverId": "srv_1", "cursor": 20, "hasMore": false, "changes": []])
+            }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let engine = try openMigratedEngine(in: dir, transport: transport)
+        XCTAssertTrue(engine.store.pendingProjectionEnvelopes(forBookIds: [bookId]).isEmpty)
+
+        let plan = engine.planSessionProjection(
+            bookIds: [bookId],
+            baseline: nil,
+            liveHighlights: [],
+            liveNotes: [dirtyNote1, dirtyNote2],
+            liveWords: []
+        )
+        XCTAssertTrue(plan.recordsToProject.isEmpty)
+        XCTAssertTrue(plan.stagedConflictRecordIds.isEmpty)
+
+        try await engine.sync()
+        XCTAssertEqual(Set(pushed.map(\.id)), ["n_dirty_1", "n_dirty_2"])
+        XCTAssertTrue(pushed.allSatisfy { $0.baseVersion == 1 })
+    }
+
+    /// Legacy pending row whose payload is identical to the saved local entry must acknowledge
+    /// cleanly with NO false conflict on both `planSessionProjection` and `enqueueLocalRecords`.
+    func testLegacySchemaIdenticalLocalAndRemoteProducesNoFalseConflict() async throws {
+        let bookId = "book-legacy-same"
+        let sameNote = NoteEntry(id: "n_same", page: 1, quote: "q", prefix: "", suffix: "", body: "Identical text")
+
+        // Path A: planSessionProjection
+        let dir1 = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-same1-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir1) }
+        try createLegacyOriginMainDatabase(
+            in: dir1,
+            seedSQL: [
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_same', 2, 0, 0, \(sqlLiteral(encodedNoteJSON(sameNote))), 20, 'dev-phone', 1);
+                """,
+            ]
+        )
+
+        let engine1 = try openMigratedEngine(in: dir1, transport: MockTransport())
+        let plan = engine1.planSessionProjection(
+            bookIds: [bookId],
+            baseline: nil,
+            liveHighlights: [],
+            liveNotes: [sameNote],
+            liveWords: []
+        )
+        XCTAssertTrue(plan.recordsToProject.isEmpty)
+        XCTAssertTrue(plan.stagedConflictRecordIds.isEmpty, "Identical local and remote must not stage a false conflict")
+        XCTAssertFalse(plan.needsFollowUpSync)
+        XCTAssertTrue(engine1.store.outbox().isEmpty)
+        XCTAssertEqual(engine1.store.record(bookId: bookId, kind: .note, recordId: "n_same")?.pendingProjection, false)
+
+        // Path B: enqueueLocalRecords via sync(snapshot:)
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("reader-legacy-same2-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let bookURL = dir2.appendingPathComponent("book.pdf")
+        let bookBytes = Data("same-pdf-bytes".utf8)
+        let sha = SHA256.hex(bookBytes)
+        try createLegacyOriginMainDatabase(
+            in: dir2,
+            seedSQL: [
+                """
+                INSERT INTO books(sha256, book_id, format, title, filename, size, waiting_for_space)
+                VALUES ('\(sha)', '\(bookId)', 'pdf', 'Book', 'book.pdf', \(bookBytes.count), 0);
+                """,
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
+                VALUES ('\(bookId)', 'note', 'n_same', 2, 0, 0, \(sqlLiteral(encodedNoteJSON(sameNote))), 20, 'dev-phone', 1);
+                """,
+            ]
+        )
+        try bookBytes.write(to: bookURL)
+
+        var pushedNotes: [String] = []
+        let transport2 = MockTransport()
+        transport2.handler = { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["serverId": "srv_1", "ok": true]) }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "GET" {
+                return jsonResponse(200, ["serverId": "srv_1", "cursor": 20, "hasMore": false, "changes": []])
+            }
+            if path.hasSuffix("/v1/changes"), request.httpMethod == "POST" {
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+                let changes = body["changes"] as? [[String: Any]] ?? []
+                var results: [[String: Any]] = []
+                for c in changes {
+                    let cid = c["changeId"] as? String ?? ""
+                    let kind = c["kind"] as? String ?? ""
+                    let rid = c["id"] as? String ?? ""
+                    let base = c["baseVersion"] as? Int ?? 0
+                    if kind == "note" { pushedNotes.append(rid) }
+                    results.append(["changeId": cid, "status": "applied", "version": base + 1])
+                }
+                return jsonResponse(200, ["results": results])
+            }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let engine2 = try openMigratedEngine(in: dir2, transport: transport2)
+        let snap = BookSyncSnapshot(
+            fileURL: bookURL,
+            sha256: "sha256:\(sha)",
+            fileSize: bookBytes.count,
+            format: "pdf",
+            title: "Book",
+            docId: nil,
+            highlights: [],
+            notes: [sameNote],
+            words: [],
+            locator: .pdf(page: 1)
+        )
+        try await engine2.sync(snapshot: snap)
+        XCTAssertTrue(pushedNotes.isEmpty, "Identical local/remote must clear pendingProjection without pushing a conflict")
+        XCTAssertEqual(engine2.store.record(bookId: bookId, kind: .note, recordId: "n_same")?.pendingProjection, false)
+    }
+
+    /// Simulates a crash midway through schema migration (only 1 or 2 of the 3 `projected_*`
+    /// columns present on disk, and even a partially populated `projected_version` with NULL
+    /// `projected_deleted`). Reopening must complete migration idempotently and still preserve
+    /// differing local entries via conflict.
+    func testMidMigrationCrashPartialColumnsRecoversAndProtectsDifferingLocalDraft() async throws {
+        let bookId = "book-mid-crash"
+        let remoteV2 = NoteEntry(id: "n_crash", page: 1, quote: "q", prefix: "", suffix: "", body: "Phone v2")
+        let macDraft = NoteEntry(id: "n_crash", page: 1, quote: "q", prefix: "", suffix: "", body: "Mac saved draft")
+
+        // Crash state A: crashed after adding ONLY `projected_version`.
+        let dirA = FileManager.default.temporaryDirectory.appendingPathComponent("reader-crash-a-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dirA) }
+        try createLegacyOriginMainDatabase(
+            in: dirA,
+            extraDDL: ["ALTER TABLE records ADD COLUMN projected_version INTEGER;"],
+            seedSQL: [
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection, projected_version)
+                VALUES ('\(bookId)', 'note', 'n_crash', 2, 0, 0, \(sqlLiteral(encodedNoteJSON(remoteV2))), 20, 'dev-phone', 1, NULL);
+                """,
+            ]
+        )
+
+        let engineA = try openMigratedEngine(in: dirA, transport: MockTransport())
+        let planA = engineA.planSessionProjection(
+            bookIds: [bookId],
+            baseline: nil,
+            liveHighlights: [],
+            liveNotes: [macDraft],
+            liveWords: []
+        )
+        XCTAssertTrue(planA.recordsToProject.isEmpty, "Partial migration crash (1/3 columns) must not overwrite differing Mac draft")
+        XCTAssertEqual(planA.stagedConflictRecordIds, ["n_crash"])
+        XCTAssertEqual(engineA.store.outbox().first?.baseVersion, 0)
+
+        // Crash state B: crashed after adding `projected_version` + `projected_deleted` (missing `projected_payload`),
+        // with an incomplete row where `projected_version` was set but `projected_deleted` is NULL.
+        let dirB = FileManager.default.temporaryDirectory.appendingPathComponent("reader-crash-b-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dirB) }
+        try createLegacyOriginMainDatabase(
+            in: dirB,
+            extraDDL: [
+                "ALTER TABLE records ADD COLUMN projected_version INTEGER;",
+                "ALTER TABLE records ADD COLUMN projected_deleted INTEGER;",
+            ],
+            seedSQL: [
+                """
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection, projected_version, projected_deleted)
+                VALUES ('\(bookId)', 'note', 'n_crash', 2, 0, 0, \(sqlLiteral(encodedNoteJSON(remoteV2))), 20, 'dev-phone', 1, 1, NULL);
+                """,
+            ]
+        )
+
+        let engineB = try openMigratedEngine(in: dirB, transport: MockTransport())
+        // Reopening a second time must be completely idempotent.
+        let engineB2 = try openMigratedEngine(in: dirB, transport: MockTransport())
+        // Also pass a non-nil baseline captured AFTER upgrade to prove unknown-baseline protection
+        // takes precedence over a post-upgrade in-memory baseline.
+        let postUpgradeBaseline = SessionSyncBaseline(
+            highlights: [],
+            notes: [macDraft],
+            words: [],
+            store: engineB2.store,
+            bookIds: [bookId]
+        )
+        let planB = engineB2.planSessionProjection(
+            bookIds: [bookId],
+            baseline: postUpgradeBaseline,
+            liveHighlights: [],
+            liveNotes: [macDraft],
+            liveWords: []
+        )
+        XCTAssertTrue(planB.recordsToProject.isEmpty, "Partial migration crash (2/3 columns / incomplete baseline) must not overwrite differing Mac draft")
+        XCTAssertEqual(planB.stagedConflictRecordIds, ["n_crash"])
+        XCTAssertEqual(engineB2.store.outbox().first?.baseVersion, 0)
+        _ = engineB
     }
 }

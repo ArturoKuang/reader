@@ -39,6 +39,14 @@ public struct LocalRecordState: Sendable {
     public var projectedDeleted: Bool?
     public var projectedPayloadJSON: Data?
 
+    /// True when this pending-projection row recorded a complete pre-projection baseline
+    /// (`projected_version` and `projected_deleted`). Legacy rows migrated from earlier schemas
+    /// (or rows from an interrupted migration) leave these `nil` and must be treated as having
+    /// an unknown baseline.
+    public var hasPinnedProjectionBaseline: Bool {
+        pendingProjection && projectedVersion != nil && projectedDeleted != nil
+    }
+
     public init(
         bookId: String,
         kind: RecordKind,
@@ -169,30 +177,32 @@ public final class SyncStore: @unchecked Sendable {
     }
 
     private func migrateSchema() throws {
-        let recordColumns = tableColumns("records")
-        if !recordColumns.contains("seq") {
-            try exec("ALTER TABLE records ADD COLUMN seq INTEGER;")
+        try inTransaction {
+            let recordColumns = tableColumns("records")
+            if !recordColumns.contains("seq") {
+                try exec("ALTER TABLE records ADD COLUMN seq INTEGER;")
+            }
+            if !recordColumns.contains("device_id") {
+                try exec("ALTER TABLE records ADD COLUMN device_id TEXT;")
+            }
+            if !recordColumns.contains("pending_projection") {
+                try exec("ALTER TABLE records ADD COLUMN pending_projection INTEGER NOT NULL DEFAULT 0;")
+            }
+            if !recordColumns.contains("projected_version") {
+                try exec("ALTER TABLE records ADD COLUMN projected_version INTEGER;")
+            }
+            if !recordColumns.contains("projected_deleted") {
+                try exec("ALTER TABLE records ADD COLUMN projected_deleted INTEGER;")
+            }
+            if !recordColumns.contains("projected_payload") {
+                try exec("ALTER TABLE records ADD COLUMN projected_payload TEXT;")
+            }
+            let bookColumns = tableColumns("books")
+            if !bookColumns.contains("file_path") {
+                try exec("ALTER TABLE books ADD COLUMN file_path TEXT;")
+            }
+            try exec("CREATE INDEX IF NOT EXISTS idx_records_pending ON records(book_id, pending_projection) WHERE pending_projection = 1;")
         }
-        if !recordColumns.contains("device_id") {
-            try exec("ALTER TABLE records ADD COLUMN device_id TEXT;")
-        }
-        if !recordColumns.contains("pending_projection") {
-            try exec("ALTER TABLE records ADD COLUMN pending_projection INTEGER NOT NULL DEFAULT 0;")
-        }
-        if !recordColumns.contains("projected_version") {
-            try exec("ALTER TABLE records ADD COLUMN projected_version INTEGER;")
-        }
-        if !recordColumns.contains("projected_deleted") {
-            try exec("ALTER TABLE records ADD COLUMN projected_deleted INTEGER;")
-        }
-        if !recordColumns.contains("projected_payload") {
-            try exec("ALTER TABLE records ADD COLUMN projected_payload TEXT;")
-        }
-        let bookColumns = tableColumns("books")
-        if !bookColumns.contains("file_path") {
-            try exec("ALTER TABLE books ADD COLUMN file_path TEXT;")
-        }
-        try exec("CREATE INDEX IF NOT EXISTS idx_records_pending ON records(book_id, pending_projection) WHERE pending_projection = 1;")
     }
 
     private func tableColumns(_ table: String) -> Set<String> {
@@ -400,9 +410,10 @@ public final class SyncStore: @unchecked Sendable {
             let projectedDeleted: Bool?
             let projectedPayload: String?
             if pendingProjection {
-                if let existing, existing.pendingProjection, existing.projectedVersion != nil {
+                if let existing, existing.pendingProjection {
                     // Already deferred/pending: keep the pre-projection baseline pinned across
-                    // any number of remote updates until the record is projected or staged.
+                    // any number of remote updates (including keeping an unknown legacy `nil`
+                    // baseline rather than fabricating one from an unprojected remote row).
                     projectedVersion = existing.projectedVersion
                     projectedDeleted = existing.projectedDeleted
                     projectedPayload = existing.projectedPayloadJSON.flatMap { String(data: $0, encoding: .utf8) }

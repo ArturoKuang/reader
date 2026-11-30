@@ -335,7 +335,8 @@ extension SyncEngine {
         if let local,
            local.pendingProjection,
            let pinnedVersion = local.projectedVersion,
-           local.projectedDeleted == false,
+           let pinnedDeleted = local.projectedDeleted,
+           !pinnedDeleted,
            let live = liveState(
                for: record,
                liveHighlightsById: liveHighlightsById,
@@ -357,7 +358,56 @@ extension SyncEngine {
             )
         }
 
-        // 2. Fall back to the in-memory pre-sync baseline (handles records that were not yet
+        // 2. Legacy-migrated (or incomplete-baseline) pending row: no durable pre-projection
+        //    baseline exists. Invariant: never overwrite or delete a differing local entry; keep
+        //    both via a conflict at baseVersion 0. Identical local/remote (or already-absent local
+        //    against a remote delete) acknowledges cleanly with no false conflict.
+        if let local,
+           local.pendingProjection,
+           !local.hasPinnedProjectionBaseline,
+           let live = liveState(
+               for: record,
+               liveHighlightsById: liveHighlightsById,
+               liveNotesById: liveNotesById,
+               highlightIdByNoteId: highlightIdByNoteId,
+               liveWordsById: liveWordsById,
+               liveLookupsById: liveLookupsById
+           ) {
+            let matchesIncoming = live.deleted == record.deleted
+                && (live.deleted || record.payload.map { JSONSupport.data($0) == live.payloadJSON } == true)
+            if matchesIncoming {
+                return MidPassMutation(
+                    deleted: live.deleted,
+                    payload: live.payload,
+                    matchesIncoming: true,
+                    baseVersion: 0
+                )
+            }
+            if !live.deleted {
+                return MidPassMutation(
+                    deleted: false,
+                    payload: live.payload,
+                    matchesIncoming: false,
+                    baseVersion: 0
+                )
+            }
+            if let baseline,
+               var midPass = detectMidPassMutation(
+                   record: record,
+                   baseline: baseline,
+                   liveHighlightsById: liveHighlightsById,
+                   liveNotesById: liveNotesById,
+                   highlightIdByNoteId: highlightIdByNoteId,
+                   liveWordsById: liveWordsById,
+                   liveLookupsById: liveLookupsById
+               ) {
+                midPass.baseVersion = 0
+                return midPass
+            }
+            return nil
+        }
+
+        // 3. Fall back to the in-memory pre-sync baseline (handles records that were not yet
         //    seeded in SQLite before the sync pass started).
         if let baseline {
             return detectMidPassMutation(
@@ -371,7 +421,7 @@ extension SyncEngine {
             )
         }
 
-        // 3. No in-memory baseline (e.g. relaunch) and the record was absent in SQLite before
+        // 4. No in-memory baseline (e.g. relaunch) and the record was absent in SQLite before
         //    the remote pull (`projectedDeleted == true`), yet a local version exists on disk.
         if let local,
            local.pendingProjection,
