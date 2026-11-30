@@ -27,6 +27,11 @@ targets:
           - Info.plist
           - Reader.entitlements
           - ReaderDebug.entitlements
+          - Resources/Mermaid
+      # Copied as a folder: Reader.app/Contents/Resources/Mermaid/mermaid.min.js.
+      - path: App/Reader/Resources/Mermaid
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: ReaderCore
         product: ReaderCore

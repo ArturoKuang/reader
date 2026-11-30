@@ -26,6 +26,18 @@ public struct MarkdownRenderOptions: Equatable, Sendable {
 }
 
 public enum MarkdownHTMLRenderer {
+    /// Scripts Reader bundles with the app are served by this scheme, never from the network.
+    public static let bundledAssetScheme = "reader-asset"
+    /// The pinned Mermaid bundle the page loads on demand when the article has a diagram.
+    public static let mermaidScriptURL = "\(bundledAssetScheme)://bundle/mermaid.min.js"
+    /// Inline scripts plus Reader's bundled assets. No remote origin can load code or styles.
+    public static let contentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' \(bundledAssetScheme):; img-src reader-local: data:; font-src 'self' data:;"
+
+    /// Fences tagged `mermaid` in any letter case are diagrams.
+    public static func isMermaid(language: String?) -> Bool {
+        language?.lowercased() == "mermaid"
+    }
+
     public static func escape(_ value: String) -> String {
         value.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
@@ -59,7 +71,7 @@ public enum MarkdownHTMLRenderer {
         <html>
         <head>
         <meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src reader-local: data:; font-src 'self' data:;">
+        <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy)">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>\(escape(model.title))</title>
         <style>
@@ -138,6 +150,9 @@ public enum MarkdownHTMLRenderer {
                 html += row(header, "th", alignments) + "</thead><tbody>"
                 for cells in rows { html += row(cells, "td", alignments) }
                 return html + "</tbody></table></div>"
+            case .code(let language, let text) where isMermaid(language: language):
+                // The page swaps in the diagram; until then, and when it fails, readers see the source.
+                return "<figure class=\"md-mermaid\" data-mermaid=\"pending\" data-tts-exclude=\"true\"><pre class=\"md-mermaid-source\"><span class=\"md-code-lang\" data-tts-exclude=\"true\">mermaid</span><code class=\"language-mermaid\">\(escape(text))</code></pre></figure>"
             case .code(let language, let text):
                 let label = language.map { "<span class=\"md-code-lang\" data-tts-exclude=\"true\">\(escape($0))</span>" } ?? ""
                 return "<pre>\(label)<code>\(SyntaxHighlighter.highlight(code: text, language: language))</code></pre>"

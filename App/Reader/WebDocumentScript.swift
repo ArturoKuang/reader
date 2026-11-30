@@ -12,7 +12,7 @@ enum WebDocumentScript {
     ) -> String {
         let annotationCSS = WebHTMLBuilder.javaScriptString(WebAnnotationScript.css)
         let themeLiteral = WebHTMLBuilder.javaScriptString(theme)
-        return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + """
+        return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + WebMermaidScript.source + "\n" + """
         window.__readerTTSComputedVisibility = \(computedVisibility);
         const sections = [...document.querySelectorAll("section[id^='spine-']")];
         if (sections.length) {
@@ -78,6 +78,8 @@ enum WebDocumentScript {
           const nextCSS = highlightCSS + " " + \(annotationCSS) + " .reader-flash { background: #ffe08a; transition: background 1s; } pre { position: relative; } .reader-copy { position: absolute; right: 8px; bottom: 8px; font: 11px -apple-system, sans-serif; opacity: 0; cursor: pointer; } pre:hover .reader-copy, .reader-copy:focus { opacity: 1; }";
           // Reassigning identical CSS would re-parse the sheet and restyle the whole page.
           if (style.textContent !== nextCSS) style.textContent = nextCSS;
+          // Diagrams take their colors and type size from the variables just set.
+          window.readerMermaidRender();
         };
         window.readerAddCopyButtons = function() {
           document.querySelectorAll("#reader-md-article pre").forEach(pre => {
@@ -95,12 +97,15 @@ enum WebDocumentScript {
           if (window.readerTTSReset) window.readerTTSReset();
           const article = document.getElementById("reader-md-article");
           const open = [...article.querySelectorAll("details")].map(el => el.open);
+          const diagrams = window.readerMermaidCapture();
           article.style.minHeight = article.offsetHeight + "px";
           article.innerHTML = html;
           const details = article.querySelectorAll("details");
           if (details.length === open.length) details.forEach((el, i) => { el.open = open[i]; });
-          article.style.minHeight = "";
           window.readerAddCopyButtons();
+          window.readerMermaidRestore(diagrams);
+          article.style.minHeight = "";
+          window.readerMermaidRender();
           window.readerPaint(highlights);
           window.readerMarginNotes(notes);
           window.scrollTo(x, y);
@@ -129,7 +134,10 @@ enum WebDocumentScript {
         window.readerFind = function(query, forward, fresh) {
           if (!query) return false;
           const needle = query.toLowerCase();
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          // A drawn diagram's source block is hidden; a match there could not be shown.
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+            acceptNode: node => node.parentElement && node.parentElement.closest("[hidden]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+          });
           const hits = [];
           while (walker.nextNode()) {
             const node = walker.currentNode;
