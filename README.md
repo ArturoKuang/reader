@@ -90,7 +90,7 @@ Inside the package:
 | `marks.md` | Lowercase (and digit / punctuation) vim marks for this book |
 | `state.json` | Last page, zoom, sidebar, panel tab, rotation, bookmarks |
 
-Every entry has a `<!-- reader {…} -->` comment with an id, a page or EPUB CFI, the quote, and a little text before and after. The comment is the machine-readable anchor; the Markdown around it is for you. An entry with no comment is ignored and reported. Deleting a block deletes it in Reader.
+Every entry has a `<!-- reader {…} -->` comment with an id, a page or EPUB CFI, the quote, and a little text before and after. The comment is the machine-readable anchor; the Markdown around it is for you. An entry with a missing or damaged comment is ignored, reported as a warning, and preserved verbatim in the file across saves so hand-edited text is never discarded. Deleting a block deletes it in Reader. If you edit a sidecar file outside Reader while the book is open, saving detects the on-disk changes and merges them by entry id: outside edits win when only the file changed, both copies are kept when both sides edited the same entry, and deletions on either side are respected.
 
 Each file’s front matter stores `fingerprint: sha256:…` of the book bytes, plus `pdf-id` or `epub-id` when those survive a small edit. `~/Library/Application Support/Reader/index.json` remembers where each fingerprint was last seen.
 
