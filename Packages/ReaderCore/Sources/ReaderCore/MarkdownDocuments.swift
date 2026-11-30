@@ -109,8 +109,10 @@ enum MarkdownText {
     }
 
     /// Reconstructs raw lines verbatim with structural edge trimming.
-    /// When `atEOF` is true, trailing truly-empty lines (such as `\r\n\r\n` at EOF) are preserved
-    /// verbatim and only the synthetic final `RawLine("", "")` sentinel is dropped.
+    /// Drops only the synthetic final `RawLine("", "")` sentinel appended by `rawLines()`.
+    /// When `atEOF` is false (another section/block follows), `render()` emits one `"\n"` structural
+    /// separator before that next block, so at most one trailing truly-empty separator line is
+    /// stripped and every extra user blank line is preserved regardless of section reordering.
     static func joinRawPreserved(_ lines: [RawLine], preserveLeading: Bool = false, atEOF: Bool = false) -> String {
         var result = lines
         if !preserveLeading {
@@ -118,14 +120,11 @@ enum MarkdownText {
                 result.removeFirst()
             }
         }
-        if atEOF {
-            while let last = result.last, last.text.isEmpty && last.lineEnding.isEmpty {
-                result.removeLast()
-            }
-        } else {
-            while let last = result.last, last.text.isEmpty {
-                result.removeLast()
-            }
+        while let last = result.last, last.text.isEmpty && last.lineEnding.isEmpty {
+            result.removeLast()
+        }
+        if !atEOF, let last = result.last, last.text.isEmpty {
+            result.removeLast()
         }
         return joinRawVerbatim(result)
     }
@@ -159,12 +158,12 @@ enum MarkdownText {
         }
     }
 
-    /// Consumes trailing horizontal-whitespace lines of a damaged block and, if only truly-empty
-    /// lines remain until EOF, consumes those EOF trailing blank lines verbatim as well.
+    /// Consumes trailing horizontal-whitespace lines of a damaged block followed by any trailing
+    /// truly-empty lines up to the next non-empty line or EOF.
     static func consumeTrailingDamagedLines(_ body: [String], index: inout Int) {
         consumeTrailingWhitespaceOnlyLines(body, index: &index)
-        if index < body.count, body[index...].allSatisfy(\.isEmpty) {
-            index = body.count
+        while index < body.count, body[index].isEmpty {
+            index += 1
         }
     }
 
@@ -329,8 +328,7 @@ public struct NotesDocument: Equatable, Sendable {
                     consumeNoteBlockBody(body, index: &index, afterComment: false)
                 }
                 MarkdownText.consumeTrailingDamagedLines(body, index: &index)
-                let preserveEOF = index == rawBody.count && (currentHeadingLine != nil || (notes.isEmpty && preserved.allSatisfy { $0.heading == nil }))
-                let raw = MarkdownText.joinRawPreserved(Array(rawBody[start..<index]), atEOF: preserveEOF)
+                let raw = MarkdownText.joinRawPreserved(Array(rawBody[start..<index]), atEOF: index == rawBody.count)
                 let gap = headingHasEntry ? "" : MarkdownText.joinRawVerbatim(headingGapLines)
                 headingHasEntry = true
                 headingGapLines = []
@@ -594,8 +592,7 @@ public struct HighlightsDocument: Equatable, Sendable {
                     }
                     MarkdownText.consumeTrailingDamagedLines(body, index: &index)
                 }
-                let preserveEOF = index == rawBody.count && (currentHeadingLine != nil || (highlights.isEmpty && preserved.allSatisfy { $0.heading == nil }))
-                let raw = MarkdownText.joinRawPreserved(Array(rawBody[start..<index]), atEOF: preserveEOF)
+                let raw = MarkdownText.joinRawPreserved(Array(rawBody[start..<index]), atEOF: index == rawBody.count)
                 let gap = headingHasEntry ? "" : MarkdownText.joinRawVerbatim(headingGapLines)
                 headingHasEntry = true
                 headingGapLines = []
@@ -633,8 +630,7 @@ public struct HighlightsDocument: Equatable, Sendable {
                     }
                 }
                 MarkdownText.consumeTrailingDamagedLines(body, index: &index)
-                let preserveEOF = index == rawBody.count && (currentHeadingLine != nil || (highlights.isEmpty && preserved.allSatisfy { $0.heading == nil }))
-                let raw = MarkdownText.joinRawPreserved(Array(rawBody[commentStart..<index]), atEOF: preserveEOF)
+                let raw = MarkdownText.joinRawPreserved(Array(rawBody[commentStart..<index]), atEOF: index == rawBody.count)
                 let gap = headingHasEntry ? "" : MarkdownText.joinRawVerbatim(headingGapLines)
                 headingHasEntry = true
                 headingGapLines = []
@@ -766,8 +762,7 @@ public struct WordsDocument: Equatable, Sendable {
         for (chunkIdx, chunk) in chunks.enumerated() {
             let isLastChunk = chunkIdx == chunks.count - 1
             guard chunk.heading.hasPrefix("## ") else {
-                let preserveEOF = isLastChunk && words.isEmpty && preserved.allSatisfy { $0.heading == nil }
-                let raw = MarkdownText.joinRawPreserved(chunk.lines, atEOF: preserveEOF)
+                let raw = MarkdownText.joinRawPreserved(chunk.lines, atEOF: isLastChunk)
                 if !raw.isEmpty {
                     extra.append("Ignored a word block with no reader anchor.")
                     preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
@@ -776,8 +771,7 @@ public struct WordsDocument: Equatable, Sendable {
             }
             let word = String(chunk.heading.dropFirst(3)).trimmingCharacters(in: .whitespaces)
             var sightings: [String] = []
-            let allowSightingEOF = isLastChunk && preserved.allSatisfy { $0.heading == nil }
-            if let entry = parseWord(word, rawLines: chunk.lines, allowTrailingEOF: allowSightingEOF, warnings: &extra, preservedSightings: &sightings) {
+            if let entry = parseWord(word, rawLines: chunk.lines, isLastChunk: isLastChunk, warnings: &extra, preservedSightings: &sightings) {
                 words.append(entry)
                 if !sightings.isEmpty {
                     preservedSightings[entry.id, default: []].append(contentsOf: sightings)
@@ -872,7 +866,7 @@ public struct WordsDocument: Equatable, Sendable {
         return sections
     }
 
-    private static func parseWord(_ word: String, rawLines: [MarkdownText.RawLine], allowTrailingEOF: Bool, warnings: inout [String], preservedSightings: inout [String]) -> WordEntry? {
+    private static func parseWord(_ word: String, rawLines: [MarkdownText.RawLine], isLastChunk: Bool, warnings: inout [String], preservedSightings: inout [String]) -> WordEntry? {
         let lines = rawLines.map(\.text)
         var meta: [String: JSONValue]?
         var lookups: [LookupEntry] = []
@@ -905,7 +899,7 @@ public struct WordsDocument: Equatable, Sendable {
                     index = peek + 1
                 }
                 MarkdownText.consumeTrailingDamagedLines(lines, index: &index)
-                let raw = MarkdownText.joinRawPreserved(Array(rawLines[start..<index]), atEOF: allowTrailingEOF && index == rawLines.count)
+                let raw = MarkdownText.joinRawPreserved(Array(rawLines[start..<index]), atEOF: isLastChunk && index == rawLines.count)
                 if !raw.isEmpty {
                     preservedSightings.append(raw)
                 }
@@ -915,7 +909,7 @@ public struct WordsDocument: Equatable, Sendable {
                 let start = index
                 index += 1
                 MarkdownText.consumeTrailingDamagedLines(lines, index: &index)
-                let raw = MarkdownText.joinRawPreserved(Array(rawLines[start..<index]), atEOF: allowTrailingEOF && index == rawLines.count)
+                let raw = MarkdownText.joinRawPreserved(Array(rawLines[start..<index]), atEOF: isLastChunk && index == rawLines.count)
                 if meta != nil {
                     warnings.append("Ignored a malformed reader anchor in \(word).")
                     if !raw.isEmpty {
@@ -1159,9 +1153,8 @@ public struct MarksDocument: Equatable, Sendable {
                     preserved.append(PreservedSidecarBlock(heading: sectionHeading, raw: raw, headingEnding: sectionHeadingEnding))
                 }
             } else if !sectionInvalidBlocks.isEmpty {
-                for (blockIdx, block) in sectionInvalidBlocks.enumerated() {
-                    let preserveEOF = atEOF && block.atEOF && blockIdx == sectionInvalidBlocks.count - 1
-                    let raw = MarkdownText.joinRawPreserved(block.lines, atEOF: preserveEOF)
+                for block in sectionInvalidBlocks {
+                    let raw = MarkdownText.joinRawPreserved(block.lines, atEOF: block.atEOF)
                     if !raw.isEmpty {
                         preserved.append(PreservedSidecarBlock(
                             heading: sectionHeading,
@@ -1212,8 +1205,7 @@ public struct MarksDocument: Equatable, Sendable {
                         sectionRawLines.append(contentsOf: slice)
                         sectionInvalidBlocks.append((slice, index == rawBody.count))
                     } else {
-                        let preserveEOF = index == rawBody.count && marks.isEmpty && preserved.allSatisfy { $0.heading == nil }
-                        let raw = MarkdownText.joinRawPreserved(slice, atEOF: preserveEOF)
+                        let raw = MarkdownText.joinRawPreserved(slice, atEOF: index == rawBody.count)
                         if !raw.isEmpty {
                             preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
                         }
@@ -1259,8 +1251,7 @@ public struct MarksDocument: Equatable, Sendable {
                     sectionRawLines.append(contentsOf: slice)
                     sectionInvalidBlocks.append((slice, index == rawBody.count))
                 } else {
-                    let preserveEOF = index == rawBody.count && marks.isEmpty && preserved.allSatisfy { $0.heading == nil }
-                    let raw = MarkdownText.joinRawPreserved(slice, atEOF: preserveEOF)
+                    let raw = MarkdownText.joinRawPreserved(slice, atEOF: index == rawBody.count)
                     if !raw.isEmpty {
                         preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
                     }
@@ -1283,8 +1274,7 @@ public struct MarksDocument: Equatable, Sendable {
                     index += 1
                 }
                 MarkdownText.consumeTrailingDamagedLines(body, index: &index)
-                let preserveEOF = index == rawBody.count && marks.isEmpty && preserved.allSatisfy { $0.heading == nil }
-                let raw = MarkdownText.joinRawPreserved(Array(rawBody[start..<index]), atEOF: preserveEOF)
+                let raw = MarkdownText.joinRawPreserved(Array(rawBody[start..<index]), atEOF: index == rawBody.count)
                 if !raw.isEmpty {
                     preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
                 }

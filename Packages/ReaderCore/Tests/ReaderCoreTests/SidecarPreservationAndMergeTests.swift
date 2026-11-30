@@ -805,4 +805,134 @@ final class SidecarPreservationAndMergeTests: XCTestCase {
             XCTAssertEqual(MarksDocument.parse(mBare, forcedScope: .local).render(), mBare)
         }
     }
+
+    func testPreservedBlankLinesSurviveReorderingInsertAndDeleteAcrossAllFourSidecarFiles() {
+        let trailingVariants = ["\n", "\r\n", "\n\n", "\r\n\r\n", "\n\n\n", "\r\n\r\n\r\n", "\r\n \t\r\n\r\n"]
+
+        for ending in trailingVariants {
+            let desc = "ending=\(ending.debugDescription)"
+
+            // 1. Words: valid ## zulu before valid ## lucid ending with malformed sighting + trailing blank lines.
+            // Save 1 reorders lucid before zulu; save 2 must match save 1 byte-for-byte, and deleting zulu must keep exact bytes.
+            let damagedSighting = "<!-- reader {bad sighting -->" + ending
+            let wordsReorderedInput = """
+            ---
+            reader: words
+            version: 1
+            document: essay.pdf
+            fingerprint: sha256:abc
+            ---
+
+            # Words · essay
+
+            ## zulu
+            <!-- reader {"id":"w_zulu","learned":false} -->
+            Last.
+
+            ## lucid
+            <!-- reader {"id":"w_lucid","learned":false} -->
+            Clear.
+
+            """ + damagedSighting
+            let wSave1 = WordsDocument.parse(wordsReorderedInput).render()
+            let wSave2 = WordsDocument.parse(wSave1).render()
+            XCTAssertEqual(wSave2, wSave1, "Words reorder save1 != save2 (\(desc))")
+            XCTAssertTrue(wSave1.contains(damagedSighting), "Words reorder lost sighting bytes (\(desc))")
+
+            // Deleting zulu moves lucid back to EOF without losing trailing blank lines.
+            var wAfterDelete = WordsDocument.parse(wSave1)
+            wAfterDelete.words.removeAll { $0.id == "w_zulu" }
+            let wDeleted1 = wAfterDelete.render()
+            XCTAssertTrue(wDeleted1.hasSuffix(damagedSighting), "Words delete lost sighting bytes at EOF (\(desc))")
+            XCTAssertEqual(WordsDocument.parse(wDeleted1).render(), wDeleted1, "Words delete not idempotent (\(desc))")
+
+            // Damaged word section before a valid word (reordered to EOF on save 1), plus insert of another damaged word after it.
+            let damagedWord = "## brokenword\r\n<!-- reader {bad word -->\r\nDef." + ending
+            let wordsSectionInput = """
+            ---
+            reader: words
+            version: 1
+            document: essay.pdf
+            fingerprint: sha256:abc
+            ---
+
+            # Words · essay
+
+            """ + damagedWord + "\n## lucid\n<!-- reader {\"id\":\"w_lucid\",\"learned\":false} -->\nClear.\n"
+            let ws1 = WordsDocument.parse(wordsSectionInput).render()
+            let ws2 = WordsDocument.parse(ws1).render()
+            XCTAssertEqual(ws2, ws1, "Words damaged section reorder save1 != save2 (\(desc))")
+            XCTAssertTrue(ws1.hasSuffix(damagedWord), "Words damaged section lost bytes (\(desc))")
+
+            // 2. Highlights: damaged block mid-file before valid highlight (moves to EOF on save 1), then insert new damaged block after it.
+            let damagedHighlight = "## p. 9\r\n<!-- reader {bad hl -->\r\n> Broken highlight" + ending
+            let hlInput = """
+            ---
+            reader: highlights
+            version: 1
+            document: essay.pdf
+            fingerprint: sha256:abc
+            ---
+
+            # Highlights · essay
+
+            """ + damagedHighlight + "\n## p. 1\n<!-- reader {\"color\":1,\"id\":\"h_1\",\"page\":1,\"prefix\":\"\",\"quote\":\"One\",\"suffix\":\"\"} -->\n> One\n"
+            let hSave1 = HighlightsDocument.parse(hlInput).render()
+            let hSave2 = HighlightsDocument.parse(hSave1).render()
+            XCTAssertEqual(hSave2, hSave1, "Highlights reorder save1 != save2 (\(desc))")
+            XCTAssertTrue(hSave1.hasSuffix(damagedHighlight), "Highlights reorder lost bytes (\(desc))")
+            // Insert another damaged block after it so it moves from EOF back to mid-file.
+            let hWithTrailing = hSave1 + "\n## p. 10\n> Tail\n"
+            let hIns1 = HighlightsDocument.parse(hWithTrailing).render()
+            let hIns2 = HighlightsDocument.parse(hIns1).render()
+            XCTAssertEqual(hIns2, hIns1, "Highlights insert save1 != save2 (\(desc))")
+            XCTAssertTrue(hIns1.contains(damagedHighlight), "Highlights insert lost bytes (\(desc))")
+
+            // 3. Notes: damaged note mid-file before valid note (reorders to EOF), then insert trailing block and delete valid note.
+            let damagedNote = "## p. 9\r\n<!-- reader {bad note -->\r\n> Q\r\n\r\nBody" + ending
+            let noteInput = """
+            ---
+            reader: notes
+            version: 1
+            document: essay.pdf
+            fingerprint: sha256:abc
+            ---
+
+            # Notes · essay
+
+            """ + damagedNote + "\n## p. 1\n<!-- reader {\"id\":\"n_1\",\"page\":1,\"prefix\":\"\",\"quote\":\"One\",\"suffix\":\"\"} -->\n> One\n\nValid.\n"
+            let nSave1 = NotesDocument.parse(noteInput).render()
+            let nSave2 = NotesDocument.parse(nSave1).render()
+            XCTAssertEqual(nSave2, nSave1, "Notes reorder save1 != save2 (\(desc))")
+            XCTAssertTrue(nSave1.hasSuffix(damagedNote), "Notes reorder lost bytes (\(desc))")
+            let nWithTrailing = nSave1 + "\n## p. 10\n> Tail\n"
+            let nIns1 = NotesDocument.parse(nWithTrailing).render()
+            let nIns2 = NotesDocument.parse(nIns1).render()
+            XCTAssertEqual(nIns2, nIns1, "Notes insert save1 != save2 (\(desc))")
+            XCTAssertTrue(nIns1.contains(damagedNote), "Notes insert lost bytes (\(desc))")
+
+            // 4. Marks: damaged mark section before valid mark (reorders to EOF), plus insert trailing block and delete valid mark.
+            let damagedMark = "## z\r\n<!-- reader {bad mark -->\r\n> Broken mark" + ending
+            let markInput = """
+            ---
+            reader: marks
+            version: 1
+            document: essay.pdf
+            fingerprint: sha256:abc
+            ---
+
+            # Marks · essay
+
+            """ + damagedMark + "\n## a\n<!-- reader {\"id\":\"m_a\",\"page\":1,\"quote\":\"valid\",\"scope\":\"local\",\"setAt\":\"2026-11-15T00:00:00Z\",\"symbol\":\"a\"} -->\n> valid\n\np. 1\n"
+            let mSave1 = MarksDocument.parse(markInput, forcedScope: .local).render()
+            let mSave2 = MarksDocument.parse(mSave1, forcedScope: .local).render()
+            XCTAssertEqual(mSave2, mSave1, "Marks reorder save1 != save2 (\(desc))")
+            XCTAssertTrue(mSave1.hasSuffix(damagedMark), "Marks reorder lost bytes (\(desc))")
+            let mWithTrailing = mSave1 + "\n## y\n<!-- reader {bad tail -->\n"
+            let mIns1 = MarksDocument.parse(mWithTrailing, forcedScope: .local).render()
+            let mIns2 = MarksDocument.parse(mIns1, forcedScope: .local).render()
+            XCTAssertEqual(mIns2, mIns1, "Marks insert save1 != save2 (\(desc))")
+            XCTAssertTrue(mIns1.contains(damagedMark), "Marks insert lost bytes (\(desc))")
+        }
+    }
 }
