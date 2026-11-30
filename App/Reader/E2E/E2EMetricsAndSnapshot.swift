@@ -283,13 +283,13 @@ enum E2EMetricsAndSnapshot {
             return
         }
         // When all document windows have just closed, WindowServer and CoreAnimation reclaim
-        // backing IOSurfaces asynchronously (~250-550ms). Wait past the initial teardown window
+        // backing IOSurfaces asynchronously (~300-550ms). Wait past the initial teardown window
         // and re-sample while phys_footprint is still actively dropping (> 1 MiB) so a fast
         // background close does not sample mid-teardown surfaces.
         quiesceClosedFootprint(
             previousBytes: nil,
             remainingPolls: 4,
-            delay: 0.25,
+            delay: 0.35,
             completion: completion
         )
     }
@@ -303,6 +303,7 @@ enum E2EMetricsAndSnapshot {
         completion: @escaping (E2EMetricsSnapshot) -> Void
     ) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            CATransaction.flush()
             // Release empty malloc magazine pages back to the kernel without touching live/leaked
             // allocations so phys_footprint reflects retained memory rather than allocator caching.
             malloc_zone_pressure_relief(nil, 0)

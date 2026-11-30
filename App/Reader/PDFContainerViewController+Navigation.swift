@@ -248,7 +248,6 @@ extension PDFContainerViewController {
         }
         annotations.removeAll()
         highlightIDs.removeAll()
-        pdfView.document = nil
         pdfView.removeFromSuperview()
     }
 
