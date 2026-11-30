@@ -234,4 +234,101 @@ final class MemoryAndLeaksTests: XCTestCase {
         let appleSubstrEval = LeaksChecker.evaluate(output: appleSubstrOutput, allowlist: allowlist)
         XCTAssertTrue(appleSubstrEval.passed, "Apple symbol CGPDFReaderCreate should not be misclassified as a Reader frame")
     }
+
+    func testProductionAllowlistHandlesRealCapturedCIStacksAndStillRejectsReaderOwnedLeaks() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let allowlistPath = repoRoot.appendingPathComponent("Tests/E2E/leaks-allowlist.txt").path
+        let allowlist = try LeaksAllowlist.load(from: allowlistPath)
+
+        // Real captured CI leaks --list output from run 46373937232 (quit-unsaved):
+        // Root-to-leaf call stack starts at dyld start -> Reader.debug.dylib main.swift:9 -> AppKit,
+        // and ends with a Binary Images section listing com.reader.Reader and Reader.debug.dylib.
+        let realSavePanelWarmUp = """
+        Process:         Reader [47377]
+        leaks Report Version: 3.0
+        Process 47377: 223449 nodes malloced for 37585 KB
+        Process 47377: 3 leaks for 176 total leaked bytes.
+
+        Leak: 0xa5ad813e0  size=48  zone: MallocStackLoggingLiteZone_0x105190000   __NSMallocBlock__  ObjC  libsystem_blocks.dylib   AppKit  __22+[NSSavePanel _warmUp]_block_invoke.216  0x18e25c01c
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9 | 0x10723ddd0 (Reader.debug.dylib) autoreleasepool<A, B>(invoking:)  /<compiler-generated>:0 | 0x107314e70 (Reader.debug.dylib) closure #1 in   main.swift:13 | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x18da3ead4 (com.apple.AppKit) __102-[NSDocumentController _openDocumentWithContentsOfURL:requestedBySourceApp:display:completionHandler:]_block_invoke.368 | 0x18da381c4 (com.apple.AppKit) -[NSDocumentController addDocument:] | 0x188cf7a60 (libdispatch.dylib) _dispatch_once_callout | 0x188d0ead4 (libdispatch.dylib) _dispatch_client_callout | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x18d8d0558 (com.apple.AppKit) -[NSApplication addIdleMonitorUsingHandler:] | 0x18e432290 (com.apple.AppKit) -[_NSIdleTimer setHandler:] | 0x188b80d94 (libsystem_blocks.dylib) _Block_copy | 0x188cc57d8 (libsystem_malloc.dylib) _malloc | 0x188cddf44 (libsystem_malloc.dylib) _malloc_zone_malloc_instrumented_or_legacy
+
+        Leak: 0xa5b1b03c0  size=64  zone: MallocStackLoggingLiteZone_0x105190000   _NSIdleTimer  ObjC  AppKit
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9 | 0x107314e70 (Reader.debug.dylib) closure #1 in   main.swift:13 | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x18d8d054c (com.apple.AppKit) -[NSApplication addIdleMonitorUsingHandler:] | 0x188a69f80 (libobjc.A.dylib) +[NSObject new] | 0x188cc584c (libsystem_malloc.dylib) _calloc | 0x188cde134 (libsystem_malloc.dylib) _malloc_zone_calloc_instrumented_or_legacy
+
+        Leak: 0xa5b529f00  size=64  zone: MallocStackLoggingLiteZone_0x105190000   __NSExactBlockVariable__  ObjC  libsystem_blocks.dylib
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9 | 0x107314e70 (Reader.debug.dylib) closure #1 in   main.swift:13 | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x18d8d0558 (com.apple.AppKit) -[NSApplication addIdleMonitorUsingHandler:] | 0x18e432290 (com.apple.AppKit) -[_NSIdleTimer setHandler:] | 0x188b80ee4 (libsystem_blocks.dylib) _Block_copy | 0x188cc57d8 (libsystem_malloc.dylib) _malloc | 0x188cddf44 (libsystem_malloc.dylib) _malloc_zone_malloc_instrumented_or_legacy
+
+        Binary Images:
+               0x1041e4000 -        0x1041e76fb +com.reader.Reader.e2e.20261129-233218-46291 (1.0 - 1) /tmp/*/Reader.app/Contents/MacOS/Reader
+               0x106ec0000 -        0x10873de77 +Reader.debug.dylib (0) /tmp/*/Reader.app/Contents/MacOS/Reader.debug.dylib
+        """
+        let savePanelEval = LeaksChecker.evaluate(output: realSavePanelWarmUp, allowlist: allowlist)
+        XCTAssertTrue(savePanelEval.passed, "Real captured NSSavePanel _warmUp leaks should pass: \(savePanelEval.failureSummary)")
+        XCTAssertEqual(savePanelEval.allowed.count, 3)
+        XCTAssertEqual(savePanelEval.unallowed.count, 0)
+
+        // Real captured CI leaks --list output from run 46373937232 (word-lookup):
+        // Reader calls DCSCopyTextDefinition, which internally leaks 48B DCSDictionary inside DictionaryServices.
+        let realWordLookup = """
+        Process:         Reader [47453]
+        leaks Report Version: 3.0
+        Process 47453: 298582 nodes malloced for 51211 KB
+        Process 47453: 1 leak for 48 total leaked bytes.
+
+        Leak: 0x9437e8480  size=48  zone: MallocStackLoggingLiteZone_0x1027e4000   DCSDictionary  CFType  DictionaryServices
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x1053acdb8 (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9 | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x105165764 (Reader.debug.dylib) ReaderSession.performLookUp(term:selection:recordOccurrence:)  ReaderSession+Lookup.swift:25 | 0x104f5a100 (Reader.debug.dylib) ReaderDictionaryDefinition  DictionaryBridge.m:8 | 0x199e4bd98 (com.apple.DictionaryServices) DCSCopyTextDefinition | 0x199e41470 (com.apple.DictionaryServices) DCSEnvironment::getActiveDictionaries() | 0x199e416f4 (com.apple.DictionaryServices) DCSEnvironment::cachedDictionariesInfo() | 0x199e3cd04 (com.apple.DictionaryServices) DCSDictionary::createDictionaryRef() | 0x188ef4910 (com.apple.CoreFoundation) _CFRuntimeCreateInstance | 0x188cc59d0 (libsystem_malloc.dylib) _malloc_zone_malloc | 0x188cddf44 (libsystem_malloc.dylib) _malloc_zone_malloc_instrumented_or_legacy
+
+        Binary Images:
+               0x1022d8000 -        0x1022db6fb +com.reader.Reader.e2e.20261129-233218-46291 (1.0 - 1) /tmp/*/Reader.app/Contents/MacOS/Reader
+               0x104f58000 -        0x1067d5e77 +Reader.debug.dylib (0) /tmp/*/Reader.app/Contents/MacOS/Reader.debug.dylib
+        """
+        let lookupEval = LeaksChecker.evaluate(output: realWordLookup, allowlist: allowlist)
+        XCTAssertTrue(lookupEval.passed, "Real captured DCSCopyTextDefinition leak should pass: \(lookupEval.failureSummary)")
+        XCTAssertEqual(lookupEval.allowed.count, 1)
+        XCTAssertEqual(lookupEval.unallowed.count, 0)
+        // Binary Images lines must never be absorbed into the last LeakRecord's frames.
+        XCTAssertFalse(lookupEval.allowed.first?.frames.contains { $0.contains("com.reader.Reader.e2e") } ?? true)
+
+        // Reader callback invoked BELOW an allowlisted Apple frame (even at allowlisted size=48) MUST fail.
+        let readerBelowApple = """
+        Process 47377: 1 leak for 48 total leaked bytes.
+        Leak: 0x1000  size=48  zone: MallocStackLoggingLiteZone   __NSMallocBlock__  ObjC  libsystem_blocks.dylib
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) main.swift:9 | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x107320000 (Reader.debug.dylib) ReaderSession.save() | 0x188cc57d8 (libsystem_malloc.dylib) _malloc
+        """
+        let readerBelowEval = LeaksChecker.evaluate(output: readerBelowApple, allowlist: allowlist)
+        XCTAssertFalse(readerBelowEval.passed, "Reader frame deeper than allowlisted Apple frame must fail")
+
+        // Reader-owned object type in summary MUST fail even if an allowlisted Apple frame appears in the stack.
+        let readerObjectLeak = """
+        Process 47453: 1 leak for 48 total leaked bytes.
+        Leak: 0x1000  size=48  zone: MallocStackLoggingLiteZone   ReaderSession  Swift  Reader.debug.dylib
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x199e4bd98 (com.apple.DictionaryServices) DCSCopyTextDefinition | 0x188cc59d0 (libsystem_malloc.dylib) _malloc_zone_malloc
+        """
+        XCTAssertFalse(LeaksChecker.evaluate(output: readerObjectLeak, allowlist: allowlist).passed)
+
+        // Count/size bounds on NSSavePanel _warmUp (max_count=3, 48-64B) and DCSCopyTextDefinition (max_count=1, 48-64B) MUST fail when exceeded.
+        let oversizedDCS = realWordLookup.replacingOccurrences(of: "size=48", with: "size=512").replacingOccurrences(of: "48 total leaked bytes", with: "512 total leaked bytes")
+        XCTAssertFalse(LeaksChecker.evaluate(output: oversizedDCS, allowlist: allowlist).passed, "Oversized DCS leak must fail")
+
+        let fourSavePanel = """
+        Process 47377: 4 leaks for 224 total leaked bytes.
+        Leak: 0x1  size=48  zone: MallocStackLoggingLiteZone   __NSMallocBlock__  ObjC  libsystem_blocks.dylib
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) main.swift:9 | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x188cc57d8 (libsystem_malloc.dylib) _malloc
+        Leak: 0x2  size=64  zone: MallocStackLoggingLiteZone   _NSIdleTimer  ObjC  AppKit
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) main.swift:9 | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x188cc584c (libsystem_malloc.dylib) _calloc
+        Leak: 0x3  size=64  zone: MallocStackLoggingLiteZone   __NSExactBlockVariable__  ObjC  libsystem_blocks.dylib
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) main.swift:9 | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x188cc57d8 (libsystem_malloc.dylib) _malloc
+        Leak: 0x4  size=48  zone: MallocStackLoggingLiteZone   __NSMallocBlock__  ObjC  libsystem_blocks.dylib
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x107314db8 (Reader.debug.dylib) main.swift:9 | 0x18d46c350 (com.apple.AppKit) __22+[NSSavePanel _warmUp]_block_invoke | 0x188cc57d8 (libsystem_malloc.dylib) _malloc
+        """
+        let fourEval = LeaksChecker.evaluate(output: fourSavePanel, allowlist: allowlist)
+        XCTAssertFalse(fourEval.passed, "4th NSSavePanel leak must exceed max_count=3")
+        XCTAssertEqual(fourEval.allowed.count, 3)
+        XCTAssertEqual(fourEval.unallowed.count, 1)
+    }
 }

@@ -27,7 +27,7 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
     }
 
     public func matches(_ record: LeakRecord) -> Bool {
-        if LeaksChecker.containsReaderFrame(record) {
+        if LeaksChecker.isReaderFrame(record.summary) {
             return false
         }
         if minSizeBytes != nil || maxSizeBytes != nil {
@@ -35,17 +35,35 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
             if let minSizeBytes, size < minSizeBytes { return false }
             if let maxSizeBytes, size > maxSizeBytes { return false }
         }
-        let candidates = [record.summary] + record.frames
+        let compiledRegex: NSRegularExpression?
         if isRegex {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
                 return false
             }
-            return candidates.contains { text in
+            compiledRegex = regex
+        } else {
+            compiledRegex = nil
+        }
+        func matchesText(_ text: String) -> Bool {
+            if let regex = compiledRegex {
                 let range = NSRange(text.startIndex..<text.endIndex, in: text)
                 return regex.firstMatch(in: text, options: [], range: range) != nil
             }
+            return text.contains(pattern)
         }
-        return candidates.contains { $0.contains(pattern) }
+
+        let normalizedFrames = LeaksChecker.normalizedRootToLeafFrames(record.frames)
+        if let matchIndex = normalizedFrames.lastIndex(where: matchesText) {
+            // Allow Apple framework allocations triggered from Reader (e.g. main.swift:9 -> AppKit,
+            // or Reader -> DCSCopyTextDefinition), but reject any leak where Reader code appears
+            // at or deeper (closer to the allocation) than the allowlisted framework frame.
+            return !normalizedFrames[matchIndex...].contains(where: LeaksChecker.isReaderFrame)
+        }
+        if matchesText(record.summary) {
+            // Summary-only match fails closed if any stack frame belongs to Reader.
+            return !normalizedFrames.contains(where: LeaksChecker.isReaderFrame)
+        }
+        return false
     }
 }
 
@@ -125,8 +143,7 @@ public struct LeaksAllowlist: Equatable, Sendable {
     }
 
     public func matchingRule(for record: LeakRecord) -> LeaksAllowlistRule? {
-        guard !LeaksChecker.containsReaderFrame(record) else { return nil }
-        return rules.first { $0.matches(record) }
+        rules.first { $0.matches(record) }
     }
 }
 
@@ -219,14 +236,45 @@ public enum LeaksChecker {
         pattern: #"(?<![A-Za-z0-9_])(?:com\.reader\.Reader|(?:Reader|ReaderCore|ReaderSync|ReaderKokoro)(?:\.debug\.dylib)?)(?=$|[\s.):])"#,
         options: []
     )
+    private static let rootFrameRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_])(?:start|main|_pthread_start|thread_start|start_wqthread|_pthread_wqthread)(?=$|[\s+(])"#,
+        options: []
+    )
+    private static let allocatorLeafRegex = try? NSRegularExpression(
+        pattern: #"(?:_malloc\b|_calloc\b|_realloc\b|malloc_zone_|_Block_copy\b|operator new|_CFRuntimeCreateInstance\b|\+\[NSObject new\]|class_createInstance|swift_allocObject|swift_slowAlloc)"#,
+        options: []
+    )
+
+    public static func isReaderFrame(_ text: String) -> Bool {
+        guard let regex = readerFrameRegex else { return false }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
+    }
 
     public static func containsReaderFrame(_ record: LeakRecord) -> Bool {
-        guard let regex = readerFrameRegex else { return false }
-        let candidates = [record.summary] + record.frames
-        return candidates.contains { text in
-            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-            return regex.firstMatch(in: text, options: [], range: range) != nil
+        isReaderFrame(record.summary) || record.frames.contains(where: isReaderFrame)
+    }
+
+    /// Normalizes stack frames to root-to-leaf order (`leaks --list` emits root-to-leaf;
+    /// grouped `STACK OF` output and some synthetic stacks are leaf-to-root).
+    static func normalizedRootToLeafFrames(_ frames: [String]) -> [String] {
+        guard frames.count > 1, let first = frames.first, let last = frames.last else {
+            return frames
         }
+        let firstIsRoot = matches(rootFrameRegex, in: first)
+        let lastIsRoot = matches(rootFrameRegex, in: last)
+        let firstIsLeaf = matches(allocatorLeafRegex, in: first)
+        let lastIsLeaf = matches(allocatorLeafRegex, in: last)
+        if (lastIsRoot && !firstIsRoot) || (firstIsLeaf && !lastIsLeaf) {
+            return Array(frames.reversed())
+        }
+        return frames
+    }
+
+    private static func matches(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        guard let regex else { return false }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
     }
 
     public static func evaluate(output: String, allowlist: LeaksAllowlist) -> LeaksEvaluation {
@@ -237,10 +285,6 @@ public enum LeaksChecker {
         var unallowed: [LeakRecord] = []
         var ruleUseCounts: [Int: Int] = [:]
         for record in records {
-            if containsReaderFrame(record) {
-                unallowed.append(record)
-                continue
-            }
             var matchedIndex: Int?
             for (idx, rule) in allowlist.rules.enumerated() {
                 guard rule.matches(record) else { continue }
@@ -300,6 +344,10 @@ public enum LeaksChecker {
             if trimmed.isEmpty {
                 continue
             }
+            if trimmed.hasPrefix("Binary Images:") {
+                flush()
+                break
+            }
 
             if let regex = leakLineRegex,
                let match = regex.firstMatch(in: trimmed, options: [], range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)) {
@@ -351,7 +399,10 @@ public enum LeaksChecker {
         if let first = line.first, first.isNumber {
             return line.contains("0x") || line.contains(" ")
         }
-        if line.hasPrefix("0x") || line.contains(" + ") {
+        if line.hasPrefix("0x") {
+            return !line.contains(" - ")
+        }
+        if line.contains(" + ") {
             return true
         }
         return false
