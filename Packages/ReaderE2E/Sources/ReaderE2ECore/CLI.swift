@@ -177,8 +177,11 @@ public enum ReaderFlowCLI {
             return 2
         }
 
-        // Parse every flow up front so syntax errors and unknown steps fail immediately.
+        // Parse every flow up front so syntax errors, unknown steps, and missing runFlow targets fail immediately.
         let flows = try flowPaths.map { try FlowParser.parseFile(at: $0) }
+        for flow in flows {
+            try FlowParser.validateIncludes(for: flow)
+        }
 
         let manifest: CorpusManifest?
         if FileManager.default.fileExists(atPath: opts.manifestPath) {

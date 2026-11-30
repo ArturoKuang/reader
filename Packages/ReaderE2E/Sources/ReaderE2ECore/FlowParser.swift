@@ -27,6 +27,64 @@ public enum FlowParser {
         return try parse(yaml: content, sourcePath: path)
     }
 
+    /// Resolves a `runFlow` file reference relative to `flowDir` (matching `FlowRunner`).
+    public static func resolveIncludePath(_ file: String, relativeToDirectory flowDir: String) -> String {
+        if file.hasPrefix("/") {
+            return URL(fileURLWithPath: file).standardizedFileURL.path
+        }
+        return URL(fileURLWithPath: flowDir).appendingPathComponent(file).standardizedFileURL.path
+    }
+
+    /// Recursively validates that every static `runFlow` include referenced by `flow` exists,
+    /// parses cleanly, and does not form a cycle.
+    public static func validateIncludes(
+        for flow: FlowFile,
+        fileManager: FileManager = .default
+    ) throws {
+        let canonicalRoot = URL(fileURLWithPath: flow.sourcePath).standardizedFileURL.path
+        var activeStack: Set<String> = [canonicalRoot]
+        try validateIncludes(in: flow.steps, flowPath: canonicalRoot, activeStack: &activeStack, fileManager: fileManager)
+    }
+
+    private static func validateIncludes(
+        in steps: [FlowStep],
+        flowPath: String,
+        activeStack: inout Set<String>,
+        fileManager: FileManager
+    ) throws {
+        let flowDir = URL(fileURLWithPath: flowPath).deletingLastPathComponent().path
+        for step in steps {
+            switch step.kind {
+            case .runFlow(let file, let inlineSteps, _):
+                if let file, !file.contains("${") {
+                    let resolved = resolveIncludePath(file, relativeToDirectory: flowDir)
+                    guard fileManager.fileExists(atPath: resolved) else {
+                        throw FlowParseError.missingIncludedFlow(
+                            path: flowPath,
+                            stepIndex: step.index,
+                            include: file,
+                            resolvedPath: resolved
+                        )
+                    }
+                    if activeStack.contains(resolved) {
+                        throw FlowParseError.cyclicFlowInclude(path: flowPath, include: file)
+                    }
+                    let included = try parseFile(at: resolved)
+                    activeStack.insert(resolved)
+                    defer { activeStack.remove(resolved) }
+                    try validateIncludes(in: included.steps, flowPath: resolved, activeStack: &activeStack, fileManager: fileManager)
+                }
+                if let inlineSteps {
+                    try validateIncludes(in: inlineSteps, flowPath: flowPath, activeStack: &activeStack, fileManager: fileManager)
+                }
+            case .repeatSteps(_, _, _, _, let commands):
+                try validateIncludes(in: commands, flowPath: flowPath, activeStack: &activeStack, fileManager: fileManager)
+            default:
+                break
+            }
+        }
+    }
+
     public static func parse(yaml: String, sourcePath: String = "<memory>") throws -> FlowFile {
         let documents = splitDocuments(yaml)
         guard !documents.isEmpty else {
@@ -308,6 +366,8 @@ public enum FlowParser {
             return try parseAssertSidecar(value, index: index, path: path)
         case "assertState":
             return try parseAssertState(value, index: index, path: path)
+        case "assertSyncServer":
+            return try parseAssertSyncServer(value, index: index, path: path)
         case "assertBookUnchanged":
             return try parseAssertBookUnchanged(value, index: index, path: path)
         case "editBookFile":
@@ -703,6 +763,32 @@ public enum FlowParser {
         let timeout = parseDouble(dict["timeout"])
         let when = try dict["when"].map { try parseCondition($0, step: "assertState", index: index, path: path) }
         return (.assertState(assertion, timeout: timeout), when)
+    }
+
+    private static func parseAssertSyncServer(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {
+        let dict = try expectDict(value, step: "assertSyncServer", index: index, path: path)
+        try rejectUnknownKeys(
+            dict,
+            allowed: [
+                "url", "minRecords", "minBooks", "minDevices", "minSeq", "minBlobs",
+                "maxValidationFailures", "timeout", "when",
+            ],
+            step: "assertSyncServer",
+            index: index,
+            path: path
+        )
+        let assertion = SyncServerAssertion(
+            url: dict["url"].map(stringifyScalar),
+            minRecords: parseInt(dict["minRecords"]),
+            minBooks: parseInt(dict["minBooks"]),
+            minDevices: parseInt(dict["minDevices"]),
+            minSeq: parseInt(dict["minSeq"]),
+            minBlobs: parseInt(dict["minBlobs"]),
+            maxValidationFailures: parseInt(dict["maxValidationFailures"]) ?? 0
+        )
+        let timeout = parseDouble(dict["timeout"])
+        let when = try dict["when"].map { try parseCondition($0, step: "assertSyncServer", index: index, path: path) }
+        return (.assertSyncServer(assertion, timeout: timeout), when)
     }
 
     private static func parseAssertBookUnchanged(_ value: Any?, index: Int, path: String) throws -> (FlowStepKind, FlowCondition?) {

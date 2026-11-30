@@ -312,6 +312,34 @@ public struct StateAssertion: Equatable, Sendable {
     }
 }
 
+public struct SyncServerAssertion: Equatable, Sendable {
+    public var url: String?
+    public var minRecords: Int?
+    public var minBooks: Int?
+    public var minDevices: Int?
+    public var minSeq: Int?
+    public var minBlobs: Int?
+    public var maxValidationFailures: Int
+
+    public init(
+        url: String? = nil,
+        minRecords: Int? = nil,
+        minBooks: Int? = nil,
+        minDevices: Int? = nil,
+        minSeq: Int? = nil,
+        minBlobs: Int? = nil,
+        maxValidationFailures: Int = 0
+    ) {
+        self.url = url
+        self.minRecords = minRecords
+        self.minBooks = minBooks
+        self.minDevices = minDevices
+        self.minSeq = minSeq
+        self.minBlobs = minBlobs
+        self.maxValidationFailures = maxValidationFailures
+    }
+}
+
 public enum EditBookOperation: Equatable, Sendable {
     case variant(String)
     case replaceWith(String)
@@ -358,6 +386,7 @@ public enum FlowStepKind: Equatable, Sendable {
     case waitForSignal(name: String, timeout: Double?)
     case assertSidecar(SidecarAssertion)
     case assertState(StateAssertion, timeout: Double?)
+    case assertSyncServer(SyncServerAssertion, timeout: Double?)
     case assertBookUnchanged
     case editBookFile(operation: EditBookOperation, path: String?)
     case setAppearance(AppearanceMode)
@@ -387,6 +416,8 @@ public enum FlowParseError: Error, CustomStringConvertible, Equatable, Sendable 
     case unknownStep(path: String, stepIndex: Int, name: String)
     case unknownStepKey(path: String, stepIndex: Int, step: String, key: String)
     case invalidStep(path: String, stepIndex: Int, step: String, detail: String)
+    case missingIncludedFlow(path: String, stepIndex: Int, include: String, resolvedPath: String)
+    case cyclicFlowInclude(path: String, include: String)
 
     public var description: String {
         switch self {
@@ -402,6 +433,10 @@ public enum FlowParseError: Error, CustomStringConvertible, Equatable, Sendable 
             return "\(path): step \(idx + 1) (\(step)): unknown key '\(key)'"
         case .invalidStep(let path, let idx, let step, let detail):
             return "\(path): step \(idx + 1) (\(step)): \(detail)"
+        case .missingIncludedFlow(let path, let idx, let include, let resolvedPath):
+            return "\(path): step \(idx + 1) (runFlow): included flow '\(include)' does not exist at \(resolvedPath)"
+        case .cyclicFlowInclude(let path, let include):
+            return "\(path): cyclic runFlow include '\(include)'"
         }
     }
 }

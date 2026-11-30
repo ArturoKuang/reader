@@ -45,9 +45,23 @@ BUNDLE_ID="com.reader.Reader.e2e.${STAMP}"
 APP="${READER_E2E_APP:-}"
 BUILT_APP=0
 STAGED_APP_DIR=""
+SYNC_SERVER_PID=""
+SYNC_SERVER_PORT=""
+SYNC_SERVER_SCRATCH=""
+SYNC_SERVER_ERR=""
 
 cleanup() {
   local rc=$?
+  exec 4>&- 2>/dev/null || true
+  if [[ -n "$SYNC_SERVER_PID" ]] && kill -0 "$SYNC_SERVER_PID" 2>/dev/null; then
+    kill "$SYNC_SERVER_PID" 2>/dev/null || true
+    wait "$SYNC_SERVER_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$SYNC_SERVER_SCRATCH" && -d "$SYNC_SERVER_SCRATCH" ]]; then
+    if [[ "$rc" -eq 0 ]]; then
+      rm -rf "$SYNC_SERVER_SCRATCH"
+    fi
+  fi
   if [[ -n "$APP" && -d "$APP" ]] && [[ "$BUILT_APP" -eq 1 || -n "$STAGED_APP_DIR" ]]; then
     local lsreg="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     if [[ -x "$lsreg" ]]; then
@@ -143,7 +157,109 @@ if [[ "$HAS_LEAKS_FLAG" -eq 0 && -n "${READER_E2E_LEAKS_MODE:-}" ]]; then
   EXTRA_ARGS+=(--leaks-mode "$READER_E2E_LEAKS_MODE")
 fi
 
+# Start a verified loopback fake-sync-server.ts (FAKE_VALIDATE=1) whenever a sync E2E flow
+# is in scope and the caller did not already provide READER_TEST_SYNC_URL.
+NEED_SYNC_SERVER=0
+if [[ -z "${READER_TEST_SYNC_URL:-}" ]]; then
+  if [[ -f "$FLOW_TARGET" ]]; then
+    if grep -q "READER_TEST_SYNC_URL" "$FLOW_TARGET" 2>/dev/null; then
+      NEED_SYNC_SERVER=1
+    fi
+  elif [[ -d "$FLOW_TARGET" ]]; then
+    INCLUDE_TAGS_ARG=""
+    EXCLUDE_TAGS_ARG=""
+    NEXT_FLAG=""
+    for a in "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"; do
+      if [[ "$NEXT_FLAG" == "include" ]]; then
+        INCLUDE_TAGS_ARG="${INCLUDE_TAGS_ARG:+$INCLUDE_TAGS_ARG,}$a"
+        NEXT_FLAG=""
+      elif [[ "$NEXT_FLAG" == "exclude" ]]; then
+        EXCLUDE_TAGS_ARG="${EXCLUDE_TAGS_ARG:+$EXCLUDE_TAGS_ARG,}$a"
+        NEXT_FLAG=""
+      elif [[ "$a" == "--include-tags" ]]; then
+        NEXT_FLAG="include"
+      elif [[ "$a" == "--exclude-tags" ]]; then
+        NEXT_FLAG="exclude"
+      fi
+    done
+    case ",$EXCLUDE_TAGS_ARG," in
+      *,sync,*) NEED_SYNC_SERVER=0 ;;
+      *)
+        if [[ -z "$INCLUDE_TAGS_ARG" ]]; then
+          NEED_SYNC_SERVER=1
+        else
+          case ",$INCLUDE_TAGS_ARG," in
+            *,full,*|*,sync,*) NEED_SYNC_SERVER=1 ;;
+          esac
+        fi
+        ;;
+    esac
+  fi
+fi
+
+if [[ "$NEED_SYNC_SERVER" -eq 1 ]]; then
+  MOBILE_DIR="$ROOT/apps/mobile"
+  TSX_BIN="$MOBILE_DIR/node_modules/.bin/tsx"
+  if [[ ! -x "$TSX_BIN" ]]; then
+    echo "error: sync E2E flow requires $TSX_BIN (run: npm ci --prefix apps/mobile)" >&2
+    exit 1
+  fi
+  SYNC_SERVER_SCRATCH="$(mktemp -d "$TMP_ROOT/reader-e2e-sync.XXXXXX")"
+  SYNC_PORT_FIFO="$SYNC_SERVER_SCRATCH/server-stdout.fifo"
+  SYNC_SERVER_ERR="$SYNC_SERVER_SCRATCH/server-stderr.log"
+  mkfifo "$SYNC_PORT_FIFO"
+  exec 4<>"$SYNC_PORT_FIFO"
+
+  echo "==> [e2e] starting loopback fake-sync-server.ts (FAKE_VALIDATE=1)"
+  FAKE_VALIDATE=1 "$TSX_BIN" "$MOBILE_DIR/scripts/fake-sync-server.ts" >&4 2>"$SYNC_SERVER_ERR" &
+  SYNC_SERVER_PID=$!
+
+  FIRST_LINE=""
+  if ! FIRST_LINE="$(python3 -c '
+import errno, os, select, sys, time
+pid, deadline = int(sys.argv[1]), time.monotonic() + float(sys.argv[2])
+buf = b""
+while time.monotonic() < deadline:
+    remaining = max(0.0, min(0.1, deadline - time.monotonic()))
+    ready, _, _ = select.select([0], [], [], remaining)
+    if ready:
+        chunk = os.read(0, 4096)
+        if not chunk:
+            sys.exit(1)
+        buf += chunk
+        if b"\n" in buf:
+            print(buf.split(b"\n", 1)[0].decode("utf-8").strip())
+            sys.exit(0)
+    else:
+        try:
+            os.kill(pid, 0)
+        except OSError as exc:
+            if exc.errno == errno.ESRCH:
+                sys.exit(1)
+sys.exit(1)
+' "$SYNC_SERVER_PID" 15 <&4)"; then
+    echo "error: fake-sync-server.ts did not emit {\"port\": N} within 15s" >&2
+    cat "$SYNC_SERVER_ERR" >&2 || true
+    exit 1
+  fi
+
+  SYNC_SERVER_PORT="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["port"])' "$FIRST_LINE")"
+  if [[ -z "$SYNC_SERVER_PORT" ]] || ! [[ "$SYNC_SERVER_PORT" -gt 0 ]] 2>/dev/null; then
+    echo "error: invalid port line from fake-sync-server.ts: $FIRST_LINE" >&2
+    cat "$SYNC_SERVER_ERR" >&2 || true
+    exit 1
+  fi
+  if ! curl -sf "http://127.0.0.1:${SYNC_SERVER_PORT}/_admin/state" >/dev/null; then
+    echo "error: fake-sync-server.ts failed readiness check on 127.0.0.1:${SYNC_SERVER_PORT}" >&2
+    cat "$SYNC_SERVER_ERR" >&2 || true
+    exit 1
+  fi
+  export READER_TEST_SYNC_URL="http://127.0.0.1:${SYNC_SERVER_PORT}/v1/reader"
+  echo "==> [e2e] fake sync server ready at $READER_TEST_SYNC_URL (pid=$SYNC_SERVER_PID)"
+fi
+
 echo "==> [e2e] running reader-flow test $FLOW_TARGET ${EXTRA_ARGS[*]:-}"
+FLOW_EXIT=0
 "$FLOW_BIN" test "$FLOW_TARGET" \
   ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
   --app "$APP" \
@@ -151,4 +267,24 @@ echo "==> [e2e] running reader-flow test $FLOW_TARGET ${EXTRA_ARGS[*]:-}"
   --leaks-allowlist "$ROOT/Tests/E2E/leaks-allowlist.txt" \
   --log-dir "$LOG_DIR" \
   --format junit \
-  --output "$E2E_LOG_DIR/junit.xml"
+  --output "$E2E_LOG_DIR/junit.xml" || FLOW_EXIT=$?
+
+if [[ -n "$SYNC_SERVER_PID" ]]; then
+  echo "==> [e2e] shutting down fake sync server and verifying FAKE_VALIDATE"
+  curl -sf -X POST "http://127.0.0.1:${SYNC_SERVER_PORT}/_admin/shutdown" >/dev/null || true
+  SERVER_EXIT=0
+  wait "$SYNC_SERVER_PID" || SERVER_EXIT=$?
+  SYNC_SERVER_PID=""
+  if [[ "$SERVER_EXIT" -ne 0 ]]; then
+    echo "error: fake-sync-server.ts exited with status $SERVER_EXIT" >&2
+    cat "$SYNC_SERVER_ERR" >&2 || true
+    exit 1
+  fi
+  if [[ -s "$SYNC_SERVER_ERR" ]]; then
+    echo "error: fake-sync-server.ts logged errors to stderr:" >&2
+    cat "$SYNC_SERVER_ERR" >&2
+    exit 1
+  fi
+fi
+
+exit "$FLOW_EXIT"

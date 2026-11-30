@@ -9,18 +9,18 @@ storage: [sidecar]
     clearState: true
     env:
       MallocStackLogging: "0"
-- runFlow: common/open-book.yaml
+- runFlow: ../common/open-book.yaml
 - repeat:
     times: 200
     commands:
       - selectQuote: ${book.quote}
       - tapOn:
           id: highlight-color-3
-      - runFlow: common/save-sidecar.yaml
+      - runFlow: ../common/save-sidecar.yaml
       - selectQuote: ${book.quote}
       - tapOn:
           id: remove-highlight
-      - runFlow: common/save-sidecar.yaml
+      - runFlow: ../common/save-sidecar.yaml
       - sampleMemory: highlight-save-delete
 - assertState:
     highlights: 0

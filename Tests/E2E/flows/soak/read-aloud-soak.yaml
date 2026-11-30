@@ -12,7 +12,7 @@ env:
     clearState: true
     env:
       MallocStackLogging: "0"
-- runFlow: common/open-book.yaml
+- runFlow: ../common/open-book.yaml
 - tapOn:
     menu: [Tools, Read Aloud]
 - waitForSignal:

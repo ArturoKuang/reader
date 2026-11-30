@@ -401,4 +401,91 @@ final class FlowRunnerTests: XCTestCase {
         // Original corpus v1 file must remain byte-for-byte unchanged after editBookFile(variant:)
         XCTAssertEqual(try String(contentsOf: v1URL, encoding: .utf8), "# Edition 1\nOriginal quote.\n")
     }
+
+    func testLaunchAppFailsBeforeLaunchWhenSyncURLUnresolvedOrInvalid() throws {
+        let driver = FakeE2EDriver()
+        let launcher = FakeAppLauncher(driver: driver, baseTmpDir: tempRoot.path)
+        let runner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(runLeaksBeforeStop: false)
+        )
+
+        let unresolvedFlow = try FlowParser.parse(yaml: """
+        - launchApp:
+            clearState: true
+            env:
+              READER_TEST_SYNC_URL: "${env.READER_TEST_SYNC_URL_DEFINITELY_UNSET}"
+        """, sourcePath: "sync-missing.yaml")
+        let unresolvedResult = runner.runCase(ExpandedFlowCase(flow: unresolvedFlow, book: nil, storage: .sidecar))
+        XCTAssertFalse(unresolvedResult.passed)
+        XCTAssertEqual(launcher.launchCount, 0, "Must fail before launching the app when env var is missing")
+        XCTAssertTrue(unresolvedResult.errorMessage?.contains("unresolved placeholder") == true)
+
+        let nonLoopbackFlow = try FlowParser.parse(yaml: """
+        - launchApp:
+            clearState: true
+            env:
+              READER_TEST_SYNC_URL: "https://example.com/v1/reader"
+        """, sourcePath: "sync-remote.yaml")
+        let remoteResult = runner.runCase(ExpandedFlowCase(flow: nonLoopbackFlow, book: nil, storage: .sidecar))
+        XCTAssertFalse(remoteResult.passed)
+        XCTAssertEqual(launcher.launchCount, 0, "Must fail before launching the app when READER_TEST_SYNC_URL is non-loopback")
+    }
+
+    func testAssertSyncServerPollsUntilRecordsReachServerAndFailsOnValidationError() throws {
+        final class FakeSyncFetcher: SyncServerStateFetching, @unchecked Sendable {
+            var states: [SyncServerState]
+            var calls = 0
+            init(states: [SyncServerState]) { self.states = states }
+            func fetchAdminState(syncBaseURL: URL) throws -> SyncServerState {
+                calls += 1
+                let idx = min(calls - 1, states.count - 1)
+                return states[idx]
+            }
+        }
+
+        let driver = FakeE2EDriver()
+        let launcher = FakeAppLauncher(driver: driver, baseTmpDir: tempRoot.path)
+        let okFetcher = FakeSyncFetcher(states: [
+            SyncServerState(serverId: "srv_fake", seq: 0, books: 0, devices: 1, records: 0, blobs: 0, validationFailures: 0),
+            SyncServerState(serverId: "srv_fake", seq: 2, books: 1, devices: 1, records: 1, blobs: 1, validationFailures: 0),
+        ])
+        let runner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            syncServerFetcher: okFetcher,
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(defaultTimeoutSeconds: 2.0, pollIntervalSeconds: 0.1, runLeaksBeforeStop: false)
+        )
+        let flow = try FlowParser.parse(yaml: """
+        - launchApp:
+            clearState: true
+            env:
+              READER_TEST_SYNC_URL: "http://127.0.0.1:43123/v1/reader"
+        - assertSyncServer:
+            url: "http://127.0.0.1:43123/v1/reader"
+            minRecords: 1
+            minBooks: 1
+            timeout: 2
+        """, sourcePath: "sync-ok.yaml")
+        let passResult = runner.runCase(ExpandedFlowCase(flow: flow, book: nil, storage: .sidecar))
+        XCTAssertTrue(passResult.passed, "Expected assertSyncServer to pass, got: \(passResult.errorMessage ?? "nil")")
+        XCTAssertEqual(okFetcher.calls, 2)
+
+        let badFetcher = FakeSyncFetcher(states: [
+            SyncServerState(serverId: "srv_fake", seq: 2, books: 1, devices: 1, records: 1, blobs: 1, validationFailures: 1),
+        ])
+        let badRunner = FlowRunner(
+            launcher: launcher,
+            leaksRunner: FakeLeaksRunner(),
+            syncServerFetcher: badFetcher,
+            clock: VirtualClock(),
+            config: FlowRunnerConfiguration(defaultTimeoutSeconds: 0.5, pollIntervalSeconds: 0.1, runLeaksBeforeStop: false)
+        )
+        let failResult = badRunner.runCase(ExpandedFlowCase(flow: flow, book: nil, storage: .sidecar))
+        XCTAssertFalse(failResult.passed)
+        XCTAssertTrue(failResult.errorMessage?.contains("validationFailures") == true)
+    }
 }

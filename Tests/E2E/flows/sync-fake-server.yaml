@@ -25,5 +25,14 @@ storage: [sidecar]
 - tapOn:
     id: sync-now
     optional: true
+- assertState:
+    syncState: synced
+    timeout: 15
+- assertSyncServer:
+    url: "${env.READER_TEST_SYNC_URL}"
+    minRecords: 1
+    minBooks: 1
+    maxValidationFailures: 0
+    timeout: 15
 - stopApp
 - assertBookUnchanged

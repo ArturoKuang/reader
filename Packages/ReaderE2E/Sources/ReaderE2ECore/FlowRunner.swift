@@ -70,10 +70,100 @@ public enum StepFailureError: Error, CustomStringConvertible, Sendable {
     }
 }
 
+public struct SyncServerState: Codable, Equatable, Sendable {
+    public var serverId: String?
+    public var seq: Int
+    public var books: Int
+    public var devices: Int
+    public var records: Int
+    public var blobs: Int
+    public var validationFailures: Int?
+
+    public init(
+        serverId: String? = nil,
+        seq: Int = 0,
+        books: Int = 0,
+        devices: Int = 0,
+        records: Int = 0,
+        blobs: Int = 0,
+        validationFailures: Int? = 0
+    ) {
+        self.serverId = serverId
+        self.seq = seq
+        self.books = books
+        self.devices = devices
+        self.records = records
+        self.blobs = blobs
+        self.validationFailures = validationFailures
+    }
+}
+
+public protocol SyncServerStateFetching: Sendable {
+    func fetchAdminState(syncBaseURL: URL) throws -> SyncServerState
+}
+
+public struct LoopbackSyncServerStateFetcher: SyncServerStateFetching {
+    public init() {}
+
+    public func fetchAdminState(syncBaseURL: URL) throws -> SyncServerState {
+        guard var components = URLComponents(url: syncBaseURL, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
+              let host = components.host?.lowercased(), (host == "127.0.0.1" || host == "localhost") else {
+            throw StepFailureError.failed(
+                expected: "loopback http(s) sync server URL",
+                actual: "'\(syncBaseURL.absoluteString)'"
+            )
+        }
+        components.path = "/_admin/state"
+        components.query = nil
+        components.fragment = nil
+        guard let adminURL = components.url else {
+            throw StepFailureError.failed(
+                expected: "valid /_admin/state URL",
+                actual: "'\(syncBaseURL.absoluteString)'"
+            )
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 3.0
+        config.timeoutIntervalForResource = 5.0
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        final class Box: @unchecked Sendable {
+            var data: Data?
+            var response: URLResponse?
+            var error: Error?
+        }
+        let box = Box()
+        let task = session.dataTask(with: adminURL) { data, response, error in
+            box.data = data
+            box.response = response
+            box.error = error
+            semaphore.signal()
+        }
+        task.resume()
+        _ = semaphore.wait(timeout: .now() + 5.0)
+
+        if let error = box.error {
+            throw error
+        }
+        guard let http = box.response as? HTTPURLResponse else {
+            throw StepFailureError.failed(expected: "HTTP response from \(adminURL)", actual: "no response")
+        }
+        guard http.statusCode == 200, let data = box.data else {
+            throw StepFailureError.failed(expected: "HTTP 200 from \(adminURL)", actual: "HTTP \(http.statusCode)")
+        }
+        return try JSONDecoder().decode(SyncServerState.self, from: data)
+    }
+}
+
 /// Executes expanded Maestro-style Reader E2E flows against an `E2EDriver` + `AppLauncher`.
 public final class FlowRunner: @unchecked Sendable {
     public let launcher: AppLauncher
     public let leaksRunner: LeaksRunning
+    public let syncServerFetcher: SyncServerStateFetching
     public let clock: RunnerClock
     public let config: FlowRunnerConfiguration
     public let fileSystem: FileSystem
@@ -82,6 +172,7 @@ public final class FlowRunner: @unchecked Sendable {
     public init(
         launcher: AppLauncher,
         leaksRunner: LeaksRunning = ProcessLeaksRunner(),
+        syncServerFetcher: SyncServerStateFetching = LoopbackSyncServerStateFetcher(),
         clock: RunnerClock = SystemRunnerClock(),
         config: FlowRunnerConfiguration = FlowRunnerConfiguration(),
         fileSystem: FileSystem = LocalFileSystem(),
@@ -89,6 +180,7 @@ public final class FlowRunner: @unchecked Sendable {
     ) {
         self.launcher = launcher
         self.leaksRunner = leaksRunner
+        self.syncServerFetcher = syncServerFetcher
         self.clock = clock
         self.config = config
         self.fileSystem = fileSystem
@@ -337,12 +429,13 @@ public final class FlowRunner: @unchecked Sendable {
 
         switch step.kind {
         case .launchApp(let clearState, let arguments, let env):
+            let resolvedArgs = arguments.map(sub)
+            let resolvedEnv = env.mapValues(sub)
+            try validateLaunchEnvironment(resolvedEnv)
             if state.driver != nil {
                 try launcher.stop(session: &state.session, driver: state.driver)
                 state.driver = nil
             }
-            let resolvedArgs = arguments.map(sub)
-            let resolvedEnv = env.mapValues(sub)
             state.driver = try launcher.launch(
                 session: &state.session,
                 clearState: clearState,
@@ -504,12 +597,7 @@ public final class FlowRunner: @unchecked Sendable {
 
             if let file {
                 let resolvedFile = sub(file)
-                let fullPath: String
-                if resolvedFile.hasPrefix("/") {
-                    fullPath = resolvedFile
-                } else {
-                    fullPath = URL(fileURLWithPath: flowDir).appendingPathComponent(resolvedFile).standardizedFileURL.path
-                }
+                let fullPath = FlowParser.resolveIncludePath(resolvedFile, relativeToDirectory: flowDir)
                 let subFlow = try FlowParser.parseFile(at: fullPath)
                 let subDir = URL(fileURLWithPath: fullPath).deletingLastPathComponent().path
                 for (k, v) in subFlow.header.env where env[k] == nil {
@@ -754,6 +842,61 @@ public final class FlowRunner: @unchecked Sendable {
             }
             return ""
 
+        case .assertSyncServer(let rawAssertion, let timeout):
+            let rawURL = rawAssertion.url ?? "${env.READER_TEST_SYNC_URL}"
+            let resolvedURLString = sub(rawURL).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !resolvedURLString.isEmpty,
+                  !resolvedURLString.contains("${env."),
+                  let parsedURL = URL(string: resolvedURLString),
+                  let scheme = parsedURL.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
+                  let host = parsedURL.host?.lowercased(), (host == "127.0.0.1" || host == "localhost") else {
+                throw StepFailureError.failed(
+                    expected: "READER_TEST_SYNC_URL to be a valid loopback http(s) URL",
+                    actual: "'\(resolvedURLString)'"
+                )
+            }
+            let effectiveTimeout = timeout ?? config.defaultTimeoutSeconds
+            let deadline = clock.now().addingTimeInterval(effectiveTimeout)
+            var lastDetail = "no response"
+            while true {
+                do {
+                    let serverState = try syncServerFetcher.fetchAdminState(syncBaseURL: parsedURL)
+                    var mismatches: [String] = []
+                    if let minRecords = rawAssertion.minRecords, serverState.records < minRecords {
+                        mismatches.append("records: expected >= \(minRecords), actual \(serverState.records)")
+                    }
+                    if let minBooks = rawAssertion.minBooks, serverState.books < minBooks {
+                        mismatches.append("books: expected >= \(minBooks), actual \(serverState.books)")
+                    }
+                    if let minDevices = rawAssertion.minDevices, serverState.devices < minDevices {
+                        mismatches.append("devices: expected >= \(minDevices), actual \(serverState.devices)")
+                    }
+                    if let minSeq = rawAssertion.minSeq, serverState.seq < minSeq {
+                        mismatches.append("seq: expected >= \(minSeq), actual \(serverState.seq)")
+                    }
+                    if let minBlobs = rawAssertion.minBlobs, serverState.blobs < minBlobs {
+                        mismatches.append("blobs: expected >= \(minBlobs), actual \(serverState.blobs)")
+                    }
+                    let valFailures = serverState.validationFailures ?? 0
+                    if valFailures > rawAssertion.maxValidationFailures {
+                        mismatches.append("validationFailures: expected <= \(rawAssertion.maxValidationFailures), actual \(valFailures)")
+                    }
+                    if mismatches.isEmpty {
+                        return "records=\(serverState.records) books=\(serverState.books) seq=\(serverState.seq)"
+                    }
+                    lastDetail = mismatches.joined(separator: "; ")
+                } catch {
+                    lastDetail = String(describing: error)
+                }
+                if clock.now() >= deadline {
+                    throw StepFailureError.failed(
+                        expected: "fake sync server state at \(parsedURL.absoluteString) within \(String(format: "%.1fs", effectiveTimeout))",
+                        actual: lastDetail
+                    )
+                }
+                clock.sleep(seconds: config.pollIntervalSeconds)
+            }
+
         case .assertBookUnchanged:
             let check = try launcher.verifyBookHashes(session: state.session)
             guard check.passed else {
@@ -837,6 +980,28 @@ public final class FlowRunner: @unchecked Sendable {
     }
 
     // MARK: - Settle, Retry, Visibility, Conditions
+
+    private func validateLaunchEnvironment(_ resolvedEnv: [String: String]) throws {
+        for (key, value) in resolvedEnv.sorted(by: { $0.key < $1.key }) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.contains("${env.") {
+                throw StepFailureError.failed(
+                    expected: "environment variable '\(key)' to be resolved before launch",
+                    actual: "unresolved placeholder '\(value)'"
+                )
+            }
+            if key == "READER_TEST_SYNC_URL" {
+                guard let parsed = URL(string: trimmed),
+                      let scheme = parsed.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
+                      let host = parsed.host?.lowercased(), (host == "127.0.0.1" || host == "localhost") else {
+                    throw StepFailureError.failed(
+                        expected: "READER_TEST_SYNC_URL to be a valid loopback http(s) URL before launch",
+                        actual: "'\(value)'"
+                    )
+                }
+            }
+        }
+    }
 
     private func requireDriver(_ state: CaseState) throws -> E2EDriver {
         guard let driver = state.driver else {
