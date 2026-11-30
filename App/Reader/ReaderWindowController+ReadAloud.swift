@@ -8,10 +8,10 @@ extension ReaderWindowController {
     func configureReadAloud() {
         readingPanes.forEach(watchReadAloudContent)
         pointReadAloudAtActivePane()
-        tts.onToast = { [weak self] text in self?.session.showToast(text) }
+        tts.onToast = { [weak self] text in self?.session?.showToast(text) }
         tts.onStateChange = { [weak self] state in self?.renderReadAloud(state) }
         let player = ttsPlayer.view
-        player.fallbackTitle = session.bookURL.deletingPathExtension().lastPathComponent
+        player.fallbackTitle = session?.bookURL.deletingPathExtension().lastPathComponent ?? ""
         player.onClose = { [weak self] in self?.tts.stop() }
         player.onPlayPause = { [weak self] in self?.tts.togglePlayPause() }
         player.onSkip = { [weak self] seconds in self?.tts.skip(bySeconds: seconds) }
@@ -29,13 +29,13 @@ extension ReaderWindowController {
         pane.web?.onTTSContentInvalidated = { [weak self, weak web = pane.web] in
             guard let self, self.tts.isActive, let web, self.tts.bridge === web else { return }
             self.tts.stop()
-            self.session.showToast("Read Aloud stopped — the document changed")
+            self.session?.showToast("Read Aloud stopped — the document changed")
         }
     }
 
     /// Read Aloud follows the active pane. A pane that is playing keeps the voice until it stops.
     func pointReadAloudAtActivePane() {
-        guard !tts.isActive else { return }
+        guard !tts.isActive, let session else { return }
         tts.bridge = activePaneController
         tts.documentPath = session.bookURL.path
         ttsPlayer.view.fallbackTitle = session.bookURL.deletingPathExtension().lastPathComponent
@@ -53,7 +53,7 @@ extension ReaderWindowController {
 
     func updateTTSTheme() {
         // The pill matches the book being read, which need not be in the active pane.
-        let book = readingPanes.first { $0.controller === tts.bridge }?.session ?? session
+        guard let book = readingPanes.first(where: { $0.controller === tts.bridge })?.session ?? session else { return }
         let theme = book.isPDF ? nil : book.package.state.epubTheme
         let resolved: TTSPlayerTheme
         switch theme {
@@ -80,9 +80,9 @@ extension ReaderWindowController {
     /// The selection that exists right now; `session.selection` can outlive it.
     private func withActiveSelection(_ body: @escaping (SelectionContext?) -> Void) {
         let capture = { [weak self] (active: Bool) in
-            guard let self else { return }
+            guard let self, let session = self.session else { return }
             guard active else { return body(nil) }
-            self.session.withSelection { [weak self] in body(self?.session.selection) }
+            session.withSelection { [weak self] in body(self?.session?.selection) }
         }
         if let web = webController {
             web.hasActiveSelection(completion: capture)
@@ -111,7 +111,7 @@ extension ReaderWindowController {
 
     /// Reads from `selection`, which was made in `pane`: by position, with its words as the fallback.
     func startReading(from selection: SelectionContext, in pane: any ReadingPaneContent) {
-        let book = readingPanes.first { $0.controller === pane }?.session ?? session
+        guard let book = readingPanes.first(where: { $0.controller === pane })?.session ?? session else { return }
         // Locator indices are 0-based.
         let page = book.isPDF ? selection.page : (selection.page ?? book.page)
         let quote = TTSQuoteAnchor(
@@ -152,7 +152,10 @@ extension ReaderWindowController {
     @objc func readAloudFromSelection(_ sender: Any?) {
         withActiveSelection { [weak self] selection in
             guard let self else { return }
-            guard let selection else { return self.session.showToast("Select some text to read from") }
+            guard let selection else {
+                self.session?.showToast("Select some text to read from")
+                return
+            }
             self.startReading(from: selection)
         }
     }

@@ -43,7 +43,7 @@ enum E2EDeepLinkAndVault {
             throw E2EDriverCommandError(code: "no_document", message: "No open Reader document window for linkVault")
         }
         let linked = controller.applyVaultLink(folderPath: canonicalTarget)
-        return E2ELinkVaultResult(linked: linked, path: canonicalTarget, notice: controller.session.notice)
+        return E2ELinkVaultResult(linked: linked, path: canonicalTarget, notice: controller.session?.notice)
     }
 }
 #endif

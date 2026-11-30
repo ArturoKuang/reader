@@ -38,9 +38,10 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     var boundSessions = Set<ObjectIdentifier>()
     var displayedSessionID: ObjectIdentifier
 
-    /// The book of the pane that currently has the accent border.
-    var session: ReaderSession {
-        let index = min(max(paneHost.activeIndex, 0), max(readingPanes.count - 1, 0))
+    /// The book of the pane that currently has the accent border, or `nil` after the window closes.
+    var session: ReaderSession? {
+        guard !readingPanes.isEmpty else { return nil }
+        let index = min(max(paneHost.activeIndex, 0), readingPanes.count - 1)
         return readingPanes[index].session
     }
 
@@ -139,7 +140,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     func attachHostDocument() {
         guard let doc = document as? ReaderDocument, !readingPanes.isEmpty else { return }
         readingPanes[0].document = doc
-        bind(doc.session ?? session)
+        if let target = doc.session ?? session {
+            bind(target)
+        }
     }
 
     func shows(_ session: ReaderSession) -> Bool {
@@ -192,9 +195,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         sidebarItem = sidebar
         panelItem = inspector
         inspectorObservation = inspector.observe(\.isCollapsed, options: [.new]) { [weak self] item, _ in
-            guard let self else { return }
-            self.session.panelVisible = !item.isCollapsed
-            self.session.package.state.panelVisible = self.session.panelVisible
+            guard let self, let session = self.session else { return }
+            session.panelVisible = !item.isCollapsed
+            session.package.state.panelVisible = session.panelVisible
         }
         window?.contentViewController = split
     }
@@ -240,7 +243,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     private func installMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-            guard let self, event.window === self.window else { return event }
+            guard let self, event.window === self.window, let session = self.session else { return event }
             if event.type == .leftMouseDown {
                 self.focusPane(at: event.locationInWindow)
                 return event
@@ -257,9 +260,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                     self.activePaneController?.dismissFind()
                     return nil
                 }
-                if self.session.sidebar == .searchResults {
-                    self.session.sidebar = self.session.sidebarBeforeSearch ?? .thumbnails
-                    self.session.searchHits = []
+                if session.sidebar == .searchResults {
+                    session.sidebar = session.sidebarBeforeSearch ?? .thumbnails
+                    session.searchHits = []
                     self.applyChrome()
                     return nil
                 }
@@ -277,8 +280,8 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 if !event.isARepeat { self.tts.togglePlayPause() }
                 return nil
             }
-            let position = self.activePaneController?.currentPosition() ?? ReadingPosition(page: self.session.page, zoom: self.session.zoom)
-            let handled = self.session.handleMarkEvent(event, documentFocused: true, position: position)
+            let position = self.activePaneController?.currentPosition() ?? ReadingPosition(page: session.page, zoom: session.zoom)
+            let handled = session.handleMarkEvent(event, documentFocused: true, position: position)
             if let url = handled.otherBook {
                 self.openBookInOtherPane(url: url, position: handled.jump)
                 return nil
@@ -316,7 +319,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     private func showMarkOverlay() {
-        guard markOverlay == nil, let content = window?.contentView else { return }
+        guard markOverlay == nil, let session, let content = window?.contentView else { return }
         let host = NSHostingController(rootView: MarkJumpOverlay(session: session, jump: { [weak self] mark in
             self?.jumpFromOverlay(mark)
         }, close: { [weak self] in
@@ -336,6 +339,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     private func jumpFromOverlay(_ mark: MarkEntry) {
         hideMarkOverlay()
+        guard let session else { return }
         if mark.scope == .global, mark.bookFingerprint != session.fingerprint, let path = mark.bookPath {
             openBookInOtherPane(url: URL(fileURLWithPath: path), position: mark.position)
             return
@@ -351,7 +355,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     private func restoreWindowFrame(_ window: NSWindow) {
-        if session.hasSavedViewState, let frame = session.package.state.windowFrame {
+        if let session, session.hasSavedViewState, let frame = session.package.state.windowFrame {
             let rect = NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
             guard rect.width > 400, rect.height > 300 else { return }
             // A saved frame is exact; don't let showWindow offset it from other open windows.
@@ -367,16 +371,19 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     private func storeWindowFrame() {
-        guard let frame = window?.frame else { return }
+        guard let session, let frame = window?.frame else { return }
         session.noteWindowFrame(x: frame.origin.x, y: frame.origin.y, width: frame.width, height: frame.height)
     }
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
-        AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
+        if let session {
+            AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
+        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        guard let session else { return }
         AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
         if !reappliedSavedFrame {
             reappliedSavedFrame = true
@@ -388,7 +395,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard otherWindowShows(session) else { return }
+        guard let session, otherWindowShows(session) else { return }
         for pane in readingPanes {
             pane.controller.publishesPosition = false
         }
@@ -409,11 +416,14 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     func windowDidEndLiveResize(_ notification: Notification) {
         pdfController?.applyFittingScale(force: true)
         storeWindowFrame()
-        session.saveViewNow()
+        session?.saveViewNow()
     }
 
     func windowWillClose(_ notification: Notification) {
         tts.stop()
+        tts.onToast = nil
+        tts.onStateChange = nil
+        tts.bridge = nil
         dismissSelectionBar()
         hideMarkOverlay()
         storeWindowFrame()
@@ -436,6 +446,8 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         markPause = nil
         sidebarItem = nil
         panelItem = nil
+        window?.delegate = nil
+        window?.toolbar?.delegate = nil
         window?.toolbar = nil
         window?.contentViewController = nil
     }
@@ -444,7 +456,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     func flushPendingEdits() {
         pdfController?.capturePositionForSave()
         notePopover.closeIfShown()
-        session.flushAllPendingEdits()
+        session?.flushAllPendingEdits()
         let host = document
         var closing = Set<ObjectIdentifier>()
         for pane in readingPanes {
@@ -457,6 +469,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     func applyChrome() {
+        guard let session else { return }
         let contact = session.sidebar == .contactSheet
         sidebarItem?.isCollapsed = session.sidebar == .hidden || contact
         panelItem?.isCollapsed = !session.panelVisible
