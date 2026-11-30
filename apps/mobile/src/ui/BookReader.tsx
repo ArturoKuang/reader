@@ -28,24 +28,16 @@ import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../reader/shelf";
-import {
-  hasPendingPublish,
-  mergeSyncedShelf,
-  onPublishDrained,
-  queueShelfWrite,
-  readShelf,
-  resumeShelfPublishes,
-  type ShelfChange,
-} from "../reader/shelfWrites";
+import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import type { BookShelf } from "../reader/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
 import type { LibraryBook } from "../library/catalog";
-import { epubChapterKey } from "../sync/engine";
+import { epubChapterKey, type LocalShelfPatch } from "../sync/engine";
 import { useSync } from "../sync/SyncProvider";
 import { SyncStatusChip } from "../sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
-import type { Locator } from "../sync/wire";
+import type { Locator, RegisterBookRequest } from "../sync/wire";
 import { tokens } from "./tokens";
 import type { JumpTo } from "./navigation";
 import { PositionToast } from "./ResumeToast";
@@ -156,7 +148,6 @@ export function BookReader({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
-  const [publishDrains, setPublishDrains] = useState(0);
   const [location, setLocation] = useState<{ page?: number; pageCount?: number; section?: string; cfi?: string }>({});
 
   const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
@@ -174,7 +165,7 @@ export function BookReader({
   }
 
   /** The sync intent of going from `previous` to `next`, or null when nothing syncable changed. */
-  function shelfChange(previous: BookShelf, next: BookShelf): ShelfChange | null {
+  function shelfChange(previous: BookShelf, next: BookShelf): { book: RegisterBookRequest; patch: LocalShelfPatch } | null {
     const prevHighlights = new Map(previous.highlights.map((highlight) => [highlight.id, highlight]));
     const nextHighlights = new Map(next.highlights.map((highlight) => [highlight.id, highlight]));
     const prevNotes = new Map(previous.notes.map((note) => [note.id, note]));
@@ -206,17 +197,18 @@ export function BookReader({
         title: book.title,
         filename: book.filename,
       },
-      deleteHighlights,
-      deleteNotes,
-      putHighlights,
-      putNotes,
+      patch: {
+        deleteHighlights,
+        deleteNotes,
+        putHighlights,
+        putNotes,
+      },
     };
   }
 
   /**
-   * Shows the change at once, then queues its storage write and sync intent on the book's write
-   * queue (see shelfWrites.ts). The queue outlives this screen and journals the intent, so writes
-   * reach storage and the outbox in action order, across reopening the book and restarts.
+   * Shows the change at once, stages it synchronously into the sync engine outbox before any await,
+   * and queues the local shelf write after engine persistence on the book's storage lane.
    */
   function commit(next: BookShelf, options?: { skipSync?: boolean }): Promise<void> {
     const previous = shelfRef.current;
@@ -224,8 +216,10 @@ export function BookReader({
     setShelf(next);
     const controller = syncRef.current;
     const change = options?.skipSync || !controller ? null : shelfChange(previous, next);
-    const queued = queueShelfWrite(book.fingerprint, serializeShelf(next), change ?? undefined, controller);
-    return queued.stored;
+    const enginePromise = change
+      ? controller!.applyLocalShelf(book.fingerprint, change.book, change.patch)
+      : undefined;
+    return queueShelfWrite(book.fingerprint, serializeShelf(next), enginePromise);
   }
 
   async function persistProgress(update: Omit<BookProgress, "updatedAt">, locator?: Locator) {
@@ -247,13 +241,10 @@ export function BookReader({
     let cancelled = false;
     void (async () => {
       try {
-        // A save from an earlier visit may still be queued; it wins over what storage has.
-        // Reading also loads changes journaled before a restart and starts replaying them.
-        const loaded = await readShelf(book.fingerprint, syncRef.current);
-        // Protect unpublished records per-record while still merging unrelated remote records.
-        const saved = syncRef.current
-          ? mergeSyncedShelf(book.fingerprint, loaded, (current) => syncRef.current!.mergeShelf(current, book.fingerprint))
-          : loaded;
+        // A save from an earlier visit may still be queued; the overlay wins over stale disk state.
+        const loaded = await readShelf(book.fingerprint);
+        // Dirty records in the engine stay protected while unrelated remote records merge in.
+        const saved = syncRef.current ? syncRef.current.mergeShelf(loaded, book.fingerprint) : loaded;
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
         const root = await viewerRoot();
         const encoded = await loadBase64();
@@ -280,32 +271,20 @@ export function BookReader({
     };
   }, [book.fingerprint, book.format, loadBase64]);
 
-  // Re-run the sync merge whenever this book's queued changes have all reached the outbox.
-  useEffect(
-    () => onPublishDrained(book.fingerprint, () => setPublishDrains((count) => count + 1)),
-    [book.fingerprint],
-  );
-
   useEffect(() => {
     const controller = syncRef.current;
     if (!controller) return;
     // Before the shelf loads, merging into the empty placeholder would write only remote records.
     if (!loadedRef.current) return;
-    // Retry unpublished changes while still merging unrelated remote records per record.
-    if (hasPendingPublish(book.fingerprint)) {
-      resumeShelfPublishes(book.fingerprint, controller);
-    }
-    const merged = mergeSyncedShelf(book.fingerprint, shelfRef.current, (current) =>
-      controller.mergeShelf(current, book.fingerprint),
-    );
+    const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
     const serialized = serializeShelf(merged);
     if (serialized === serializeShelf(shelfRef.current)) return;
     shelfRef.current = merged;
     setShelf(merged);
-    queueShelfWrite(book.fingerprint, serialized);
+    void queueShelfWrite(book.fingerprint, serialized);
     const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
-  }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, publishDrains, uri]);
+  }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
   function setDraft(text: string) {
     draftRef.current = text;

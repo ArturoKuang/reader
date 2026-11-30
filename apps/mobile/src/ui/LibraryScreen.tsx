@@ -14,7 +14,7 @@ import { buildLibrary, librarySubtitle, type LibraryBook, type LibraryCounts } f
 import { parseProgress, progressKey, type BookProgress } from "../library/progress";
 import { sampleBooks } from "../library/samples";
 import { cachedShaSet } from "../reader/bookCache";
-import { mergeSyncedShelf, pendingRecordIds, readShelf } from "../reader/shelfWrites";
+import { readShelf } from "../reader/shelfWrites";
 import { useSync } from "../sync/SyncProvider";
 import { SyncChrome } from "../sync/SyncStatusChip";
 import { highlightFromPayload, noteFromPayload, unpairedStatus } from "../sync";
@@ -45,17 +45,15 @@ export function LibraryScreen({
     const counts: Record<string, LibraryCounts> = {};
     const progress: Record<string, BookProgress | null> = {};
     for (const id of fingerprints) {
-      // Also replays changes journaled before a restart; merge per record so pending edits stay protected.
-      const shelf = await readShelf(id, sync);
-      const merged = sync ? mergeSyncedShelf(id, shelf, (current) => sync.mergeShelf(current, id)) : shelf;
-      const pending = pendingRecordIds(id);
+      const shelf = await readShelf(id);
+      const merged = sync ? sync.mergeShelf(shelf, id) : shelf;
       const records = sync?.recordsFor(id) ?? [];
       const highlightIds = new Set(merged.highlights.map((highlight) => highlight.id));
       const noteIds = new Set(merged.notes.map((note) => note.id));
       for (const record of records) {
         if (record.deleted) continue;
-        if (record.kind === "highlight" && !pending.highlights.has(record.id) && highlightFromPayload(record.id, record.payload)) highlightIds.add(record.id);
-        if (record.kind === "note" && !pending.notes.has(record.id) && noteFromPayload(record.id, record.payload)?.body.trim()) noteIds.add(record.id);
+        if (record.kind === "highlight" && highlightFromPayload(record.id, record.payload)) highlightIds.add(record.id);
+        if (record.kind === "note" && noteFromPayload(record.id, record.payload)?.body.trim()) noteIds.add(record.id);
       }
       counts[id] = { highlights: highlightIds.size, notes: noteIds.size };
       progress[id] = parseProgress(await AsyncStorage.getItem(progressKey(id)));

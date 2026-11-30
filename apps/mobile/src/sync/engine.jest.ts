@@ -5,9 +5,10 @@ import { downloadBookBlob, sha256Hex } from "./blobs";
 import { FakeClock } from "./clock";
 import { MemoryCredentialStore } from "./credentials";
 import { SyncEngine, epubChapterKey } from "./engine";
+import { mergeSyncRecords } from "./mergeShelf";
 import { MockSyncServer } from "./mock/server";
 import { EMULATOR_BASE_URL, parsePairingUrl } from "./pairing";
-import { MemorySyncStorage } from "./storage";
+import { MemorySyncStorage, type PersistedSync, type SyncStorage } from "./storage";
 import { deriveSyncStatus, ERROR_AFTER_MS, POSITION_TOAST_MS, SYNC_STATES } from "./status";
 import { HttpTransport } from "./transport";
 import type { ChangeInput } from "./wire";
@@ -701,5 +702,331 @@ describe("unpair and library download", () => {
     const offer = await env.engine.openBook(BOOK, { page: 1 });
     expect(offer?.locator).toEqual({ format: "pdf", page: 22 });
     expect(offer?.deviceName).toBe("another device");
+  });
+});
+
+describe("applyLocalShelf and serialized persist", () => {
+  const bookReq = {
+    sha256: SHA,
+    size: 3,
+    format: "pdf",
+    title: "Book A",
+    filename: "a.pdf",
+    docId: "doc-a",
+  };
+
+  function note(id: string, body: string): NoteRecord {
+    return { id, quote: "q", prefix: "", suffix: "", ai: false, scope: "passage", body, extras: {} };
+  }
+
+  function makeDeferred() {
+    let resolve!: () => void;
+    let reject!: (cause: unknown) => void;
+    const promise = new Promise<void>((ok, fail) => {
+      resolve = ok;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  }
+
+  function restartEngine(env: ReturnType<typeof harness>, storageOverride?: SyncStorage) {
+    const session = { baseUrl: null as string | null, credential: null as string | null };
+    const transport = new HttpTransport({
+      fetchImpl: (input, init) => env.server.fetch(input, init),
+      baseUrl: () => session.baseUrl,
+      credential: () => session.credential,
+    });
+    return new SyncEngine({
+      transport,
+      storage: storageOverride ?? env.storage,
+      credentials: env.credentials,
+      clock: env.clock,
+      session,
+      device: { deviceId: "phone-1", name: "your phone", platform: "ios", appVersion: "0.0.0" },
+    });
+  }
+
+  it("delayed Remove then Undo ends live with no tombstone in flight", async () => {
+    const base = new MemorySyncStorage();
+    const firstSaveGate = makeDeferred();
+    let gateRemove = false;
+    const storage: SyncStorage = {
+      load: () => base.load(),
+      save: async (state) => {
+        if (gateRemove) {
+          gateRemove = false;
+          await firstSaveGate.promise;
+        }
+        await base.save(state);
+      },
+    };
+    const server = new MockSyncServer({ serverId: "srv_a", now: () => "2026-01-01T00:00:00.000Z" });
+    const session = { baseUrl: null as string | null, credential: null as string | null };
+    const transport = new HttpTransport({
+      fetchImpl: (input, init) => server.fetch(input, init),
+      baseUrl: () => session.baseUrl,
+      credential: () => session.credential,
+    });
+    const credentials = new MemoryCredentialStore();
+    const clock = new FakeClock();
+    const engine = new SyncEngine({
+      transport,
+      storage,
+      credentials,
+      clock,
+      session,
+      device: { deviceId: "phone-1", name: "your phone", platform: "ios", appVersion: "0.0.0" },
+    });
+    server.issueToken("tok");
+    await engine.pair(qr(BASE, "tok", server.serverId));
+    const h1 = highlight(HID, "Ishmael");
+    const n1 = note(HID, "Keep me");
+    await engine.applyLocalShelf(BOOK, bookReq, { putHighlights: [h1], putNotes: [n1] });
+    await engine.flush();
+    const pushesBefore = server.pushes.length;
+
+    // Delay the Remove persist, then immediately Undo before Remove's persist/flush runs.
+    gateRemove = true;
+    const removeP = engine.applyLocalShelf(BOOK, bookReq, { deleteHighlights: [HID] });
+    const undoP = engine.applyLocalShelf(BOOK, bookReq, { putHighlights: [h1], putNotes: [n1] });
+    firstSaveGate.resolve();
+    await Promise.all([removeP, undoP]);
+    await engine.flush();
+
+    const hRec = engine.recordsFor(BOOK).find((r) => r.kind === "highlight" && r.id === HID);
+    const nRec = engine.recordsFor(BOOK).find((r) => r.kind === "note" && r.id === HID);
+    expect(hRec?.deleted).toBe(false);
+    expect(nRec?.deleted).toBe(false);
+    const pushedChanges = server.pushes.slice(pushesBefore).flatMap((batch) => batch.changes);
+    expect(pushedChanges.some((c) => c.deleted)).toBe(false);
+  });
+
+  it("first storage.save rejects then succeeds; after restart record is dirty with newest payload and pushed", async () => {
+    const base = new MemorySyncStorage();
+    let failOnce = false;
+    const storage: SyncStorage = {
+      load: () => base.load(),
+      save: async (state) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("disk full");
+        }
+        await base.save(state);
+      },
+    };
+    const env = harness();
+    const session = { baseUrl: null as string | null, credential: null as string | null };
+    const transport = new HttpTransport({
+      fetchImpl: (input, init) => env.server.fetch(input, init),
+      baseUrl: () => session.baseUrl,
+      credential: () => session.credential,
+    });
+    const engine = new SyncEngine({
+      transport,
+      storage,
+      credentials: env.credentials,
+      clock: env.clock,
+      session,
+      device: { deviceId: "phone-1", name: "your phone", platform: "ios", appVersion: "0.0.0" },
+    });
+    env.server.issueToken("tok");
+    await engine.pair(qr(BASE, "tok", env.server.serverId));
+
+    failOnce = true;
+    await expect(
+      engine.applyLocalShelf(BOOK, bookReq, { putNotes: [note(HID, "first-failed")] }),
+    ).rejects.toThrow("disk full");
+    await engine.applyLocalShelf(BOOK, bookReq, { putNotes: [note(HID, "newest-saved")] });
+
+    const persisted = base.snapshot?.records.find((r) => r.kind === "note" && r.id === HID);
+    expect(persisted?.dirty).toBe(true);
+    expect(persisted?.payload.body).toBe("newest-saved");
+
+    // Restart fresh engine on the same MemorySyncStorage.
+    const restarted = restartEngine(env, base);
+    await restarted.start();
+    const afterStart = restarted.recordsFor(BOOK).find((r) => r.kind === "note" && r.id === HID);
+    expect(afterStart?.dirty).toBe(false);
+    expect(afterStart?.payload.body).toBe("newest-saved");
+    const pushedBodies = env.server.pushes
+      .flatMap((batch) => batch.changes)
+      .filter((c) => c.kind === "note" && c.id === HID)
+      .map((c) => c.payload.body);
+    expect(pushedBodies).toEqual(["newest-saved"]);
+  });
+
+  it("older draft save fails, newer saves, restart: only newer is stored and pushed", async () => {
+    const base = new MemorySyncStorage();
+    let rejectNext = false;
+    const storage: SyncStorage = {
+      load: () => base.load(),
+      save: async (state) => {
+        if (rejectNext) {
+          rejectNext = false;
+          throw new Error("io error");
+        }
+        await base.save(state);
+      },
+    };
+    const env = harness();
+    const session = { baseUrl: null as string | null, credential: null as string | null };
+    const transport = new HttpTransport({
+      fetchImpl: (input, init) => env.server.fetch(input, init),
+      baseUrl: () => session.baseUrl,
+      credential: () => session.credential,
+    });
+    const engine = new SyncEngine({
+      transport,
+      storage,
+      credentials: env.credentials,
+      clock: env.clock,
+      session,
+      device: { deviceId: "phone-1", name: "your phone", platform: "ios", appVersion: "0.0.0" },
+    });
+    env.server.issueToken("tok");
+    await engine.pair(qr(BASE, "tok", env.server.serverId));
+
+    rejectNext = true;
+    await expect(
+      engine.applyLocalShelf(BOOK, bookReq, { putNotes: [note(HID, "older draft")] }),
+    ).rejects.toThrow("io error");
+    await engine.applyLocalShelf(BOOK, bookReq, { putNotes: [note(HID, "newer draft")] });
+
+    expect(base.snapshot?.records.find((r) => r.kind === "note" && r.id === HID)?.payload.body).toBe("newer draft");
+    expect(base.snapshot?.pending?.changes.map((c) => c.payload.body)).toEqual(["newer draft"]);
+
+    const restarted = restartEngine(env, base);
+    await restarted.start();
+    const pushedBodies = env.server.pushes
+      .flatMap((batch) => batch.changes)
+      .filter((c) => c.kind === "note" && c.id === HID)
+      .map((c) => c.payload.body);
+    expect(pushedBodies).toEqual(["newer draft"]);
+  });
+
+  it("dirty h1 plus remote h2 in one book: h2 shows and h1 keeps local", async () => {
+    const env = harness();
+    await pair(env);
+    const h1Local = highlight("h_one", "local edit");
+    const h2Remote = highlight("h_two", "from mac");
+    // Remote device pushes both an older h1 and a new h2.
+    await env.transport.registerBook(bookReq);
+    const mac = env.server.pairDevice({ deviceId: "mac-1", name: "Mac", platform: "mac", kind: "mac" });
+    await pushRaw(env.server, mac, {
+      changeId: crypto.randomUUID(),
+      bookId: BOOK,
+      kind: "highlight",
+      id: "h_one",
+      baseVersion: 0,
+      deleted: false,
+      clientTime: "2026-01-01T00:00:01.000Z",
+      payload: { color: 2, quote: "stale remote", prefix: "", suffix: "", rects: [], extras: {} },
+    });
+    await pushRaw(env.server, mac, {
+      changeId: crypto.randomUUID(),
+      bookId: BOOK,
+      kind: "highlight",
+      id: "h_two",
+      baseVersion: 0,
+      deleted: false,
+      clientTime: "2026-01-01T00:00:02.000Z",
+      payload: { color: 3, quote: h2Remote.quote, prefix: "pre", suffix: "suf", rects: [], extras: {} },
+    });
+
+    await env.engine.applyLocalShelf(BOOK, bookReq, { putHighlights: [h1Local] });
+    await env.engine.pull();
+
+    const merged = mergeSyncRecords(
+      { lastColor: 1, highlights: [h1Local], notes: [] },
+      env.engine.recordsFor(BOOK),
+    );
+    expect(merged.highlights.find((h) => h.id === "h_one")?.quote).toBe("local edit");
+    expect(merged.highlights.find((h) => h.id === "h_two")?.quote).toBe("from mac");
+  });
+
+  it("applyLocalShelf before start() resolves keeps the op present and dirty with loaded state intact", async () => {
+    const env = harness();
+    await pair(env);
+    const existingHighlight = highlight("h_existing", "already synced");
+    await env.engine.applyLocalShelf(BOOK, bookReq, { putHighlights: [existingHighlight] });
+    await env.engine.flush();
+    expect(env.storage.snapshot?.records.find((r) => r.id === "h_existing")?.dirty).toBe(false);
+
+    // Pause storage.load() on a restarted engine and call applyLocalShelf while start() is still loading.
+    const loadGate = makeDeferred();
+    const gatedStorage: SyncStorage = {
+      load: async () => {
+        await loadGate.promise;
+        return env.storage.load();
+      },
+      save: (state) => env.storage.save(state),
+    };
+    const restarted = restartEngine(env, gatedStorage);
+    env.server.offline = true;
+    const starting = restarted.start();
+    const preStartOp = restarted.applyLocalShelf(BOOK, bookReq, { putNotes: [note("h_existing", "before start")] });
+    loadGate.resolve();
+    await Promise.all([starting, preStartOp]);
+
+    const records = restarted.recordsFor(BOOK);
+    expect(records.find((r) => r.kind === "highlight" && r.id === "h_existing")?.payload.quote).toBe("already synced");
+    const newNote = records.find((r) => r.kind === "note" && r.id === "h_existing");
+    expect(newNote?.dirty).toBe(true);
+    expect(newNote?.payload.body).toBe("before start");
+    expect(env.storage.snapshot?.records.find((r) => r.kind === "note" && r.id === "h_existing")?.dirty).toBe(true);
+    expect(env.storage.snapshot?.records.find((r) => r.kind === "highlight" && r.id === "h_existing")?.payload.quote).toBe(
+      "already synced",
+    );
+  });
+
+  it("slowed first of two persist() calls serializes saves so the newest snapshot is written last", async () => {
+    const base = new MemorySyncStorage();
+    const firstGate = makeDeferred();
+    const saveOrder: string[] = [];
+    let callCount = 0;
+    const storage: SyncStorage = {
+      load: () => base.load(),
+      save: async (state: PersistedSync) => {
+        callCount += 1;
+        const body = String(state.records.find((r) => r.kind === "note" && r.id === HID)?.payload.body ?? "none");
+        if (callCount === 2) {
+          // Call 1 is pair(); call 2 is the first applyLocalShelf persist — hold it open.
+          await firstGate.promise;
+        }
+        saveOrder.push(body);
+        await base.save(state);
+      },
+    };
+    const env = harness();
+    const session = { baseUrl: null as string | null, credential: null as string | null };
+    const transport = new HttpTransport({
+      fetchImpl: (input, init) => env.server.fetch(input, init),
+      baseUrl: () => session.baseUrl,
+      credential: () => session.credential,
+    });
+    const engine = new SyncEngine({
+      transport,
+      storage,
+      credentials: env.credentials,
+      clock: env.clock,
+      session,
+      device: { deviceId: "phone-1", name: "your phone", platform: "ios", appVersion: "0.0.0" },
+    });
+    env.server.issueToken("tok");
+    await engine.pair(qr(BASE, "tok", env.server.serverId));
+
+    const first = engine.applyLocalShelf(BOOK, bookReq, { putNotes: [note(HID, "snapshot-1")] });
+    // Yield a microtask so save #1 starts and blocks on firstGate.
+    await Promise.resolve();
+    const second = engine.applyLocalShelf(BOOK, bookReq, { putNotes: [note(HID, "snapshot-2")] });
+    await Promise.resolve();
+    // Save #2 must not overtake save #1 while save #1 is in flight.
+    expect(saveOrder).toEqual(["none"]);
+
+    firstGate.resolve();
+    await Promise.all([first, second]);
+
+    expect(saveOrder.slice(1)).toEqual(["snapshot-1", "snapshot-2"]);
+    expect(base.snapshot?.records.find((r) => r.kind === "note" && r.id === HID)?.payload.body).toBe("snapshot-2");
   });
 });
