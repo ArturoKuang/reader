@@ -98,4 +98,64 @@ final class MemoryAndLeaksTests: XCTestCase {
         XCTAssertTrue(report.failureSummary.contains("WebContent"))
         XCTAssertTrue(report.failureSummary.contains("total growth"))
     }
+
+    func testMemoryGrowthIgnoresIsolatedTransientSurfaceSpikes() {
+        let mb = 1024.0 * 1024.0
+        // Matches captured macOS WindowServer/IOSurface transient spikes (+8.4 MB on cycles 10-11)
+        // on top of a flat ~0.14 MB/cycle baseline (9 evaluated cycles after 3 warmups).
+        let valuesMB: [Double] = [
+            185.06, 175.30, 175.52,
+            175.64, 175.89, 175.97, 176.13, 176.25, 176.33, 176.42, 184.86, 184.47,
+        ]
+        let samples = valuesMB.enumerated().map { idx, val in
+            MemorySample(
+                cycle: idx,
+                processes: [ProcessFootprint(pid: 200, name: "Reader", footprintBytes: UInt64(val * mb))]
+            )
+        }
+        let report = MemoryGrowthEvaluator.evaluate(samples: samples, thresholds: .default)
+        XCTAssertTrue(report.passed, "Expected isolated transient spikes not to trigger false failure: \(report.failureSummary)")
+        XCTAssertEqual(report.results[0].slopeMBPerCycle, 0.15, accuracy: 0.05)
+    }
+
+    func testMemoryGrowthStillFailsOnModestSteadyAndIntermittentLeaks() {
+        let mb = 1024.0 * 1024.0
+        // Real steady leak of 0.6 MB/cycle (just above 0.50 limit).
+        let steady = (0..<12).map { cycle in
+            let val = 100.0 + Double(max(0, cycle - 3)) * 0.6
+            return MemorySample(
+                cycle: cycle,
+                processes: [ProcessFootprint(pid: 201, name: "Reader", footprintBytes: UInt64(val * mb))]
+            )
+        }
+        let steadyReport = MemoryGrowthEvaluator.evaluate(samples: steady, thresholds: .default)
+        XCTAssertFalse(steadyReport.passed)
+        XCTAssertEqual(steadyReport.results[0].slopeMBPerCycle, 0.6, accuracy: 0.02)
+
+        // Real intermittent leak (+1.5 MB every 2nd cycle = 0.75 MB/cycle).
+        let intermittent = (0..<12).map { cycle in
+            let steps = max(0, cycle - 3) / 2
+            let val = 100.0 + Double(steps) * 1.5
+            return MemorySample(
+                cycle: cycle,
+                processes: [ProcessFootprint(pid: 202, name: "Reader", footprintBytes: UInt64(val * mb))]
+            )
+        }
+        let intermittentReport = MemoryGrowthEvaluator.evaluate(samples: intermittent, thresholds: .default)
+        XCTAssertFalse(intermittentReport.passed)
+        XCTAssertGreaterThan(intermittentReport.results[0].slopeMBPerCycle, 0.5)
+
+        // Real late-onset leak (flat for 2 cycles after warmup, then +1.5 MB/cycle).
+        let lateOnset = (0..<12).map { cycle in
+            let leakingSteps = max(0, cycle - 5)
+            let val = 100.0 + Double(leakingSteps) * 1.5
+            return MemorySample(
+                cycle: cycle,
+                processes: [ProcessFootprint(pid: 203, name: "Reader", footprintBytes: UInt64(val * mb))]
+            )
+        }
+        let lateReport = MemoryGrowthEvaluator.evaluate(samples: lateOnset, thresholds: .default)
+        XCTAssertFalse(lateReport.passed)
+        XCTAssertGreaterThan(lateReport.results[0].slopeMBPerCycle, 0.5)
+    }
 }

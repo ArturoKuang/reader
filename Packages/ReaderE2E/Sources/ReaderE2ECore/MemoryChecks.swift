@@ -446,7 +446,7 @@ public enum MemoryGrowthEvaluator {
                 continue
             }
 
-            let slope = linearRegressionSlope(points)
+            let slope = robustTrendSlope(points)
             let totalGrowth = last.mb - first.mb
             var reasons: [String] = []
             if slope > thresholds.maxSlopeMBPerCycle {
@@ -478,6 +478,30 @@ public enum MemoryGrowthEvaluator {
             ))
         }
         return MemoryGrowthReport(thresholds: thresholds, results: results)
+    }
+
+    /// Theil-Sen median pairwise slope (MB/cycle). Its 29.3% breakdown point keeps isolated
+    /// transient WindowServer/IOSurface spikes from fabricating a growth trend, while still
+    /// reporting sustained linear, intermittent, or late-onset growth accurately.
+    public static func robustTrendSlope(_ points: [(cycle: Double, mb: Double)]) -> Double {
+        let count = points.count
+        guard count >= 2 else { return 0 }
+        var slopes: [Double] = []
+        slopes.reserveCapacity(count * (count - 1) / 2)
+        for i in 0..<(count - 1) {
+            for j in (i + 1)..<count {
+                let dx = points[j].cycle - points[i].cycle
+                guard dx > 0 else { continue }
+                slopes.append((points[j].mb - points[i].mb) / dx)
+            }
+        }
+        guard !slopes.isEmpty else { return 0 }
+        slopes.sort()
+        let mid = slopes.count / 2
+        if slopes.count % 2 == 1 {
+            return slopes[mid]
+        }
+        return 0.5 * (slopes[mid - 1] + slopes[mid])
     }
 
     public static func linearRegressionSlope(_ points: [(cycle: Double, mb: Double)]) -> Double {

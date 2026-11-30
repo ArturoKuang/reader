@@ -274,47 +274,106 @@ enum E2EMetricsAndSnapshot {
         // the main run loop so deferred NSWindow/PDFTilePool surface teardowns finish before
         // sampling task_vm_info.phys_footprint.
         CATransaction.flush()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+        let noOpenWindows = NSDocumentController.shared.documents.isEmpty
+            && E2ETreeWalker.shared.collectVisibleWindows().isEmpty
+        if !noOpenWindows {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                finishMetrics(processes: nil, completion: completion)
+            }
+            return
+        }
+        // When all document windows have just closed, WindowServer and CoreAnimation reclaim
+        // backing IOSurfaces asynchronously (~250-550ms). Wait past the initial teardown window
+        // and re-sample while phys_footprint is still actively dropping (> 1 MiB) so a fast
+        // background close does not sample mid-teardown surfaces.
+        quiesceClosedFootprint(
+            previousBytes: nil,
+            remainingPolls: 4,
+            delay: 0.25,
+            completion: completion
+        )
+    }
+
+    private static let activeDropThresholdBytes: UInt64 = 1_048_576
+
+    private static func quiesceClosedFootprint(
+        previousBytes: UInt64?,
+        remainingPolls: Int,
+        delay: TimeInterval,
+        completion: @escaping (E2EMetricsSnapshot) -> Void
+    ) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             // Release empty malloc magazine pages back to the kernel without touching live/leaked
             // allocations so phys_footprint reflects retained memory rather than allocator caching.
             malloc_zone_pressure_relief(nil, 0)
-            let timings = readRecordedTimings()
             let processes = collectProcessFootprints()
+            let currentBytes = processes.first?.footprintBytes ?? 0
+            if let prev = previousBytes {
+                let drop = prev > currentBytes ? (prev - currentBytes) : 0
+                if drop <= activeDropThresholdBytes || remainingPolls <= 0 {
+                    finishMetrics(processes: processes, completion: completion)
+                    return
+                }
+            }
+            guard remainingPolls > 0 else {
+                finishMetrics(processes: processes, completion: completion)
+                return
+            }
+            quiesceClosedFootprint(
+                previousBytes: currentBytes,
+                remainingPolls: remainingPolls - 1,
+                delay: 0.15,
+                completion: completion
+            )
+        }
+    }
 
-            guard let controller = E2EWebAndSelection.activeReaderController(windowName: nil),
-                  let webController = controller.webController,
-                  let webView = webController.webView,
-                  webController.spineLoaded else {
+    private static func finishMetrics(
+        processes precollected: [E2EProcessFootprint]?,
+        completion: @escaping (E2EMetricsSnapshot) -> Void
+    ) {
+        let processes: [E2EProcessFootprint]
+        if let precollected {
+            processes = precollected
+        } else {
+            malloc_zone_pressure_relief(nil, 0)
+            processes = collectProcessFootprints()
+        }
+        let timings = readRecordedTimings()
+
+        guard let controller = E2EWebAndSelection.activeReaderController(windowName: nil),
+              let webController = controller.webController,
+              let webView = webController.webView,
+              webController.spineLoaded else {
+            completion(E2EMetricsSnapshot(
+                timings: timings,
+                processes: processes,
+                domNodeCount: nil,
+                highlightElementCount: nil
+            ))
+            return
+        }
+
+        let body = """
+        return {
+          domNodeCount: document.querySelectorAll('*').length,
+          highlightElementCount: document.querySelectorAll("span[class^='reader-hl-']").length
+        };
+        """
+        webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { result in
+            DispatchQueue.main.async {
+                var domCount: Int?
+                var hlCount: Int?
+                if case .success(let raw) = result, let dict = raw as? [String: Any] {
+                    domCount = (dict["domNodeCount"] as? NSNumber)?.intValue
+                    hlCount = (dict["highlightElementCount"] as? NSNumber)?.intValue
+                }
                 completion(E2EMetricsSnapshot(
                     timings: timings,
                     processes: processes,
-                    domNodeCount: nil,
-                    highlightElementCount: nil
+                    domNodeCount: domCount,
+                    highlightElementCount: hlCount
                 ))
-                return
-            }
-
-            let body = """
-            return {
-              domNodeCount: document.querySelectorAll('*').length,
-              highlightElementCount: document.querySelectorAll("span[class^='reader-hl-']").length
-            };
-            """
-            webView.callAsyncJavaScript(body, arguments: [:], in: nil, in: .page) { result in
-                DispatchQueue.main.async {
-                    var domCount: Int?
-                    var hlCount: Int?
-                    if case .success(let raw) = result, let dict = raw as? [String: Any] {
-                        domCount = (dict["domNodeCount"] as? NSNumber)?.intValue
-                        hlCount = (dict["highlightElementCount"] as? NSNumber)?.intValue
-                    }
-                    completion(E2EMetricsSnapshot(
-                        timings: timings,
-                        processes: processes,
-                        domNodeCount: domCount,
-                        highlightElementCount: hlCount
-                    ))
-                }
             }
         }
     }
