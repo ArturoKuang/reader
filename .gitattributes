@@ -1,2 +1,4 @@
 # Preserve exact bytes (including CRLF inputs and canonical empty headers) in shared fixtures.
 docs/sync-design/spec/fixtures/sidecar/** -text -whitespace
+# Vendored, pinned by SHA-256 in BundledAssetSchemeHandler.swift; keep exact bytes.
+App/Reader/Resources/Mermaid/mermaid.min.js -text -whitespace -diff linguist-vendored
