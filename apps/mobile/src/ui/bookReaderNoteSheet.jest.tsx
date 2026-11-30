@@ -11,6 +11,9 @@ import { BookReader, UNDO_REMOVE_MS } from "./BookReader";
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
 const mockStorage = new Map<string, string>();
+// When true, each AsyncStorage.setItem waits until the test releases it (simulates a slow disk).
+let mockHoldWrites = false;
+const mockHeldWrites: (() => void)[] = [];
 let backHandlers: (() => boolean)[] = [];
 let appStateHandlers: ((state: string) => void)[] = [];
 
@@ -86,6 +89,7 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   default: {
     getItem: async (key: string) => mockStorage.get(key) ?? null,
     setItem: async (key: string, value: string) => {
+      if (mockHoldWrites) await new Promise<void>((resolve) => mockHeldWrites.push(resolve));
       mockStorage.set(key, value);
     },
   },
@@ -189,6 +193,23 @@ async function typeNote(text: string) {
   });
 }
 
+/** Releases held storage writes one at a time, newest first, until none are left. */
+async function releaseWrites() {
+  mockHoldWrites = false;
+  for (let round = 0; round < 50; round += 1) {
+    await settle();
+    const next = mockHeldWrites.pop();
+    if (!next) {
+      await settle();
+      if (mockHeldWrites.length === 0) return;
+      continue;
+    }
+    await act(async () => {
+      next();
+    });
+  }
+}
+
 async function settle() {
   await act(async () => {
     await new Promise((resolve) => setImmediate(resolve));
@@ -200,6 +221,8 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     injectedScripts.length = 0;
     mockSyncCalls.length = 0;
     mockStorage.clear();
+    mockHoldWrites = false;
+    mockHeldWrites.length = 0;
     webOnMessage = null;
     backHandlers = [];
     appStateHandlers = [];
@@ -366,6 +389,108 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     jest.useRealTimers();
     await settle();
     expect(stored().highlights.map((item) => item.id)).toEqual(["h_second"]);
+    await rendered.unmount();
+  });
+
+  it("keeps the restored highlight and note when the removal's storage write lands after Undo", async () => {
+    seed({ notes: [savedNote] });
+    const rendered = await openReader();
+    await openHighlight("h_first");
+    mockHoldWrites = true;
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("remove-highlight"));
+    });
+    await settle();
+    // Undo is enabled while the removal's write is still on its way to disk; this undo write is not held.
+    mockHoldWrites = false;
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+    });
+    await settle();
+    await releaseWrites();
+    expect(stored().highlights).toEqual([first, second]);
+    expect(stored().notes).toEqual([savedNote]);
+    expect(mockSyncCalls).toEqual([
+      { op: "deleteHighlight", id: "h_first" },
+      { op: "putHighlight", id: "h_first" },
+      { op: "putNote", id: "h_first", body: "Narrator" },
+    ]);
+    await rendered.unmount();
+  });
+
+  it("applies remove, Undo and an edit in order while every write is slow", async () => {
+    seed({ notes: [savedNote] });
+    const rendered = await openReader();
+    await openHighlight("h_first");
+    mockHoldWrites = true;
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("remove-highlight"));
+    });
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+    });
+    await openHighlight("h_first");
+    await typeNote("Edited after Undo");
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+    });
+    await releaseWrites();
+    expect(stored().highlights).toEqual([first, second]);
+    expect(stored().notes).toEqual([expect.objectContaining({ id: "h_first", body: "Edited after Undo" })]);
+    expect(mockSyncCalls).toEqual([
+      { op: "deleteHighlight", id: "h_first" },
+      { op: "putHighlight", id: "h_first" },
+      { op: "putNote", id: "h_first", body: "Narrator" },
+      { op: "putNote", id: "h_first", body: "Edited after Undo" },
+    ]);
+    await rendered.unmount();
+  });
+
+  it("keeps both drafts when a dismissal's write is pending and another highlight is opened and switched", async () => {
+    seed({});
+    const rendered = await openReader();
+    await openHighlight("h_first");
+    mockHoldWrites = true;
+    await typeNote("First, dismissed");
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+    });
+    await openHighlight("h_second");
+    await typeNote("Second, switched away");
+    await openHighlight("h_first");
+    expect(screen.getByTestId("highlight-note-input").props.value).toBe("First, dismissed");
+    await releaseWrites();
+    expect(stored().notes.map((note) => [note.id, note.body])).toEqual([
+      ["h_first", "First, dismissed"],
+      ["h_second", "Second, switched away"],
+    ]);
+    expect(mockSyncCalls.filter((call) => call.op === "putNote")).toEqual([
+      { op: "putNote", id: "h_first", body: "First, dismissed" },
+      { op: "putNote", id: "h_second", body: "Second, switched away" },
+    ]);
+    await rendered.unmount();
+  });
+
+  it("keeps a draft saved on backgrounding while an earlier write is still pending", async () => {
+    seed({ notes: [savedNote] });
+    const rendered = await openReader();
+    await openHighlight("h_first");
+    mockHoldWrites = true;
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("remove-highlight"));
+    });
+    await openHighlight("h_second");
+    await typeNote("Saved on background");
+    await act(async () => {
+      for (const handler of appStateHandlers) handler("background");
+    });
+    await releaseWrites();
+    expect(stored().highlights.map((item) => item.id)).toEqual(["h_second"]);
+    expect(stored().notes).toEqual([expect.objectContaining({ id: "h_second", body: "Saved on background" })]);
+    expect(mockSyncCalls).toEqual([
+      { op: "deleteHighlight", id: "h_first" },
+      { op: "putNote", id: "h_second", body: "Saved on background" },
+    ]);
     await rendered.unmount();
   });
 });

@@ -127,7 +127,7 @@ export function BookReader({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const draftRef = useRef("");
-  const publishChainRef = useRef<Promise<void>>(Promise.resolve());
+  const shelfWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
     format?: string;
@@ -212,16 +212,25 @@ export function BookReader({
     for (const note of changedNotes) await controller.putNote(bookId, note);
   }
 
-  async function commit(next: BookShelf, options?: { skipSync?: boolean }) {
+  /**
+   * Runs shelf writes one after another in the order the actions happened. A slow storage write
+   * for one action can then never land after (and overwrite) a later one, and its sync changes
+   * reach the outbox in the same order, e.g. remove then Undo is always delete then put.
+   */
+  function enqueueShelfWrite(task: () => Promise<void>): Promise<void> {
+    const run = shelfWriteQueueRef.current.then(task);
+    shelfWriteQueueRef.current = run.catch(() => undefined);
+    return run;
+  }
+
+  function commit(next: BookShelf, options?: { skipSync?: boolean }): Promise<void> {
     const previous = shelfRef.current;
     shelfRef.current = next;
     setShelf(next);
-    await AsyncStorage.setItem(shelfKey(book.fingerprint), serializeShelf(next));
-    if (options?.skipSync) return;
-    // Publish in commit order, so a remove followed by Undo reaches the outbox as delete then put.
-    const run = publishChainRef.current.then(() => publishShelf(previous, next));
-    publishChainRef.current = run.catch(() => undefined);
-    await run;
+    return enqueueShelfWrite(async () => {
+      await AsyncStorage.setItem(shelfKey(book.fingerprint), serializeShelf(next));
+      if (!options?.skipSync) await publishShelf(previous, next);
+    });
   }
 
   async function persistProgress(update: Omit<BookProgress, "updatedAt">, locator?: Locator) {
@@ -278,7 +287,7 @@ export function BookReader({
     void (async () => {
       shelfRef.current = merged;
       setShelf(merged);
-      await AsyncStorage.setItem(shelfKey(book.fingerprint), serialized);
+      await enqueueShelfWrite(() => AsyncStorage.setItem(shelfKey(book.fingerprint), serialized));
       const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
       webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
     })();
