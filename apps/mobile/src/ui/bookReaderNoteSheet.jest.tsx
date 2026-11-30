@@ -6,6 +6,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../reader/shelf";
+import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import { BookReader, UNDO_REMOVE_MS } from "./BookReader";
 
 const injectedScripts: string[] = [];
@@ -23,6 +24,26 @@ interface SyncCall {
   body?: string;
 }
 const mockSyncCalls: SyncCall[] = [];
+// When true, each sync outbox call waits until the test releases it (simulates a stuck publish).
+let mockHoldPublish = false;
+const mockHeldPublishes: (() => void)[] = [];
+async function mockPublishGate() {
+  if (mockHoldPublish) await new Promise<void>((resolve) => mockHeldPublishes.push(resolve));
+}
+// Stand-in for the sync engine's note records: pulled copies are clean, local puts make them dirty.
+const mockEngineNotes = new Map<string, { note: NoteRecord; dirty: boolean }>();
+let mockExtraRemoteHighlights: HighlightRecord[] = [];
+function mockMergeShelf(shelf: BookShelf): BookShelf {
+  const notes = new Map(shelf.notes.map((note) => [note.id, note]));
+  for (const [id, record] of mockEngineNotes) {
+    if (!notes.has(id) || !record.dirty) notes.set(id, record.note);
+  }
+  const highlights = [...shelf.highlights];
+  for (const remote of mockExtraRemoteHighlights) {
+    if (!highlights.some((item) => item.id === remote.id)) highlights.push(remote);
+  }
+  return { ...shelf, highlights, notes: [...notes.values()] };
+}
 const mockSync = {
   status: {
     state: "synced",
@@ -32,21 +53,28 @@ const mockSync = {
     lastSyncedAt: null,
   },
   isPaired: true,
-  mergeShelf: (shelf: BookShelf) => shelf,
+  mergeShelf: (shelf: BookShelf) => mockMergeShelf(shelf),
   ensureBook: async () => undefined,
   openBook: async () => null,
   updatePosition: () => undefined,
   putHighlight: async (_bookId: string, highlight: HighlightRecord) => {
+    await mockPublishGate();
     mockSyncCalls.push({ op: "putHighlight", id: highlight.id });
   },
   putNote: async (_bookId: string, note: NoteRecord) => {
+    await mockPublishGate();
     mockSyncCalls.push({ op: "putNote", id: note.id, body: note.body });
+    mockEngineNotes.set(note.id, { note, dirty: true });
   },
   deleteHighlight: async (_bookId: string, id: string) => {
+    await mockPublishGate();
     mockSyncCalls.push({ op: "deleteHighlight", id });
+    mockEngineNotes.delete(id);
   },
   deleteNote: async (_bookId: string, id: string) => {
+    await mockPublishGate();
     mockSyncCalls.push({ op: "deleteNote", id });
+    mockEngineNotes.delete(id);
   },
 };
 
@@ -95,8 +123,10 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
+// null models an unpaired phone.
+let mockSyncValue: typeof mockSync | null = mockSync;
 jest.mock("../sync/SyncProvider", () => ({
-  useSync: () => mockSync,
+  useSync: () => mockSyncValue,
 }));
 
 const book: LibraryBook = {
@@ -210,6 +240,30 @@ async function releaseWrites() {
   }
 }
 
+/** Lets every held sync call through, in the order they were made, until none are left. */
+async function releasePublishes() {
+  mockHoldPublish = false;
+  for (let round = 0; round < 50; round += 1) {
+    await settle();
+    const next = mockHeldPublishes.shift();
+    if (!next) {
+      await settle();
+      if (mockHeldPublishes.length === 0) return;
+      continue;
+    }
+    await act(async () => {
+      next();
+    });
+  }
+}
+
+async function leaveToLibrary() {
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("reader-library"));
+  });
+  await settle();
+}
+
 async function settle() {
   await act(async () => {
     await new Promise((resolve) => setImmediate(resolve));
@@ -223,6 +277,12 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     mockStorage.clear();
     mockHoldWrites = false;
     mockHeldWrites.length = 0;
+    mockHoldPublish = false;
+    mockHeldPublishes.length = 0;
+    mockEngineNotes.clear();
+    mockExtraRemoteHighlights = [];
+    mockSyncValue = mockSync;
+    resetShelfWritesForTests();
     webOnMessage = null;
     backHandlers = [];
     appStateHandlers = [];
@@ -492,5 +552,153 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       { op: "putNote", id: "h_second", body: "Saved on background" },
     ]);
     await rendered.unmount();
+  });
+
+  describe("across leaving and reopening the book", () => {
+    it("keeps the newer draft when an older visit's save is still queued behind a stuck publish", async () => {
+      seed({});
+      mockHoldPublish = true;
+      let rendered = await openReader();
+      await openHighlight("h_first");
+      await typeNote("First save");
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("save-note"));
+      });
+      await settle();
+      await openHighlight("h_first");
+      await typeNote("Older draft");
+      await leaveToLibrary();
+      await rendered.unmount();
+
+      rendered = await openReader();
+      await openHighlight("h_first");
+      expect(screen.getByTestId("highlight-note-input").props.value).toBe("Older draft");
+      await typeNote("Newer draft");
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+      });
+      await settle();
+      expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Newer draft");
+
+      await releasePublishes();
+      await releaseWrites();
+      expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Newer draft");
+      expect(mockSyncCalls.filter((call) => call.op === "putNote").map((call) => call.body)).toEqual([
+        "First save",
+        "Older draft",
+        "Newer draft",
+      ]);
+      await rendered.unmount();
+    });
+
+    it("shows a save whose storage write is still pending when the book is reopened", async () => {
+      seed({});
+      let rendered = await openReader();
+      await openHighlight("h_first");
+      mockHoldWrites = true;
+      await typeNote("Not on disk yet");
+      await leaveToLibrary();
+      await rendered.unmount();
+      expect(stored().notes).toEqual([]);
+
+      rendered = await openReader();
+      await openHighlight("h_first");
+      expect(screen.getByTestId("highlight-note-input").props.value).toBe("Not on disk yet");
+      await releaseWrites();
+      expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Not on disk yet");
+      await rendered.unmount();
+    });
+
+    it("keeps saving locally while a publish never finishes", async () => {
+      seed({});
+      mockHoldPublish = true;
+      const rendered = await openReader();
+      await openHighlight("h_first");
+      await typeNote("One");
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+      });
+      await openHighlight("h_second");
+      await typeNote("Two");
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+      });
+      await settle();
+      expect(stored().notes.map((note) => [note.id, note.body])).toEqual([
+        ["h_first", "One"],
+        ["h_second", "Two"],
+      ]);
+      expect(mockSyncCalls).toEqual([]);
+      await rendered.unmount();
+    });
+
+    it("does not let a stale pulled note replace a reopened book's queued edit", async () => {
+      mockEngineNotes.set("h_first", { note: savedNote, dirty: false });
+      seed({ notes: [savedNote] });
+      mockHoldPublish = true;
+      let rendered = await openReader();
+      await openHighlight("h_first");
+      await typeNote("Edited on the phone");
+      await leaveToLibrary();
+      await rendered.unmount();
+
+      rendered = await openReader();
+      await openHighlight("h_first");
+      expect(screen.getByTestId("highlight-note-input").props.value).toBe("Edited on the phone");
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+      });
+      await releasePublishes();
+      await settle();
+      expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Edited on the phone");
+      await openHighlight("h_first");
+      expect(screen.getByTestId("highlight-note-input").props.value).toBe("Edited on the phone");
+      await rendered.unmount();
+    });
+
+    it("does not write a sync merge over the stored shelf before the book has loaded", async () => {
+      mockExtraRemoteHighlights = [highlight("h_remote", "sea", "the ")];
+      seed({ notes: [savedNote] });
+      const rendered = await openReader();
+      await settle();
+      await releaseWrites();
+      expect(stored().highlights.map((item) => item.id)).toEqual(expect.arrayContaining(["h_first", "h_second"]));
+      expect(stored().notes).toEqual([savedNote]);
+      await rendered.unmount();
+    });
+
+    it("saves locally after unpairing while an earlier visit's publish is still stuck", async () => {
+      seed({});
+      mockHoldPublish = true;
+      let rendered = await openReader();
+      await openHighlight("h_first");
+      await typeNote("Paired draft");
+      await leaveToLibrary();
+      await rendered.unmount();
+
+      mockSyncValue = null;
+      rendered = await openReader();
+      await openHighlight("h_first");
+      expect(screen.getByTestId("highlight-note-input").props.value).toBe("Paired draft");
+      await typeNote("Unpaired draft");
+      await act(async () => {
+        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
+      });
+      await releasePublishes();
+      await settle();
+      expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Unpaired draft");
+      expect(mockSyncCalls.filter((call) => call.op === "putNote").map((call) => call.body)).toEqual(["Paired draft"]);
+      await rendered.unmount();
+    });
+
+    it("saves the open draft when the reader unmounts without the header buttons", async () => {
+      seed({});
+      const rendered = await openReader();
+      await openHighlight("h_first");
+      await typeNote("Unmounted with sheet open");
+      await rendered.unmount();
+      await settle();
+      expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Unmounted with sheet open");
+    });
   });
 });

@@ -27,7 +27,8 @@ import { isTestSelectEnabled, SHOW_HIGHLIGHT_HARNESS } from "./devFlags";
 import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
-import { emptyShelf, parseShelf, serializeShelf, shelfKey } from "../reader/shelf";
+import { emptyShelf, serializeShelf } from "../reader/shelf";
+import { hasPendingPublish, onPublishDrained, queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import type { BookShelf } from "../reader/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
@@ -127,7 +128,7 @@ export function BookReader({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const draftRef = useRef("");
-  const shelfWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
     format?: string;
@@ -147,6 +148,7 @@ export function BookReader({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
+  const [publishDrains, setPublishDrains] = useState(0);
   const [location, setLocation] = useState<{ page?: number; pageCount?: number; section?: string; cfi?: string }>({});
 
   const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
@@ -213,24 +215,20 @@ export function BookReader({
   }
 
   /**
-   * Runs shelf writes one after another in the order the actions happened. A slow storage write
-   * for one action can then never land after (and overwrite) a later one, and its sync changes
-   * reach the outbox in the same order, e.g. remove then Undo is always delete then put.
+   * Shows the change at once, then queues its storage write and sync publish on the book's write
+   * queue (see shelfWrites.ts). The queue outlives this screen, so writes stay in action order
+   * even across leaving and reopening the book.
    */
-  function enqueueShelfWrite(task: () => Promise<void>): Promise<void> {
-    const run = shelfWriteQueueRef.current.then(task);
-    shelfWriteQueueRef.current = run.catch(() => undefined);
-    return run;
-  }
-
   function commit(next: BookShelf, options?: { skipSync?: boolean }): Promise<void> {
     const previous = shelfRef.current;
     shelfRef.current = next;
     setShelf(next);
-    return enqueueShelfWrite(async () => {
-      await AsyncStorage.setItem(shelfKey(book.fingerprint), serializeShelf(next));
-      if (!options?.skipSync) await publishShelf(previous, next);
-    });
+    const queued = queueShelfWrite(
+      book.fingerprint,
+      serializeShelf(next),
+      options?.skipSync ? undefined : () => publishShelf(previous, next),
+    );
+    return queued.stored;
   }
 
   async function persistProgress(update: Omit<BookProgress, "updatedAt">, locator?: Locator) {
@@ -252,8 +250,12 @@ export function BookReader({
     let cancelled = false;
     void (async () => {
       try {
-        const loaded = parseShelf(await AsyncStorage.getItem(shelfKey(book.fingerprint)));
-        const saved = syncRef.current?.mergeShelf(loaded, book.fingerprint) ?? loaded;
+        // A save from an earlier visit may still be queued; it wins over what storage has.
+        const loaded = await readShelf(book.fingerprint);
+        // Until queued changes reach the outbox, pulled copies there are stale; merge after.
+        const saved = hasPendingPublish(book.fingerprint)
+          ? loaded
+          : (syncRef.current?.mergeShelf(loaded, book.fingerprint) ?? loaded);
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
         const root = await viewerRoot();
         const encoded = await loadBase64();
@@ -261,6 +263,7 @@ export function BookReader({
         if (cancelled) return;
         bookBytesRef.current = byteLengthFromBase64(encoded);
         shelfRef.current = saved;
+        loadedRef.current = true;
         progressRef.current = progress;
         lastLocationRef.current = {};
         corpusReadyRef.current = false;
@@ -275,23 +278,31 @@ export function BookReader({
     })();
     return () => {
       cancelled = true;
+      loadedRef.current = false;
     };
   }, [book.fingerprint, book.format, loadBase64]);
+
+  // Re-run the sync merge whenever this book's queued changes have all reached the outbox.
+  useEffect(
+    () => onPublishDrained(book.fingerprint, () => setPublishDrains((count) => count + 1)),
+    [book.fingerprint],
+  );
 
   useEffect(() => {
     const controller = syncRef.current;
     if (!controller) return;
+    // Before the shelf loads, merging into the empty placeholder would write only remote records.
+    if (!loadedRef.current) return;
+    if (hasPendingPublish(book.fingerprint)) return;
     const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
     const serialized = serializeShelf(merged);
     if (serialized === serializeShelf(shelfRef.current)) return;
-    void (async () => {
-      shelfRef.current = merged;
-      setShelf(merged);
-      await enqueueShelfWrite(() => AsyncStorage.setItem(shelfKey(book.fingerprint), serialized));
-      const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
-      webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
-    })();
-  }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt]);
+    shelfRef.current = merged;
+    setShelf(merged);
+    queueShelfWrite(book.fingerprint, serialized);
+    const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
+    webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
+  }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, publishDrains, uri]);
 
   function setDraft(text: string) {
     draftRef.current = text;
@@ -371,6 +382,8 @@ export function BookReader({
 
   useEffect(() => {
     return () => {
+      // Leaving by any route (navigation, book switch) keeps the open sheet's draft.
+      flushDraftRef.current();
       if (toastTimer.current) clearTimeout(toastTimer.current);
       if (undoTimer.current) clearTimeout(undoTimer.current);
     };
