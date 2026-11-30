@@ -233,6 +233,7 @@ final class WebDocumentContainerViewController: NSViewController {
         configuration.userContentController.add(WeakScriptMessageHandler(self), name: "reader")
         let roots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? [])
         configuration.setURLSchemeHandler(LocalAssetSchemeHandler { roots }, forURLScheme: LocalAssetSchemeHandler.scheme)
+        configuration.setURLSchemeHandler(BundledAssetSchemeHandler(), forURLScheme: BundledAssetSchemeHandler.scheme)
         let initialFrame = view.bounds.width > 0 && view.bounds.height > 0 ? view.bounds : NSRect(x: 0, y: 0, width: 800, height: 600)
         let webView = ReaderWebView(frame: initialFrame, configuration: configuration)
         webView.navigationDelegate = self

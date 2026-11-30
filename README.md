@@ -121,6 +121,8 @@ The title bar subtitle is `Page N of M`, and `Page N of M — Edited` while side
 
 EPUB is a `WKWebView`, not Readium. Readium’s navigator is a large UIKit-centered stack, it does not build on Linux where the core tests run, and it wants to own the view. Reader needs Preview’s chrome (sidebar modes, contact sheet, our inspector), so the app owns the view. `ReaderCore` unzips the EPUB, reads the package and the nav or NCX, extracts text, and round-trips a CFI subset (`epubcfi(/6/<spine-step>!…)` plus character offsets). The quote, prefix, and suffix are what re-anchoring uses if the CFI goes stale. Zoom changes the font size. “Pages” are spine items.
 
+Markdown uses the same web view. Fenced ` ```mermaid ` blocks (any letter case) are drawn as diagrams by a pinned copy of Mermaid bundled in the app (`App/Reader/Resources/Mermaid/`, refreshed only with `Scripts/update-mermaid.sh`). Nothing is fetched from the network: the page's Content-Security-Policy allows inline scripts and Reader's own `reader-asset:` scheme, and Mermaid runs with `securityLevel: 'strict'`, so diagram text cannot run script or restyle the page. Diagrams follow the theme, font, and zoom, scroll sideways when they are too wide to shrink legibly, and are skipped by Read Aloud, Find, and highlights. **Source** on a diagram shows its text (with Copy); a diagram Mermaid cannot read shows its source with a one-line reason.
+
 ### Marks
 
 With focus in the document, and not in a text field:

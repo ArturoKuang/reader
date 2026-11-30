@@ -202,5 +202,29 @@ math[display="block"] {
   display: block; overflow-x: auto; padding: 0.65em 0; margin: 0.9em 0; text-align: center;
 }
 li.task-list-item > div { flex: 1; min-width: 0; }
+
+/* 8. Mermaid diagrams. The page draws them; the source block is the fallback. */
+figure.md-mermaid { position: relative; margin: 1.1em 0; min-width: 0; break-inside: avoid; }
+figure.md-mermaid > pre.md-mermaid-source { margin: 0; }
+figure.md-mermaid [hidden] { display: none !important; }
+figure.md-mermaid.is-source-shown > pre.md-mermaid-source { margin-top: 0.6em; }
+.md-mermaid-diagram {
+  overflow-x: auto; overflow-y: hidden; padding: 14px 0; border-radius: 8px;
+  -webkit-user-select: none; user-select: none;
+}
+.md-mermaid-tools { position: absolute; top: 4px; right: 4px; z-index: 1; opacity: 0; transition: opacity 0.15s; }
+figure.md-mermaid:hover > .md-mermaid-tools, .md-mermaid-tools:focus-within { opacity: 1; }
+.md-mermaid-toggle {
+  font: 11px -apple-system, sans-serif; color: var(--fg-muted); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 5px; padding: 2px 8px; cursor: pointer;
+}
+.md-mermaid-toggle::before { content: "Source"; }
+figure.md-mermaid.is-source-shown .md-mermaid-toggle::before { content: "Hide source"; }
+.md-mermaid-error { font: 12px -apple-system, sans-serif; color: var(--fg-muted); padding: 0 2px 6px; }
+.md-mermaid-error::before { content: "Diagram not rendered: " attr(data-message); }
+@media print {
+  .md-mermaid-tools { display: none; }
+  .md-mermaid-diagram { overflow: visible; }
+}
 """#
 }

@@ -11,6 +11,7 @@ Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rot
 - `nav-web-appearance` changes EPUB and Markdown theme, font family, line spacing, margins, and justification, plus macOS light/dark appearance.
 - `nav-split-panes` splits the window side-by-side or stacked, moves focus between panes, and closes an individual pane without closing the window.
 - `nav-markdown-live-reload` updates an open Markdown document in place when the source file changes on disk.
+- `nav-markdown-mermaid` draws ` ```mermaid ` fences as SVG diagrams (bundled Mermaid, offline), falls back to the source with a notice on bad syntax, and redraws on theme change and live reload. Probe with `$RV web 'selector:figure.md-mermaid[data-mermaid="rendered"]'` (and `="error"`); the SVG lives in the `.md-mermaid-diagram` shadow root, so `bodyText` and Find do not see diagram labels. Hosted proof: `Scripts/apptest.sh -only-testing:ReaderAppTests/MarkdownMermaidTests`.
 
 ## How to get to it (user POV)
 
