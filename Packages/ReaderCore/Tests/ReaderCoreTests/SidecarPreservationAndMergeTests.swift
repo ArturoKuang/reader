@@ -462,4 +462,85 @@ final class SidecarPreservationAndMergeTests: XCTestCase {
         let reloaded = try JSONDecoder().decode(ViewState.self, from: try fs.read(Paths.join(dir, "state.json")))
         XCTAssertEqual(reloaded, result.savedState)
     }
+
+    func testDamagedBlocksPreserveTrailingWhitespaceLinesMixedEndingsAndEOFVerbatim() throws {
+        // 1. Notes: QA reproduction — damaged note ending in a CRLF line containing a space and tab (" \t\r\n"),
+        // plus mixed endings (\r\n, \n, \r) and EOF with no trailing newline.
+        let damagedNoteCRLFWhitespace = "## p. 3 · Chapter 1\r\n<!-- reader {\"id\":\"n_ws\", broken -->\r\n> quoted line\n\r\nBody line 1\rBody line 2\r\n \t\r\n"
+        let notesWithTrailingWS = "---\r\nreader: notes\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Notes · essay\r\n\r\n"
+            + damagedNoteCRLFWhitespace
+            + "\r\n## p. 4\r\n<!-- reader {\"id\":\"n_good\",\"page\":4,\"prefix\":\"\",\"quote\":\"ok\",\"suffix\":\"\"} -->\r\n> ok\r\n\r\nValid.\r\n"
+        var notesDoc = NotesDocument.parse(notesWithTrailingWS)
+        XCTAssertEqual(notesDoc.notes.map(\.id), ["n_good"])
+        XCTAssertEqual(notesDoc.warnings.count, 1)
+        notesDoc.notes[0].body = "Edited."
+        let notesRendered = notesDoc.render()
+        XCTAssertTrue(notesRendered.contains(damagedNoteCRLFWhitespace), "Damaged note trailing space+tab CRLF line and mixed endings were altered:\n\(notesRendered.debugDescription)")
+        XCTAssertEqual(NotesDocument.parse(notesRendered).render(), notesRendered, "Notes round-trip must be idempotent")
+
+        // Notes at EOF with no trailing newline (ending in space+tab without line break).
+        let damagedNoteEOFNoNewline = "## p. 5\r\n<!-- reader {\"id\":\"n_eof\", broken -->\r\n> eof quote\n\nBody\r\n \t"
+        let notesEOFInput = "---\nreader: notes\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Notes · essay\n\n" + damagedNoteEOFNoNewline
+        let notesEOFDoc = NotesDocument.parse(notesEOFInput)
+        let notesEOFRendered = notesEOFDoc.render()
+        XCTAssertTrue(notesEOFRendered.hasSuffix(damagedNoteEOFNoNewline), "Damaged note at EOF without trailing newline lost bytes:\n\(notesEOFRendered.debugDescription)")
+        XCTAssertEqual(NotesDocument.parse(notesEOFRendered).render(), notesEOFRendered)
+
+        // 2. Highlights: trailing space+tab CRLF line, mixed endings, and EOF without newline.
+        let damagedHighlightWS = "## p. 4\r\n<!-- reader {\"id\":\"h_ws\", bad -->\n> mixed quote\r\n \t\r\n"
+        let damagedHighlightInvalidColorWS = "## p. 5\r\n<!-- reader {\"color\":99,\"id\":\"h_col\",\"page\":5,\"prefix\":\"\",\"quote\":\"bad color\",\"suffix\":\"\"} -->\r> bad color\n   \r\n"
+        let highlightsInput = "---\r\nreader: highlights\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Highlights · essay\r\n\r\n"
+            + damagedHighlightWS + "\r\n" + damagedHighlightInvalidColorWS
+        let highlightsDoc = HighlightsDocument.parse(highlightsInput)
+        let highlightsRendered = highlightsDoc.render()
+        XCTAssertTrue(highlightsRendered.contains(damagedHighlightWS), "Damaged highlight trailing space+tab CRLF lost:\n\(highlightsRendered.debugDescription)")
+        XCTAssertTrue(highlightsRendered.contains(damagedHighlightInvalidColorWS), "Invalid-color highlight trailing whitespace + mixed endings lost:\n\(highlightsRendered.debugDescription)")
+        XCTAssertEqual(HighlightsDocument.parse(highlightsRendered).render(), highlightsRendered)
+
+        let damagedHighlightEOF = "## p. 6\r\n<!-- reader {\"id\":\"h_eof\", bad -->\n> eof hl\r\n \t"
+        let highlightsEOFInput = "---\nreader: highlights\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Highlights · essay\n\n" + damagedHighlightEOF
+        let highlightsEOFRendered = HighlightsDocument.parse(highlightsEOFInput).render()
+        XCTAssertTrue(highlightsEOFRendered.hasSuffix(damagedHighlightEOF), "Damaged highlight at EOF without newline lost bytes:\n\(highlightsEOFRendered.debugDescription)")
+        XCTAssertEqual(HighlightsDocument.parse(highlightsEOFRendered).render(), highlightsEOFRendered)
+
+        // 3. Words: damaged word section + damaged word sighting with trailing space+tab CRLF, mixed endings, and EOF.
+        let damagedSightingWS = "- p. 2 — \"kept ws\"\r\n  <!-- reader {bad sighting -->\n \t\r\n"
+        let damagedWordWS = "## laconic\r\n<!-- reader {bad word -->\nLine A\rLine B\r\n \t\r\n"
+        let damagedWordEOF = "## terse\r\n<!-- reader {bad eof -->\nBrief.\r\n \t"
+        let wordsInput = "---\r\nreader: words\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Words · essay\r\n\r\n## lucid\r\n<!-- reader {\"id\":\"w_lucid\",\"learned\":false} -->\r\nClear.\r\n\r\n"
+            + damagedSightingWS + "\r\n" + damagedWordWS + "\r\n" + damagedWordEOF
+        let wordsDoc = WordsDocument.parse(wordsInput)
+        let wordsRendered = wordsDoc.render()
+        XCTAssertTrue(wordsRendered.contains(damagedSightingWS), "Damaged word sighting trailing space+tab CRLF lost:\n\(wordsRendered.debugDescription)")
+        XCTAssertTrue(wordsRendered.contains(damagedWordWS), "Damaged word section trailing space+tab CRLF + mixed endings lost:\n\(wordsRendered.debugDescription)")
+        XCTAssertTrue(wordsRendered.hasSuffix(damagedWordEOF), "Damaged word at EOF without newline lost bytes:\n\(wordsRendered.debugDescription)")
+        XCTAssertEqual(WordsDocument.parse(wordsRendered).render(), wordsRendered)
+
+        // 4. Marks: damaged mark section with trailing space+tab CRLF, mixed endings, and EOF without newline.
+        let damagedMarkWS = "## x\r\n<!-- reader {\"symbol\":\"x\", bad -->\n> mixed mark\r\n \t\r\n"
+        let damagedMarkEOF = "## y\r\n<!-- reader {\"symbol\":\"y\", bad -->\r> eof mark\r\n \t"
+        let marksInput = "---\r\nreader: marks\r\nversion: 1\r\ndocument: essay.pdf\r\nfingerprint: sha256:abc\r\n---\r\n\r\n# Marks · essay\r\n\r\n"
+            + damagedMarkWS + "\r\n" + damagedMarkEOF
+        let marksDoc = MarksDocument.parse(marksInput, forcedScope: .local)
+        let marksRendered = marksDoc.render()
+        XCTAssertTrue(marksRendered.contains(damagedMarkWS), "Damaged mark trailing space+tab CRLF + mixed endings lost:\n\(marksRendered.debugDescription)")
+        XCTAssertTrue(marksRendered.hasSuffix(damagedMarkEOF), "Damaged mark at EOF without newline lost bytes:\n\(marksRendered.debugDescription)")
+        // Ensure CRLF-terminated preserved blocks do not get a spurious extra LF appended before the next section.
+        XCTAssertTrue(marksRendered.contains(damagedMarkWS + "\n" + damagedMarkEOF), "Spurious extra newline inserted after CRLF block:\n\(marksRendered.debugDescription)")
+        XCTAssertEqual(MarksDocument.parse(marksRendered, forcedScope: .local).render(), marksRendered)
+
+        // 5. Neighbouring edge cases: heading-less damaged block with CRLF space+tab, empty line before
+        // trailing space+tab in notes, and arbitrary damaged highlight text with trailing space+tab.
+        let headinglessNote = "Handwritten heading-less\r\n\r\n \t\r\n"
+        let notesHeadinglessInput = "---\nreader: notes\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Notes · essay\n\n" + headinglessNote
+        let notesHeadinglessRendered = NotesDocument.parse(notesHeadinglessInput).render()
+        XCTAssertTrue(notesHeadinglessRendered.contains(headinglessNote), "Heading-less damaged note with empty line + space+tab CRLF lost:\n\(notesHeadinglessRendered.debugDescription)")
+        XCTAssertEqual(NotesDocument.parse(notesHeadinglessRendered).render(), notesHeadinglessRendered)
+
+        let arbitraryHighlight = "## p. 9\r\nRandom hand-written text\n \t\r\n"
+        let arbitraryHighlightInput = "---\nreader: highlights\nversion: 1\ndocument: essay.pdf\nfingerprint: sha256:abc\n---\n\n# Highlights · essay\n\n" + arbitraryHighlight
+        let arbitraryHighlightRendered = HighlightsDocument.parse(arbitraryHighlightInput).render()
+        XCTAssertTrue(arbitraryHighlightRendered.contains(arbitraryHighlight), "Arbitrary damaged highlight with trailing space+tab CRLF lost:\n\(arbitraryHighlightRendered.debugDescription)")
+        XCTAssertEqual(HighlightsDocument.parse(arbitraryHighlightRendered).render(), arbitraryHighlightRendered)
+    }
 }

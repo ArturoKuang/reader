@@ -75,30 +75,48 @@ enum MarkdownText {
         return (matter, rawBody.map(\.text), warnings)
     }
 
-    static func trimBlankRawEdges(_ lines: [RawLine]) -> [RawLine] {
+    /// Trims only truly empty (`text.isEmpty`) structural separator lines at the start and end.
+    /// Lines containing spaces, tabs, or any other characters are never trimmed.
+    static func trimEmptyRawEdges(_ lines: [RawLine]) -> [RawLine] {
         var result = lines
-        while result.first?.text.trimmingCharacters(in: .whitespaces).isEmpty == true {
+        while let first = result.first, first.text.isEmpty {
             result.removeFirst()
         }
-        while result.last?.text.trimmingCharacters(in: .whitespaces).isEmpty == true {
+        while let last = result.last, last.text.isEmpty {
             result.removeLast()
         }
         return result
     }
 
+    /// Reconstructs the original byte range (exact text and line endings) verbatim.
     static func joinRawPreservingEndings(_ lines: [RawLine]) -> String {
-        let trimmed = trimBlankRawEdges(lines)
+        let trimmed = trimEmptyRawEdges(lines)
         guard !trimmed.isEmpty else { return "" }
         var out = ""
-        for (offset, line) in trimmed.enumerated() {
+        for line in trimmed {
             out += line.text
-            if offset < trimmed.count - 1 {
-                out += line.lineEnding.isEmpty ? "\n" : line.lineEnding
-            } else if line.lineEnding == "\r\n" || line.lineEnding == "\r" {
-                out += line.lineEnding
-            }
+            out += line.lineEnding
         }
         return out
+    }
+
+    /// Consumes trailing lines belonging to a damaged block that contain horizontal whitespace
+    /// (such as `" \t\r\n"`), including any intermediate truly-empty lines before them, without
+    /// consuming trailing truly-empty separator lines that precede another block or EOF.
+    static func consumeTrailingWhitespaceOnlyLines(_ body: [String], index: inout Int) {
+        while index < body.count {
+            var peek = index
+            while peek < body.count, body[peek].isEmpty {
+                peek += 1
+            }
+            if peek < body.count,
+               !body[peek].isEmpty,
+               body[peek].trimmingCharacters(in: .whitespaces).isEmpty {
+                index = peek + 1
+            } else {
+                break
+            }
+        }
     }
 
     static func normalizedHeadingEnding(_ ending: String) -> String {
@@ -106,7 +124,8 @@ enum MarkdownText {
     }
 
     static func endsWithLineBreak(_ text: String) -> Bool {
-        text.hasSuffix("\n") || text.hasSuffix("\r")
+        guard let last = text.unicodeScalars.last else { return false }
+        return last == "\n" || last == "\r"
     }
 
     static func renderFrontMatter(_ matter: FrontMatter) -> String {
@@ -286,7 +305,7 @@ public struct NotesDocument: Equatable, Sendable {
             consumedQuote = true
             index += 1
         }
-        if consumedQuote, index < body.count, body[index].trimmingCharacters(in: .whitespaces).isEmpty {
+        if consumedQuote, index < body.count, body[index].isEmpty {
             index += 1
         }
         while index < body.count {
@@ -295,9 +314,9 @@ public struct NotesDocument: Equatable, Sendable {
             if next.hasPrefix("## ") || next.hasPrefix("# ") || trimmed.hasPrefix("<!--") {
                 break
             }
-            if trimmed.isEmpty {
+            if next.isEmpty {
                 var peek = index + 1
-                while peek < body.count, body[peek].trimmingCharacters(in: .whitespaces).isEmpty {
+                while peek < body.count, body[peek].isEmpty {
                     peek += 1
                 }
                 if peek >= body.count
@@ -315,15 +334,18 @@ public struct NotesDocument: Equatable, Sendable {
     public func render() -> String {
         var out = MarkdownText.renderFrontMatter(frontMatter.withKind("notes"))
         out += "\n\n# Notes · \(frontMatter.displayTitle)\n"
-        for block in preservedBlocks where block.heading == nil {
-            out += "\n" + block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
-        }
+        let headingless = preservedBlocks.filter { $0.heading == nil }
+        let headed = preservedBlocks.filter { $0.heading != nil }
         let sorted = notes.sorted { lhs, rhs in
             let lp = lhs.page ?? Int.max
             let rp = rhs.page ?? Int.max
             if lp != rp { return lp < rp }
             return lhs.id < rhs.id
+        }
+        for (idx, block) in headingless.enumerated() {
+            out += "\n" + block.raw
+            let hasMore = idx < headingless.count - 1 || !sorted.isEmpty || !headed.isEmpty
+            if hasMore && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         for note in sorted {
             out += "\n## \(MarkdownText.headingLocation(page: note.page, section: note.section))\n"
@@ -334,9 +356,9 @@ public struct NotesDocument: Equatable, Sendable {
                 if !note.body.hasSuffix("\n") { out += "\n" }
             }
         }
-        for block in preservedBlocks where block.heading != nil {
+        for (idx, block) in headed.enumerated() {
             out += "\n" + block.heading! + block.headingEnding + block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
+            if idx < headed.count - 1 && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         return out
     }
@@ -445,21 +467,24 @@ public struct HighlightsDocument: Equatable, Sendable {
                     while index < body.count, body[index].hasPrefix(">") {
                         index += 1
                     }
+                    MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
                 } else if line.hasPrefix(">") {
                     extra.append("Ignored a highlight block with no reader anchor.")
                     while index < body.count, body[index].hasPrefix(">") {
                         index += 1
                     }
+                    MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
                 } else {
                     extra.append("Ignored a highlight block with no reader anchor.")
                     while index < body.count {
                         let next = body[index]
                         let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
-                        if nextTrimmed.isEmpty || next.hasPrefix("# ") || next.hasPrefix("## ") || next.hasPrefix(">") || nextTrimmed.hasPrefix("<!--") {
+                        if next.isEmpty || next.hasPrefix("# ") || next.hasPrefix("## ") || next.hasPrefix(">") || nextTrimmed.hasPrefix("<!--") {
                             break
                         }
                         index += 1
                     }
+                    MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
                 }
                 let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[start..<index]))
                 if !raw.isEmpty {
@@ -478,6 +503,7 @@ public struct HighlightsDocument: Equatable, Sendable {
             }
             guard let color = object["color"]?.int, HighlightPalette.isValid(color) else {
                 extra.append("Ignored a highlight with a missing or invalid color.")
+                MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
                 let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[commentStart..<index]))
                 if !raw.isEmpty {
                     preserved.append(PreservedSidecarBlock(heading: currentHeadingLine, raw: raw, headingEnding: currentHeadingEnding))
@@ -493,15 +519,18 @@ public struct HighlightsDocument: Equatable, Sendable {
     public func render() -> String {
         var out = MarkdownText.renderFrontMatter(frontMatter.withKind("highlights"))
         out += "\n\n# Highlights · \(frontMatter.displayTitle)\n"
-        for block in preservedBlocks where block.heading == nil {
-            out += "\n" + block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
-        }
+        let headingless = preservedBlocks.filter { $0.heading == nil }
+        let headed = preservedBlocks.filter { $0.heading != nil }
         let sorted = highlights.sorted { lhs, rhs in
             let lp = lhs.page ?? Int.max
             let rp = rhs.page ?? Int.max
             if lp != rp { return lp < rp }
             return lhs.id < rhs.id
+        }
+        for (idx, block) in headingless.enumerated() {
+            out += "\n" + block.raw
+            let hasMore = idx < headingless.count - 1 || !sorted.isEmpty || !headed.isEmpty
+            if hasMore && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         var lastHeading: String?
         for highlight in sorted {
@@ -514,7 +543,7 @@ public struct HighlightsDocument: Equatable, Sendable {
             out += ReaderComment.render(Self.json(highlight)) + "\n"
             out += MarkdownText.blockquote(highlight.quote) + "\n"
         }
-        for block in preservedBlocks where block.heading != nil {
+        for (idx, block) in headed.enumerated() {
             let headingLine = block.heading!
             if headingLine != lastHeading {
                 out += "\n\(headingLine)\(block.headingEnding)"
@@ -523,7 +552,7 @@ public struct HighlightsDocument: Equatable, Sendable {
                 out += "\n"
             }
             out += block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
+            if idx < headed.count - 1 && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         return out
     }
@@ -634,17 +663,20 @@ public struct WordsDocument: Equatable, Sendable {
     public func render() -> String {
         var out = MarkdownText.renderFrontMatter(frontMatter.withKind("words"))
         out += "\n\n# Words · \(frontMatter.displayTitle)\n"
-        for block in preservedBlocks where block.heading == nil {
-            out += "\n" + block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
-        }
+        let headingless = preservedBlocks.filter { $0.heading == nil }
+        let headed = preservedBlocks.filter { $0.heading != nil }
         let sorted = words.sorted { lhs, rhs in
             let lp = lhs.lookups.first?.page ?? Int.max
             let rp = rhs.lookups.first?.page ?? Int.max
             if lp != rp { return lp < rp }
             return lhs.word.localizedCaseInsensitiveCompare(rhs.word) == .orderedAscending
         }
-        for word in sorted {
+        for (idx, block) in headingless.enumerated() {
+            out += "\n" + block.raw
+            let hasMore = idx < headingless.count - 1 || !sorted.isEmpty || !headed.isEmpty
+            if hasMore && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
+        }
+        for (wordIdx, word) in sorted.enumerated() {
             out += "\n## \(word.word)\n"
             out += ReaderComment.render(Self.metaJSON(word)) + "\n"
             out += word.definition.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
@@ -657,17 +689,18 @@ public struct WordsDocument: Equatable, Sendable {
                 out += "  " + ReaderComment.render(Self.lookupJSON(lookup)) + "\n"
             }
             if let extras = preservedSightings[word.id] {
-                for raw in extras {
+                for (sightingIdx, raw) in extras.enumerated() {
                     out += "\n" + raw
-                    if !MarkdownText.endsWithLineBreak(raw) { out += "\n" }
+                    let hasMore = sightingIdx < extras.count - 1 || wordIdx < sorted.count - 1 || !headed.isEmpty
+                    if hasMore && !MarkdownText.endsWithLineBreak(raw) { out += "\n" }
                 }
             }
         }
-        for block in preservedBlocks where block.heading != nil {
+        for (idx, block) in headed.enumerated() {
             out += "\n" + block.heading! + block.headingEnding
             if !block.raw.isEmpty {
                 out += block.raw
-                if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
+                if idx < headed.count - 1 && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
             }
         }
         return out
@@ -732,6 +765,7 @@ public struct WordsDocument: Equatable, Sendable {
                 if peek < lines.count, lines[peek].trimmingCharacters(in: .whitespaces).hasPrefix("<!--") {
                     index = peek + 1
                 }
+                MarkdownText.consumeTrailingWhitespaceOnlyLines(lines, index: &index)
                 let raw = MarkdownText.joinRawPreservingEndings(Array(rawLines[start..<index]))
                 if !raw.isEmpty {
                     preservedSightings.append(raw)
@@ -740,8 +774,12 @@ public struct WordsDocument: Equatable, Sendable {
             }
             if trimmed.hasPrefix("<!--") {
                 if meta != nil {
+                    let start = index
                     warnings.append("Ignored a malformed reader anchor in \(word).")
-                    preservedSightings.append(MarkdownText.joinRawPreservingEndings([rawLines[index]]))
+                    index += 1
+                    MarkdownText.consumeTrailingWhitespaceOnlyLines(lines, index: &index)
+                    preservedSightings.append(MarkdownText.joinRawPreservingEndings(Array(rawLines[start..<index])))
+                    continue
                 }
                 index += 1
                 continue
@@ -956,7 +994,7 @@ public struct MarksDocument: Equatable, Sendable {
         var sectionHeading: String?
         var sectionHeadingEnding = "\n"
         var sectionRawLines: [MarkdownText.RawLine] = []
-        var sectionInvalidLines: [MarkdownText.RawLine] = []
+        var sectionInvalidBlocks: [[MarkdownText.RawLine]] = []
         var sectionHasMark = false
         var sectionWarned = false
         var sectionHasNonBlank = false
@@ -971,13 +1009,16 @@ public struct MarksDocument: Equatable, Sendable {
                 if !raw.isEmpty {
                     preserved.append(PreservedSidecarBlock(heading: sectionHeading, raw: raw, headingEnding: sectionHeadingEnding))
                 }
-            } else if !sectionInvalidLines.isEmpty {
-                for rawLine in sectionInvalidLines {
-                    preserved.append(PreservedSidecarBlock(
-                        heading: sectionHeading,
-                        raw: MarkdownText.joinRawPreservingEndings([rawLine]),
-                        headingEnding: sectionHeadingEnding
-                    ))
+            } else if !sectionInvalidBlocks.isEmpty {
+                for rawLines in sectionInvalidBlocks {
+                    let raw = MarkdownText.joinRawPreservingEndings(rawLines)
+                    if !raw.isEmpty {
+                        preserved.append(PreservedSidecarBlock(
+                            heading: sectionHeading,
+                            raw: raw,
+                            headingEnding: sectionHeadingEnding
+                        ))
+                    }
                 }
             }
         }
@@ -993,7 +1034,7 @@ public struct MarksDocument: Equatable, Sendable {
                 sectionHeading = line
                 sectionHeadingEnding = MarkdownText.normalizedHeadingEnding(rawLine.lineEnding)
                 sectionRawLines = []
-                sectionInvalidLines = []
+                sectionInvalidBlocks = []
                 sectionHasMark = false
                 sectionWarned = false
                 sectionHasNonBlank = false
@@ -1013,13 +1054,19 @@ public struct MarksDocument: Equatable, Sendable {
                 guard let symbol = object["symbol"]?.string, !symbol.isEmpty else {
                     extra.append("Ignored a mark with no symbol.")
                     sectionWarned = true
-                    if inSection {
-                        sectionRawLines.append(rawLine)
-                        sectionInvalidLines.append(rawLine)
-                    } else {
-                        preserved.append(PreservedSidecarBlock(heading: nil, raw: MarkdownText.joinRawPreservingEndings([rawLine])))
-                    }
+                    let start = index
                     index += 1
+                    MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
+                    let slice = Array(rawBody[start..<index])
+                    if inSection {
+                        sectionRawLines.append(contentsOf: slice)
+                        sectionInvalidBlocks.append(slice)
+                    } else {
+                        let raw = MarkdownText.joinRawPreservingEndings(slice)
+                        if !raw.isEmpty {
+                            preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
+                        }
+                    }
                     continue
                 }
                 let scope = forcedScope ?? (object["scope"]?.string == "global" ? .global : MarkScope.forSymbol(symbol))
@@ -1053,13 +1100,19 @@ public struct MarksDocument: Equatable, Sendable {
             if trimmed.hasPrefix("<!--") {
                 extra.append("Ignored a mark block with no readable reader anchor.")
                 sectionWarned = true
-                if inSection {
-                    sectionRawLines.append(rawLine)
-                    sectionInvalidLines.append(rawLine)
-                } else {
-                    preserved.append(PreservedSidecarBlock(heading: nil, raw: MarkdownText.joinRawPreservingEndings([rawLine])))
-                }
+                let start = index
                 index += 1
+                MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
+                let slice = Array(rawBody[start..<index])
+                if inSection {
+                    sectionRawLines.append(contentsOf: slice)
+                    sectionInvalidBlocks.append(slice)
+                } else {
+                    let raw = MarkdownText.joinRawPreservingEndings(slice)
+                    if !raw.isEmpty {
+                        preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
+                    }
+                }
                 continue
             }
             if inSection {
@@ -1072,11 +1125,12 @@ public struct MarksDocument: Equatable, Sendable {
                 while index < body.count {
                     let next = body[index]
                     let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
-                    if nextTrimmed.isEmpty || next.hasPrefix("# ") || next.hasPrefix("## ") || nextTrimmed.hasPrefix("<!--") {
+                    if next.isEmpty || next.hasPrefix("# ") || next.hasPrefix("## ") || nextTrimmed.hasPrefix("<!--") {
                         break
                     }
                     index += 1
                 }
+                MarkdownText.consumeTrailingWhitespaceOnlyLines(body, index: &index)
                 let raw = MarkdownText.joinRawPreservingEndings(Array(rawBody[start..<index]))
                 if !raw.isEmpty {
                     preserved.append(PreservedSidecarBlock(heading: nil, raw: raw))
@@ -1092,11 +1146,14 @@ public struct MarksDocument: Equatable, Sendable {
         var out = MarkdownText.renderFrontMatter(frontMatter.withKind("marks"))
         let title = frontMatter.document == "global" ? "All books" : frontMatter.displayTitle
         out += "\n\n# Marks · \(title)\n"
-        for block in preservedBlocks where block.heading == nil {
-            out += "\n" + block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
-        }
+        let headingless = preservedBlocks.filter { $0.heading == nil }
+        let headed = preservedBlocks.filter { $0.heading != nil }
         let sorted = marks.sorted { $0.symbol < $1.symbol }
+        for (idx, block) in headingless.enumerated() {
+            out += "\n" + block.raw
+            let hasMore = idx < headingless.count - 1 || !sorted.isEmpty || !headed.isEmpty
+            if hasMore && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
+        }
         for mark in sorted {
             out += "\n## \(mark.symbol)\n"
             out += ReaderComment.render(Self.json(mark)) + "\n"
@@ -1105,9 +1162,9 @@ public struct MarksDocument: Equatable, Sendable {
             }
             out += "\n\(MarkdownText.headingLocation(page: mark.position.page, section: mark.position.section))\n"
         }
-        for block in preservedBlocks where block.heading != nil {
+        for (idx, block) in headed.enumerated() {
             out += "\n" + block.heading! + block.headingEnding + block.raw
-            if !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
+            if idx < headed.count - 1 && !MarkdownText.endsWithLineBreak(block.raw) { out += "\n" }
         }
         return out
     }
