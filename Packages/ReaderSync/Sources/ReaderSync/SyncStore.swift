@@ -35,6 +35,9 @@ public struct LocalRecordState: Sendable {
     public var deleted: Bool
     public var payloadJSON: Data?
     public var pendingProjection: Bool
+    public var projectedVersion: Int?
+    public var projectedDeleted: Bool?
+    public var projectedPayloadJSON: Data?
 
     public init(
         bookId: String,
@@ -44,7 +47,10 @@ public struct LocalRecordState: Sendable {
         dirty: Bool,
         deleted: Bool,
         payloadJSON: Data?,
-        pendingProjection: Bool = false
+        pendingProjection: Bool = false,
+        projectedVersion: Int? = nil,
+        projectedDeleted: Bool? = nil,
+        projectedPayloadJSON: Data? = nil
     ) {
         self.bookId = bookId
         self.kind = kind
@@ -54,6 +60,9 @@ public struct LocalRecordState: Sendable {
         self.deleted = deleted
         self.payloadJSON = payloadJSON
         self.pendingProjection = pendingProjection
+        self.projectedVersion = projectedVersion
+        self.projectedDeleted = projectedDeleted
+        self.projectedPayloadJSON = projectedPayloadJSON
     }
 }
 
@@ -111,6 +120,9 @@ public final class SyncStore: @unchecked Sendable {
             seq INTEGER,
             device_id TEXT,
             pending_projection INTEGER NOT NULL DEFAULT 0,
+            projected_version INTEGER,
+            projected_deleted INTEGER,
+            projected_payload TEXT,
             PRIMARY KEY (book_id, kind, id)
         );
         """)
@@ -166,6 +178,15 @@ public final class SyncStore: @unchecked Sendable {
         }
         if !recordColumns.contains("pending_projection") {
             try exec("ALTER TABLE records ADD COLUMN pending_projection INTEGER NOT NULL DEFAULT 0;")
+        }
+        if !recordColumns.contains("projected_version") {
+            try exec("ALTER TABLE records ADD COLUMN projected_version INTEGER;")
+        }
+        if !recordColumns.contains("projected_deleted") {
+            try exec("ALTER TABLE records ADD COLUMN projected_deleted INTEGER;")
+        }
+        if !recordColumns.contains("projected_payload") {
+            try exec("ALTER TABLE records ADD COLUMN projected_payload TEXT;")
         }
         let bookColumns = tableColumns("books")
         if !bookColumns.contains("file_path") {
@@ -276,18 +297,16 @@ public final class SyncStore: @unchecked Sendable {
         withLock {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
-            let sql = "SELECT server_version, dirty, deleted, payload, pending_projection FROM records WHERE book_id = ?1 AND kind = ?2 AND id = ?3;"
+            let sql = "SELECT server_version, dirty, deleted, payload, pending_projection, projected_version, projected_deleted, projected_payload FROM records WHERE book_id = ?1 AND kind = ?2 AND id = ?3;"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
             sqlite3_bind_text(statement, 1, bookId, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(statement, 2, kind.rawValue, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(statement, 3, recordId, -1, SQLITE_TRANSIENT)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            let payload: Data?
-            if let pointer = sqlite3_column_text(statement, 3) {
-                payload = String(cString: pointer).data(using: .utf8)
-            } else {
-                payload = nil
-            }
+            let payload: Data? = sqlite3_column_text(statement, 3).map { Data(String(cString: $0).utf8) }
+            let projectedVersion: Int? = sqlite3_column_type(statement, 5) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 5))
+            let projectedDeleted: Bool? = sqlite3_column_type(statement, 6) == SQLITE_NULL ? nil : (sqlite3_column_int(statement, 6) != 0)
+            let projectedPayload: Data? = sqlite3_column_text(statement, 7).map { Data(String(cString: $0).utf8) }
             return LocalRecordState(
                 bookId: bookId,
                 kind: kind,
@@ -296,7 +315,10 @@ public final class SyncStore: @unchecked Sendable {
                 dirty: sqlite3_column_int(statement, 1) != 0,
                 deleted: sqlite3_column_int(statement, 2) != 0,
                 payloadJSON: payload,
-                pendingProjection: sqlite3_column_int(statement, 4) != 0
+                pendingProjection: sqlite3_column_int(statement, 4) != 0,
+                projectedVersion: projectedVersion,
+                projectedDeleted: projectedDeleted,
+                projectedPayloadJSON: projectedPayload
             )
         }
     }
@@ -305,7 +327,7 @@ public final class SyncStore: @unchecked Sendable {
         withLock {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
-            let sql = "SELECT kind, id, server_version, dirty, deleted, payload, pending_projection FROM records WHERE book_id = ?1;"
+            let sql = "SELECT kind, id, server_version, dirty, deleted, payload, pending_projection, projected_version, projected_deleted, projected_payload FROM records WHERE book_id = ?1;"
             guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
             sqlite3_bind_text(statement, 1, bookId, -1, SQLITE_TRANSIENT)
             var result: [LocalRecordState] = []
@@ -313,12 +335,10 @@ public final class SyncStore: @unchecked Sendable {
                 guard let kindPtr = sqlite3_column_text(statement, 0),
                       let kind = RecordKind(rawValue: String(cString: kindPtr)),
                       let idPtr = sqlite3_column_text(statement, 1) else { continue }
-                let payload: Data?
-                if let pointer = sqlite3_column_text(statement, 5) {
-                    payload = String(cString: pointer).data(using: .utf8)
-                } else {
-                    payload = nil
-                }
+                let payload: Data? = sqlite3_column_text(statement, 5).map { Data(String(cString: $0).utf8) }
+                let projectedVersion: Int? = sqlite3_column_type(statement, 7) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 7))
+                let projectedDeleted: Bool? = sqlite3_column_type(statement, 8) == SQLITE_NULL ? nil : (sqlite3_column_int(statement, 8) != 0)
+                let projectedPayload: Data? = sqlite3_column_text(statement, 9).map { Data(String(cString: $0).utf8) }
                 result.append(LocalRecordState(
                     bookId: bookId,
                     kind: kind,
@@ -327,7 +347,10 @@ public final class SyncStore: @unchecked Sendable {
                     dirty: sqlite3_column_int(statement, 3) != 0,
                     deleted: sqlite3_column_int(statement, 4) != 0,
                     payloadJSON: payload,
-                    pendingProjection: sqlite3_column_int(statement, 6) != 0
+                    pendingProjection: sqlite3_column_int(statement, 6) != 0,
+                    projectedVersion: projectedVersion,
+                    projectedDeleted: projectedDeleted,
+                    projectedPayloadJSON: projectedPayload
                 ))
             }
             return result
@@ -337,16 +360,20 @@ public final class SyncStore: @unchecked Sendable {
     public func upsertRecord(_ state: LocalRecordState) {
         withLock {
             let payload = state.payloadJSON.flatMap { String(data: $0, encoding: .utf8) }
+            let projectedPayload = state.projectedPayloadJSON.flatMap { String(data: $0, encoding: .utf8) }
             try? exec(
                 """
-                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, pending_projection)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, pending_projection, projected_version, projected_deleted, projected_payload)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                 ON CONFLICT(book_id, kind, id) DO UPDATE SET
                     server_version = excluded.server_version,
                     dirty = excluded.dirty,
                     deleted = excluded.deleted,
                     payload = excluded.payload,
-                    pending_projection = excluded.pending_projection;
+                    pending_projection = excluded.pending_projection,
+                    projected_version = excluded.projected_version,
+                    projected_deleted = excluded.projected_deleted,
+                    projected_payload = excluded.projected_payload;
                 """,
                 binds: [
                     valueParam(state.bookId),
@@ -357,6 +384,9 @@ public final class SyncStore: @unchecked Sendable {
                     .int(state.deleted ? 1 : 0),
                     payload.map { .text($0) } ?? .null,
                     .int(state.pendingProjection ? 1 : 0),
+                    state.projectedVersion.map { .int($0) } ?? .null,
+                    state.projectedDeleted.map { .int($0 ? 1 : 0) } ?? .null,
+                    projectedPayload.map { .text($0) } ?? .null,
                 ]
             )
         }
@@ -365,10 +395,35 @@ public final class SyncStore: @unchecked Sendable {
     public func recordPulled(_ envelope: RecordEnvelope, payloadJSON: Data?, pendingProjection: Bool) {
         withLock {
             let payload = payloadJSON.flatMap { String(data: $0, encoding: .utf8) }
+            let existing = record(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId)
+            let projectedVersion: Int?
+            let projectedDeleted: Bool?
+            let projectedPayload: String?
+            if pendingProjection {
+                if let existing, existing.pendingProjection, existing.projectedVersion != nil {
+                    // Already deferred/pending: keep the pre-projection baseline pinned across
+                    // any number of remote updates until the record is projected or staged.
+                    projectedVersion = existing.projectedVersion
+                    projectedDeleted = existing.projectedDeleted
+                    projectedPayload = existing.projectedPayloadJSON.flatMap { String(data: $0, encoding: .utf8) }
+                } else if let existing {
+                    projectedVersion = existing.serverVersion
+                    projectedDeleted = existing.deleted
+                    projectedPayload = existing.payloadJSON.flatMap { String(data: $0, encoding: .utf8) }
+                } else {
+                    projectedVersion = 0
+                    projectedDeleted = true
+                    projectedPayload = nil
+                }
+            } else {
+                projectedVersion = nil
+                projectedDeleted = nil
+                projectedPayload = nil
+            }
             try? exec(
                 """
-                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection)
-                VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)
+                INSERT INTO records(book_id, kind, id, server_version, dirty, deleted, payload, seq, device_id, pending_projection, projected_version, projected_deleted, projected_payload)
+                VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                 ON CONFLICT(book_id, kind, id) DO UPDATE SET
                     server_version = excluded.server_version,
                     dirty = 0,
@@ -376,7 +431,10 @@ public final class SyncStore: @unchecked Sendable {
                     payload = excluded.payload,
                     seq = excluded.seq,
                     device_id = excluded.device_id,
-                    pending_projection = excluded.pending_projection;
+                    pending_projection = excluded.pending_projection,
+                    projected_version = excluded.projected_version,
+                    projected_deleted = excluded.projected_deleted,
+                    projected_payload = excluded.projected_payload;
                 """,
                 binds: [
                     valueParam(envelope.bookId),
@@ -388,6 +446,9 @@ public final class SyncStore: @unchecked Sendable {
                     envelope.seq.map { .int($0) } ?? .null,
                     envelope.deviceId.map { .text($0) } ?? .null,
                     .int(pendingProjection ? 1 : 0),
+                    projectedVersion.map { .int($0) } ?? .null,
+                    projectedDeleted.map { .int($0 ? 1 : 0) } ?? .null,
+                    projectedPayload.map { .text($0) } ?? .null,
                 ]
             )
         }
@@ -416,7 +477,7 @@ public final class SyncStore: @unchecked Sendable {
         guard !bookIds.isEmpty else { return }
         withLock {
             let placeholders = (1...bookIds.count).map { "?\($0)" }.joined(separator: ", ")
-            let sql = "UPDATE records SET pending_projection = 0 WHERE pending_projection = 1 AND book_id IN (\(placeholders));"
+            let sql = "UPDATE records SET pending_projection = 0, projected_version = NULL, projected_deleted = NULL, projected_payload = NULL WHERE pending_projection = 1 AND book_id IN (\(placeholders));"
             try? exec(sql, binds: bookIds.map(valueParam))
         }
     }
@@ -424,7 +485,7 @@ public final class SyncStore: @unchecked Sendable {
     public func clearPendingProjection(keys: [(bookId: String, kind: RecordKind, recordId: String)]) {
         guard !keys.isEmpty else { return }
         withLock {
-            let sql = "UPDATE records SET pending_projection = 0 WHERE book_id = ?1 AND kind = ?2 AND id = ?3;"
+            let sql = "UPDATE records SET pending_projection = 0, projected_version = NULL, projected_deleted = NULL, projected_payload = NULL WHERE book_id = ?1 AND kind = ?2 AND id = ?3;"
             for key in keys {
                 try? exec(sql, binds: [valueParam(key.bookId), valueParam(key.kind.rawValue), valueParam(key.recordId)])
             }
@@ -803,7 +864,7 @@ public final class SyncStore: @unchecked Sendable {
                 "DELETE FROM records WHERE kind = 'position' AND id != ('p_' || book_id || '_' || ?1);",
                 binds: [valueParam(ownDeviceId)]
             )
-            try exec("UPDATE records SET server_version = 0, dirty = 1, seq = NULL, pending_projection = 0;")
+            try exec("UPDATE records SET server_version = 0, dirty = 1, seq = NULL, pending_projection = 0, projected_version = NULL, projected_deleted = NULL, projected_payload = NULL;")
 
             let batchId = newBatchId()
             let now = isoNow()

@@ -114,6 +114,15 @@ final class SyncController: ObservableObject {
     }
 
     func stop() {
+        // Synchronously stage any flushed edits on deferred records into the durable outbox
+        // before termination so relaunch pushes them against their pinned pre-projection base versions.
+        var sessionsToReconcile: [ObjectIdentifier: ReaderSession] = changedSessions
+        for session in liveSessions() {
+            sessionsToReconcile[ObjectIdentifier(session)] = session
+        }
+        for session in sessionsToReconcile.values {
+            _ = stageDeferredMutationsOnClose(for: session)
+        }
         timer?.invalidate()
         timer = nil
         debouncedSyncTask?.cancel()
@@ -143,12 +152,17 @@ final class SyncController: ObservableObject {
     }
 
     func unregister(_ session: ReaderSession) {
+        let staged = stageDeferredMutationsOnClose(for: session)
         let key = ObjectIdentifier(session)
         openSessions.removeValue(forKey: key)
         ingested[key] = nil
         deferredEditorBaselines.removeValue(forKey: key)
         session.onSyncNeeded = nil
         session.onNoteEditEnded = nil
+        if staged {
+            changedSessions[key] = session
+            scheduleDebouncedSync(for: session)
+        }
     }
 
     func refreshStatus() {
@@ -369,11 +383,32 @@ final class SyncController: ObservableObject {
         )
     }
 
-    private func retryDeferredProjectionAfterNoteEditClosed(for session: ReaderSession) async {
-        guard !isSyncing else { return }
+    private func stageDeferredMutationsOnClose(for session: ReaderSession) -> Bool {
+        guard let engine, !session.isMarkdown else { return false }
+        session.flushNoteBodies()
         let key = ObjectIdentifier(session)
-        guard let savedBaseline = deferredEditorBaselines[key] else { return }
-        await applyPulledRecords(to: session, baseline: savedBaseline)
+        let fingerprint = session.fingerprint
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
+        let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
+        let staged = engine.stageDeferredSessionMutations(
+            bookIds: [bookId, fingerprint],
+            baseline: deferredEditorBaselines[key],
+            liveHighlights: session.package.highlights.highlights,
+            liveNotes: session.package.notes.notes,
+            liveWords: session.package.words.words
+        )
+        return !staged.isEmpty
+    }
+
+    private func retryDeferredProjectionAfterNoteEditClosed(for session: ReaderSession) async {
+        guard !isSyncing, let engine, !session.isMarkdown else { return }
+        let key = ObjectIdentifier(session)
+        let fingerprint = session.fingerprint
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
+        let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
+        let hasPending = !engine.peekPendingProjectionRecords(forBookIds: [bookId, fingerprint]).isEmpty
+        guard deferredEditorBaselines[key] != nil || hasPending else { return }
+        await applyPulledRecords(to: session, baseline: deferredEditorBaselines[key])
     }
 
     private func applyPulledRecords(to session: ReaderSession, baseline: SessionSyncBaseline? = nil) async {

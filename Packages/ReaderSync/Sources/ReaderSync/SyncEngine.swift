@@ -684,6 +684,7 @@ public final class SyncEngine: @unchecked Sendable {
         let batchId = newBatchId()
         let now = isoNow()
         var deletedKeys: [(RecordKind, String)] = []
+        var clearedPendingKeys = Set<RecordKey>()
 
         _ = try? store.inTransaction {
             func enqueue(kind: RecordKind, recordId: String, payload: JSONObject?, deleted: Bool = false) {
@@ -693,8 +694,65 @@ public final class SyncEngine: @unchecked Sendable {
                 }
                 let current = existingByKey[key]
                 let payloadData = payload.map { JSONSupport.data($0) }
-                if let current, !current.dirty, current.deleted == deleted, (deleted || current.payloadJSON == payloadData) {
-                    return
+                if let current, !current.dirty {
+                    if current.pendingProjection, let pinnedVersion = current.projectedVersion {
+                        // A pulled remote update (or delete) is waiting to project into the session.
+                        // Compare the live session record against the pinned pre-projection baseline,
+                        // never against the unprojected remote version/payload.
+                        let pinnedDeleted = current.projectedDeleted ?? false
+                        if pinnedDeleted == deleted && (deleted || current.projectedPayloadJSON == payloadData) {
+                            // Session is still at its pre-projection baseline (untouched locally):
+                            // leave the pending remote update/delete queued for projection.
+                            return
+                        }
+                        if current.deleted == deleted && (deleted || current.payloadJSON == payloadData) {
+                            // Session independently matches the pulled remote record; clear pending flag.
+                            store.clearPendingProjection(keys: [(bookId, kind, recordId)])
+                            var converged = current
+                            converged.pendingProjection = false
+                            converged.projectedVersion = nil
+                            converged.projectedDeleted = nil
+                            converged.projectedPayloadJSON = nil
+                            existingByKey[key] = converged
+                            clearedPendingKeys.insert(key)
+                            return
+                        }
+                        // Session diverged from the pinned pre-projection baseline (e.g. a flushed draft
+                        // edited against v1 while remote advanced to v2/v3 or deleted at v2):
+                        // stage against `pinnedVersion` so the server sees the true conflict.
+                        let item = OutboxItem(
+                            changeId: newChangeId(),
+                            batchId: batchId,
+                            bookId: bookId,
+                            kind: kind,
+                            recordId: recordId,
+                            baseVersion: pinnedVersion,
+                            deleted: deleted,
+                            payloadJSON: deleted ? nil : payloadData,
+                            clientTime: now
+                        )
+                        store.mergeOutbox(for: (bookId, kind, recordId), into: item)
+                        let updated = LocalRecordState(
+                            bookId: bookId,
+                            kind: kind,
+                            recordId: recordId,
+                            serverVersion: pinnedVersion,
+                            dirty: true,
+                            deleted: deleted,
+                            payloadJSON: deleted ? nil : payloadData,
+                            pendingProjection: false
+                        )
+                        store.upsertRecord(updated)
+                        existingByKey[key] = updated
+                        clearedPendingKeys.insert(key)
+                        if deleted {
+                            deletedKeys.append((kind, recordId))
+                        }
+                        return
+                    }
+                    if current.deleted == deleted && (deleted || current.payloadJSON == payloadData) {
+                        return
+                    }
                 }
                 let base = current?.serverVersion ?? 0
                 let item = OutboxItem(
@@ -751,9 +809,12 @@ public final class SyncEngine: @unchecked Sendable {
 
             // Propagate local deletions as tombstones so deleted notes, highlights, and words
             // stay deleted instead of being resurrected by sync pulls. Never tombstone records
-            // that were freshly pulled and have not yet been projected into the open session.
+            // that were freshly pulled and never existed in the open session yet.
             let deletableKinds: Set<RecordKind> = [.highlight, .note, .word, .lookup]
-            for stored in existingRecords where deletableKinds.contains(stored.kind) && !stored.deleted && !stored.pendingProjection {
+            for stored in existingRecords where deletableKinds.contains(stored.kind) && !stored.deleted {
+                if stored.pendingProjection && (stored.projectedDeleted ?? true) {
+                    continue
+                }
                 let key = RecordKey(bookId: bookId, kind: stored.kind, recordId: stored.recordId)
                 if !liveKeys.contains(key) {
                     enqueue(kind: stored.kind, recordId: stored.recordId, payload: nil, deleted: true)
@@ -769,6 +830,13 @@ public final class SyncEngine: @unchecked Sendable {
             enqueue(kind: .position, recordId: positionId, payload: payload)
         }
 
+        if !clearedPendingKeys.isEmpty {
+            lock.lock()
+            _pendingProjectionRecords.removeAll { envelope in
+                clearedPendingKeys.contains(RecordKey(bookId: envelope.bookId, kind: envelope.kind, recordId: envelope.recordId))
+            }
+            lock.unlock()
+        }
         for (kind, recordId) in deletedKeys {
             dropLocallyDeletedFromApplied(bookId: bookId, kind: kind, recordId: recordId)
         }

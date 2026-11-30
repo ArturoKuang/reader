@@ -142,7 +142,8 @@ extension SyncEngine {
 
         for record in pending {
             // 1. Respect store-level dirty / delete guards and keep skipped records queued.
-            if let local = store.record(bookId: record.bookId, kind: record.kind, recordId: record.recordId) {
+            let local = store.record(bookId: record.bookId, kind: record.kind, recordId: record.recordId)
+            if let local {
                 if local.dirty {
                     skipped.append(record)
                     continue
@@ -162,9 +163,11 @@ extension SyncEngine {
                 continue
             }
 
-            // 3. Detect local edits/deletes made in memory while `engine.sync(...)` was in flight.
-            if let baseline, let conflict = detectMidPassMutation(
+            // 3. Detect local edits/deletes made in memory (or flushed to disk before close/quit)
+            // relative to the durable pinned pre-projection baseline in SQLite or the in-memory baseline.
+            if let conflict = detectLocalMutation(
                 record: record,
+                local: local,
                 baseline: baseline,
                 liveHighlightsById: liveHighlightsById,
                 liveNotesById: liveNotesById,
@@ -176,16 +179,11 @@ extension SyncEngine {
                     // Local edit matches what the server already has; acknowledge without overwriting.
                     toAcknowledge.append(record)
                 } else {
-                    let baseVersion = baseline.preSyncServerVersion(
-                        bookId: record.bookId,
-                        kind: record.kind,
-                        recordId: record.recordId
-                    )
                     stageMidPassLocalMutation(
                         bookId: record.bookId,
                         kind: record.kind,
                         recordId: record.recordId,
-                        baseVersion: baseVersion,
+                        baseVersion: conflict.baseVersion,
                         deleted: conflict.deleted,
                         payload: conflict.payload
                     )
@@ -209,10 +207,196 @@ extension SyncEngine {
         )
     }
 
+    /// Synchronously stages any local mutations on deferred pending-projection records into the
+    /// durable outbox against their pinned pre-projection base versions (used on book close and
+    /// app termination after editors have flushed). Unchanged deferred records stay queued so
+    /// reopening the book projects them cleanly.
+    @discardableResult
+    public func stageDeferredSessionMutations(
+        bookIds: Set<String>,
+        baseline: SessionSyncBaseline? = nil,
+        liveHighlights: [HighlightEntry],
+        liveNotes: [NoteEntry],
+        liveWords: [WordEntry]
+    ) -> [String] {
+        let pending = peekPendingProjectionRecords(forBookIds: bookIds)
+        guard !pending.isEmpty else { return [] }
+
+        let liveHighlightsById = Dictionary(liveHighlights.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let liveNotesById = Dictionary(liveNotes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var highlightIdByNoteId: [String: String] = [:]
+        for h in liveHighlights {
+            if let noteId = h.noteID {
+                highlightIdByNoteId[noteId] = h.id
+            }
+        }
+        var liveWordsById: [String: WordEntry] = [:]
+        var liveLookupsById: [String: SessionSyncBaseline.LookupSnapshot] = [:]
+        for word in liveWords {
+            if word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-") { continue }
+            let normalizedId = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
+            liveWordsById[normalizedId] = word
+            for lookup in word.lookups {
+                liveLookupsById[lookup.id] = SessionSyncBaseline.LookupSnapshot(wordId: normalizedId, entry: lookup)
+            }
+        }
+
+        var staged: [String] = []
+        var converged: [RecordEnvelope] = []
+        for record in pending {
+            let local = store.record(bookId: record.bookId, kind: record.kind, recordId: record.recordId)
+            if let local, local.dirty { continue }
+            guard let conflict = detectLocalMutation(
+                record: record,
+                local: local,
+                baseline: baseline,
+                liveHighlightsById: liveHighlightsById,
+                liveNotesById: liveNotesById,
+                highlightIdByNoteId: highlightIdByNoteId,
+                liveWordsById: liveWordsById,
+                liveLookupsById: liveLookupsById
+            ) else { continue }
+            if conflict.matchesIncoming {
+                converged.append(record)
+            } else {
+                stageMidPassLocalMutation(
+                    bookId: record.bookId,
+                    kind: record.kind,
+                    recordId: record.recordId,
+                    baseVersion: conflict.baseVersion,
+                    deleted: conflict.deleted,
+                    payload: conflict.payload
+                )
+                staged.append(record.recordId)
+            }
+        }
+        acknowledgeProjectedRecords(converged)
+        return staged
+    }
+
     private struct MidPassMutation {
         var deleted: Bool
         var payload: JSONObject?
         var matchesIncoming: Bool
+        var baseVersion: Int
+    }
+
+    private func liveState(
+        for record: RecordEnvelope,
+        liveHighlightsById: [String: HighlightEntry],
+        liveNotesById: [String: NoteEntry],
+        highlightIdByNoteId: [String: String],
+        liveWordsById: [String: WordEntry],
+        liveLookupsById: [String: SessionSyncBaseline.LookupSnapshot]
+    ) -> (deleted: Bool, payload: JSONObject?, payloadJSON: Data?)? {
+        switch record.kind {
+        case .note:
+            if let live = liveNotesById[record.recordId] {
+                let payload = RecordAdapter.notePayload(live, highlightId: highlightIdByNoteId[live.id])
+                return (false, payload, JSONSupport.data(payload))
+            }
+            return (true, nil, nil)
+        case .highlight:
+            if let live = liveHighlightsById[record.recordId] {
+                let payload = RecordAdapter.highlightPayload(live)
+                return (false, payload, JSONSupport.data(payload))
+            }
+            return (true, nil, nil)
+        case .word:
+            if let live = liveWordsById[record.recordId] {
+                let payload = RecordAdapter.wordPayload(live)
+                return (false, payload, JSONSupport.data(payload))
+            }
+            return (true, nil, nil)
+        case .lookup:
+            if let live = liveLookupsById[record.recordId] {
+                let payload = RecordAdapter.lookupPayload(live.entry, wordId: live.wordId)
+                return (false, payload, JSONSupport.data(payload))
+            }
+            return (true, nil, nil)
+        default:
+            return nil
+        }
+    }
+
+    private func detectLocalMutation(
+        record: RecordEnvelope,
+        local: LocalRecordState?,
+        baseline: SessionSyncBaseline?,
+        liveHighlightsById: [String: HighlightEntry],
+        liveNotesById: [String: NoteEntry],
+        highlightIdByNoteId: [String: String],
+        liveWordsById: [String: WordEntry],
+        liveLookupsById: [String: SessionSyncBaseline.LookupSnapshot]
+    ) -> MidPassMutation? {
+        // 1. Prefer the durable SQLite pre-projection baseline whenever the record existed in
+        //    the store before the pending pull(s) arrived. This survives multiple sync passes,
+        //    book close/reopen, and app quit/relaunch.
+        if let local,
+           local.pendingProjection,
+           let pinnedVersion = local.projectedVersion,
+           local.projectedDeleted == false,
+           let live = liveState(
+               for: record,
+               liveHighlightsById: liveHighlightsById,
+               liveNotesById: liveNotesById,
+               highlightIdByNoteId: highlightIdByNoteId,
+               liveWordsById: liveWordsById,
+               liveLookupsById: liveLookupsById
+           ) {
+            if !live.deleted && live.payloadJSON == local.projectedPayloadJSON {
+                return nil
+            }
+            let matchesIncoming = live.deleted == record.deleted
+                && (live.deleted || record.payload.map { JSONSupport.data($0) == live.payloadJSON } == true)
+            return MidPassMutation(
+                deleted: live.deleted,
+                payload: live.payload,
+                matchesIncoming: matchesIncoming,
+                baseVersion: pinnedVersion
+            )
+        }
+
+        // 2. Fall back to the in-memory pre-sync baseline (handles records that were not yet
+        //    seeded in SQLite before the sync pass started).
+        if let baseline {
+            return detectMidPassMutation(
+                record: record,
+                baseline: baseline,
+                liveHighlightsById: liveHighlightsById,
+                liveNotesById: liveNotesById,
+                highlightIdByNoteId: highlightIdByNoteId,
+                liveWordsById: liveWordsById,
+                liveLookupsById: liveLookupsById
+            )
+        }
+
+        // 3. No in-memory baseline (e.g. relaunch) and the record was absent in SQLite before
+        //    the remote pull (`projectedDeleted == true`), yet a local version exists on disk.
+        if let local,
+           local.pendingProjection,
+           let pinnedVersion = local.projectedVersion,
+           local.projectedDeleted == true,
+           let live = liveState(
+               for: record,
+               liveHighlightsById: liveHighlightsById,
+               liveNotesById: liveNotesById,
+               highlightIdByNoteId: highlightIdByNoteId,
+               liveWordsById: liveWordsById,
+               liveLookupsById: liveLookupsById
+           ),
+           !live.deleted {
+            let matchesIncoming = !record.deleted
+                && record.payload.map { JSONSupport.data($0) == live.payloadJSON } == true
+            return MidPassMutation(
+                deleted: false,
+                payload: live.payload,
+                matchesIncoming: matchesIncoming,
+                baseVersion: pinnedVersion
+            )
+        }
+
+        return nil
     }
 
     private func detectMidPassMutation(
@@ -224,6 +408,11 @@ extension SyncEngine {
         liveWordsById: [String: WordEntry],
         liveLookupsById: [String: SessionSyncBaseline.LookupSnapshot]
     ) -> MidPassMutation? {
+        let baseVersion = baseline.preSyncServerVersion(
+            bookId: record.bookId,
+            kind: record.kind,
+            recordId: record.recordId
+        )
         switch record.kind {
         case .note:
             let base = baseline.notesById[record.recordId]
@@ -232,9 +421,9 @@ extension SyncEngine {
             if let live {
                 let payload = RecordAdapter.notePayload(live, highlightId: highlightIdByNoteId[live.id])
                 let matches = !record.deleted && record.payload.map { JSONSupport.data($0) == JSONSupport.data(payload) } == true
-                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches)
+                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches, baseVersion: baseVersion)
             } else {
-                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted)
+                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted, baseVersion: baseVersion)
             }
 
         case .highlight:
@@ -244,9 +433,9 @@ extension SyncEngine {
             if let live {
                 let payload = RecordAdapter.highlightPayload(live)
                 let matches = !record.deleted && record.payload.map { JSONSupport.data($0) == JSONSupport.data(payload) } == true
-                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches)
+                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches, baseVersion: baseVersion)
             } else {
-                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted)
+                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted, baseVersion: baseVersion)
             }
 
         case .word:
@@ -257,15 +446,15 @@ extension SyncEngine {
                 let livePayload = RecordAdapter.wordPayload(live)
                 guard JSONSupport.data(basePayload) != JSONSupport.data(livePayload) else { return nil }
                 let matches = !record.deleted && record.payload.map { JSONSupport.data($0) == JSONSupport.data(livePayload) } == true
-                return MidPassMutation(deleted: false, payload: livePayload, matchesIncoming: matches)
+                return MidPassMutation(deleted: false, payload: livePayload, matchesIncoming: matches, baseVersion: baseVersion)
             }
             guard (base == nil) != (live == nil) else { return nil }
             if let live {
                 let payload = RecordAdapter.wordPayload(live)
                 let matches = !record.deleted && record.payload.map { JSONSupport.data($0) == JSONSupport.data(payload) } == true
-                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches)
+                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches, baseVersion: baseVersion)
             } else {
-                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted)
+                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted, baseVersion: baseVersion)
             }
 
         case .lookup:
@@ -275,9 +464,9 @@ extension SyncEngine {
             if let live {
                 let payload = RecordAdapter.lookupPayload(live.entry, wordId: live.wordId)
                 let matches = !record.deleted && record.payload.map { JSONSupport.data($0) == JSONSupport.data(payload) } == true
-                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches)
+                return MidPassMutation(deleted: false, payload: payload, matchesIncoming: matches, baseVersion: baseVersion)
             } else {
-                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted)
+                return MidPassMutation(deleted: true, payload: nil, matchesIncoming: record.deleted, baseVersion: baseVersion)
             }
 
         default:
