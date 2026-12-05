@@ -337,11 +337,27 @@ blocked_by_sandbox() {
   grep -Eq 'sandbox_apply: Operation not permitted|permission to save the file|listen EPERM|syscall: .listen' "$1"
 }
 
+# Print what failed: named test/flow/metric failures first (Scripts/ci/failure-lines.py drops
+# compiler warnings and unified-log noise that used to fill every slot), then the log's tail.
+# Also saves the lines to <check>.failures.txt for the job summary.
 excerpt() {
-  grep -E '(error|failed|FAIL|✖|✕|●)[: ]' "$1" | grep -v '^\[' | sed "s#$ROOT/##g" | cut -c1-300 \
-    | awk '!seen[$0]++' | head -20
+  local log="$1" name="${2:-}" lines
+  lines=$(python3 "$ROOT/Scripts/ci/failure-lines.py" "$log" --root "$ROOT" --max 20 2>&1) || true
+  printf '%s\n' "$lines"
+  [ -n "$name" ] && printf '%s\n' "$lines" > "$LOG_DIR/$name.failures.txt"
   echo "   -- last lines:"
-  tail -12 "$1" | sed "s#$ROOT/##g" | cut -c1-300
+  tail -12 "$log" | sed "s#$ROOT/##g" | cut -c1-300
+}
+
+# One short line naming the first failure, for the summary table's Notes column.
+failure_detail() {
+  local log="$1" status="$2" first
+  first=$(python3 "$ROOT/Scripts/ci/failure-lines.py" "$log" --root "$ROOT" --detail 2>/dev/null) || first=""
+  if [ -n "$first" ]; then
+    printf 'exit %s: %s' "$status" "$first"
+  else
+    printf 'exit %s (see %s)' "$status" "$(basename "$log")"
+  fi
 }
 
 gh_group_start() { [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::group::$1" || true; }
@@ -371,9 +387,9 @@ run() {
     return
   fi
   echo "-- $name failed (exit $status). Error lines, then the end of $log:"
-  excerpt "$log"
+  excerpt "$log" "$name"
   gh_group_end
-  record "$name" FAIL "${secs}s, log: $log" "$secs" "exit $status (see $name.log)"
+  record "$name" FAIL "${secs}s, log: $log" "$secs" "$(failure_detail "$log" "$status")"
 }
 
 swift_test_pkg() {
@@ -570,8 +586,8 @@ run_parallel_group() {
         record "$t" FAIL "blocked by a sandbox, not a code failure. Rerun outside it. log: $log" "$secs" "blocked by sandbox"
       else
         echo "-- $t failed (exit $st). Error lines, then the end of $log:"
-        excerpt "$log"
-        record "$t" FAIL "${secs}s, log: $log" "$secs" "exit $st (see $t.log)"
+        excerpt "$log" "$t"
+        record "$t" FAIL "${secs}s, log: $log" "$secs" "$(failure_detail "$log" "$st")"
       fi
       gh_group_end
     fi
