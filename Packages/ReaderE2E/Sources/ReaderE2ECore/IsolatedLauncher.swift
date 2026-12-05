@@ -380,6 +380,10 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             }
             Thread.sleep(forTimeInterval: 0.01)
         }
+        // A launch that never opened its socket must not outlive the run: the flow fails here, and
+        // the copy it started used to stay behind as a PPID 1 orphan in /private/tmp.
+        terminateOwnedProcess(pid: pid, scratchDir: session.scratchDir)
+        session.pid = nil
         throw LauncherError.socketDidNotAppear(path: session.socketPath, timeoutSeconds: socketStartupTimeoutSeconds)
     }
 
@@ -429,6 +433,11 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
     }
 
     public func cleanup(session: IsolatedSession, keepEvidence: Bool) {
+        // stop() clears session.pid once the app is gone; a pid still set here means stop() threw or
+        // was skipped, so end the scratch copy before its folder and LaunchServices record go away.
+        if let pid = session.pid {
+            terminateOwnedProcess(pid: pid, scratchDir: session.scratchDir)
+        }
         cleanBundleState(bundleID: session.bundleID)
         unregisterScratchApp(scratchDir: session.scratchDir)
         guard !keepEvidence else { return }
@@ -455,6 +464,19 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             return command.contains(scratchDir)
         } catch {
             return false
+        }
+    }
+
+    /// SIGTERM, then SIGKILL after 5 s, and only for a pid whose argv contains our scratch path.
+    private func terminateOwnedProcess(pid: Int32, scratchDir: String) {
+        guard isProcessAlive(pid), processOwnsScratch(pid: pid, scratchDir: scratchDir) else { return }
+        Darwin.kill(pid, SIGTERM)
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline && isProcessAlive(pid) {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: scratchDir) {
+            Darwin.kill(pid, SIGKILL)
         }
     }
 

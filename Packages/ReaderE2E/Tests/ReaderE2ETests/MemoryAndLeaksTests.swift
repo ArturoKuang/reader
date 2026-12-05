@@ -46,6 +46,38 @@ final class MemoryAndLeaksTests: XCTestCase {
         XCTAssertFalse(evalAttach.summaryFound)
     }
 
+    /// The committed allowlist covers the macOS 26.2 NSVisualEffectView/CATransition teardown leak seen on
+    /// CI (PRs #64, #68) without covering a Reader leak in the same report.
+    func testRepoAllowlistCoversVisualEffectViewTransitionLeakButNotReaderLeaks() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let allowlist = try LeaksAllowlist.load(from: root.appendingPathComponent("Tests/E2E/leaks-allowlist.txt").path)
+
+        let ciOutput = """
+        Process 94943: 4 leaks for 176 total leaked bytes.
+
+        Leak: 0x71fbf48d0  size=48  zone: MallocStackLoggingLiteZone_0x1030d0000   CATransition  ObjC  QuartzCore
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x188f2267c (com.apple.CoreFoundation) _CFAutoreleasePoolPop | 0x18d3b3a64 (com.apple.AppKit) -[NSVisualEffectView dealloc] | 0x18d382cd8 (com.apple.AppKit) -[NSView dealloc] | 0x192c28784 (com.apple.QuartzCore) CA::Layer::remove_sublayer(CA::Transaction*, CALayer*) | 0x192e9d4ec (com.apple.QuartzCore) -[CALayer addAnimation:forKey:] | 0x192ede568 (com.apple.QuartzCore) -[CAAnimation copyWithZone:] | 0x188cc584c (libsystem_malloc.dylib) _calloc
+
+        Leak: 0x7214a0e40  size=32  zone: QuartzCore_0x103238000   non-object in zone QuartzCore_0x103238000    <unknown>
+        Leak: 0x721970050  size=80  zone: QuartzCore_0x103238000   non-object in zone QuartzCore_0x103238000    <unknown>
+        Leak: 0x72268c7f0  size=16  zone: QuartzCore_0x103238000   CATransition._attr (malloc)  C  QuartzCore
+        """
+        let allowed = LeaksChecker.evaluate(output: ciOutput, allowlist: allowlist)
+        XCTAssertTrue(allowed.passed, allowed.failureSummary)
+        XCTAssertEqual(allowed.allowed.count, 4)
+
+        let withReaderLeak = ciOutput.replacingOccurrences(of: "4 leaks for 176", with: "5 leaks for 304") + """
+
+        Leak: 0x600005678000  size=128  zone: MallocStackLoggingLiteZone_0x1030d0000   CALayer  ObjC  QuartzCore
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x100004200 (Reader.debug.dylib) SelectionBarController.show(session:relativeTo:of:) | 0x188a69ff0 (libobjc.A.dylib) _objc_rootAllocWithZone
+        """
+        let rejected = LeaksChecker.evaluate(output: withReaderLeak, allowlist: allowlist)
+        XCTAssertFalse(rejected.passed)
+        XCTAssertEqual(rejected.unallowed.count, 1)
+    }
+
     func testMemoryGrowthPassesAfterWarmupSpike() {
         let mb: UInt64 = 1024 * 1024
         // First 3 warm-up cycles jump by +40 MB, then memory stays flat around 100 MB.
