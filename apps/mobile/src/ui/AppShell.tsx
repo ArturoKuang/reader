@@ -1,8 +1,10 @@
-import { useCallback, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { Linking, StyleSheet, Text, View } from "react-native";
+import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
 import { epubModule, pdfModule } from "../reader/samples";
 import { isBookCached, readCachedBookBase64, writeCachedBook } from "../reader/bookCache";
+import { SyncApiError } from "../sync";
 import { useSync } from "../sync/SyncProvider";
 import type { LibraryBook } from "../library/catalog";
 import { BookReader } from "./BookReader";
@@ -11,11 +13,26 @@ import { NotebookScreen } from "./NotebookScreen";
 import { backFrom, libraryRoute, notebookRoute, readerRoute, type AppRoute, type JumpTo } from "./navigation";
 import { tokens } from "./tokens";
 
+const NOT_READY = "This book is still uploading to your Mac mini. It will be ready after the next sync.";
+
 export function AppShell() {
   const sync = useSync();
   const [route, setRoute] = useState<AppRoute>(libraryRoute);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [incoming, setIncoming] = useState<IncomingBook | null>(null);
+
+  useEffect(() => {
+    const take = (url: string | null | undefined) => {
+      if (!url || !isBookFileUrl(url)) return;
+      setIncoming({ uri: url });
+      setRoute(libraryRoute);
+    };
+    void Linking.getInitialURL().then(take).catch(() => {});
+    const subscription = Linking.addEventListener("url", (event) => take(event.url));
+    return () => subscription.remove();
+  }, []);
+  const clearIncoming = useCallback(() => setIncoming(null), []);
 
   const loadBase64 = useCallback(async (book: LibraryBook): Promise<string> => {
     if (book.source !== "synced") {
@@ -34,6 +51,10 @@ export function AppShell() {
   async function openBook(book: LibraryBook, jumpTo?: JumpTo) {
     setDownloadError(null);
     if (book.source === "synced" && !book.cached && !isBookCached(book.sha256, book.format)) {
+      if (book.notReady) {
+        setDownloadError(NOT_READY);
+        return;
+      }
       setDownloadingId(book.id);
       try {
         if (!sync) throw new Error("Pair this phone to download books from your Mac mini.");
@@ -41,7 +62,9 @@ export function AppShell() {
         await writeCachedBook(downloaded.sha256, book.format, downloaded.bytes);
         setRoute(readerRoute({ ...book, cached: true, size: downloaded.size }, jumpTo));
       } catch (cause) {
-        setDownloadError(cause instanceof Error ? cause.message : String(cause));
+        // 404: the file is still uploading from another device. Not an error; the next sync lists it ready.
+        const notReady = cause instanceof SyncApiError && cause.status === 404;
+        setDownloadError(notReady ? NOT_READY : cause instanceof Error ? cause.message : String(cause));
       } finally {
         setDownloadingId(null);
       }
@@ -56,6 +79,8 @@ export function AppShell() {
       {route.name === "library" ? (
         <LibraryScreen
           downloadingId={downloadingId}
+          incoming={incoming}
+          onIncomingHandled={clearIncoming}
           onOpenBook={(book) => {
             void openBook(book);
           }}

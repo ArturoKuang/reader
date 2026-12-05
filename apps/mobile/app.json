@@ -30,6 +30,36 @@
               "host": "pair"
             }
           ]
+        },
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "scheme": "content",
+              "mimeType": "application/pdf"
+            },
+            {
+              "scheme": "content",
+              "mimeType": "application/epub+zip"
+            }
+          ]
+        },
+        {
+          "action": "SEND",
+          "category": [
+            "DEFAULT"
+          ],
+          "data": [
+            {
+              "mimeType": "application/pdf"
+            },
+            {
+              "mimeType": "application/epub+zip"
+            }
+          ]
         }
       ]
     },
@@ -44,7 +74,8 @@
           "recordAudioAndroid": false
         }
       ],
-      "./plugins/withDebugCleartext"
+      "./plugins/withDebugCleartext",
+      "./plugins/withOpenBookFiles"
     ]
   }
 }

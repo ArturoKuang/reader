@@ -23,6 +23,10 @@ jest.mock("../reader/bookCache", () => ({
   cachedShaSet: () => new Set(),
 }));
 
+jest.mock("expo-document-picker", () => ({
+  getDocumentAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+}));
+
 jest.mock("../library/samples", () => ({
   sampleBooks: [
     {
@@ -58,5 +62,14 @@ describe("library book titles", () => {
     const title = screen.getByText(longTitle);
     expect(title.props.numberOfLines).toBe(2);
     expect(title.props.ellipsizeMode).toBe("tail");
+  });
+});
+
+describe("add book", () => {
+  it("offers an accessible Add book button with a 44pt target", async () => {
+    await render(wrap(<LibraryScreen onOpenBook={() => undefined} />));
+    const button = await screen.findByRole("button", { name: "Add book" });
+    expect(button).toBeTruthy();
+    expect(screen.getByTestId("library-add-book")).toHaveStyle({ minHeight: 44, minWidth: 44 });
   });
 });

@@ -110,3 +110,27 @@ describe("formatSize", () => {
     expect(formatSize(1536)).toBe("2 KB");
   });
 });
+
+describe("books added on this phone", () => {
+  it("lists uploading books first and says where the file is", () => {
+    const added = remote({ bookId: `sha256:${OTHER}`, sha256: OTHER, title: "Added here", size: 10 });
+    const base = { samples, pausedBookIds: [], counts: {}, progress: {}, cachedSha: new Set([OTHER]) };
+    const queued = buildLibrary({ ...base, remote: [added], uploads: { [added.bookId]: "queued" } });
+    expect(queued[0]?.title).toBe("Added here");
+    expect(librarySubtitle(queued[0]!)).toBe("PDF · On this phone · uploads when you're connected");
+    const failed = buildLibrary({ ...base, remote: [added], uploads: { [added.bookId]: "failed" } });
+    expect(librarySubtitle(failed[0]!)).toBe("PDF · Upload failed");
+    const done = buildLibrary({ ...base, remote: [added] });
+    expect(done.find((book) => book.id === added.bookId)?.upload).toBeNull();
+    const full = buildLibrary({ ...base, remote: [added], uploads: { [added.bookId]: "paused" } });
+    expect(librarySubtitle(full[0]!)).toBe("PDF · On this phone only · Mac mini is full");
+  });
+
+  it("says a book from another device is not ready while its file is still uploading", () => {
+    const pending = remote({ bookId: `sha256:${OTHER}`, sha256: OTHER, title: "From the Mac", size: 10, hasBlob: false });
+    const base = { samples, pausedBookIds: [], counts: {}, progress: {}, cachedSha: new Set<string>() };
+    const row = buildLibrary({ ...base, remote: [pending] }).find((book) => book.id === pending.bookId)!;
+    expect(row.notReady).toBe(true);
+    expect(librarySubtitle(row)).toBe("On Mac mini · PDF · Not ready yet");
+  });
+});

@@ -13,6 +13,9 @@ import type {
   RegisterBookResponse,
 } from "./wire";
 
+const UPLOAD_CHUNK_BYTES = 4 * 1024 * 1024;
+const MAX_UPLOAD_ROUNDS = 10_000;
+
 export class SyncNetworkError extends Error {
   constructor(message = "network unavailable") {
     super(message);
@@ -49,7 +52,10 @@ export interface SyncTransport {
   books(): Promise<BooksResponse>;
   conflicts(bookId?: string): Promise<ConflictsResponse>;
   blob(sha256: string, range?: { start: number; end: number }, ifRange?: string): Promise<BlobPart>;
-  uploadBlob(sha256: string, bytes: Uint8Array): Promise<void>;
+  /** PUT the blob from `offset` (the server's Upload-Offset) in resumable chunks (spec §5.7). */
+  uploadBlob(sha256: string, bytes: Uint8Array, offset?: number): Promise<void>;
+  /** HEAD `/v1/blobs/{sha256}`: 200 is a complete blob, 404 carries `Upload-Offset`. */
+  headBlob(sha256: string): Promise<{ complete: boolean; offset: number }>;
 }
 
 export interface HttpTransportOptions {
@@ -98,11 +104,34 @@ export class HttpTransport implements SyncTransport {
     return this.json("GET", `/v1/conflicts${query}`);
   }
 
-  async uploadBlob(sha256: string, bytes: Uint8Array): Promise<void> {
-    const headers = new Headers();
-    headers.set("content-type", "application/octet-stream");
-    const response = await this.send("PUT", `/v1/blobs/${sha256}`, undefined, headers, true, bytes);
-    if (!response.ok) await this.raise(response);
+  async uploadBlob(sha256: string, bytes: Uint8Array, offset = 0): Promise<void> {
+    let start = offset;
+    // Each chunk is a Content-Range resume, so a killed app picks up at the server's Upload-Offset.
+    for (let round = 0; round < MAX_UPLOAD_ROUNDS; round += 1) {
+      const whole = start === 0 && bytes.byteLength <= UPLOAD_CHUNK_BYTES;
+      const end = whole ? bytes.byteLength : Math.min(bytes.byteLength, start + UPLOAD_CHUNK_BYTES);
+      const headers = new Headers();
+      headers.set("content-type", "application/octet-stream");
+      if (!whole) headers.set("content-range", `bytes ${start}-${end - 1}/${bytes.byteLength}`);
+      const body = whole ? bytes : bytes.subarray(start, end);
+      const response = await this.send("PUT", `/v1/blobs/${sha256}`, undefined, headers, true, body);
+      if (response.status === 200 || response.status === 201) return;
+      const next = Number(response.headers.get("upload-offset"));
+      const resumable = (response.status === 202 && next > start) || response.status === 409;
+      if (!resumable || !Number.isFinite(next) || next < 0 || next > bytes.byteLength) await this.raise(response);
+      start = next;
+    }
+    throw new SyncApiError(500, "upload_stalled", "the upload did not finish");
+  }
+
+  async headBlob(sha256: string): Promise<{ complete: boolean; offset: number }> {
+    const response = await this.send("HEAD", `/v1/blobs/${sha256}`, undefined, new Headers());
+    if (response.status === 200) return { complete: true, offset: 0 };
+    if (response.status === 404) {
+      const offset = Number(response.headers.get("upload-offset") ?? "0");
+      return { complete: false, offset: Number.isFinite(offset) ? offset : 0 };
+    }
+    throw new SyncApiError(response.status, response.status === 401 ? "unauthorized" : "bad_request", response.statusText || "HEAD failed");
   }
 
   async blob(sha256: string, range?: { start: number; end: number }, ifRange?: string): Promise<BlobPart> {

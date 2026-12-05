@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState, Linking, Platform } from "react-native";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { BookShelf } from "../reader/shelf";
+import { readLocalBookBytes } from "../reader/bookCache";
 import { isPairingDeepLink } from "../reader/testSelect";
 import { createSecureCredentialStore } from "./credentials";
 import {
@@ -11,7 +12,7 @@ import {
   presentStatus,
   unpairedStatus,
 } from "./controller";
-import type { ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
+import type { BookUploadState, ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
 import type { LocalRecord, StoredPosition } from "./storage";
 import type { SyncStatus } from "./status";
 import type { BookListItem, ClientKind, Locator, OpenConflict, RegisterBookRequest } from "./wire";
@@ -26,6 +27,10 @@ export interface SyncController {
   recheckStorage(): Promise<void>;
   retryNow(): Promise<void>;
   ensureBook(input: RegisterBookRequest): Promise<string>;
+  /** Track a file added on this phone and queue its upload. `existing` when that SHA-256 is already a book. */
+  importBook(input: RegisterBookRequest): Promise<{ bookId: string; existing: boolean }>;
+  /** Upload state of books added on this phone, by bookId. Missing means uploaded. */
+  uploads: Readonly<Record<string, BookUploadState>>;
   putHighlight(bookId: string, highlight: HighlightRecord): Promise<void>;
   putNote(bookId: string, note: NoteRecord): Promise<void>;
   deleteHighlight(bookId: string, highlightId: string): Promise<void>;
@@ -52,11 +57,20 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const engineRef = useRef<SyncEngine | null>(null);
   const startedRef = useRef(false);
   const pendingUrlRef = useRef<string | null>(null);
+  // A file opened with Reader can arrive before the engine has loaded; importBook waits for it.
+  const [started] = useState(() => {
+    let settle: (engine: SyncEngine | null) => void = () => undefined;
+    const promise = new Promise<SyncEngine | null>((resolve) => {
+      settle = resolve;
+    });
+    return { promise, settle };
+  });
   const [status, setStatus] = useState<SyncStatus>(unpairedStatus);
   const [conflicts, setConflicts] = useState<OpenConflict[]>([]);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [isPaired, setIsPaired] = useState(false);
   const [books, setBooks] = useState<BookListItem[]>([]);
+  const [uploads, setUploads] = useState<Record<string, BookUploadState>>({});
 
   const refresh = useCallback(() => {
     const engine = engineRef.current;
@@ -64,7 +78,14 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     setStatus(presentStatus(engine));
     setConflicts(engine.openConflicts());
     setIsPaired(engine.isPaired());
-    setBooks(engine.listedBooks());
+    const listed = engine.listedBooks();
+    setBooks(listed);
+    const states: Record<string, BookUploadState> = {};
+    for (const item of listed) {
+      const state = engine.uploadState(item.bookId);
+      if (state) states[item.bookId] = state;
+    }
+    setUploads(states);
   }, []);
 
   const runCycle = useCallback(async () => {
@@ -115,6 +136,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         const { engine } = createLiveEngine({
           credentials,
+          readBookFile: (book) => readLocalBookBytes(book.sha256, book.format === "epub" ? "epub" : "pdf"),
           device: {
             deviceId,
             name: "Reader phone",
@@ -132,11 +154,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           return;
         }
         startedRef.current = true;
+        started.settle(engine);
         refreshRef.current();
         const queued = pendingUrlRef.current;
         pendingUrlRef.current = null;
         if (queued) await pairRef.current(queued);
       } catch (error) {
+        started.settle(null);
         if (!cancelled) {
           setPairingError(error instanceof Error ? error.message : String(error));
           refreshRef.current();
@@ -149,7 +173,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       unsubscribe?.();
       engineRef.current?.stop();
     };
-  }, []);
+  }, [started]);
 
   useEffect(() => {
     let lastUrl: string | null = null;
@@ -209,6 +233,21 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         refresh();
         return bookId;
       },
+      importBook: async (input) => {
+        const engine = await started.promise;
+        if (!engine) throw new Error("Sync couldn't start. Restart Reader and try again.");
+        const result = await engine.importBook({
+          sha256: input.sha256,
+          size: input.size,
+          format: input.format,
+          ...(input.docId ? { docId: input.docId } : {}),
+          title: input.title,
+          filename: input.filename,
+        });
+        refresh();
+        return result;
+      },
+      uploads,
       putHighlight: (bookId, highlight) =>
         withEngine(async (engine) => {
           await engine.putHighlight(bookId, highlight);
@@ -257,7 +296,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       latestPosition: (bookId) => engineRef.current?.latestPosition(bookId) ?? null,
       conflictsFor: (bookId, kind, id) => engineRef.current?.conflictsFor(bookId, kind, id) ?? null,
     };
-  }, [books, conflicts, isPaired, pair, pairingError, refresh, runCycle, status]);
+  }, [books, conflicts, isPaired, pair, pairingError, refresh, runCycle, started, status, uploads]);
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }
