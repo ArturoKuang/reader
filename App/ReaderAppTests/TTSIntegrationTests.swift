@@ -456,6 +456,11 @@ private extension TTSIntegrationTests {
         let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL)
         let session = try XCTUnwrap(doc.session)
         XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path))
+        // First draw can come before viewDidAppear's deferred fit + restorePositionOnce. If a test
+        // navigates in between, that restore scrolls the page away again ("Word must be on screen").
+        if let pdf = wc.pdfController {
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { pdf.didFinishOpeningLayout }, "PDF opening layout never finished")
+        }
         return OpenedBook(staged: staged, doc: doc, wc: wc, session: session)
     }
 
