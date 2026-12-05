@@ -16,7 +16,7 @@ import { buildLibrary, librarySubtitle, type LibraryBook, type LibraryCounts } f
 import { parseProgress, progressKey, type BookProgress } from "../library/progress";
 import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
-import { parseShelf, shelfKey } from "../reader/shelf";
+import { readShelf } from "../reader/shelfWrites";
 import { useSync } from "../sync/SyncProvider";
 import { SyncChrome } from "../sync/SyncStatusChip";
 import { highlightFromPayload, noteFromPayload, unpairedStatus } from "../sync";
@@ -54,8 +54,8 @@ export function LibraryScreen({
     const counts: Record<string, LibraryCounts> = {};
     const progress: Record<string, BookProgress | null> = {};
     for (const id of fingerprints) {
-      const shelf = parseShelf(await AsyncStorage.getItem(shelfKey(id)));
-      const merged = sync?.mergeShelf(shelf, id) ?? shelf;
+      const shelf = await readShelf(id);
+      const merged = sync ? sync.mergeShelf(shelf, id) : shelf;
       const records = sync?.recordsFor(id) ?? [];
       const highlightIds = new Set(merged.highlights.map((highlight) => highlight.id));
       const noteIds = new Set(merged.notes.map((note) => note.id));

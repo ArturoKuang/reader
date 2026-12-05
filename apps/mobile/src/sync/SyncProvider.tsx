@@ -12,7 +12,7 @@ import {
   presentStatus,
   unpairedStatus,
 } from "./controller";
-import type { BookUploadState, ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
+import type { BookUploadState, LocalShelfPatch, ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
 import type { LocalRecord, StoredPosition } from "./storage";
 import type { SyncStatus } from "./status";
 import type { BookListItem, ClientKind, Locator, OpenConflict, RegisterBookRequest } from "./wire";
@@ -31,6 +31,7 @@ export interface SyncController {
   importBook(input: RegisterBookRequest): Promise<{ bookId: string; existing: boolean }>;
   /** Upload state of books added on this phone, by bookId. Missing means uploaded. */
   uploads: Readonly<Record<string, BookUploadState>>;
+  applyLocalShelf(bookId: string, book: RegisterBookRequest, patch: LocalShelfPatch): Promise<void>;
   putHighlight(bookId: string, highlight: HighlightRecord): Promise<void>;
   putNote(bookId: string, note: NoteRecord): Promise<void>;
   deleteHighlight(bookId: string, highlightId: string): Promise<void>;
@@ -248,6 +249,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         return result;
       },
       uploads,
+      applyLocalShelf: (bookId, book, patch) => {
+        const engine = engineRef.current;
+        if (!engine) return Promise.resolve();
+        return engine.applyLocalShelf(bookId, book, patch).then(() => {
+          refresh();
+        });
+      },
       putHighlight: (bookId, highlight) =>
         withEngine(async (engine) => {
           await engine.putHighlight(bookId, highlight);

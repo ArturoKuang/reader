@@ -82,6 +82,12 @@ export interface EngineDeps {
 
 /** Upload progress of a book added on this phone. */
 export type BookUploadState = "queued" | "uploading" | "failed" | "paused";
+export interface LocalShelfPatch {
+  deleteHighlights?: readonly string[];
+  deleteNotes?: readonly string[];
+  putHighlights?: readonly HighlightRecord[];
+  putNotes?: readonly NoteRecord[];
+}
 
 export interface ReadingPlace {
   /** PDF page the reader is already showing. */
@@ -164,6 +170,10 @@ export class SyncEngine {
   private readonly pausedBytes = new Map<string, Uint8Array>();
   private uploading: string | null = null;
   private readonly uploadErrors = new Map<string, string>();
+  private loaded = false;
+  private loadPromise: Promise<void> | null = null;
+  private preLoadOps: { bookId: string; book: RegisterBookRequest; patch: LocalShelfPatch }[] = [];
+  private persistChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: EngineDeps) {}
 
@@ -252,16 +262,32 @@ export class SyncEngine {
       platform: this.deps.device.platform,
       kind: redeemed.kind,
     });
+    this.loaded = true;
     await this.persist();
     this.emit();
     return redeemed;
   }
 
   async start(): Promise<void> {
-    const loaded = await this.deps.storage.load();
-    if (loaded) {
-      this.state = loaded;
+    const loadAndReplay = (async () => {
+      const loaded = await this.deps.storage.load();
+      this.state = loaded ?? emptyPersisted();
       this.rebuildRecordIndex();
+      const queued = this.preLoadOps.splice(0);
+      for (const op of queued) {
+        this.applyLocalShelfSync(op.bookId, op.book, op.patch);
+      }
+      this.loaded = true;
+      if (queued.length > 0) {
+        await this.persist();
+        this.armFlushSoon();
+      }
+    })();
+    this.loadPromise = loadAndReplay;
+    try {
+      await loadAndReplay;
+    } finally {
+      if (this.loadPromise === loadAndReplay) this.loadPromise = null;
     }
     this.deps.session.credential = await this.deps.credentials.get(CREDENTIAL_KEY);
     if (this.state.baseUrl) this.deps.session.baseUrl = this.state.baseUrl;
@@ -387,12 +413,17 @@ export class SyncEngine {
     await this.flush();
   }
 
-  async trackBook(input: RegisterBookRequest): Promise<string> {
+  private upsertBookInMemory(input: RegisterBookRequest, preferredBookId?: string): string {
     const provisional = bookIdForSha(input.sha256);
-    let book = this.state.books.find((item) => item.bookId === provisional || (input.docId !== undefined && item.docId === input.docId));
+    let book = this.state.books.find(
+      (item) =>
+        (preferredBookId !== undefined && item.bookId === preferredBookId) ||
+        item.bookId === provisional ||
+        (input.docId !== undefined && item.docId === input.docId),
+    );
     if (!book) {
       book = {
-        bookId: provisional,
+        bookId: preferredBookId ?? provisional,
         sha256: input.sha256,
         size: input.size,
         format: input.format,
@@ -412,7 +443,6 @@ export class SyncEngine {
       book.title = input.title;
       book.filename = input.filename;
     }
-    await this.persist();
     return book.bookId;
   }
 
@@ -448,6 +478,58 @@ export class SyncEngine {
     if (local) return local.bookId;
     const listed = this.listed.find((item) => item.sha256 === sha256 || item.files.some((file) => file.sha256 === sha256));
     return listed?.bookId ?? null;
+  }
+
+  async trackBook(input: RegisterBookRequest): Promise<string> {
+    const bookId = this.upsertBookInMemory(input);
+    await this.persist();
+    return bookId;
+  }
+
+  /**
+   * Synchronously tracks the book and stages all local shelf mutations into the outbox
+   * in user order (deleteHighlights -> deleteNotes -> putHighlights -> putNotes), then
+   * persists once on the serialized persist lane. Ops arriving before start() finishes
+   * loading are queued in FIFO order and replayed onto the loaded state before saving.
+   */
+  applyLocalShelf(bookId: string, book: RegisterBookRequest, patch: LocalShelfPatch): Promise<void> {
+    const clonedPatch: LocalShelfPatch = {
+      deleteHighlights: patch.deleteHighlights ? [...patch.deleteHighlights] : undefined,
+      deleteNotes: patch.deleteNotes ? [...patch.deleteNotes] : undefined,
+      putHighlights: patch.putHighlights ? clone([...patch.putHighlights]) : undefined,
+      putNotes: patch.putNotes ? clone([...patch.putNotes]) : undefined,
+    };
+    if (!this.loaded) {
+      this.preLoadOps.push({ bookId, book: clone(book), patch: clonedPatch });
+      this.applyLocalShelfSync(bookId, book, clonedPatch);
+      this.emit();
+      return this.loadPromise ?? Promise.resolve();
+    }
+    this.applyLocalShelfSync(bookId, book, clonedPatch);
+    return this.persist().then(() => {
+      this.armFlushSoon();
+      this.emit();
+    });
+  }
+
+  private applyLocalShelfSync(bookId: string, book: RegisterBookRequest, patch: LocalShelfPatch): void {
+    const targetBookId = this.upsertBookInMemory(book, bookId);
+    for (const highlightId of patch.deleteHighlights ?? []) {
+      const highlight = this.findRecord(targetBookId, "highlight", highlightId);
+      const note = this.findRecord(targetBookId, "note", highlightId);
+      if (note) this.stage(targetBookId, "note", highlightId, note.payload, true);
+      this.stage(targetBookId, "highlight", highlightId, highlight?.payload ?? { extras: {} }, true);
+    }
+    for (const noteId of patch.deleteNotes ?? []) {
+      const current = this.findRecord(targetBookId, "note", noteId);
+      this.stage(targetBookId, "note", noteId, current?.payload ?? { extras: {} }, true);
+    }
+    for (const highlight of patch.putHighlights ?? []) {
+      this.stage(targetBookId, "highlight", highlight.id, highlightToPayload(highlight), false);
+    }
+    for (const note of patch.putNotes ?? []) {
+      this.stage(targetBookId, "note", note.id, noteToPayload(note), false);
+    }
   }
 
   async putHighlight(bookId: string, highlight: HighlightRecord): Promise<void> {
@@ -594,6 +676,8 @@ export class SyncEngine {
     await this.deps.credentials.delete(CREDENTIAL_KEY);
     this.state = emptyPersisted();
     this.recordIndex.clear();
+    this.preLoadOps = [];
+    this.loaded = true;
     await this.persist();
     this.emit();
   }
@@ -1233,8 +1317,10 @@ export class SyncEngine {
     }, 0);
   }
 
-  private async persist(): Promise<void> {
-    await this.deps.storage.save(this.state);
+  private persist(): Promise<void> {
+    const run = this.persistChain.then(() => this.deps.storage.save(clone(this.state)));
+    this.persistChain = run.catch(() => undefined);
+    return run;
   }
 
   private emit(): void {
