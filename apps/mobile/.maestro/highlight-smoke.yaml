@@ -5,11 +5,8 @@ appId: ${APP_ID}
 tags:
   - smoke
   - full
-env:
-  APP_ID: com.reader
 ---
-- launchApp:
-    clearState: true
+- runFlow: common/launch-clean.yaml
 - runFlow:
     file: common/open-book.yaml
     env:

@@ -5,7 +5,6 @@ tags:
   - full
   - annotations
 env:
-  APP_ID: com.reader
   BOOK_ID: library-pdf
   QUOTE_1: Ishmael
   QUOTE_2: purse
@@ -14,8 +13,7 @@ env:
   QUOTE_5: spleen
   QUOTE_6: sail
 ---
-- launchApp:
-    clearState: true
+- runFlow: common/launch-clean.yaml
 - runFlow:
     file: common/open-book.yaml
     env:

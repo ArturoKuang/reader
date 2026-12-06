@@ -4,10 +4,12 @@
 # Optional env: OCCURRENCE (1-based, default "1")
 appId: ${APP_ID}
 env:
-  APP_ID: com.reader
   OCCURRENCE: "1"
 ---
-- openLink: "readersync://test/select?quote=${QUOTE}&occurrence=${OCCURRENCE}"
+- runFlow:
+    file: open-deep-link.yaml
+    env:
+      LINK: "readersync://test/select?quote=${QUOTE}&occurrence=${OCCURRENCE}"
 - extendedWaitUntil:
     visible:
       id: highlight-sheet

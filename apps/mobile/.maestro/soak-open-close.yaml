@@ -6,11 +6,9 @@ tags:
   - soak
   - full
 env:
-  APP_ID: com.reader
   BOOK_ID: library-pdf
 ---
-- launchApp:
-    clearState: true
+- runFlow: common/launch-clean.yaml
 - extendedWaitUntil:
     visible:
       id: library-screen

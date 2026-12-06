@@ -4,14 +4,12 @@ tags:
   - full
   - sync
 env:
-  APP_ID: com.reader
   EXPECTED_BOOK_TITLE: pdf-text-10p
 ---
-- launchApp:
-    clearState: true
+- runFlow: common/launch-clean.yaml
 - assertVisible:
     id: sync-status-chip
-- assertVisible: "Not paired"
+- assertVisible: "Not paired|sync unpaired"
 - runFlow:
     file: common/pair-server.yaml
     env:
