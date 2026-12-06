@@ -123,8 +123,10 @@ fi
 echo "==> Toolchain verified: $TLA_JAR (sha256=${ACTUAL_SHA:0:12}...) with $JAVA_BIN"
 
 SCRATCH_META="$(mktemp -d "${META_BASE%/}/tlc-reader-XXXXXX")"
+G0_LOG=""
 cleanup() {
   rm -rf "$SCRATCH_META"
+  [[ -n "${G0_LOG:-}" ]] && rm -f "$G0_LOG"
 }
 trap cleanup EXIT
 
@@ -135,18 +137,34 @@ G1_RESULTS_JSON="$REPORT_DIR/.g1-results.json"
 G2_STATUS_FILE="$REPORT_DIR/.g2-status"
 G2_DETAIL_FILE="$REPORT_DIR/.g2-detail"
 
-# G0: Static Analysis & Code Quality Ratchet
+# G0 & G1: When running both stages together (e.g., PR checks), overlap read-only G0 static
+# analysis with G1 TLA+/TLC model checking since they share zero mutable state.
+OVERLAP_G0_G1=0
+if [[ -z "$ONLY_STAGE" && "$SKIP_STATIC" -eq 0 ]]; then
+  OVERLAP_G0_G1=1
+fi
+
 G0_STATUS="skipped"
+G0_PID=""
+G0_LOG=""
 if want_stage g0; then
   if [[ "$SKIP_STATIC" -eq 0 ]]; then
-    if "$ROOT/Scripts/static-analysis.sh"; then
-      G0_STATUS="pass"
+    if [[ "$OVERLAP_G0_G1" -eq 1 ]]; then
+      G0_LOG="$(mktemp "${TMPDIR:-/tmp}/reader-g0.XXXXXX")"
+      "$ROOT/Scripts/static-analysis.sh" >"$G0_LOG" 2>&1 &
+      G0_PID=$!
     else
-      G0_STATUS="fail"
-      OVERALL_FAIL=1
+      if "$ROOT/Scripts/static-analysis.sh"; then
+        G0_STATUS="pass"
+      else
+        G0_STATUS="fail"
+        OVERALL_FAIL=1
+      fi
+      printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
     fi
+  else
+    printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
   fi
-  printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
 elif [[ -f "$G0_STATUS_FILE" ]]; then
   G0_STATUS="$(cat "$G0_STATUS_FILE")"
 fi
@@ -157,7 +175,9 @@ if want_stage g1; then
   echo "==> G1: TLA+/TLC model checking (mode=$MODE, workers=$TLC_WORKERS, heap=$TLC_XMX, meta=$META_BASE)"
   G1_STATUS="pass"
   if ! python3 - "$ROOT" "$JAVA_BIN" "$TLA_JAR" "$TLC_WORKERS" "$TLC_XMX" "$SCRATCH_META" "$MODE" "$SINGLE_MODEL" "$G1_RESULTS_JSON" <<'PY'
+import concurrent.futures
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -182,8 +202,11 @@ if single_model:
         print(f"FAIL: unknown model {single_model!r}", file=sys.stderr)
         sys.exit(2)
 
-results = []
-failed = False
+# Run independent TLC model + canary JVM invocations concurrently in standard mode.
+# Smaller models and canaries finish in ~1s, freeing cores for the largest model (ReaderClientSync).
+parallel_jobs = 1 if mode == "deep" else min(len(models) * 2, max(1, int(os.environ.get("TLC_PARALLEL_JOBS", "6"))))
+per_tlc_workers = str(max(2, int(workers))) if mode == "standard" else str(workers)
+per_tlc_xmx = "1g" if (parallel_jobs > 1 and mode == "standard") else tlc_xmx
 
 def run_tlc(spec_rel, cfg_rel, tag):
     spec_path = root / spec_rel
@@ -193,13 +216,13 @@ def run_tlc(spec_rel, cfg_rel, tag):
     cmd = [
         java_bin,
         "-XX:+UseParallelGC",
-        f"-Xmx{tlc_xmx}",
+        f"-Xmx{per_tlc_xmx}",
         "-cp",
         tla_jar,
         "tlc2.TLC",
         "-noGenerateSpecTE",
         "-workers",
-        str(workers),
+        per_tlc_workers,
         "-cleanup",
         "-metadir",
         str(meta_dir),
@@ -227,12 +250,34 @@ def run_tlc(spec_rel, cfg_rel, tag):
         violated = mv.group(1) or "Deadlock"
     return proc.returncode, elapsed, states_gen, states_distinct, diameter, violated, output
 
-for model in models:
+tasks = []
+for idx, model in enumerate(models):
+    name = model["name"]
+    cfg_key = "deep_config" if mode == "deep" else "config"
+    tasks.append((idx, "model", model["spec"], model[cfg_key], f"{name}-{mode}"))
+    tasks.append((idx, "canary", model["spec"], model["canary_config"], f"{name}-canary"))
+
+outputs = {}
+if parallel_jobs > 1:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_jobs) as pool:
+        futs = {
+            pool.submit(run_tlc, spec_rel, cfg_rel, tag): (idx, kind)
+            for idx, kind, spec_rel, cfg_rel, tag in tasks
+        }
+        for fut in concurrent.futures.as_completed(futs):
+            outputs[futs[fut]] = fut.result()
+else:
+    for idx, kind, spec_rel, cfg_rel, tag in tasks:
+        outputs[(idx, kind)] = run_tlc(spec_rel, cfg_rel, tag)
+
+results = []
+failed = False
+for idx, model in enumerate(models):
     name = model["name"]
     cfg_key = "deep_config" if mode == "deep" else "config"
     cfg_rel = model[cfg_key]
     spec_rel = model["spec"]
-    rc, elapsed, gen, distinct, diam, violated, out = run_tlc(spec_rel, cfg_rel, f"{name}-{mode}")
+    rc, elapsed, gen, distinct, diam, violated, out = outputs[(idx, "model")]
     model_ok = rc == 0 and "Model checking completed. No error has been found." in out
     if model_ok:
         print(f"  [PASS] {name} ({mode}): {gen} generated, {distinct} distinct, depth={diam}, {elapsed}s")
@@ -243,7 +288,7 @@ for model in models:
 
     canary_rel = model["canary_config"]
     expected_inv = model["canary_expected_invariant"]
-    crc, celapsed, cgen, cdistinct, _, cviolated, cout = run_tlc(spec_rel, canary_rel, f"{name}-canary")
+    crc, celapsed, cgen, cdistinct, _, cviolated, cout = outputs[(idx, "canary")]
     canary_killed = (crc != 0) and (expected_inv in cout)
     if canary_killed:
         print(f"  [KILL] {name} canary rejected as expected ({expected_inv}, {celapsed}s)")
@@ -289,6 +334,18 @@ elif [[ -f "$G1_STATUS_FILE" ]]; then
   G1_STATUS="$(cat "$G1_STATUS_FILE")"
 fi
 
+if [[ -n "$G0_PID" ]]; then
+  if wait "$G0_PID"; then
+    G0_STATUS="pass"
+  else
+    G0_STATUS="fail"
+    OVERALL_FAIL=1
+  fi
+  cat "$G0_LOG"
+  rm -f "$G0_LOG"
+  printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
+fi
+
 # G2: Swift & Mobile TypeScript Formal Harnesses
 G2_STATUS="skipped"
 G2_DETAIL="skipped via --skip-code"
@@ -304,31 +361,26 @@ if want_stage g2; then
     echo "  Settings: FORMAL_CASES=$FORMAL_CASES FORMAL_SEED=$FORMAL_SEED"
 
     G2_FAIL=0
-    CORE_ARGS=()
-    SYNC_ARGS=()
+    CORE_ARGS=(--parallel)
+    SYNC_ARGS=(--parallel)
     if [[ -n "${READER_SWIFTPM_CACHE:-}" ]]; then
-      CORE_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderCore")
-      SYNC_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync")
+      CORE_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderCore" --parallel)
+      SYNC_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync" --parallel)
     fi
-    CORE_NOTE="ReaderCore PASS"
-    if ! swift test --package-path "$ROOT/Packages/ReaderCore" ${CORE_ARGS[@]+"${CORE_ARGS[@]}"}; then
-      CORE_NOTE="ReaderCore FAIL"
-      G2_FAIL=1
-    fi
-    SYNC_NOTE="ReaderSync PASS"
-    if ! swift test --package-path "$ROOT/Packages/ReaderSync" ${SYNC_ARGS[@]+"${SYNC_ARGS[@]}"}; then
-      SYNC_NOTE="ReaderSync FAIL"
-      G2_FAIL=1
-    fi
+    G2_TMP="$(mktemp -d "${TMPDIR:-/tmp}/reader-formal-g2.XXXXXX")"
+    CORE_LOG="$G2_TMP/core.log"
+    SYNC_LOG="$G2_TMP/sync.log"
+    MOBILE_LOG="$G2_TMP/mobile.log"
 
+    swift test --package-path "$ROOT/Packages/ReaderCore" "${CORE_ARGS[@]}" >"$CORE_LOG" 2>&1 &
+    CORE_PID=$!
+    swift test --package-path "$ROOT/Packages/ReaderSync" "${SYNC_ARGS[@]}" >"$SYNC_LOG" 2>&1 &
+    SYNC_PID=$!
+    MOBILE_PID=""
     MOBILE_NOTE="mobile skipped locally"
     if [[ -d "$ROOT/apps/mobile/node_modules" ]]; then
-      if (cd "$ROOT/apps/mobile" && npm run test:formal); then
-        MOBILE_NOTE="mobile PASS"
-      else
-        MOBILE_NOTE="mobile FAIL"
-        G2_FAIL=1
-      fi
+      (cd "$ROOT/apps/mobile" && npm run test:formal) >"$MOBILE_LOG" 2>&1 &
+      MOBILE_PID=$!
     elif [[ "${CI:-}" == "true" ]]; then
       echo "FAIL: apps/mobile/node_modules missing in CI" >&2
       MOBILE_NOTE="mobile MISSING in CI"
@@ -336,6 +388,31 @@ if want_stage g2; then
     else
       echo "  [WARN] apps/mobile/node_modules not present locally; skipping mobile test:formal"
     fi
+
+    CORE_NOTE="ReaderCore PASS"
+    if ! wait "$CORE_PID"; then
+      CORE_NOTE="ReaderCore FAIL"
+      G2_FAIL=1
+    fi
+    cat "$CORE_LOG"
+
+    SYNC_NOTE="ReaderSync PASS"
+    if ! wait "$SYNC_PID"; then
+      SYNC_NOTE="ReaderSync FAIL"
+      G2_FAIL=1
+    fi
+    cat "$SYNC_LOG"
+
+    if [[ -n "$MOBILE_PID" ]]; then
+      if wait "$MOBILE_PID"; then
+        MOBILE_NOTE="mobile PASS"
+      else
+        MOBILE_NOTE="mobile FAIL"
+        G2_FAIL=1
+      fi
+      cat "$MOBILE_LOG"
+    fi
+    rm -rf "$G2_TMP"
 
     G2_DETAIL="${CORE_NOTE}, ${SYNC_NOTE}, ${MOBILE_NOTE} (FORMAL_CASES=$FORMAL_CASES, seed=$FORMAL_SEED)"
     if [[ "$G2_FAIL" -eq 0 ]]; then

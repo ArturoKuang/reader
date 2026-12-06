@@ -129,9 +129,17 @@ public protocol AppLauncher: Sendable {
     func stageAdditionalBook(session: inout IsolatedSession, sourcePath: String) throws -> String
 
     func cleanup(session: IsolatedSession, keepEvidence: Bool)
+
+    func setAsyncCleanup(_ enabled: Bool)
+
+    func waitForPendingCleanups()
 }
 
 public extension AppLauncher {
+    func setAsyncCleanup(_ enabled: Bool) {}
+
+    func waitForPendingCleanups() {}
+
     func stageAdditionalBook(session: inout IsolatedSession, sourcePath: String) throws -> String {
         let fm = FileManager.default
         let extraDir = session.booksDir + "/extra"
@@ -189,6 +197,10 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
     public let tmpRoot: String
     public let enableMallocStackLogging: Bool
     public let socketStartupTimeoutSeconds: Double
+    private let asyncCleanupLock = NSLock()
+    private var asyncCleanupEnabled = false
+    private let cleanupQueue = DispatchQueue(label: "com.reader.e2e.cleanup", qos: .utility, attributes: .concurrent)
+    private let cleanupGroup = DispatchGroup()
 
     public init(
         appBundlePath: String,
@@ -316,9 +328,12 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         }
 
         // Copy app bundle inside scratch directory so argv ALWAYS contains scratchDir (spec §4).
+        // Prefer atomic APFS clonefile(2) so 10 parallel workers do not copy ~90 MB x 180 files concurrently.
         let scratchApp = session.scratchDir + "/Reader.app"
         if !fm.fileExists(atPath: scratchApp) {
-            try fm.copyItem(atPath: appBundlePath, toPath: scratchApp)
+            if Darwin.clonefile(appBundlePath, scratchApp, 0) != 0 {
+                try fm.copyItem(atPath: appBundlePath, toPath: scratchApp)
+            }
         }
         let executablePath = scratchApp + "/Contents/MacOS/Reader"
         guard fm.isExecutableFile(atPath: executablePath) else {
@@ -378,7 +393,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             if !process.isRunning {
                 throw LauncherError.launchFailed("Reader process \(pid) exited early with status \(process.terminationStatus)")
             }
-            Thread.sleep(forTimeInterval: 0.01)
+            SystemRunnerClock.strictSleep(seconds: 0.004)
         }
         // A launch that never opened its socket must not outlive the run: the flow fails here, and
         // the copy it started used to stay behind as a PPID 1 orphan in /private/tmp.
@@ -397,7 +412,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         // Wait up to 5 seconds for graceful exit after quit command.
         let graceDeadline = Date().addingTimeInterval(5.0)
         while Date() < graceDeadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.05)
+            SystemRunnerClock.strictSleep(seconds: 0.01)
         }
 
         guard isProcessAlive(pid) else { return }
@@ -410,7 +425,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
 
         let termDeadline = Date().addingTimeInterval(5.0)
         while Date() < termDeadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.05)
+            SystemRunnerClock.strictSleep(seconds: 0.05)
         }
         if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: session.scratchDir) {
             Darwin.kill(pid, SIGKILL)
@@ -432,17 +447,46 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         session.trackedBookHashes[bookPath] = try BookHasher.sha256(at: bookPath)
     }
 
+    public func setAsyncCleanup(_ enabled: Bool) {
+        asyncCleanupLock.lock()
+        asyncCleanupEnabled = enabled
+        asyncCleanupLock.unlock()
+    }
+
     public func cleanup(session: IsolatedSession, keepEvidence: Bool) {
         // stop() clears session.pid once the app is gone; a pid still set here means stop() threw or
-        // was skipped, so end the scratch copy before its folder and LaunchServices record go away.
+        // was skipped, so end the scratch copy synchronously before scheduling disk/LaunchServices cleanup.
         if let pid = session.pid {
             terminateOwnedProcess(pid: pid, scratchDir: session.scratchDir)
         }
-        cleanBundleState(bundleID: session.bundleID)
-        unregisterScratchApp(scratchDir: session.scratchDir)
-        guard !keepEvidence else { return }
-        restoreWritablePermissions(under: session.booksDir)
-        try? FileManager.default.removeItem(atPath: session.scratchDir)
+        let bundleID = session.bundleID
+        let scratchDir = session.scratchDir
+        let booksDir = session.booksDir
+        let runCleanup = { [self] in
+            cleanBundleState(bundleID: bundleID)
+            unregisterScratchApp(scratchDir: scratchDir)
+            guard !keepEvidence else { return }
+            restoreWritablePermissions(under: booksDir)
+            try? FileManager.default.removeItem(atPath: scratchDir)
+        }
+
+        asyncCleanupLock.lock()
+        let isAsync = asyncCleanupEnabled
+        asyncCleanupLock.unlock()
+
+        if isAsync {
+            cleanupGroup.enter()
+            cleanupQueue.async { [self] in
+                defer { cleanupGroup.leave() }
+                runCleanup()
+            }
+        } else {
+            runCleanup()
+        }
+    }
+
+    public func waitForPendingCleanups() {
+        cleanupGroup.wait()
     }
 
     // MARK: - Safety Helpers
@@ -473,7 +517,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         Darwin.kill(pid, SIGTERM)
         let deadline = Date().addingTimeInterval(5.0)
         while Date() < deadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.05)
+            SystemRunnerClock.strictSleep(seconds: 0.05)
         }
         if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: scratchDir) {
             Darwin.kill(pid, SIGKILL)
@@ -535,24 +579,27 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
 
     private func cleanBundleState(bundleID: String) {
         guard !bundleID.isEmpty else { return }
-        let defaults = Process()
-        defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        defaults.arguments = ["delete", bundleID]
-        defaults.standardOutput = Pipe()
-        defaults.standardError = Pipe()
-        try? defaults.run()
-        defaults.waitUntilExit()
-
         let realHome = NSHomeDirectory()
         let fm = FileManager.default
+        let plistPath = "\(realHome)/Library/Preferences/\(bundleID).plist"
+        if fm.fileExists(atPath: plistPath) {
+            let defaults = Process()
+            defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            defaults.arguments = ["delete", bundleID]
+            defaults.standardOutput = Pipe()
+            defaults.standardError = Pipe()
+            try? defaults.run()
+            defaults.waitUntilExit()
+        }
+
         let paths = [
-            "\(realHome)/Library/Preferences/\(bundleID).plist",
+            plistPath,
             "\(realHome)/Library/Preferences/\(bundleID).plist.lockfile",
             "\(realHome)/Library/Saved Application State/\(bundleID).savedState",
             "\(realHome)/Library/Caches/\(bundleID)",
             "\(realHome)/Library/HTTPStorages/\(bundleID)",
         ]
-        for path in paths {
+        for path in paths where fm.fileExists(atPath: path) {
             try? fm.removeItem(atPath: path)
         }
     }

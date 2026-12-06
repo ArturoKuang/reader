@@ -24,8 +24,8 @@ fi
 if [ -n "${READER_RELEASE_DERIVED_DIR:-}" ]; then
     derived_data="$READER_RELEASE_DERIVED_DIR"
     mkdir -p "$derived_data"
-    # Invalidate cached Release DerivedData automatically whenever project.yml or Package.resolved changes.
-    deps_key=$(cat "$repo_root/project.yml" "$repo_root/Packages/ReaderKokoro/Package.resolved" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+    # Invalidate cached Release DerivedData only when package manifests or resolved pins change.
+    deps_key=$(cat "$repo_root/Packages/ReaderKokoro/Package.resolved" "$repo_root/Packages/ReaderCore/Package.swift" "$repo_root/Packages/ReaderSync/Package.swift" "$repo_root/Packages/ReaderKokoro/Package.swift" 2>/dev/null | shasum -a 256 | awk '{print $1}')
     stamp_file="$derived_data/.reader-release-deps-key"
     if [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file" 2>/dev/null || true)" != "$deps_key" ]; then
         rm -rf "${derived_data:?}/Build" "${derived_data:?}/ModuleCache.noindex"
@@ -48,19 +48,36 @@ trap cleanup EXIT
 "$repo_root/Scripts/ci/ensure-xcodeproj.sh"
 
 if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
-    xcodebuild \
-        -project Reader.xcodeproj \
-        -scheme Reader \
-        -configuration Release \
-        -derivedDataPath "$derived_data" \
-        -clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR" \
-        ARCHS="$arch" \
-        ONLY_ACTIVE_ARCH=YES \
-        MARKETING_VERSION="$base_version" \
-        CURRENT_PROJECT_VERSION="$build_number" \
-        CODE_SIGN_STYLE=Manual \
-        CODE_SIGN_IDENTITY="-" \
-        build
+    if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ]; then
+        xcodebuild \
+            -project Reader.xcodeproj \
+            -scheme Reader \
+            -configuration Release \
+            -derivedDataPath "$derived_data" \
+            -clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            ARCHS="$arch" \
+            ONLY_ACTIVE_ARCH=YES \
+            MARKETING_VERSION="$base_version" \
+            CURRENT_PROJECT_VERSION="$build_number" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            build
+    else
+        xcodebuild \
+            -project Reader.xcodeproj \
+            -scheme Reader \
+            -configuration Release \
+            -derivedDataPath "$derived_data" \
+            -clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR" \
+            ARCHS="$arch" \
+            ONLY_ACTIVE_ARCH=YES \
+            MARKETING_VERSION="$base_version" \
+            CURRENT_PROJECT_VERSION="$build_number" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
+            build
+    fi
 else
     xcodebuild \
         -project Reader.xcodeproj \
@@ -87,7 +104,7 @@ fi
 mkdir -p "$out_dir"
 app_bundle="$out_dir/Reader.app"
 rm -rf "$app_bundle"
-/usr/bin/ditto "$built_app" "$app_bundle"
+cp -cR "$built_app" "$app_bundle" 2>/dev/null || /usr/bin/ditto "$built_app" "$app_bundle"
 
 plist="$app_bundle/Contents/Info.plist"
 set_plist_string() {

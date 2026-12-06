@@ -50,6 +50,8 @@ FULL_LIVE_SYNC=0
 SUGGEST_FULL=""
 DOCS_ONLY=0
 RUN_RELEASE_GUARD=1
+RUN_E2E_UNIT_TESTS=1
+RUN_BENCH_UNIT_TESTS=1
 RESULTS=""
 FAILED=0
 SKIPPED=0
@@ -63,6 +65,14 @@ add() {
 }
 
 resolve_diff_base() {
+  # On GitHub Actions pull_request events, actions/checkout checks out refs/pull/<N>/merge
+  # where HEAD^1 is the current base branch tip and HEAD^2 is the PR head. Diffing against
+  # HEAD^1 avoids stale github.event.pull_request.base.sha pulling unrelated main commits
+  # into the PR diff when main advances while the PR is open.
+  if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && git -C "$ROOT" rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+    git -C "$ROOT" rev-parse HEAD^1
+    return
+  fi
   if [ -n "${READER_DIFF_BASE:-}" ] && git -C "$ROOT" rev-parse --verify "$READER_DIFF_BASE" >/dev/null 2>&1; then
     git -C "$ROOT" merge-base HEAD "$READER_DIFF_BASE" 2>/dev/null || printf '%s\n' "$READER_DIFF_BASE"
     return
@@ -209,6 +219,8 @@ EOF
   # Narrow Release build + E2E symbol guard on PRs to build/E2E/entitlements changes (release-main.yml
   # always enforces it before packaging any release).
   RUN_RELEASE_GUARD=0
+  RUN_E2E_UNIT_TESTS=0
+  RUN_BENCH_UNIT_TESTS=0
   # shellcheck disable=SC2086
   add $FAST_CHECKS
 
@@ -219,7 +231,17 @@ EOF
         RUN_RELEASE_GUARD=1 ;;
     esac
     case "$f" in
-      testdata/matrix.json|Scripts/matrix-plan.py) ;;
+      Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
+      Packages/ReaderE2E/*|Packages/ReaderCore/*|Packages/ReaderTestSupport/*|Scripts/e2e.sh|Scripts/check.sh)
+        RUN_E2E_UNIT_TESTS=1 ;;
+    esac
+    case "$f" in
+      Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
+      Packages/ReaderBench/*|Packages/ReaderCore/*|Packages/ReaderTestSupport/*|Scripts/bench.sh|Scripts/perf.sh|Scripts/check.sh)
+        RUN_BENCH_UNIT_TESTS=1 ;;
+    esac
+    case "$f" in
+      testdata/matrix.json|Scripts/matrix-plan.py|Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
       testdata/*)
         add app apptest
         [ "$HAS_E2E" = 1 ] && add e2e ;;
@@ -296,6 +318,8 @@ PY
       echo "fast_checks=$fast_sel"
       echo "run_app=$run_app"
       echo "run_release_guard=$([ "$RUN_RELEASE_GUARD" = 1 ] && echo true || echo false)"
+      echo "run_e2e_unit_tests=$([ "$RUN_E2E_UNIT_TESTS" = 1 ] && echo true || echo false)"
+      echo "run_bench_unit_tests=$([ "$RUN_BENCH_UNIT_TESTS" = 1 ] && echo true || echo false)"
       echo "run_apptest=$run_apptest"
       echo "run_e2e=$run_e2e"
       echo "run_bench=$run_bench"
@@ -395,9 +419,9 @@ run() {
 swift_test_pkg() {
   local pkg="$1" cache_key="$2"
   if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
-    swift test --package-path "$pkg" --scratch-path "$READER_SWIFTPM_CACHE/$cache_key"
+    swift test --parallel --package-path "$pkg" --scratch-path "$READER_SWIFTPM_CACHE/$cache_key"
   else
-    swift test --package-path "$pkg"
+    swift test --parallel --package-path "$pkg"
   fi
 }
 
@@ -406,7 +430,31 @@ check_sync() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1
 
 check_mobile() {
   local m="$ROOT/apps/mobile"
-  npm --prefix "$m" run typecheck && npm --prefix "$m" test && npm --prefix "$m" run test:formal && npm --prefix "$m" run lint
+  local cache_dir="${READER_MOBILE_CACHE_DIR:-$TMP_ROOT/reader-mobile-cache}"
+  mkdir -p "$cache_dir/jest" "$cache_dir/eslint"
+  local tmp_dir p_tsc p_tsx p_jest p_lint st=0
+  tmp_dir="$(mktemp -d "$TMP_ROOT/reader-mobile-check.XXXXXX")"
+  ( cd "$m" && ./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile "$cache_dir/tsconfig.tsbuildinfo" ) >"$tmp_dir/tsc.log" 2>&1 & p_tsc=$!
+  ( cd "$m" && ./node_modules/.bin/tsx --test src/contract/*.test.ts src/highlight/*.test.ts src/formal/*.test.ts ) >"$tmp_dir/tsx.log" 2>&1 & p_tsx=$!
+  ( cd "$m" && ./node_modules/.bin/jest --watchman=false --ci --maxWorkers=4 --testTimeout=15000 --cacheDirectory "$cache_dir/jest" ) >"$tmp_dir/jest.log" 2>&1 & p_jest=$!
+  ( cd "$m" && ./node_modules/.bin/eslint . --cache --cache-location "$cache_dir/eslint/cache" ) >"$tmp_dir/lint.log" 2>&1 & p_lint=$!
+
+  local name pid log rc
+  for pair in "typecheck:$p_tsc:$tmp_dir/tsc.log" "tsx-tests:$p_tsx:$tmp_dir/tsx.log" "jest:$p_jest:$tmp_dir/jest.log" "lint:$p_lint:$tmp_dir/lint.log"; do
+    name="${pair%%:*}"
+    local rest="${pair#*:}"
+    pid="${rest%%:*}"
+    log="${rest#*:}"
+    rc=0
+    wait "$pid" || rc=$?
+    echo "==> [mobile] $name (exit $rc)"
+    cat "$log"
+    if [ "$rc" -ne 0 ]; then
+      st=1
+    fi
+  done
+  rm -rf "$tmp_dir"
+  return "$st"
 }
 
 check_spec() {
@@ -423,8 +471,34 @@ check_spec() {
 }
 
 check_corpus() {
-  "$ROOT/Scripts/make-corpus.swift" --check || return 1
-  swift_test_pkg "$ROOT/Packages/ReaderTestSupport" "ReaderTestSupport"
+  local tmp_log
+  tmp_log="$(mktemp "${TMPDIR:-/tmp}/reader-corpus-check.XXXXXX")"
+  local bin=""
+  if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
+    bin="$READER_SWIFTPM_CACHE/CorpusTool/debug/ReaderCorpus"
+  else
+    bin="$ROOT/build/corpus-tool/debug/ReaderCorpus"
+  fi
+  local corpus_fresh=0
+  if [ -x "$bin" ] && [ -z "$(find "$ROOT/Scripts/CorpusTool/Package.swift" "$ROOT/Scripts/CorpusTool/Sources" \
+      "$ROOT/Packages/ReaderCore/Package.swift" "$ROOT/Packages/ReaderCore/Sources" \
+      "$ROOT/Packages/ReaderTestSupport/Package.swift" "$ROOT/Packages/ReaderTestSupport/Sources" \
+      -type f -newer "$bin" -print -quit 2>/dev/null)" ]; then
+    corpus_fresh=1
+  fi
+  if [ "$corpus_fresh" = 1 ]; then
+    "$bin" "$ROOT" --check >"$tmp_log" 2>&1 &
+  else
+    "$ROOT/Scripts/make-corpus.swift" --check >"$tmp_log" 2>&1 &
+  fi
+  local pid_make=$!
+  local rc_test=0
+  swift_test_pkg "$ROOT/Packages/ReaderTestSupport" "ReaderTestSupport" || rc_test=$?
+  local rc_make=0
+  wait "$pid_make" || rc_make=$?
+  cat "$tmp_log"
+  rm -f "$tmp_log"
+  [ "$rc_make" -eq 0 ] && [ "$rc_test" -eq 0 ]
 }
 
 check_matrix() {
@@ -434,7 +508,9 @@ check_matrix() {
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
 
 check_bench() {
-  swift_test_pkg "$ROOT/Packages/ReaderBench" "ReaderBench-test" || return 1
+  if [ "${READER_SKIP_BENCH_UNIT_TESTS:-0}" != "1" ]; then
+    swift_test_pkg "$ROOT/Packages/ReaderBench" "ReaderBench-test" || return 1
+  fi
   if [ "$FULL_MODE" = 1 ]; then
     "$ROOT/Scripts/bench.sh" --all
   else
@@ -447,12 +523,22 @@ check_app() {
   local pkg_args=()
   if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
     pkg_args=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
+    if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ]; then
+      pkg_args+=(-onlyUsePackageVersionsFromResolvedFile)
+    fi
   fi
   "$ROOT/Scripts/ci/ensure-xcodeproj.sh" || return 1
-  xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
-    -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
-    ${pkg_args[@]+"${pkg_args[@]}"} \
-    CODE_SIGN_IDENTITY=- build || return 1
+  if [ "${READER_APP_BUILD_FOR_TESTING:-0}" = "1" ]; then
+    xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme ReaderTests -configuration Debug \
+      -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
+      ${pkg_args[@]+"${pkg_args[@]}"} \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build-for-testing || return 1
+  else
+    xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
+      -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
+      ${pkg_args[@]+"${pkg_args[@]}"} \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build || return 1
+  fi
   if [ "${READER_SKIP_RELEASE_CHECK:-0}" = "1" ]; then
     echo "app: skipping Release build on PR (no E2E/build-config files changed; release-main.yml enforces before release)"
     return 0
@@ -460,7 +546,7 @@ check_app() {
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
     ${pkg_args[@]+"${pkg_args[@]}"} \
-    CODE_SIGN_IDENTITY=- build || return 1
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build || return 1
   "$ROOT/Scripts/check-release-driver.sh" "$derived/Build/Products/Release/Reader.app"
 }
 
@@ -470,7 +556,9 @@ check_apptest() {
 
 check_e2e() {
   [ "$HAS_E2E" = 1 ] || { echo "error: Scripts/e2e.sh not found" >&2; return 1; }
-  swift_test_pkg "$ROOT/Packages/ReaderE2E" "ReaderE2E" || return 1
+  if [ "${READER_SKIP_E2E_UNIT_TESTS:-0}" != "1" ]; then
+    swift_test_pkg "$ROOT/Packages/ReaderE2E" "ReaderE2E" || return 1
+  fi
   if [ "$FULL_MODE" = 1 ]; then
     READER_CHECK_LOG_DIR="$LOG_DIR" "$ROOT/Scripts/e2e.sh" --include-tags full
   else
@@ -528,7 +616,10 @@ run_target() {
 }
 
 run_parallel_group() {
-  local targets="$1" t why pids="" ran="" running=0 max_jobs="${READER_CHECK_JOBS:-4}"
+  local targets="$1" t why pids="" ran="" running=0 max_jobs="${READER_CHECK_JOBS:-6}"
+  case " $targets " in
+    *" mobile "*) export READER_SYNCE2E_SKIP_TYPECHECK=1 ;;
+  esac
   for t in $targets; do
     if ! why="$(check_prereqs "$t")"; then
       missing "$t" "$why"

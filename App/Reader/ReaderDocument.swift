@@ -206,6 +206,7 @@ final class ReaderDocument: NSDocument {
             }
         }
         super.close()
+        session?.markClosed()
     }
 
     static func openMark(path: String, position: ReadingPosition) {

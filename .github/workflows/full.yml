@@ -2,7 +2,7 @@ name: Full Verification Suite
 
 # On-demand full verification tier (testing spec §11 & §12).
 # Runs on workflow_dispatch or when the `full` label is applied to a PR. No schedule.
-# Uses the same single self-hosted Mac mini runner so performance measurements never overlap.
+# Uses the dedicated self-hosted Mac Studio runner so performance measurements never overlap.
 # Only builds and tests — never packages, signs, or publishes a release.
 on:
   pull_request:
@@ -31,7 +31,7 @@ jobs:
     if: >
       github.event_name == 'workflow_dispatch' ||
       (github.event.label.name == 'full' && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    runs-on: [self-hosted, macOS, ARM64, mac-studio]
     timeout-minutes: 150
     steps:
       - name: 1. Checkout repository
@@ -55,18 +55,26 @@ jobs:
         run: Scripts/make-corpus.swift --tier L
 
       - name: 4. Fast checks (parallel) · core · sync · mobile · spec · corpus · matrix · synce2e
+        env:
+          READER_CHECK_JOBS: "6"
         run: Scripts/check.sh --parallel core sync mobile spec corpus matrix synce2e
 
-      - name: 5. Build macOS app & Release E2E guard (app)
+      - name: 5. Build macOS app, ReaderTests & Release E2E guard (app)
+        env:
+          READER_APP_BUILD_FOR_TESTING: "1"
         run: Scripts/check.sh app
 
       - name: 6. Hosted app integration & deallocation tests (apptest)
+        env:
+          READER_APPTEST_SKIP_BUILD: "1"
         run: Scripts/check.sh apptest
 
       - name: 7. Full Mac E2E flows, leaks & soak loops (e2e)
+        env:
+          READER_E2E_JOBS: "10"
         run: |
           if [ -x Scripts/e2e.sh ]; then
-            Scripts/e2e.sh --include-tags full
+            READER_E2E_APP="$READER_BUILD_DIR/Build/Products/Debug/Reader.app" Scripts/e2e.sh --include-tags full
           else
             echo "Scripts/e2e.sh not yet present on this branch"
           fi
@@ -77,7 +85,7 @@ jobs:
       - name: 9. Full app performance timings · exclusive CPU (perf)
         run: |
           if [ -d Tests/E2E/flows/perf ]; then
-            Scripts/perf.sh --app --full
+            READER_E2E_APP="$READER_BUILD_DIR/Build/Products/Debug/Reader.app" Scripts/perf.sh --app --full
           else
             echo "Tests/E2E/flows/perf not yet present on this branch"
           fi

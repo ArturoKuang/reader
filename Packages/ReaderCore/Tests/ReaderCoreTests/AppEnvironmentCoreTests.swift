@@ -223,6 +223,27 @@ final class AppEnvironmentCoreTests: XCTestCase {
         XCTAssertFalse(baseResolved.showsWelcomeOnEmptyLaunch)
         XCTAssertFalse(baseResolved.showsFirstRunTips)
 
+        let perPidResolved = try ProcessEnvironmentResolver.resolve(
+            environment: [
+                "READER_TEST_MODE": "1",
+                "READER_QA_ROOT": scratch.path,
+                "READER_QA_SUPPORT": scratch.appendingPathComponent("support").path,
+                "READER_QA_CACHES": scratch.appendingPathComponent("caches").path,
+                "READER_TEST_SIGNALS": scratch.appendingPathComponent("signals.jsonl").path,
+                "READER_QA_PER_PID": "1",
+            ],
+            defaultSupport: "/Users/alice/Library/Application Support/Reader",
+            defaultCaches: "/Users/alice/Library/Caches/Reader",
+            realHomeDirectory: "/Users/alice"
+        )
+        let expectedPidTag = "pid-\(getpid())"
+        XCTAssertTrue(perPidResolved.paths.support.hasSuffix("/\(expectedPidTag)"))
+        XCTAssertTrue(perPidResolved.paths.caches.hasSuffix("/\(expectedPidTag)"))
+        XCTAssertTrue(perPidResolved.signalsFilePath?.hasSuffix("/\(expectedPidTag)-signals.jsonl") == true)
+        let canonicalRoot = ProcessEnvironmentResolver.canonicalizePath(scratch.path)
+        XCTAssertTrue(ProcessEnvironmentResolver.isSameOrDescendant(perPidResolved.paths.support, of: canonicalRoot))
+        XCTAssertTrue(ProcessEnvironmentResolver.isSameOrDescendant(perPidResolved.paths.caches, of: canonicalRoot))
+
         let fullResolved = try ProcessEnvironmentResolver.resolve(
             environment: [
                 "READER_TEST_MODE": "1",

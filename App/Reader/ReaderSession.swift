@@ -185,6 +185,7 @@ final class ReaderSession: ObservableObject {
     var settingsObserver: NSObjectProtocol?
     var toastTimer: Timer?
     var viewStateTimer: Timer?
+    var isClosed = false
     let globalObserver = UUID()
     let globalHub = GlobalMarkHub.shared
 

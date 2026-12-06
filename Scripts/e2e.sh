@@ -119,14 +119,27 @@ else
     --sign "-" "$APP"
 fi
 
-echo "==> [e2e] building reader-flow"
-swift build --package-path "$ROOT/Packages/ReaderE2E" \
-  ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} \
-  --product reader-flow
-FLOW_BIN_DIR="$(swift build --package-path "$ROOT/Packages/ReaderE2E" \
-  ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} \
-  --show-bin-path)"
-FLOW_BIN="$FLOW_BIN_DIR/reader-flow"
+FLOW_BIN=""
+if [[ -n "${READER_SWIFTPM_CACHE:-}" && -x "$READER_SWIFTPM_CACHE/ReaderE2E/debug/reader-flow" ]]; then
+  if [[ -z "$(find "$ROOT/Packages/ReaderE2E/Sources" "$ROOT/Packages/ReaderE2E/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderTestSupport/Sources" -maxdepth 4 \( -name '*.swift' -o -name 'Package.swift' -o -name 'Package.resolved' \) -newer "$READER_SWIFTPM_CACHE/ReaderE2E/debug/reader-flow" -print -quit 2>/dev/null || true)" ]]; then
+    FLOW_BIN="$READER_SWIFTPM_CACHE/ReaderE2E/debug/reader-flow"
+    echo "==> [e2e] reused up-to-date reader-flow"
+  fi
+fi
+if [[ -z "$FLOW_BIN" ]]; then
+  echo "==> [e2e] building reader-flow"
+  swift build --package-path "$ROOT/Packages/ReaderE2E" \
+    ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} \
+    --product reader-flow
+  if [[ -n "${READER_SWIFTPM_CACHE:-}" && -x "$READER_SWIFTPM_CACHE/ReaderE2E/debug/reader-flow" ]]; then
+    FLOW_BIN="$READER_SWIFTPM_CACHE/ReaderE2E/debug/reader-flow"
+  else
+    FLOW_BIN_DIR="$(swift build --package-path "$ROOT/Packages/ReaderE2E" \
+      ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} \
+      --show-bin-path)"
+    FLOW_BIN="$FLOW_BIN_DIR/reader-flow"
+  fi
+fi
 if [[ ! -x "$FLOW_BIN" ]]; then
   echo "error: reader-flow binary missing at $FLOW_BIN" >&2
   exit 1

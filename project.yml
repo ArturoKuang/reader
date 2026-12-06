@@ -136,3 +136,6 @@ schemes:
         - variable: READER_TEST_SIGNALS
           value: "$(READER_TEST_SIGNALS)"
           isEnabled: true
+        - variable: READER_QA_PER_PID
+          value: "$(READER_QA_PER_PID)"
+          isEnabled: true

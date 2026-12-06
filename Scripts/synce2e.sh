@@ -41,8 +41,10 @@ if [ ! -x "$TSX" ]; then
   exit 1
 fi
 
-echo "==> [synce2e] typechecking mobile wire & sync types"
-npm --prefix "$MOBILE" run typecheck
+if [ "${READER_SYNCE2E_SKIP_TYPECHECK:-0}" != "1" ]; then
+  echo "==> [synce2e] typechecking mobile wire & sync types"
+  npm --prefix "$MOBILE" run typecheck
+fi
 
 echo "==> [synce2e] starting fake-sync-server.ts (FAKE_VALIDATE=1)"
 PORT_FIFO="$SCRATCH/server-stdout.fifo"
@@ -53,10 +55,10 @@ exec 3<>"$PORT_FIFO"
 FAKE_VALIDATE=1 "$TSX" "$MOBILE/scripts/fake-sync-server.ts" >&3 2>"$SERVER_ERR" &
 SERVER_PID=$!
 
-# Read the first stdout line `{"port": N}` with a bounded timeout (no fixed sleep).
-FIRST_LINE=""
-if ! FIRST_LINE="$(python3 -c '
-import errno, os, select, sys, time
+# Read the first stdout line `{"port": N}` and extract port in one Python call (no fixed sleep).
+PORT=""
+if ! PORT="$(python3 -c '
+import errno, json, os, select, sys, time
 pid, deadline = int(sys.argv[1]), time.monotonic() + float(sys.argv[2])
 buf = b""
 while time.monotonic() < deadline:
@@ -68,7 +70,8 @@ while time.monotonic() < deadline:
             sys.exit(1)
         buf += chunk
         if b"\n" in buf:
-            print(buf.split(b"\n", 1)[0].decode("utf-8").strip())
+            line = buf.split(b"\n", 1)[0].decode("utf-8").strip()
+            print(json.loads(line)["port"])
             sys.exit(0)
     else:
         try:
@@ -78,14 +81,12 @@ while time.monotonic() < deadline:
                 sys.exit(1)
 sys.exit(1)
 ' "$SERVER_PID" 15 <&3)"; then
-  echo "error: fake-sync-server.ts did not emit {\"port\": N} within 15s" >&2
+  echo "error: fake-sync-server.ts did not emit valid {\"port\": N} within 15s" >&2
   cat "$SERVER_ERR" >&2 || true
   exit 1
 fi
-
-PORT="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["port"])' "$FIRST_LINE")"
 if [ -z "$PORT" ] || [ "$PORT" -le 0 ] 2>/dev/null; then
-  echo "error: invalid port line from fake-sync-server.ts: $FIRST_LINE" >&2
+  echo "error: invalid port from fake-sync-server.ts: $PORT" >&2
   cat "$SERVER_ERR" >&2 || true
   exit 1
 fi
@@ -98,12 +99,24 @@ if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
 fi
 
 echo "==> [synce2e] running Swift FakeServerIntegrationTests"
-READER_SYNC_FAKE_URL="$FAKE_URL" swift test --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --filter FakeServerIntegrationTests
+READER_SYNC_FAKE_URL="$FAKE_URL" swift test --parallel --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --filter FakeServerIntegrationTests
 
-echo "==> [synce2e] building Swift ReaderSyncDriver"
-swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --product ReaderSyncDriver
-BIN_PATH="$(swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --show-bin-path)"
-DRIVER_BIN="$BIN_PATH/ReaderSyncDriver"
+DRIVER_BIN=""
+if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
+  DRIVER_BIN="$READER_SWIFTPM_CACHE/ReaderSync-e2e/debug/ReaderSyncDriver"
+else
+  DRIVER_BIN="$ROOT/Packages/ReaderSync/.build/debug/ReaderSyncDriver"
+fi
+if [ ! -x "$DRIVER_BIN" ] || [ -n "$(find "$ROOT/Packages/ReaderSync/Package.swift" "$ROOT/Packages/ReaderSync/Sources" \
+    "$ROOT/Packages/ReaderCore/Package.swift" "$ROOT/Packages/ReaderCore/Sources" \
+    -type f -newer "$DRIVER_BIN" -print -quit 2>/dev/null)" ]; then
+  echo "==> [synce2e] building Swift ReaderSyncDriver"
+  swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --product ReaderSyncDriver
+  if [ ! -x "$DRIVER_BIN" ]; then
+    BIN_PATH="$(swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --show-bin-path)"
+    DRIVER_BIN="$BIN_PATH/ReaderSyncDriver"
+  fi
+fi
 if [ ! -x "$DRIVER_BIN" ]; then
   echo "error: ReaderSyncDriver binary not found at $DRIVER_BIN" >&2
   exit 1

@@ -29,14 +29,64 @@ if let swiftpmCache = ProcessInfo.processInfo.environment["READER_SWIFTPM_CACHE"
     scratchPath = repoRoot.appendingPathComponent("build/corpus-tool").path
 }
 
+func isBinaryFresh(_ binaryPath: String, watching roots: [URL]) -> Bool {
+    let fm = FileManager.default
+    guard fm.isExecutableFile(atPath: binaryPath),
+          let binAttrs = try? fm.attributesOfItem(atPath: binaryPath),
+          let binDate = binAttrs[.modificationDate] as? Date else {
+        return false
+    }
+    for root in roots {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: root.path, isDirectory: &isDir) else { continue }
+        if !isDir.boolValue {
+            if let attrs = try? fm.attributesOfItem(atPath: root.path),
+               let mdate = attrs[.modificationDate] as? Date,
+               mdate > binDate {
+                return false
+            }
+            continue
+        }
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { continue }
+        for case let url as URL in enumerator {
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  vals.isRegularFile == true,
+                  let mdate = vals.contentModificationDate else { continue }
+            if mdate > binDate {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+let cachedBinary = URL(fileURLWithPath: scratchPath).appendingPathComponent("debug/ReaderCorpus").path
+let watchedInputs = [
+    scriptsDir.appendingPathComponent("CorpusTool/Package.swift"),
+    scriptsDir.appendingPathComponent("CorpusTool/Sources"),
+    repoRoot.appendingPathComponent("Packages/ReaderCore/Package.swift"),
+    repoRoot.appendingPathComponent("Packages/ReaderCore/Sources"),
+    repoRoot.appendingPathComponent("Packages/ReaderTestSupport/Package.swift"),
+    repoRoot.appendingPathComponent("Packages/ReaderTestSupport/Sources"),
+]
+
 let process = Process()
-process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-process.arguments = [
-    "swift", "run",
-    "--package-path", scriptsDir.appendingPathComponent("CorpusTool").path,
-    "--scratch-path", scratchPath,
-    "ReaderCorpus", repoRoot.path,
-] + args
+if isBinaryFresh(cachedBinary, watching: watchedInputs) {
+    process.executableURL = URL(fileURLWithPath: cachedBinary)
+    process.arguments = [repoRoot.path] + args
+} else {
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    process.arguments = [
+        "swift", "run",
+        "--package-path", scriptsDir.appendingPathComponent("CorpusTool").path,
+        "--scratch-path", scratchPath,
+        "ReaderCorpus", repoRoot.path,
+    ] + args
+}
 
 do {
     try process.run()

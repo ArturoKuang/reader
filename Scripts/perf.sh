@@ -26,9 +26,11 @@ BENCH_PKG="$ROOT/Packages/ReaderBench"
 E2E_PKG="$ROOT/Packages/ReaderE2E"
 if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
   BENCH_SCRATCH="$READER_SWIFTPM_CACHE/ReaderBench-release"
+  BENCH_DEBUG_SCRATCH="$READER_SWIFTPM_CACHE/ReaderBench-test"
   E2E_SCRATCH="$READER_SWIFTPM_CACHE/ReaderE2E"
 else
   BENCH_SCRATCH="$ROOT/build/bench-build"
+  BENCH_DEBUG_SCRATCH="$ROOT/build/bench-debug-build"
   E2E_SCRATCH="$ROOT/build/e2e-build"
 fi
 TMP_ROOT="${TMPDIR:-/tmp}"
@@ -156,15 +158,67 @@ while [ $i -le $# ]; do
   i=$((i + 1))
 done
 
+is_bin_fresh() {
+  local bin="$1"; shift
+  [ -x "$bin" ] || return 1
+  local stale
+  stale="$(find "$@" -maxdepth 4 \( -name '*.swift' -o -name 'Package.swift' -o -name 'Package.resolved' \) -newer "$bin" -print -quit 2>/dev/null || true)"
+  [ -z "$stale" ]
+}
+
 build_bench_bin() {
+  local config="${1:-release}"
+  if [ "$config" = "debug" ]; then
+    if [ -n "${BUILT_BENCH_DEBUG_BIN:-}" ] && [ -x "$BUILT_BENCH_DEBUG_BIN" ]; then
+      printf '%s\n' "$BUILT_BENCH_DEBUG_BIN"
+      return 0
+    fi
+    if is_bin_fresh "$BENCH_DEBUG_SCRATCH/debug/reader-bench" "$BENCH_PKG/Sources" "$BENCH_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderSync/Sources" "$ROOT/Packages/ReaderTestSupport/Sources"; then
+      printf '%s\n' "$BENCH_DEBUG_SCRATCH/debug/reader-bench"
+      return 0
+    fi
+    swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_DEBUG_SCRATCH" -c debug --product reader-bench >/dev/null
+    if [ -x "$BENCH_DEBUG_SCRATCH/debug/reader-bench" ]; then
+      printf '%s\n' "$BENCH_DEBUG_SCRATCH/debug/reader-bench"
+      return 0
+    fi
+    local bin_dir
+    bin_dir="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_DEBUG_SCRATCH" -c debug --show-bin-path)"
+    printf '%s\n' "$bin_dir/reader-bench"
+    return 0
+  fi
+  if [ -n "${BUILT_BENCH_BIN:-}" ] && [ -x "$BUILT_BENCH_BIN" ]; then
+    printf '%s\n' "$BUILT_BENCH_BIN"
+    return 0
+  fi
+  if is_bin_fresh "$BENCH_SCRATCH/release/reader-bench" "$BENCH_PKG/Sources" "$BENCH_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderSync/Sources" "$ROOT/Packages/ReaderTestSupport/Sources"; then
+    printf '%s\n' "$BENCH_SCRATCH/release/reader-bench"
+    return 0
+  fi
   swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --product reader-bench >/dev/null
+  if [ -x "$BENCH_SCRATCH/release/reader-bench" ]; then
+    printf '%s\n' "$BENCH_SCRATCH/release/reader-bench"
+    return 0
+  fi
   local bin_dir
   bin_dir="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --show-bin-path)"
   printf '%s\n' "$bin_dir/reader-bench"
 }
 
 build_flow_bin() {
+  if [ -n "${BUILT_FLOW_BIN:-}" ] && [ -x "$BUILT_FLOW_BIN" ]; then
+    printf '%s\n' "$BUILT_FLOW_BIN"
+    return 0
+  fi
+  if is_bin_fresh "$E2E_SCRATCH/debug/reader-flow" "$E2E_PKG/Sources" "$E2E_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderTestSupport/Sources"; then
+    printf '%s\n' "$E2E_SCRATCH/debug/reader-flow"
+    return 0
+  fi
   swift build --package-path "$E2E_PKG" --scratch-path "$E2E_SCRATCH" -c debug --product reader-flow >/dev/null
+  if [ -x "$E2E_SCRATCH/debug/reader-flow" ]; then
+    printf '%s\n' "$E2E_SCRATCH/debug/reader-flow"
+    return 0
+  fi
   local bin_dir
   bin_dir="$(swift build --package-path "$E2E_PKG" --scratch-path "$E2E_SCRATCH" -c debug --show-bin-path)"
   printf '%s\n' "$bin_dir/reader-flow"
@@ -423,7 +477,10 @@ run_app_perf() {
   ensure_corpus_tier "$app_tier"
 
   local bench_bin flow_bin app_bundle
-  bench_bin="$(build_bench_bin)"
+  # evaluate-app only parses JSONL and computes p50/p90; Debug reader-bench avoids a ~40s Release
+  # rebuild of ReaderCore on app-perf-only PRs while producing identical statistics.
+  bench_bin="$(build_bench_bin debug)"
+  BUILT_BENCH_DEBUG_BIN="$bench_bin"
   flow_bin="$(build_flow_bin)"
   app_bundle="$(ensure_debug_app)"
 
@@ -565,13 +622,13 @@ EOF
   return 1
 }
 
-BIN="$(build_bench_bin)"
-
 case "$MODE" in
   machine-key)
+    BIN="$(build_bench_bin debug)"
     exec "$BIN" machine-key
     ;;
   report)
+    BIN="$(build_bench_bin debug)"
     exec "$BIN" report --repo "$ROOT" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
     ;;
   diagnose)
@@ -586,6 +643,8 @@ case "$MODE" in
   update-baseline)
     CORE_TIER="${TIER:-L}"
     if [ "$SCOPE" = "default" ] || [ "$SCOPE" = "both" ] || [ "$SCOPE" = "core" ]; then
+      BIN="$(build_bench_bin release)"
+      BUILT_BENCH_BIN="$BIN"
       ensure_corpus_tier "$CORE_TIER"
       CORE_ARGS=(update-baseline --repo "$ROOT" --corpus-dir "$CORPUS_DIR" --tier "$CORE_TIER")
       if [ "$EXPLICIT_SCOPE" = 0 ]; then
