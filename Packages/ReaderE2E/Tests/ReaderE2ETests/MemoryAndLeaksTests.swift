@@ -109,6 +109,19 @@ final class MemoryAndLeaksTests: XCTestCase {
             XCTAssertFalse(evaluate(transition, "\(entry) | \(frame) | \(appleTail)").passed, frame)
             XCTAssertFalse(evaluate(zoneBlock, "\(entry) | \(frame)").passed, frame)
         }
+        // A leak inside an Apple API that Reader called is still allowed by a rule naming that API
+        // (the existing DCSCopyTextDefinition entry, CI run 47590541090 word-lookup flow)...
+        let dcs = LeaksAllowlist.parse("DCSCopyTextDefinition # test")
+        let dcsLeak = "Leak: 0xc2386d3b0  size=48  zone: MallocStackLoggingLiteZone_0x102db8000   DCSDictionary  CFType  DictionaryServices"
+        let readerCaller = "0x1053c643c (Reader.debug.dylib) closure #1 in E2EDriverRouter.handle(_:completion:)  E2EDriverRouter.swift:33 | 0x105528e78 (Reader.debug.dylib) ReaderSession.performLookUp(term:selection:recordOccurrence:)  ReaderSession+Lookup.swift:25 | 0x10531e100 (Reader.debug.dylib) ReaderDictionaryDefinition  DictionaryBridge.m:8"
+        let dcsInternals = "0x199e4bd98 (com.apple.DictionaryServices) DCSCopyTextDefinition | 0x199e416f4 (com.apple.DictionaryServices) DCSEnvironment::cachedDictionariesInfo() | 0x199e3cd04 (com.apple.DictionaryServices) DCSDictionary::createDictionaryRef()"
+        func dcsEval(_ stack: String) -> LeaksEvaluation {
+            LeaksChecker.evaluate(output: "Process 1: 1 leak for 48 total leaked bytes.\n\(dcsLeak)\n\tCall stack: \(stack)\n", allowlist: dcs)
+        }
+        XCTAssertTrue(dcsEval("\(entry) | \(readerCaller) | \(dcsInternals)").passed)
+        // ...but not when Reader code runs below that API, closer to the allocation.
+        XCTAssertFalse(dcsEval("\(entry) | \(dcsInternals) | \(readerCore)").passed)
+
         // STACK OF and bare-module frame formats.
         XCTAssertTrue(ReaderFrame.isReaderCode("3   ReaderCore   0x0000000102944100 ReaderCore.Sidecar.save() + 40"))
         XCTAssertTrue(ReaderFrame.isReaderCode("0x100004200 Reader ReaderSession.loadHighlights()"))
