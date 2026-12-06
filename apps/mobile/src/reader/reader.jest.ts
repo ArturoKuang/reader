@@ -151,8 +151,8 @@ describe("local shelf", () => {
 describe("sample books", () => {
   test("the PDF contains extractable text and the EPUB contains both chapters", () => {
     const dir = join(__dirname, "../../assets/samples");
-    const pdf = readFileSync(join(dir, "ishmael.pdf"));
-    const epub = readFileSync(join(dir, "ishmael.epub"));
+    const pdf = readFileSync(join(dir, "ishmael-pdf.pdf"));
+    const epub = readFileSync(join(dir, "ishmael-epub.epub"));
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(pdf.toString("latin1")).toContain("Call me Ishmael.");
     expect(pdf.toString("latin1")).toContain("/ID [<4B1E77C0>");
