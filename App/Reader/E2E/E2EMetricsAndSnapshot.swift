@@ -282,22 +282,26 @@ enum E2EMetricsAndSnapshot {
             }
             return
         }
-        // When all document windows have just closed, WindowServer and CoreAnimation reclaim
-        // backing IOSurfaces asynchronously (~300-550ms). Wait past the initial teardown window
-        // and re-sample while phys_footprint is still actively dropping (> 1 MiB) so a fast
-        // background close does not sample mid-teardown surfaces.
+        // When all document windows have just closed, WindowServer, CoreAnimation, and WebKit
+        // reclaim backing IOSurfaces asynchronously (~300-550ms for PDF, ~500-950ms for WebKit
+        // on headless runners). Wait past the reclamation onset and require two consecutive
+        // stable polls (<= 1 MiB drop each) so a closed-window sample never splits bi-modally
+        // across pre- and post-reclamation IOSurfaces.
         quiesceClosedFootprint(
             previousBytes: nil,
-            remainingPolls: 4,
-            delay: 0.35,
+            stablePolls: 0,
+            remainingPolls: 7,
+            delay: 0.85,
             completion: completion
         )
     }
 
     private static let activeDropThresholdBytes: UInt64 = 1_048_576
+    private static let requiredStablePolls = 2
 
     private static func quiesceClosedFootprint(
         previousBytes: UInt64?,
+        stablePolls: Int,
         remainingPolls: Int,
         delay: TimeInterval,
         completion: @escaping (E2EMetricsSnapshot) -> Void
@@ -309,12 +313,16 @@ enum E2EMetricsAndSnapshot {
             malloc_zone_pressure_relief(nil, 0)
             let processes = collectProcessFootprints()
             let currentBytes = processes.first?.footprintBytes ?? 0
+            let nextStablePolls: Int
             if let prev = previousBytes {
                 let drop = prev > currentBytes ? (prev - currentBytes) : 0
-                if drop <= activeDropThresholdBytes || remainingPolls <= 0 {
+                nextStablePolls = drop <= activeDropThresholdBytes ? (stablePolls + 1) : 0
+                if nextStablePolls >= requiredStablePolls || remainingPolls <= 0 {
                     finishMetrics(processes: processes, completion: completion)
                     return
                 }
+            } else {
+                nextStablePolls = 0
             }
             guard remainingPolls > 0 else {
                 finishMetrics(processes: processes, completion: completion)
@@ -322,6 +330,7 @@ enum E2EMetricsAndSnapshot {
             }
             quiesceClosedFootprint(
                 previousBytes: currentBytes,
+                stablePolls: nextStablePolls,
                 remainingPolls: remainingPolls - 1,
                 delay: 0.15,
                 completion: completion
