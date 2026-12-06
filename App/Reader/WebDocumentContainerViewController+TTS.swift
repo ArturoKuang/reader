@@ -85,7 +85,7 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
                   let rows = object["sections"] as? [[String: Any]] else { return completion([]) }
             self.ttsViewport = self.viewportPosition(object["viewport"])
             let sources = rows.compactMap { row -> TTSTextPlanner.WebSectionSource? in
-                guard let index = WebBridgeMessage.parseInt(row["index"]), let text = row["text"] as? String else { return nil }
+                guard let index = WebBridgeMessage.parseInt(row["index"]), let text = (row["text"] as? String)?.nativeUTF8Copy else { return nil }
                 return TTSTextPlanner.WebSectionSource(sectionIndex: index, title: titles(index), text: text)
             }
             DispatchQueue.global(qos: .userInitiated).async {
