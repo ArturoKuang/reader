@@ -132,12 +132,20 @@ if [ "$IS_INFO_ONLY" = 0 ] && [ "$TIER" = "L" ]; then
   fi
 fi
 
-swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --product reader-bench >/dev/null
+BENCH_BIN=""
 if [ -x "$BENCH_SCRATCH/release/reader-bench" ]; then
-  BENCH_BIN="$BENCH_SCRATCH/release/reader-bench"
-else
-  BIN_DIR="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --show-bin-path)"
-  BENCH_BIN="$BIN_DIR/reader-bench"
+  if [ -z "$(find "$BENCH_PKG/Sources" "$BENCH_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderSync/Sources" "$ROOT/Packages/ReaderTestSupport/Sources" -maxdepth 4 \( -name '*.swift' -o -name 'Package.swift' -o -name 'Package.resolved' \) -newer "$BENCH_SCRATCH/release/reader-bench" -print -quit 2>/dev/null || true)" ]; then
+    BENCH_BIN="$BENCH_SCRATCH/release/reader-bench"
+  fi
+fi
+if [ -z "$BENCH_BIN" ]; then
+  swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --product reader-bench >/dev/null
+  if [ -x "$BENCH_SCRATCH/release/reader-bench" ]; then
+    BENCH_BIN="$BENCH_SCRATCH/release/reader-bench"
+  else
+    BIN_DIR="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --show-bin-path)"
+    BENCH_BIN="$BIN_DIR/reader-bench"
+  fi
 fi
 
 exec "$BENCH_BIN" --repo "$ROOT" --corpus-dir "$CORPUS_DIR" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
