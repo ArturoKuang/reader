@@ -2,7 +2,7 @@ name: Formal Verification & Static Analysis
 
 # Runs deep/on-demand G0 -> G1 -> G2 -> G3 formal verification on nightly schedule and manual dispatch.
 # Pull requests run G0/G1/G2/G3 directly inside checks.yml (one single runner job, zero duplicate
-# Swift/mobile builds), and pushes to main run G0/G1/G2/G3 inside release-main.yml before shipping.
+# Swift/mobile builds). Releases run separately on macmini-ci in release-main.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -53,32 +53,17 @@ jobs:
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.mode }}" ]; then
             MODE="${{ inputs.mode }}"
           fi
-          WORKERS="4"
-          [ "$MODE" = "deep" ] && WORKERS="6"
+          WORKERS="6"
+          [ "$MODE" = "deep" ] && WORKERS="8"
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
           echo "workers=$WORKERS" >> "$GITHUB_OUTPUT"
           rm -rf "${{ runner.temp }}/formal-reports"
           mkdir -p "${{ runner.temp }}/formal-reports"
 
-      - name: 3. G0 · Static analysis & code quality ratchet
+      - name: 3. Formal verification (G0/G1 overlapped, parallel G2, G3 report)
         env:
           TLC_WORKERS: ${{ steps.setup.outputs.workers }}
-        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g0
-
-      - name: 4. G1 · TLA+ models & negative canary kill proofs
-        env:
-          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
-        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g1
-
-      - name: 5. G2 · Swift & mobile formal conformance harnesses
-        env:
-          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
-        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g2
-
-      - name: 6. G3 · Anti-cheat guard, drift check & formal report
-        env:
-          TLC_WORKERS: ${{ steps.setup.outputs.workers }}
-        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}" --stage g3
+        run: ./Scripts/formal-verify.sh --mode "${{ steps.setup.outputs.mode }}"
 
       - name: Upload formal verification report
         if: always()

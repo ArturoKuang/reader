@@ -361,31 +361,26 @@ if want_stage g2; then
     echo "  Settings: FORMAL_CASES=$FORMAL_CASES FORMAL_SEED=$FORMAL_SEED"
 
     G2_FAIL=0
-    CORE_ARGS=()
-    SYNC_ARGS=()
+    CORE_ARGS=(--parallel)
+    SYNC_ARGS=(--parallel)
     if [[ -n "${READER_SWIFTPM_CACHE:-}" ]]; then
-      CORE_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderCore")
-      SYNC_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync")
+      CORE_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderCore" --parallel)
+      SYNC_ARGS=(--scratch-path "$READER_SWIFTPM_CACHE/ReaderSync" --parallel)
     fi
-    CORE_NOTE="ReaderCore PASS"
-    if ! swift test --package-path "$ROOT/Packages/ReaderCore" ${CORE_ARGS[@]+"${CORE_ARGS[@]}"}; then
-      CORE_NOTE="ReaderCore FAIL"
-      G2_FAIL=1
-    fi
-    SYNC_NOTE="ReaderSync PASS"
-    if ! swift test --package-path "$ROOT/Packages/ReaderSync" ${SYNC_ARGS[@]+"${SYNC_ARGS[@]}"}; then
-      SYNC_NOTE="ReaderSync FAIL"
-      G2_FAIL=1
-    fi
+    G2_TMP="$(mktemp -d "${TMPDIR:-/tmp}/reader-formal-g2.XXXXXX")"
+    CORE_LOG="$G2_TMP/core.log"
+    SYNC_LOG="$G2_TMP/sync.log"
+    MOBILE_LOG="$G2_TMP/mobile.log"
 
+    swift test --package-path "$ROOT/Packages/ReaderCore" "${CORE_ARGS[@]}" >"$CORE_LOG" 2>&1 &
+    CORE_PID=$!
+    swift test --package-path "$ROOT/Packages/ReaderSync" "${SYNC_ARGS[@]}" >"$SYNC_LOG" 2>&1 &
+    SYNC_PID=$!
+    MOBILE_PID=""
     MOBILE_NOTE="mobile skipped locally"
     if [[ -d "$ROOT/apps/mobile/node_modules" ]]; then
-      if (cd "$ROOT/apps/mobile" && npm run test:formal); then
-        MOBILE_NOTE="mobile PASS"
-      else
-        MOBILE_NOTE="mobile FAIL"
-        G2_FAIL=1
-      fi
+      (cd "$ROOT/apps/mobile" && npm run test:formal) >"$MOBILE_LOG" 2>&1 &
+      MOBILE_PID=$!
     elif [[ "${CI:-}" == "true" ]]; then
       echo "FAIL: apps/mobile/node_modules missing in CI" >&2
       MOBILE_NOTE="mobile MISSING in CI"
@@ -393,6 +388,31 @@ if want_stage g2; then
     else
       echo "  [WARN] apps/mobile/node_modules not present locally; skipping mobile test:formal"
     fi
+
+    CORE_NOTE="ReaderCore PASS"
+    if ! wait "$CORE_PID"; then
+      CORE_NOTE="ReaderCore FAIL"
+      G2_FAIL=1
+    fi
+    cat "$CORE_LOG"
+
+    SYNC_NOTE="ReaderSync PASS"
+    if ! wait "$SYNC_PID"; then
+      SYNC_NOTE="ReaderSync FAIL"
+      G2_FAIL=1
+    fi
+    cat "$SYNC_LOG"
+
+    if [[ -n "$MOBILE_PID" ]]; then
+      if wait "$MOBILE_PID"; then
+        MOBILE_NOTE="mobile PASS"
+      else
+        MOBILE_NOTE="mobile FAIL"
+        G2_FAIL=1
+      fi
+      cat "$MOBILE_LOG"
+    fi
+    rm -rf "$G2_TMP"
 
     G2_DETAIL="${CORE_NOTE}, ${SYNC_NOTE}, ${MOBILE_NOTE} (FORMAL_CASES=$FORMAL_CASES, seed=$FORMAL_SEED)"
     if [[ "$G2_FAIL" -eq 0 ]]; then
