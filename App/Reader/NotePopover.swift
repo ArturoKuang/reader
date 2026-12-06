@@ -9,6 +9,11 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
     private let location = NSTextField(labelWithString: "")
     private let completion = NSStackView()
     private let colors = NSStackView()
+    private let draftTray = NSView()
+    private let draftTrayDivider = NSBox()
+    private let draftStatusStack = NSStackView()
+    private let draftButton = NSButton(title: "Draft", target: nil, action: nil)
+    private var draftTrayHeightConstraint: NSLayoutConstraint?
     private var swatches: [SwatchControl] = []
     private var savedTimer: Timer?
     private weak var session: ReaderSession?
@@ -17,6 +22,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
     private var choices: [Concept] = []
     private var choiceIndex = 0
     private var suppressChange = false
+    private var suggestionState: NoteSuggestionState = .hidden
+    private var currentDraftText = ""
 
     override init() {
         super.init()
@@ -41,6 +48,9 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         // A standalone note has no highlight, so there is no color to pick.
         colors.isHidden = item?.highlight == nil
         updateSwatches(selected: item?.color ?? session.package.state.lastHighlightColor)
+        let hasQuote = !(item?.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        draftButton.isHidden = !(session.settings.suggestedNotes && hasQuote)
+        applySuggestionState(.hidden)
         suppressChange = false
         savedTimer?.invalidate()
         saved.isHidden = true
@@ -101,6 +111,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
 
     private func finishEdit() {
         savedTimer?.invalidate()
+        session?.cancelNoteSuggestion()
+        applySuggestionState(.hidden)
         guard let token else { return }
         self.token = nil
         annotationID = nil
@@ -178,6 +190,39 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         saved.translatesAutoresizingMaskIntoConstraints = false
         saved.isHidden = true
         saved.setAccessibilityIdentifier(AccessibilityID.notePopoverSavedLabel)
+
+        draftTray.translatesAutoresizingMaskIntoConstraints = false
+        draftTray.isHidden = true
+        draftTray.setAccessibilityIdentifier(AccessibilityID.notePopoverDraftTray)
+        draftTrayDivider.boxType = .separator
+        draftTrayDivider.translatesAutoresizingMaskIntoConstraints = false
+        draftStatusStack.orientation = .vertical
+        draftStatusStack.alignment = .leading
+        draftStatusStack.spacing = 6
+        draftStatusStack.translatesAutoresizingMaskIntoConstraints = false
+        draftTray.addSubview(draftTrayDivider)
+        draftTray.addSubview(draftStatusStack)
+        NSLayoutConstraint.activate([
+            draftTrayDivider.leadingAnchor.constraint(equalTo: draftTray.leadingAnchor),
+            draftTrayDivider.trailingAnchor.constraint(equalTo: draftTray.trailingAnchor),
+            draftTrayDivider.topAnchor.constraint(equalTo: draftTray.topAnchor),
+            draftStatusStack.leadingAnchor.constraint(equalTo: draftTray.leadingAnchor, constant: 12),
+            draftStatusStack.trailingAnchor.constraint(equalTo: draftTray.trailingAnchor, constant: -12),
+            draftStatusStack.topAnchor.constraint(equalTo: draftTrayDivider.bottomAnchor, constant: 6),
+            draftStatusStack.bottomAnchor.constraint(lessThanOrEqualTo: draftTray.bottomAnchor, constant: -4),
+        ])
+
+        draftButton.isBordered = false
+        draftButton.font = .systemFont(ofSize: 11, weight: .medium)
+        draftButton.contentTintColor = .secondaryLabelColor
+        draftButton.toolTip = "Draft a short reading note with AI"
+        draftButton.setAccessibilityIdentifier(AccessibilityID.notePopoverDraftButton)
+        draftButton.setAccessibilityLabel("Draft note with AI")
+        draftButton.target = self
+        draftButton.action = #selector(triggerDraft(_:))
+        draftButton.translatesAutoresizingMaskIntoConstraints = false
+        draftButton.isHidden = true
+
         let more = NSButton()
         more.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Note actions")
         more.toolTip = "Note Actions (Copy Link, Reveal in Obsidian, Remove)"
@@ -193,8 +238,12 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         root.addSubview(location)
         root.addSubview(scroll)
         root.addSubview(completion)
+        root.addSubview(draftTray)
         root.addSubview(saved)
+        root.addSubview(draftButton)
         root.addSubview(more)
+        let trayHeight = draftTray.heightAnchor.constraint(equalToConstant: 0)
+        draftTrayHeightConstraint = trayHeight
         NSLayoutConstraint.activate([
             colors.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             colors.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
@@ -204,16 +253,22 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: colors.bottomAnchor, constant: 6),
-            scroll.bottomAnchor.constraint(equalTo: saved.topAnchor, constant: -4),
+            scroll.bottomAnchor.constraint(equalTo: draftTray.topAnchor, constant: -4),
             completion.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             completion.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             completion.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            draftTray.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            draftTray.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            draftTray.bottomAnchor.constraint(equalTo: saved.topAnchor, constant: -4),
+            trayHeight,
             saved.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             saved.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
             more.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
             more.centerYAnchor.constraint(equalTo: saved.centerYAnchor),
             more.widthAnchor.constraint(equalToConstant: 22),
             more.heightAnchor.constraint(equalToConstant: 22),
+            draftButton.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -8),
+            draftButton.centerYAnchor.constraint(equalTo: saved.centerYAnchor),
         ])
         return root
     }
@@ -364,6 +419,150 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
     private func hideCompletion() {
         completion.isHidden = true
         choices = []
+    }
+
+    // MARK: - Opt-in AI Draft Tray
+
+    @objc private func triggerDraft(_ sender: Any?) {
+        guard let session, let id = annotationID, let item = session.annotation(matching: id) else { return }
+        session.suggestNote(quote: item.quote, page: item.page, section: item.section) { [weak self] state in
+            self?.applySuggestionState(state)
+        }
+    }
+
+    @objc private func cancelDraft(_ sender: Any?) {
+        session?.cancelNoteSuggestion()
+        applySuggestionState(.hidden)
+    }
+
+    @objc private func dismissDraft(_ sender: Any?) {
+        applySuggestionState(.hidden)
+    }
+
+    @objc private func insertDraft(_ sender: Any?) {
+        applyDraft(mode: .insert)
+    }
+
+    @objc private func appendDraft(_ sender: Any?) {
+        applyDraft(mode: .append)
+    }
+
+    @objc private func replaceWithDraft(_ sender: Any?) {
+        applyDraft(mode: .replace)
+    }
+
+    private enum DraftApplyMode { case insert, append, replace }
+
+    private func applyDraft(mode: DraftApplyMode) {
+        let draft = currentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !draft.isEmpty else { return }
+        let existing = textView.string
+        let next: String
+        switch mode {
+        case .insert, .replace:
+            next = draft
+        case .append:
+            let trimmedExisting = existing.trimmingCharacters(in: .whitespacesAndNewlines)
+            next = trimmedExisting.isEmpty ? draft : "\(existing)\n\n\(draft)"
+        }
+        let fullRange = NSRange(location: 0, length: (existing as NSString).length)
+        textView.insertText(next, replacementRange: fullRange)
+        applySuggestionState(.hidden)
+        textView.window?.makeFirstResponder(textView)
+    }
+
+    private func applySuggestionState(_ state: NoteSuggestionState) {
+        suggestionState = state
+        draftStatusStack.arrangedSubviews.forEach {
+            draftStatusStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        switch state {
+        case .hidden:
+            currentDraftText = ""
+            draftTray.isHidden = true
+            draftTrayHeightConstraint?.constant = 0
+            popover.contentSize = NSSize(width: 320, height: 196)
+
+        case .loading(let providerLabel):
+            currentDraftText = ""
+            draftTray.isHidden = false
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 6
+            let spinner = NSProgressIndicator()
+            spinner.style = .spinning
+            spinner.controlSize = .mini
+            spinner.startAnimation(nil)
+            let label = NSTextField(labelWithString: "Drafting with \(providerLabel)…")
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            let cancel = makeInlineButton("Cancel", action: #selector(cancelDraft(_:)), tint: .secondaryLabelColor)
+            row.addArrangedSubview(spinner)
+            row.addArrangedSubview(label)
+            row.addArrangedSubview(NSView())
+            row.addArrangedSubview(cancel)
+            draftStatusStack.addArrangedSubview(row)
+            draftTrayHeightConstraint?.constant = 36
+            popover.contentSize = NSSize(width: 320, height: 232)
+
+        case .ready(let draft, let providerLabel):
+            currentDraftText = draft
+            draftTray.isHidden = false
+            let preview = NSTextField(wrappingLabelWithString: draft)
+            preview.font = NSFont(descriptor: NSFont.systemFont(ofSize: 12.5).fontDescriptor.withDesign(.serif) ?? NSFont.systemFont(ofSize: 12.5).fontDescriptor, size: 12.5)
+            preview.textColor = .labelColor
+            preview.maximumNumberOfLines = 4
+            preview.lineBreakMode = .byTruncatingTail
+            draftStatusStack.addArrangedSubview(preview)
+
+            let actions = NSStackView()
+            actions.orientation = .horizontal
+            actions.spacing = 10
+            let hasTyped = !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasTyped {
+                actions.addArrangedSubview(makeInlineButton("Append", action: #selector(appendDraft(_:)), tint: .controlAccentColor, semibold: true))
+                actions.addArrangedSubview(makeInlineButton("Replace", action: #selector(replaceWithDraft(_:)), tint: .secondaryLabelColor))
+            } else {
+                actions.addArrangedSubview(makeInlineButton("Insert", action: #selector(insertDraft(_:)), tint: .controlAccentColor, semibold: true))
+            }
+            actions.addArrangedSubview(makeInlineButton("Regenerate", action: #selector(triggerDraft(_:)), tint: .secondaryLabelColor))
+            actions.addArrangedSubview(makeInlineButton("Dismiss", action: #selector(dismissDraft(_:)), tint: .secondaryLabelColor))
+            actions.addArrangedSubview(NSView())
+            let prov = NSTextField(labelWithString: providerLabel)
+            prov.font = .systemFont(ofSize: 10.5)
+            prov.textColor = .secondaryLabelColor
+            actions.addArrangedSubview(prov)
+            draftStatusStack.addArrangedSubview(actions)
+            draftTrayHeightConstraint?.constant = 92
+            popover.contentSize = NSSize(width: 320, height: 288)
+
+        case .failed(let diagnostic):
+            currentDraftText = ""
+            draftTray.isHidden = false
+            let err = NSTextField(wrappingLabelWithString: diagnostic.headline)
+            err.font = .systemFont(ofSize: 11, weight: .medium)
+            err.textColor = AITheme.nsStatusError()
+            err.maximumNumberOfLines = 2
+            draftStatusStack.addArrangedSubview(err)
+
+            let actions = NSStackView()
+            actions.orientation = .horizontal
+            actions.spacing = 10
+            actions.addArrangedSubview(makeInlineButton("Retry", action: #selector(triggerDraft(_:)), tint: .controlAccentColor, semibold: true))
+            actions.addArrangedSubview(makeInlineButton("Dismiss", action: #selector(dismissDraft(_:)), tint: .secondaryLabelColor))
+            draftStatusStack.addArrangedSubview(actions)
+            draftTrayHeightConstraint?.constant = 56
+            popover.contentSize = NSSize(width: 320, height: 252)
+        }
+    }
+
+    private func makeInlineButton(_ title: String, action: Selector, tint: NSColor, semibold: Bool = false) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.isBordered = false
+        button.font = .systemFont(ofSize: 11, weight: semibold ? .semibold : .regular)
+        button.contentTintColor = tint
+        return button
     }
 }
 

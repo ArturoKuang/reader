@@ -59,15 +59,38 @@ public enum ContextMode: String, Equatable, Sendable {
     case chapterPlusPassages
 }
 
+public struct ConversationTurn: Equatable, Sendable, Codable {
+    public enum Role: String, Equatable, Sendable, Codable {
+        case user
+        case assistant
+    }
+
+    public var role: Role
+    public var text: String
+
+    public init(role: Role, text: String) {
+        self.role = role
+        self.text = text
+    }
+}
+
 public struct PromptBundle: Equatable, Sendable {
     public var system: String
     public var user: String
+    public var messages: [ConversationTurn]
     public var contextMode: ContextMode
     public var estimatedTokens: Int
 
-    public init(system: String, user: String, contextMode: ContextMode, estimatedTokens: Int) {
+    public init(
+        system: String,
+        user: String,
+        messages: [ConversationTurn] = [],
+        contextMode: ContextMode,
+        estimatedTokens: Int
+    ) {
         self.system = system
         self.user = user
+        self.messages = messages.isEmpty ? [ConversationTurn(role: .user, text: user)] : messages
         self.contextMode = contextMode
         self.estimatedTokens = estimatedTokens
     }
@@ -79,32 +102,54 @@ public enum PromptAssembly {
     }
 
     /// `tokenBudget` is the maximum estimated size of the system prompt plus the user
-    /// message. When the whole book does not fit, the current section is kept in full
-    /// (truncated only if it alone exceeds the budget) and other paragraphs are added
-    /// by overlap with the question and the focus.
-    public static func assemble(book: BookText, focus: Focus?, purpose: AIPurpose, tokenBudget: Int) -> PromptBundle {
+    /// message and prior conversation turns. When the whole book does not fit, the current
+    /// section is kept in full (truncated only if it alone exceeds the budget) and other
+    /// paragraphs are added by overlap with the question and the focus.
+    public static func assemble(
+        book: BookText,
+        focus: Focus?,
+        purpose: AIPurpose,
+        history: [ConversationTurn] = [],
+        tokenBudget: Int
+    ) -> PromptBundle {
         let system = systemPrompt(partial: false)
         let question = questionLine(purpose)
-        let fullUser = renderBook(book, pages: book.pages, partial: false)
-            + "\n" + renderFocus(focus)
-            + "\n" + question
-        if estimateTokens(system + fullUser) <= max(tokenBudget, 1) {
-            return PromptBundle(system: system, user: fullUser, contextMode: .wholeBook, estimatedTokens: estimateTokens(system + fullUser))
+        let focusBlock = renderFocus(focus)
+        let trimmedHistory = trimHistory(history, budget: max(128, tokenBudget / 4))
+        let historyTokens = trimmedHistory.reduce(0) { $0 + estimateTokens($1.text) + 8 }
+
+        let fullBookText = renderBook(book, pages: book.pages, partial: false)
+        let fullUser = fullBookText + "\n" + focusBlock + "\n" + question
+        let fullEstimate = estimateTokens(system + fullUser) + historyTokens
+        if fullEstimate <= max(tokenBudget, 1) {
+            let messages = buildMessages(
+                bookContext: fullBookText + "\n" + focusBlock,
+                history: trimmedHistory,
+                currentQuestion: question
+            )
+            return PromptBundle(
+                system: system,
+                user: fullUser,
+                messages: messages,
+                contextMode: .wholeBook,
+                estimatedTokens: fullEstimate
+            )
         }
 
         let partialSystem = systemPrompt(partial: true)
         let focusPages = relevantPages(book: book, focus: focus)
         var chosen: [BookPage] = []
-        var used = estimateTokens(partialSystem + renderFocus(focus) + question + "<book title=\"\" pages=\"0\" partial=\"chapter-plus-passages\">\n</book>\n")
+        let effectiveBookBudget = max(64, tokenBudget - historyTokens)
+        var used = estimateTokens(partialSystem + focusBlock + question + "<book title=\"\" pages=\"0\" partial=\"chapter-plus-passages\">\n</book>\n")
         for page in focusPages {
             let piece = renderPage(page)
             let cost = estimateTokens(piece)
-            if used + cost > tokenBudget && !chosen.isEmpty {
+            if used + cost > effectiveBookBudget && !chosen.isEmpty {
                 break
             }
-            if used + cost > tokenBudget {
+            if used + cost > effectiveBookBudget {
                 var truncated = page
-                truncated.text = truncate(page.text, budget: max(32, tokenBudget - used))
+                truncated.text = truncate(page.text, budget: max(32, effectiveBookBudget - used))
                 chosen.append(truncated)
                 used += estimateTokens(renderPage(truncated))
                 break
@@ -113,7 +158,8 @@ public enum PromptAssembly {
             used += cost
         }
 
-        let terms = tokens(of: (focus?.quote ?? "") + " " + questionText(purpose))
+        let historyTerms = trimmedHistory.suffix(4).map(\.text).joined(separator: " ")
+        let terms = tokens(of: (focus?.quote ?? "") + " " + questionText(purpose) + " " + historyTerms)
         var passages: [(page: BookPage, text: String, score: Int)] = []
         for page in book.pages where !focusPages.contains(where: { $0.marker == page.marker && $0.page == page.page && $0.spineIndex == page.spineIndex }) {
             for paragraph in page.text.components(separatedBy: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).filter({ !$0.isEmpty }) {
@@ -131,20 +177,87 @@ public enum PromptAssembly {
         for passage in passages {
             let page = BookPage(marker: passage.page.marker, section: passage.page.section, text: passage.text, page: passage.page.page, spineIndex: passage.page.spineIndex)
             let cost = estimateTokens(renderPage(page))
-            if used + cost > tokenBudget { continue }
+            if used + cost > effectiveBookBudget { continue }
             extras.append(page)
             used += cost
         }
         let pages = chosen + extras
-        let user = renderBook(book, pages: pages, partial: true) + "\n" + renderFocus(focus) + "\n" + question
-        return PromptBundle(system: partialSystem, user: user, contextMode: .chapterPlusPassages, estimatedTokens: estimateTokens(partialSystem + user))
+        let partialBookText = renderBook(book, pages: pages, partial: true)
+        let user = partialBookText + "\n" + focusBlock + "\n" + question
+        let messages = buildMessages(
+            bookContext: partialBookText + "\n" + focusBlock,
+            history: trimmedHistory,
+            currentQuestion: question
+        )
+        return PromptBundle(
+            system: partialSystem,
+            user: user,
+            messages: messages,
+            contextMode: .chapterPlusPassages,
+            estimatedTokens: estimateTokens(partialSystem + user) + historyTokens
+        )
+    }
+
+    private static func trimHistory(_ history: [ConversationTurn], budget: Int) -> [ConversationTurn] {
+        let nonEmpty = history.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !nonEmpty.isEmpty else { return [] }
+        // Keep the most recent turns within the history token budget.
+        var kept: [ConversationTurn] = []
+        var used = 0
+        for turn in nonEmpty.reversed() {
+            let cost = estimateTokens(turn.text) + 8
+            if used + cost > budget && !kept.isEmpty { break }
+            kept.append(turn)
+            used += cost
+        }
+        var ordered = Array(kept.reversed())
+        // Ensure history begins with a user turn so Anthropic/OpenAI alternation is valid.
+        while ordered.first?.role == .assistant {
+            ordered.removeFirst()
+        }
+        return ordered
+    }
+
+    private static func buildMessages(
+        bookContext: String,
+        history: [ConversationTurn],
+        currentQuestion: String
+    ) -> [ConversationTurn] {
+        guard !history.isEmpty else {
+            return [ConversationTurn(role: .user, text: bookContext + "\n" + currentQuestion)]
+        }
+        // Normalize alternating roles and attach bookContext to the opening user message.
+        var normalized: [ConversationTurn] = []
+        for turn in history {
+            if let last = normalized.last, last.role == turn.role {
+                normalized[normalized.count - 1].text += "\n\n" + turn.text
+            } else {
+                normalized.append(turn)
+            }
+        }
+        if normalized.first?.role == .user {
+            normalized[0].text = bookContext + "\n\n" + normalized[0].text
+        } else {
+            normalized.insert(ConversationTurn(role: .user, text: bookContext), at: 0)
+        }
+        if normalized.last?.role == .user {
+            normalized[normalized.count - 1].text += "\n\n" + currentQuestion
+        } else {
+            normalized.append(ConversationTurn(role: .user, text: currentQuestion))
+        }
+        return normalized
     }
 
     public static func bookFile(_ book: BookText) -> String {
         book.pages.map { "[\($0.marker)]\n\($0.text)" }.joined(separator: "\n\n")
     }
 
-    public static func focusFile(book: BookText, focus: Focus?, question: String) -> String {
+    public static func focusFile(
+        book: BookText,
+        focus: Focus?,
+        question: String,
+        history: [ConversationTurn] = []
+    ) -> String {
         var lines = ["# Focus", ""]
         lines.append("Book: \(book.title)")
         if let page = focus?.page { lines.append("Page: \(page)") }
@@ -153,6 +266,17 @@ public enum PromptAssembly {
         lines.append("")
         lines.append("Selection:")
         lines.append("> \(focus?.quote ?? "")")
+        let recent = trimHistory(history, budget: 3_000)
+        if !recent.isEmpty {
+            lines.append("")
+            lines.append("## Conversation So Far")
+            lines.append("")
+            for turn in recent {
+                let speaker = turn.role == .user ? "Reader" : "Assistant"
+                lines.append("**\(speaker):** \(turn.text)")
+                lines.append("")
+            }
+        }
         lines.append("")
         lines.append("Question:")
         lines.append(question)

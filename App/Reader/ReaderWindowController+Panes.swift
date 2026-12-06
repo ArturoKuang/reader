@@ -316,4 +316,9 @@ extension ReaderWindowController: ReaderSessionPresenting {
             done()
         }
     }
+
+    func presenterApplyChrome(for target: ReaderSession) {
+        guard session === target else { return }
+        applyChrome()
+    }
 }
