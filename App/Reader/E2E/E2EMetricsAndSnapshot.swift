@@ -106,7 +106,7 @@ final class E2EIdleTracker {
         let idleMs = now >= last ? Double(now - last) / 1_000_000.0 : 0.0
         let webLoading = isAnyWebViewLoading()
         let animating = isAnyWindowAnimating()
-        let settled = !webLoading && !animating && idleMs >= 35.0
+        let settled = !webLoading && !animating && idleMs >= 20.0
         return E2EIdleState(
             settled: settled,
             mainRunLoopIdleMs: idleMs,

@@ -467,7 +467,7 @@ public struct IdleState: Codable, Equatable, Sendable {
     }
 
     public var isSettled: Bool {
-        settled && mainRunLoopIdleMs >= 35 && !webLoading && !animating
+        settled && mainRunLoopIdleMs >= 20 && !webLoading && !animating
     }
 }
 
