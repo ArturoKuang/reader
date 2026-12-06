@@ -37,6 +37,7 @@ export interface CreateLiveEngineOptions {
   credentials?: CredentialStore;
   device: SyncDevice;
   fetchImpl?: typeof fetch;
+  readBookFile?: (book: { sha256: string; format: string }) => Promise<Uint8Array | null>;
 }
 
 export function createLiveEngine(options: CreateLiveEngineOptions): { engine: SyncEngine; session: EngineSession } {
@@ -53,6 +54,7 @@ export function createLiveEngine(options: CreateLiveEngineOptions): { engine: Sy
     clock: systemClock(),
     device: options.device,
     session,
+    readBookFile: options.readBookFile,
   });
   return { engine, session };
 }

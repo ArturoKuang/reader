@@ -1,0 +1,145 @@
+{
+  "description": "Sync docId per book file, as Reader on the Mac registers it (SYNC_SPEC §1.1, §3.3): PDFIdentity.scan for PDFs, EPUBBook.identifier for EPUBs; nil or empty is null (not sent). Paths are relative to the repo root. Generated from ReaderCore; ReaderCore and apps/mobile both assert every case.",
+  "cases": [
+    {
+      "file": "testdata/corpus/small/bad-xref.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/broken-zip.epub",
+      "format": "epub",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/epub2-ncx.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:epub2-ncx"
+    },
+    {
+      "file": "testdata/corpus/small/epub3-nav-v2.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:epub3-nav-v2"
+    },
+    {
+      "file": "testdata/corpus/small/epub3-nav.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:epub3-nav"
+    },
+    {
+      "file": "testdata/corpus/small/fixed-layout.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:fixed-layout"
+    },
+    {
+      "file": "testdata/corpus/small/footnotes-links.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:footnotes-links"
+    },
+    {
+      "file": "testdata/corpus/small/form.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/many-images.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:many-images"
+    },
+    {
+      "file": "testdata/corpus/small/missing-opf.epub",
+      "format": "epub",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/mixed-rotation.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/outline.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/password.pdf",
+      "format": "pdf",
+      "docId": "52656164657220666978747572652053"
+    },
+    {
+      "file": "testdata/corpus/small/rtl-arabic.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:rtl-arabic"
+    },
+    {
+      "file": "testdata/corpus/small/scanned.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "testdata/corpus/small/text-10p-v2.pdf",
+      "format": "pdf",
+      "docId": "7265616465722d746578742d76323030"
+    },
+    {
+      "file": "testdata/corpus/small/text-10p.pdf",
+      "format": "pdf",
+      "docId": "7265616465722d746578742d76313030"
+    },
+    {
+      "file": "testdata/corpus/small/vertical-japanese.epub",
+      "format": "epub",
+      "docId": "urn:reader:corpus:vertical-japanese"
+    },
+    {
+      "file": "apps/mobile/assets/samples/ishmael-epub.epub",
+      "format": "epub",
+      "docId": "urn:public-domain:moby-dick-opening"
+    },
+    {
+      "file": "apps/mobile/assets/samples/ishmael-pdf.pdf",
+      "format": "pdf",
+      "docId": "4b1e77c0"
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/bare-identifier.epub",
+      "format": "epub",
+      "docId": "978-1"
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/empty-id.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/entities-crlf.epub",
+      "format": "epub",
+      "docId": null
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/id-before-tail.pdf",
+      "format": "pdf",
+      "docId": "abcd1234"
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/no-id.pdf",
+      "format": "pdf",
+      "docId": null
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/no-identifier.epub",
+      "format": "epub",
+      "docId": null
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/two-trailers.pdf",
+      "format": "pdf",
+      "docId": "deadbeef00"
+    },
+    {
+      "file": "docs/sync-design/spec/fixtures/book-identity/files/unique-identifier-second.epub",
+      "format": "epub",
+      "docId": "urn:uuid:5a1c0e3e-0000-4000-8000-000000000001"
+    }
+  ]
+}

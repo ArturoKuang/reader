@@ -22,21 +22,27 @@ function isTrimCodePoint(codePoint: number): boolean {
   return /\p{Zs}|\p{Zl}|\p{Zp}/u.test(String.fromCodePoint(codePoint));
 }
 
-export function normalizeWord(word: string): string {
+/** Swift `trimmingCharacters(in: .whitespacesAndNewlines)`: ends only, no U+FEFF. */
+export function trimSwiftWhitespace(text: string): string {
   let start = 0;
-  let end = word.length;
+  let end = text.length;
   while (start < end) {
-    const codePoint = word.codePointAt(start) ?? 0;
+    const codePoint = text.codePointAt(start) ?? 0;
     if (!isTrimCodePoint(codePoint)) break;
     start += codePoint > 0xffff ? 2 : 1;
   }
   while (end > start) {
-    const codePoint = word.codePointAt(end - 1) ?? 0;
+    const codePoint = text.codePointAt(end - 1) ?? 0;
     if (!isTrimCodePoint(codePoint)) break;
     end -= 1;
   }
+  return text.slice(start, end);
+}
+
+export function normalizeWord(input: string): string {
+  const word = trimSwiftWhitespace(input);
   let lowered = "";
-  for (let index = start; index < end; ) {
+  for (let index = 0; index < word.length; ) {
     const codePoint = word.codePointAt(index) ?? 0;
     lowered += String.fromCodePoint(codePoint).toLowerCase();
     index += codePoint > 0xffff ? 2 : 1;

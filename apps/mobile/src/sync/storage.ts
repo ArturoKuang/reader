@@ -63,6 +63,8 @@ export interface PersistedSync {
   baseUrl: string | null;
   storageFull: boolean;
   pausedBookIds: string[];
+  /** Books added on this phone whose register or blob upload has not finished. Absent in older saves. */
+  uploads?: string[];
   books: LocalBook[];
   records: LocalRecord[];
   positions: StoredPosition[];
@@ -82,6 +84,7 @@ export function emptyPersisted(): PersistedSync {
     baseUrl: null,
     storageFull: false,
     pausedBookIds: [],
+    uploads: [],
     books: [],
     records: [],
     positions: [],

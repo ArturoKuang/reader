@@ -1,0 +1,32 @@
+# Add a PDF from the system picker while unpaired, then pair: the book uploads.
+# Setup: push the PDF to /sdcard/Download (adb push) so the picker lists it.
+# Required env: PAIR_URL
+appId: ${APP_ID}
+tags:
+  - full
+  - sync
+env:
+  APP_ID: com.reader
+  FILE_NAME: Ten Pages.pdf
+  BOOK_TITLE: Ten Pages
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Not paired"
+- tapOn:
+    id: library-add-book
+- tapOn: ${FILE_NAME}
+- extendedWaitUntil:
+    visible:
+      id: library-notice
+    timeout: 15000
+- assertVisible: "Added “${BOOK_TITLE}”"
+- assertVisible: "PDF · On this phone · uploads when you're connected"
+- runFlow:
+    file: common/pair-server.yaml
+    env:
+      PAIR_URL: ${PAIR_URL}
+- extendedWaitUntil:
+    notVisible: "PDF · On this phone · uploads when you're connected"
+    timeout: 20000
+- assertVisible: ${BOOK_TITLE}
