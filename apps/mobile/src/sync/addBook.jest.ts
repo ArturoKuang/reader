@@ -20,10 +20,22 @@ function harness() {
   const server = new MockSyncServer({ serverId: "srv_a", now: () => "2026-12-05T00:00:00.000Z" });
   const session = { baseUrl: null as string | null, credential: null as string | null };
   const requests: string[] = [];
+  /** PUTs answered with 409 upload_offset_mismatch before reaching the server (another uploader's lock). */
+  const lock = { conflicts: 0 };
   const transport = new HttpTransport({
     fetchImpl: (input, init) => {
       const url = new URL(String(input));
-      requests.push(`${init?.method ?? "GET"} ${url.pathname.replace("/v1/reader", "")}`);
+      const method = init?.method ?? "GET";
+      requests.push(`${method} ${url.pathname.replace("/v1/reader", "")}`);
+      if (method === "PUT" && lock.conflicts > 0) {
+        lock.conflicts -= 1;
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: { code: "upload_offset_mismatch", message: "another upload of this blob is in progress" } }), {
+            status: 409,
+            headers: { "content-type": "application/json", "upload-offset": "0" },
+          }),
+        );
+      }
       return server.fetch(input, init);
     },
     baseUrl: () => session.baseUrl,
@@ -43,7 +55,7 @@ function harness() {
       device: { deviceId: "phone-1", name: "Pixel", platform: "android", appVersion: "0.0.0" },
       readBookFile: async (book) => files.get(book.sha256) ?? null,
     });
-  return { server, session, requests, files, storage, clock, make, engine: make() };
+  return { server, session, requests, lock, files, storage, clock, make, engine: make() };
 }
 
 type Env = ReturnType<typeof harness>;
@@ -198,6 +210,37 @@ describe("adding a book on the phone", () => {
     await restarted.pair(qr("tok2", env.server.serverId));
     await restarted.flush();
     expect(restarted.uploadState(bookId)).toBeNull();
+    expect((await serverBook(env, prepared.sha256))?.files[0]?.hasBlob).toBe(true);
+    expect(env.requests.filter((line) => line === "POST /v1/books")).toHaveLength(1);
+  });
+
+  it("on a 409 re-HEADs once and resumes from the server's offset", async () => {
+    await pair(env);
+    env.lock.conflicts = 1;
+    const { bookId, prepared } = await add(env, PDF);
+    env.requests.length = 0;
+    await env.engine.flush();
+    const blobCalls = env.requests.filter((line) => line.includes("/v1/blobs/")).map((line) => line.split(" ")[0]);
+    expect(blobCalls).toEqual(["HEAD", "PUT", "HEAD", "PUT"]);
+    expect(env.engine.uploadState(bookId)).toBeNull();
+    expect((await serverBook(env, prepared.sha256))?.files[0]?.hasBlob).toBe(true);
+  });
+
+  it("stops on a second 409 (lock still held) and leaves the book queued, not failed, for the next sync", async () => {
+    await pair(env);
+    env.lock.conflicts = 1_000;
+    const { bookId, prepared } = await add(env, PDF);
+    env.requests.length = 0;
+    await env.engine.flush();
+    const blobCalls = env.requests.filter((line) => line.includes("/v1/blobs/")).map((line) => line.split(" ")[0]);
+    expect(blobCalls).toEqual(["HEAD", "PUT", "HEAD", "PUT"]);
+    expect(env.requests).not.toContain("POST /v1/books");
+    expect(env.engine.uploadState(bookId)).toBe("queued");
+    expect(env.engine.status().state).not.toBe("error");
+    env.lock.conflicts = 0;
+    await env.engine.pull();
+    await env.clock.advance(0);
+    expect(env.engine.uploadState(bookId)).toBeNull();
     expect((await serverBook(env, prepared.sha256))?.files[0]?.hasBlob).toBe(true);
     expect(env.requests.filter((line) => line === "POST /v1/books")).toHaveLength(1);
   });

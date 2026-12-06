@@ -24,7 +24,7 @@ import {
   PULL_INTERVAL_MS,
   type SyncStatus,
 } from "./status";
-import { SyncApiError, SyncNetworkError, type SyncTransport } from "./transport";
+import { SyncApiError, SyncNetworkError, UploadBusyError, type SyncTransport } from "./transport";
 import type {
   ChangeInput,
   ClientKind,
@@ -384,7 +384,7 @@ export class SyncEngine {
             this.clearPaused(bookId);
           }
         } catch (error) {
-          if (isRetryable(error)) continue;
+          if (isRetryable(error) || error instanceof UploadBusyError) continue;
           throw error;
         }
         continue;
@@ -397,7 +397,7 @@ export class SyncEngine {
           this.state.storageFull = true;
           continue;
         }
-        if (isRetryable(error)) continue;
+        if (isRetryable(error) || error instanceof UploadBusyError) continue;
         throw error;
       }
     }
@@ -913,6 +913,8 @@ export class SyncEngine {
         if (!this.state.inflight && (this.state.pending?.changes.length ?? 0) === 0) this.clearFailure();
         await this.persist();
       } catch (error) {
+        // Another upload holds the server's lock: stay queued without an error; the next sync retries.
+        if (error instanceof UploadBusyError) continue;
         this.noteFailure(error);
         if (isRetryable(error)) {
           // Offline or the server is down: stays queued and retries with backoff.

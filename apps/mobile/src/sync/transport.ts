@@ -35,6 +35,14 @@ export class SyncApiError extends Error {
   }
 }
 
+/** PUT 409 that a fresh HEAD did not clear: another upload of this blob holds the server's lock. */
+export class UploadBusyError extends SyncApiError {
+  constructor() {
+    super(409, "upload_offset_mismatch", "another upload of this book is in progress");
+    this.name = "UploadBusyError";
+  }
+}
+
 export interface BlobPart {
   status: number;
   body: Uint8Array;
@@ -106,6 +114,7 @@ export class HttpTransport implements SyncTransport {
 
   async uploadBlob(sha256: string, bytes: Uint8Array, offset = 0): Promise<void> {
     let start = offset;
+    let reheaded = false;
     // Each chunk is a Content-Range resume, so a killed app picks up at the server's Upload-Offset.
     for (let round = 0; round < MAX_UPLOAD_ROUNDS; round += 1) {
       const whole = start === 0 && bytes.byteLength <= UPLOAD_CHUNK_BYTES;
@@ -116,10 +125,23 @@ export class HttpTransport implements SyncTransport {
       const body = whole ? bytes : bytes.subarray(start, end);
       const response = await this.send("PUT", `/v1/blobs/${sha256}`, undefined, headers, true, body);
       if (response.status === 200 || response.status === 201) return;
+      if (response.status === 409) {
+        // Offset mismatch or another uploader holds the lock (spec §5.7). Ask the server once for
+        // the true offset; a second 409 means the lock is still held, so stop and let the next sync retry.
+        if (reheaded) throw new UploadBusyError();
+        reheaded = true;
+        const head = await this.headBlob(sha256);
+        if (head.complete) return;
+        if (head.offset > bytes.byteLength) await this.raise(response);
+        start = head.offset;
+        continue;
+      }
       const next = Number(response.headers.get("upload-offset"));
-      const resumable = (response.status === 202 && next > start) || response.status === 409;
-      if (!resumable || !Number.isFinite(next) || next < 0 || next > bytes.byteLength) await this.raise(response);
+      if (response.status !== 202 || !Number.isFinite(next) || next <= start || next > bytes.byteLength) {
+        await this.raise(response);
+      }
       start = next;
+      reheaded = false;
     }
     throw new SyncApiError(500, "upload_stalled", "the upload did not finish");
   }
