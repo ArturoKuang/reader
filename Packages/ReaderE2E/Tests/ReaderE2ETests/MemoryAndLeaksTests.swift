@@ -58,7 +58,7 @@ final class MemoryAndLeaksTests: XCTestCase {
         Process 94943: 4 leaks for 176 total leaked bytes.
 
         Leak: 0x71fbf48d0  size=48  zone: MallocStackLoggingLiteZone_0x1030d0000   CATransition  ObjC  QuartzCore
-        \tCall stack: 0x188ae9d54 (dyld) start | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x188f2267c (com.apple.CoreFoundation) _CFAutoreleasePoolPop | 0x18d3b3a64 (com.apple.AppKit) -[NSVisualEffectView dealloc] | 0x18d382cd8 (com.apple.AppKit) -[NSView dealloc] | 0x192c28784 (com.apple.QuartzCore) CA::Layer::remove_sublayer(CA::Transaction*, CALayer*) | 0x192e9d4ec (com.apple.QuartzCore) -[CALayer addAnimation:forKey:] | 0x192ede568 (com.apple.QuartzCore) -[CAAnimation copyWithZone:] | 0x188cc584c (libsystem_malloc.dylib) _calloc
+        \tCall stack: 0x188ae9d54 (dyld) start | 0x10519434c (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9 | 0x1050bd364 (Reader.debug.dylib) autoreleasepool<A, B>(invoking:)  /<compiler-generated>:0 | 0x105194404 (Reader.debug.dylib) closure #1 in   main.swift:13 | 0x18d35b780 (com.apple.AppKit) -[NSApplication run] | 0x188f2267c (com.apple.CoreFoundation) _CFAutoreleasePoolPop | 0x18d3b3a64 (com.apple.AppKit) -[NSVisualEffectView dealloc] | 0x18d382cd8 (com.apple.AppKit) -[NSView dealloc] | 0x192c28784 (com.apple.QuartzCore) CA::Layer::remove_sublayer(CA::Transaction*, CALayer*) | 0x192e9d4ec (com.apple.QuartzCore) -[CALayer addAnimation:forKey:] | 0x192ede568 (com.apple.QuartzCore) -[CAAnimation copyWithZone:] | 0x188cc584c (libsystem_malloc.dylib) _calloc
 
         Leak: 0x7214a0e40  size=32  zone: QuartzCore_0x103238000   non-object in zone QuartzCore_0x103238000    <unknown>
         Leak: 0x721970050  size=80  zone: QuartzCore_0x103238000   non-object in zone QuartzCore_0x103238000    <unknown>
@@ -76,6 +76,45 @@ final class MemoryAndLeaksTests: XCTestCase {
         let rejected = LeaksChecker.evaluate(output: withReaderLeak, allowlist: allowlist)
         XCTAssertFalse(rejected.passed)
         XCTAssertEqual(rejected.unallowed.count, 1)
+    }
+
+    /// QA on #68: the CATransition and QuartzCore-zone rules match the summary line, so without a
+    /// frame check they would also hide a leak whose stack runs through Reader's own code.
+    func testAllowlistNeverCoversLeaksWithReaderFrames() throws {
+        let allowlist = LeaksAllowlist.parse("""
+        re:CATransition(\\._attr \\(malloc\\))?\\s+(ObjC|C)\\s+QuartzCore # test
+        re:zone: QuartzCore_0x[0-9a-fA-F]+\\s+non-object in zone QuartzCore_ # test
+        """)
+        XCTAssertEqual(allowlist.rules.count, 2)
+        let entry = "0x188ae9d54 (dyld) start | 0x10519434c (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9 | 0x1050bd364 (Reader.debug.dylib) autoreleasepool<A, B>(invoking:)  /<compiler-generated>:0 | 0x105194404 (Reader.debug.dylib) closure #1 in   main.swift:13 | 0x18d35b780 (com.apple.AppKit) -[NSApplication run]"
+        let appleTail = "0x18d3b3a64 (com.apple.AppKit) -[NSVisualEffectView dealloc] | 0x192e9d4ec (com.apple.QuartzCore) -[CALayer addAnimation:forKey:] | 0x192ede568 (com.apple.QuartzCore) -[CAAnimation copyWithZone:]"
+
+        func evaluate(_ summary: String, _ stack: String?) -> LeaksEvaluation {
+            var out = "Process 1: 1 leak for 48 total leaked bytes.\n\(summary)\n"
+            if let stack { out += "\tCall stack: \(stack)\n" }
+            return LeaksChecker.evaluate(output: out, allowlist: allowlist)
+        }
+        let transition = "Leak: 0x71fbf48d0  size=48  zone: MallocStackLoggingLiteZone_0x1030d0000   CATransition  ObjC  QuartzCore"
+        let zoneBlock = "Leak: 0x7214a0e40  size=32  zone: QuartzCore_0x103238000   non-object in zone QuartzCore_0x103238000    <unknown>"
+
+        // Pure Apple stack (plus the process entry frames every main-thread stack has): allowed.
+        XCTAssertTrue(evaluate(transition, "\(entry) | \(appleTail)").passed)
+        XCTAssertTrue(evaluate(zoneBlock, nil).passed)
+
+        // Any Reader module frame outside the entry trampoline: never allowed.
+        let readerCore = "0x102944100 (ReaderCore) ReaderCore.SidecarMerge.merge(_:) SidecarMerge.swift:120"
+        let readerApp = "0x104d41000 (Reader.debug.dylib) Reader.SelectionBarController.dismiss() SelectionBar.swift:22"
+        let readerPackage = "0x102944200 (ReaderSync_2071B172207472FA_PackageProduct) ReaderSync.SyncEngine.sync() SyncEngine.swift:400"
+        for frame in [readerCore, readerApp, readerPackage] {
+            XCTAssertFalse(evaluate(transition, "\(entry) | \(frame) | \(appleTail)").passed, frame)
+            XCTAssertFalse(evaluate(zoneBlock, "\(entry) | \(frame)").passed, frame)
+        }
+        // STACK OF and bare-module frame formats.
+        XCTAssertTrue(ReaderFrame.isReaderCode("3   ReaderCore   0x0000000102944100 ReaderCore.Sidecar.save() + 40"))
+        XCTAssertTrue(ReaderFrame.isReaderCode("0x100004200 Reader ReaderSession.loadHighlights()"))
+        XCTAssertFalse(ReaderFrame.isReaderCode("2   com.apple.AppKit   0x18d3b3a64 -[NSVisualEffectView dealloc] + 40"))
+        XCTAssertFalse(ReaderFrame.isReaderCode("0x18e000000 (com.apple.ScreenReader) SCRCApplication"))
+        XCTAssertFalse(ReaderFrame.isReaderCode("0x10519434c (Reader.debug.dylib) __debug_main_executable_dylib_entry_point  main.swift:9"))
     }
 
     func testMemoryGrowthPassesAfterWarmupSpike() {

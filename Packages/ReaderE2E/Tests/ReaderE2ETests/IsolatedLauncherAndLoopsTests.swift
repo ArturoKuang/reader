@@ -48,6 +48,101 @@ final class IsolatedLauncherAndLoopsTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: bookParent + "/notes"))
     }
 
+    /// QA on #68: scratchDir is canonical /private/tmp/…, ps reports /tmp/…; both must count as ours.
+    func testScratchOwnershipAcceptsTmpAndPrivateTmpSpellings() {
+        let scratch = "/private/tmp/r-e2e-smoke-pdf-text-10p-s-20261205-164516-85959-4FB18B"
+        let psLine = "/tmp/r-e2e-smoke-pdf-text-10p-s-20261205-164516-85959-4FB18B/Reader.app/Contents/MacOS/Reader -ApplePersistenceIgnoreState YES"
+        XCTAssertTrue(IsolatedAppLauncher.command(psLine, containsScratch: scratch))
+        XCTAssertTrue(IsolatedAppLauncher.command(psLine.replacingOccurrences(of: "/tmp/", with: "/private/tmp/"), containsScratch: scratch))
+        XCTAssertTrue(IsolatedAppLauncher.command("/private/var/folders/x/r-e2e-a/Reader.app/Contents/MacOS/Reader", containsScratch: "/var/folders/x/r-e2e-a"))
+        XCTAssertFalse(IsolatedAppLauncher.command("/tmp/r-e2e-smoke-OTHER/Reader.app/Contents/MacOS/Reader", containsScratch: scratch))
+        XCTAssertFalse(IsolatedAppLauncher.command(psLine, containsScratch: ""))
+    }
+
+    /// A stub Reader.app whose executable never opens the E2E socket. launch() must time out, end
+    /// the process, and leave nothing running (it used to leave a PPID 1 orphan).
+    func testLaunchTimeoutKillsStubAppThatNeverBecomesReady() throws {
+        let launcher = IsolatedAppLauncher(
+            appBundlePath: try makeStubApp().path, tmpRoot: tempRoot.path,
+            enableMallocStackLogging: false, socketStartupTimeoutSeconds: 1.0
+        )
+        var session = try launcher.prepareSession(label: "stub", book: nil, corpusRoot: tempRoot.path, storage: .sidecar)
+        let folder = URL(fileURLWithPath: session.scratchDir).lastPathComponent
+        defer {
+            killProcesses(matching: folder)
+            launcher.cleanup(session: session, keepEvidence: false)
+        }
+
+        XCTAssertThrowsError(try launcher.launch(session: &session, clearState: true, arguments: [], env: [:])) { error in
+            guard case LauncherError.socketDidNotAppear = error else { return XCTFail("Unexpected error \(error)") }
+        }
+        XCTAssertNil(session.pid)
+        XCTAssertTrue(waitUntilNoProcess(matching: folder), "Stub Reader still running after launch timeout: \(processes(matching: folder))")
+    }
+
+    /// cleanup() ends a scratch-owned app that stop() never got to (pid still set), whichever
+    /// spelling of the scratch path ps reports.
+    func testCleanupKillsStillRunningScratchApp() throws {
+        let launcher = IsolatedAppLauncher(appBundlePath: try makeStubApp().path, tmpRoot: tempRoot.path, enableMallocStackLogging: false)
+        var session = try launcher.prepareSession(label: "stubc", book: nil, corpusRoot: tempRoot.path, storage: .sidecar)
+        let folder = URL(fileURLWithPath: session.scratchDir).lastPathComponent
+        let app = session.scratchDir + "/Reader.app"
+        try FileManager.default.copyItem(atPath: launcher.appBundlePath, toPath: app)
+        defer { killProcesses(matching: folder) }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: app + "/Contents/MacOS/Reader")
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        session.pid = process.processIdentifier
+        XCTAssertFalse(processes(matching: folder).isEmpty, "stub did not start")
+
+        launcher.cleanup(session: session, keepEvidence: false)
+        XCTAssertTrue(waitUntilNoProcess(matching: folder), "Stub Reader still running after cleanup: \(processes(matching: folder))")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.scratchDir))
+    }
+
+    /// Reader.app whose executable is a shell script that sleeps forever and never opens a socket.
+    private func makeStubApp() throws -> URL {
+        let app = tempRoot.appendingPathComponent("stub-src/Reader.app")
+        let macos = app.appendingPathComponent("Contents/MacOS")
+        try FileManager.default.createDirectory(at: macos, withIntermediateDirectories: true)
+        let exe = macos.appendingPathComponent("Reader")
+        try "#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.2; done\n".write(to: exe, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+        return app
+    }
+
+    private func processes(matching text: String) -> String {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-axo", "pid=,ppid=,command="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        guard (try? ps.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        ps.waitUntilExit()
+        return (String(data: data, encoding: .utf8) ?? "")
+            .split(separator: "\n").filter { $0.contains(text) && !$0.contains("/bin/ps") }.joined(separator: "\n")
+    }
+
+    /// Safety net so a failing assertion never leaves this test's stub running (only processes
+    /// whose command line contains this test's unique scratch folder name).
+    private func killProcesses(matching folder: String) {
+        for line in processes(matching: folder).split(separator: "\n") {
+            if let pid = Int32(line.split(separator: " ").first ?? "") { kill(pid, SIGKILL) }
+        }
+    }
+
+    private func waitUntilNoProcess(matching text: String, timeout: TimeInterval = 8) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if processes(matching: text).isEmpty { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return processes(matching: text).isEmpty
+    }
+
     func testProcessOwnsScratchRefusesUnrelatedPIDs() {
         let launcher = IsolatedAppLauncher(appBundlePath: "/nonexistent/Reader.app", tmpRoot: tempRoot.path)
         XCTAssertFalse(launcher.processOwnsScratch(pid: 1, scratchDir: "/private/tmp/reader-e2e-unique-99999"))

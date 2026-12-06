@@ -69,8 +69,48 @@ public struct LeaksAllowlist: Equatable, Sendable {
         return LeaksAllowlist(rules: rules)
     }
 
+    /// A leak whose stack runs through Reader's own code is never allowlisted, whatever the rules
+    /// say: rules match the summary or any frame, so a broad Apple-framework rule must not hide a
+    /// leak that Reader caused.
     public func matchingRule(for record: LeakRecord) -> LeaksAllowlistRule? {
-        rules.first { $0.matches(record) }
+        if record.frames.contains(where: ReaderFrame.isReaderCode) { return nil }
+        return rules.first { $0.matches(record) }
+    }
+}
+
+/// Recognizes stack frames that belong to Reader's own modules in `leaks` output.
+public enum ReaderFrame {
+    /// Process entry frames every main-thread stack passes through (`main.swift`, the debug dylib
+    /// entry point, the run loop's `autoreleasepool` wrapper). They are not where a leak is made.
+    private static let entrySymbols = ["main.swift", "__debug_main_executable_dylib_entry_point", "autoreleasepool<"]
+
+    /// `0x10519434c (Reader.debug.dylib) symbol` (leaks --list), `0x100004200 Reader symbol`, or
+    /// `2   ReaderCore   0x... symbol` (STACK OF ... INSTANCES).
+    private static let moduleRegex = try? NSRegularExpression(
+        pattern: #"^(?:0x[0-9a-fA-F]+\s+\(([^)]+)\)|0x[0-9a-fA-F]+\s+(\S+)|\d+\s+(\S+)\s+0x)"#
+    )
+
+    public static func module(of frame: String) -> String? {
+        let text = frame.trimmingCharacters(in: .whitespaces)
+        guard let regex = moduleRegex,
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) else {
+            return nil
+        }
+        for group in 1...3 {
+            if let range = Range(match.range(at: group), in: text) { return String(text[range]) }
+        }
+        return nil
+    }
+
+    public static func isReaderModule(_ module: String) -> Bool {
+        // Reader, Reader.debug.dylib, ReaderCore, ReaderSync, ReaderKokoro, ReaderCore_<hash>_PackageProduct,
+        // and the bundle-id form com.reader.Reader.*. Case-sensitive so Apple's "ScreenReader" never matches.
+        module.hasPrefix("Reader") || module.hasPrefix("com.reader.")
+    }
+
+    public static func isReaderCode(_ frame: String) -> Bool {
+        guard let module = module(of: frame), isReaderModule(module) else { return false }
+        return !entrySymbols.contains { frame.contains($0) }
     }
 }
 

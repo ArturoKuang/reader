@@ -461,7 +461,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
             guard let command = String(data: data, encoding: .utf8) else { return false }
-            return command.contains(scratchDir)
+            return Self.command(command, containsScratch: scratchDir)
         } catch {
             return false
         }
@@ -478,6 +478,22 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: scratchDir) {
             Darwin.kill(pid, SIGKILL)
         }
+    }
+
+    /// scratchDir is canonical (`/private/tmp/r-e2e-…`), but ps reports the path the process was
+    /// exec'd under, which on macOS is often the `/tmp` symlink form. Accept either spelling of the
+    /// same unique scratch folder.
+    static func command(_ command: String, containsScratch scratchDir: String) -> Bool {
+        guard !scratchDir.isEmpty else { return false }
+        var forms = [scratchDir]
+        for (canonical, alias) in [("/private/tmp/", "/tmp/"), ("/private/var/", "/var/"), ("/private/etc/", "/etc/")] {
+            if scratchDir.hasPrefix(canonical) {
+                forms.append(alias + scratchDir.dropFirst(canonical.count))
+            } else if scratchDir.hasPrefix(alias) {
+                forms.append(canonical + scratchDir.dropFirst(alias.count))
+            }
+        }
+        return forms.contains { command.contains($0) }
     }
 
     private func isProcessAlive(_ pid: Int32) -> Bool {
