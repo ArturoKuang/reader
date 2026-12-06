@@ -201,6 +201,56 @@ final class TTSIntegrationTests: XCTestCase {
         try opened.staged.hashGuard.verify()
     }
 
+    /// Running headers (book/chapter titles) and bottom page numbers are skipped by Read Aloud
+    /// while body text, footnotes, viewport start, and highlight rects stay exact.
+    @MainActor
+    func testPDFSkipsRunningHeadersAndPageNumbersWhilePreservingFootnoteAndHighlight() throws {
+        let caseDir = try AppTestHarness.scratchRoot()
+            .appendingPathComponent("cases/tts-pdf-chrome-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: caseDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: caseDir) }
+        let fileURL = caseDir.appendingPathComponent("The Hidden Reality.pdf")
+        try Self.writeRunningChromePDF(to: fileURL)
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: fileURL)
+        defer {
+            wc.tts.stop()
+            AppTestHarness.closeDocument(doc, windowController: wc)
+        }
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: fileURL.path))
+        let pdf = try XCTUnwrap(wc.pdfController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { pdf.didFinishOpeningLayout }, "PDF opening layout never finished")
+
+        let chapters = try buildChapters(pdf)
+        let segments = chapters.flatMap(\.segments)
+        let spoken = segments.map(\.text)
+
+        XCTAssertFalse(spoken.contains { $0.contains("THE HIDDEN REALITY") }, "Book title running header must be skipped: \(spoken)")
+        XCTAssertFalse(spoken.contains { $0.contains("THE MULTIVERSE") }, "Chapter running header must be skipped: \(spoken)")
+        for number in 260...265 {
+            let token = "\(number)"
+            XCTAssertFalse(spoken.contains { $0 == token || $0.split(whereSeparator: \.isWhitespace).contains(Substring(token)) },
+                           "Bottom page number \(token) must be skipped: \(spoken)")
+        }
+        XCTAssertTrue(spoken.contains { $0.contains("fictional doppelgangers") }, "Body text must be preserved")
+        XCTAssertTrue(spoken.contains { $0.contains("Glayvin") }, "Footnote text must be preserved")
+        XCTAssertTrue(spoken.contains { $0.contains("Why would anyone suppose") }, "Next page body text must be preserved")
+
+        // Viewport start on page 0 must begin on the first body sentence, not the running header.
+        let start = pdf.currentTTSViewportStart(in: chapters)
+        let firstSegment = chapters[start.chapterIndex].segments[start.segmentIndex]
+        XCTAssertTrue(firstSegment.text.contains("In that spirit"), "Expected body start, got '\(firstSegment.text)'")
+
+        // Highlighting the first segment must paint on the body line (below the running header).
+        pdf.applyTTSHighlight(chapter: chapters[start.chapterIndex], segment: firstSegment, wordRangeInSegment: nil, intent: .recenter)
+        let highlight = try XCTUnwrap(pdf.ttsOverlay.highlight)
+        XCTAssertFalse(highlight.sentence.isEmpty, "Body segment must paint highlight rects")
+        let bodyRect = try XCTUnwrap(highlight.sentence.first)
+        XCTAssertLessThan(bodyRect.midY, 560, "Highlight must sit on the body line (y~540), not the top running header (y~595)")
+        pdf.clearTTSHighlight()
+    }
+
     // MARK: - EPUB
 
     /// WEB-06, WEB-04, WEB-03, and WEB-01 on one EPUB, in the order a reader would hit them.
@@ -443,6 +493,44 @@ private extension TTSIntegrationTests {
     The repeated phrase rides the tide. Evening crews stow the lines.
 
     """
+
+    static func writeRunningChromePDF(to url: URL) throws {
+        let data = NSMutableData()
+        var mediaBox = CGRect(x: 0, y: 0, width: 420, height: 630)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            throw NSError(domain: "TTSIntegrationTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create PDF context"])
+        }
+        let headerAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9)]
+        let bodyAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11)]
+        let bodies = [
+            "In that spirit, then, consider the fictional doppelgangers in the cosmos.",
+            "Why would anyone suppose that reality repeats across infinite space?",
+            "Yet the quilted multiverse rests on a straightforward geometric premise.",
+            "Every finite patch of matter can be arranged in only finitely many ways.",
+            "Beyond our cosmic horizon, those arrangements must eventually recur.",
+            "Closing thought on parallel domains brings this chapter to a rest.",
+        ]
+        for (index, body) in bodies.enumerated() {
+            ctx.beginPDFPage(nil)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            let header = index % 2 == 0 ? "THE HIDDEN REALITY" : "THE MULTIVERSE"
+            NSAttributedString(string: header, attributes: headerAttrs).draw(at: NSPoint(x: 155, y: 590))
+            NSAttributedString(string: body, attributes: bodyAttrs).draw(at: NSPoint(x: 48, y: 540))
+            if index == 0 {
+                NSAttributedString(
+                    string: "*'Glayvin' is a term of indeterminate meaning, coined by The Simpsons.",
+                    attributes: headerAttrs
+                ).draw(at: NSPoint(x: 48, y: 82))
+            }
+            NSAttributedString(string: "\(260 + index)", attributes: headerAttrs).draw(at: NSPoint(x: 204, y: 36))
+            NSGraphicsContext.restoreGraphicsState()
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        try (data as Data).write(to: url, options: .atomic)
+    }
 
     static func plan() -> TTSChapterPlan {
         let text = "One short sentence."
