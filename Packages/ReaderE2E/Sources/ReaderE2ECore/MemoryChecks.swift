@@ -14,17 +14,18 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
     }
 
     public func matches(_ record: LeakRecord) -> Bool {
-        let candidates = [record.summary] + record.frames
+        ([record.summary] + record.frames).contains(where: matches)
+    }
+
+    public func matches(_ text: String) -> Bool {
         if isRegex {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
                 return false
             }
-            return candidates.contains { text in
-                let range = NSRange(text.startIndex..<text.endIndex, in: text)
-                return regex.firstMatch(in: text, options: [], range: range) != nil
-            }
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            return regex.firstMatch(in: text, options: [], range: range) != nil
         }
-        return candidates.contains { $0.contains(pattern) }
+        return text.contains(pattern)
     }
 }
 
@@ -69,8 +70,67 @@ public struct LeaksAllowlist: Equatable, Sendable {
         return LeaksAllowlist(rules: rules)
     }
 
+    /// A rule never hides a leak that Reader's own code allocated.
+    ///
+    /// - No Reader frame in the stack (process entry frames aside): any rule may match.
+    /// - Reader frames present: only a rule that names an Apple *frame* may match, and every Reader
+    ///   frame must sit above it (a caller, e.g. Reader -> DCSCopyTextDefinition -> DictionaryServices
+    ///   cache). A Reader frame between that Apple frame and the allocation, or a rule that only
+    ///   matches the summary line (CATransition, QuartzCore zone), fails the run.
     public func matchingRule(for record: LeakRecord) -> LeaksAllowlistRule? {
-        rules.first { $0.matches(record) }
+        let frames = ReaderFrame.outermostFirst(record.frames)
+        guard let innermostReader = frames.lastIndex(where: ReaderFrame.isReaderCode) else {
+            return rules.first { $0.matches(record) }
+        }
+        return rules.first { rule in
+            guard let anchor = frames.lastIndex(where: { rule.matches($0) && !ReaderFrame.isReaderCode($0) }) else {
+                return false
+            }
+            return anchor > innermostReader
+        }
+    }
+}
+
+/// Recognizes stack frames that belong to Reader's own modules in `leaks` output.
+public enum ReaderFrame {
+    /// Process entry frames every main-thread stack passes through (`main.swift`, the debug dylib
+    /// entry point, the run loop's `autoreleasepool` wrapper). They are not where a leak is made.
+    private static let entrySymbols = ["main.swift", "__debug_main_executable_dylib_entry_point", "autoreleasepool<"]
+
+    /// `0x10519434c (Reader.debug.dylib) symbol` (leaks --list), `0x100004200 Reader symbol`, or
+    /// `2   ReaderCore   0x... symbol` (STACK OF ... INSTANCES).
+    private static let moduleRegex = try? NSRegularExpression(
+        pattern: #"^(?:0x[0-9a-fA-F]+\s+\(([^)]+)\)|0x[0-9a-fA-F]+\s+(\S+)|\d+\s+(\S+)\s+0x)"#
+    )
+
+    public static func module(of frame: String) -> String? {
+        let text = frame.trimmingCharacters(in: .whitespaces)
+        guard let regex = moduleRegex,
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) else {
+            return nil
+        }
+        for group in 1...3 {
+            if let range = Range(match.range(at: group), in: text) { return String(text[range]) }
+        }
+        return nil
+    }
+
+    public static func isReaderModule(_ module: String) -> Bool {
+        // Reader, Reader.debug.dylib, ReaderCore, ReaderSync, ReaderKokoro, ReaderCore_<hash>_PackageProduct,
+        // and the bundle-id form com.reader.Reader.*. Case-sensitive so Apple's "ScreenReader" never matches.
+        module.hasPrefix("Reader") || module.hasPrefix("com.reader.")
+    }
+
+    /// `Call stack:` lines list `start` first; `STACK OF` blocks can list the allocation first.
+    public static func outermostFirst(_ frames: [String]) -> [String] {
+        guard let first = frames.first, let last = frames.last, frames.count > 1 else { return frames }
+        let isStart: (String) -> Bool = { $0.contains(" start") && !$0.contains("_start") }
+        return isStart(last) && !isStart(first) ? frames.reversed() : frames
+    }
+
+    public static func isReaderCode(_ frame: String) -> Bool {
+        guard let module = module(of: frame), isReaderModule(module) else { return false }
+        return !entrySymbols.contains { frame.contains($0) }
     }
 }
 
