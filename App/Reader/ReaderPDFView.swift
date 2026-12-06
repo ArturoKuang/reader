@@ -163,7 +163,7 @@ final class ReaderPDFView: PDFView {
         if title == "Highlight" { session.highlight(color: session.package.state.lastHighlightColor) }
         else if title == "Note" { session.addNote() }
         else if title.hasPrefix("Look Up") { session.lookUp() }
-        else if title == "Ask AI" { session.show(tab: .askAI) }
+        else if title == "Ask AI" { session.openAskAI() }
         else if title == "Copy" {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(session.selection?.text ?? "", forType: .string)

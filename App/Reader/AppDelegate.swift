@@ -142,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.title = "Reader Settings"
             window.styleMask = [.titled, .closable]
             window.toolbarStyle = .preference
-            window.setContentSize(NSSize(width: 520, height: 600))
+            window.setContentSize(NSSize(width: 560, height: 620))
             settingsWindow = window
         }
         settingsWindow?.center()

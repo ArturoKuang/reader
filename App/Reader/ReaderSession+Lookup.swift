@@ -7,12 +7,24 @@ extension ReaderSession {
         let word = selection.text.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" && $0 != "-" }).first.map(String.init) ?? selection.text
         let term = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
-        performLookUp(term: term, selection: selection, recordOccurrence: true)
+        performLookUp(term: term, selection: selection, recordOccurrence: true, forceRefresh: false)
     }
 
     func retryLookup() {
         guard let term = lastLookupTerm, let selection = lastLookupSelection ?? self.selection else { return }
-        performLookUp(term: term, selection: selection, recordOccurrence: false)
+        performLookUp(term: term, selection: selection, recordOccurrence: false, forceRefresh: true)
+    }
+
+    func refreshLookup() {
+        retryLookup()
+    }
+
+    func handoffLookupToAskAI() {
+        guard let lookup else { return }
+        let anchor = lastLookupSelection ?? selection
+        let prompt = "How is “\(lookup.word)” used in this passage?"
+        dismissLookup()
+        openAskAI(prefill: prompt, pinSelection: anchor)
     }
 
     func dismissLookup() {
@@ -21,8 +33,8 @@ extension ReaderSession {
         lookup = nil
     }
 
-    private func performLookUp(term: String, selection: SelectionContext, recordOccurrence: Bool) {
-        let rawDefinition = ReaderDictionaryDefinition(term)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    private func performLookUp(term: String, selection: SelectionContext, recordOccurrence: Bool, forceRefresh: Bool) {
+        let rawDefinition = ReaderDictionaryDefinition(term)?.trimmingCharacters(in: .whitespacesAndNewlines).nativeUTF8Copy ?? ""
         let dictDefinition: String? = (rawDefinition.isEmpty || rawDefinition.hasPrefix("Error") || rawDefinition.contains("ReaderFailure"))
             ? nil
             : VocabularyFile.shortMeaning(rawDefinition)
@@ -65,6 +77,35 @@ extension ReaderSession {
         lookupGeneration += 1
         let generation = lookupGeneration
         lookupRunner.cancel()
+
+        // 0ms instant cached recall when this word already has an AI explanation saved.
+        if !forceRefresh,
+           let existing,
+           let cachedExplanation = existing.explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !cachedExplanation.isEmpty,
+           !existingDef.isEmpty {
+            let previousSentence = existing.lookups.first?.sentence.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let currentSentence = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let differs = !previousSentence.isEmpty && !currentSentence.isEmpty && previousSentence != currentSentence
+            let savedProvider = existing.explanationProvider ?? "Saved"
+            lookup = LookupPresentation(
+                word: normalized,
+                partOfSpeech: existing.partOfSpeech ?? "",
+                sentence: sentence,
+                location: locationLabel(selection),
+                providerLabel: "Saved · \(savedProvider)",
+                undo: undo,
+                status: .cached(
+                    definition: existingDef,
+                    explanation: cachedExplanation,
+                    providerLabel: savedProvider,
+                    sentenceDiffers: differs
+                )
+            )
+            onPresentLookup?()
+            return
+        }
+
         let env = AppEnvironment.current
         let activeRunner = env.makeCommandRunner()
         lookupRunner = activeRunner
@@ -72,19 +113,21 @@ extension ReaderSession {
         let currentSettings = env.settings.load()
         self.settings = currentSettings
         let cachedCandidates = FastLookupRouter.shared.candidates(
+            agyPath: currentSettings.agyCLIPath,
             claudePath: currentSettings.claudeCLIPath,
-            codexPath: currentSettings.codexCLIPath,
-            geminiPath: currentSettings.geminiCLIPath
+            codexPath: currentSettings.codexCLIPath
         )
         let initialProviderLabel: String
         if currentSettings.fastLookupEnabled {
-            initialProviderLabel = cachedCandidates.first?.label ?? "Sonnet · low effort"
+            initialProviderLabel = cachedCandidates.first?.label
+                ?? (currentSettings.lookupUsesDefault ? currentSettings.defaultProvider.label : currentSettings.lookupProvider.label)
         } else {
             let chosen = currentSettings.lookupUsesDefault ? currentSettings.defaultProvider : currentSettings.lookupProvider
             initialProviderLabel = chosen.label
         }
 
         let preliminary = (dictDefinition ?? initialDef).trimmingCharacters(in: .whitespacesAndNewlines)
+        let startedAt = Date()
         lookup = LookupPresentation(
             word: normalized,
             partOfSpeech: existing?.partOfSpeech ?? "",
@@ -92,14 +135,16 @@ extension ReaderSession {
             location: locationLabel(selection),
             providerLabel: initialProviderLabel,
             undo: undo,
-            status: .loading(preliminaryDefinition: preliminary.isEmpty ? nil : preliminary)
+            status: .loading(
+                providerLabel: initialProviderLabel,
+                startedAt: startedAt,
+                preliminaryDefinition: preliminary.isEmpty ? nil : preliminary
+            )
         )
         onPresentLookup?()
 
         let bookTitle = bookURL.deletingPathExtension().lastPathComponent
         let section = selection.section ?? sectionTitle
-        let capturedBookText = bookText
-        let originalBookPath = bookURL.path
 
         Task.detached(priority: .userInitiated) { [weak self] in
             let resolvedSettings = Self.withResolvedCLIs(currentSettings)
@@ -107,16 +152,18 @@ extension ReaderSession {
             try? FileManager.default.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(atPath: tmpDir) }
 
+            var attemptedProvider: ProviderID = resolvedSettings.lookupUsesDefault ? resolvedSettings.defaultProvider : resolvedSettings.lookupProvider
             do {
-                let outcome: (result: WordDefinitionResult, providerLabel: String, provider: ProviderID)
+                let outcome: FastLookupOutcome
                 let fastCandidates = FastLookupRouter.shared.candidates(
+                    agyPath: resolvedSettings.agyCLIPath,
                     claudePath: resolvedSettings.claudeCLIPath,
-                    codexPath: resolvedSettings.codexCLIPath,
-                    geminiPath: resolvedSettings.geminiCLIPath
+                    codexPath: resolvedSettings.codexCLIPath
                 )
 
                 if resolvedSettings.fastLookupEnabled && !fastCandidates.isEmpty {
-                    outcome = try FastLookupRouter.shared.lookup(
+                    attemptedProvider = fastCandidates.first?.provider ?? attemptedProvider
+                    outcome = try FastLookupRouter.shared.lookupWithMetadata(
                         word: term,
                         sentence: sentence,
                         bookTitle: bookTitle,
@@ -131,9 +178,10 @@ extension ReaderSession {
                         requested: resolvedSettings.lookupUsesDefault ? resolvedSettings.defaultProvider : resolvedSettings.lookupProvider,
                         settings: resolvedSettings
                     )
+                    attemptedProvider = chosen
                     if chosen.isCLI, !fastCandidates.isEmpty,
                        let match = fastCandidates.first(where: { $0.provider == chosen }) {
-                        outcome = try FastLookupRouter.shared.lookup(
+                        outcome = try FastLookupRouter.shared.lookupWithMetadata(
                             word: term,
                             sentence: sentence,
                             bookTitle: bookTitle,
@@ -144,8 +192,13 @@ extension ReaderSession {
                             timeout: 45
                         )
                     } else {
+                        // Never send the whole book for a single-word Look Up — synthesize a 1-page passage context.
                         let prompt = WordLookupParser.prompt(word: term, sentence: sentence, bookTitle: bookTitle, section: section)
-                        let fallbackBook = capturedBookText ?? BookText(title: bookTitle, pages: [BookPage(marker: "p. 1", section: section, text: sentence, page: selection.page)])
+                        let marker = selection.page.map { "p. \($0)" } ?? "p. 1"
+                        let syntheticBook = BookText(
+                            title: bookTitle,
+                            pages: [BookPage(marker: marker, section: section, text: sentence, page: selection.page)]
+                        )
                         let focus = Focus(quote: selection.text, page: selection.page, section: selection.section, cfi: selection.cfi)
                         let router = AIRouter(
                             settings: resolvedSettings,
@@ -155,16 +208,22 @@ extension ReaderSession {
                             runner: activeRunner
                         )
                         let aiResult = try await router.answer(
-                            book: fallbackBook,
+                            book: syntheticBook,
                             focus: focus,
                             purpose: .ask(prompt),
                             provider: chosen,
                             cliDirectory: tmpDir,
-                            originalBookPath: originalBookPath,
+                            originalBookPath: nil,
                             fs: env.fs,
                             timeout: 45
                         )
-                        outcome = (WordLookupParser.parse(aiResult.text), chosen.label, chosen)
+                        outcome = FastLookupOutcome(
+                            result: WordLookupParser.parse(aiResult.text),
+                            provider: chosen,
+                            providerLabel: chosen.label,
+                            fallbackFrom: nil,
+                            elapsedSeconds: Date().timeIntervalSince(startedAt)
+                        )
                     }
                 }
 
@@ -189,18 +248,22 @@ extension ReaderSession {
                     self.lookup?.partOfSpeech = parsed.partOfSpeech
                     let finalDefinition = parsed.definition.isEmpty ? preliminary : parsed.definition
                     self.lookup?.providerLabel = outcome.providerLabel
-                    self.lookup?.status = .ready(definition: finalDefinition, explanation: parsed.inContext)
+                    self.lookup?.status = .ready(
+                        definition: finalDefinition,
+                        explanation: parsed.inContext,
+                        providerLabel: outcome.providerLabel,
+                        fallbackFrom: outcome.fallbackFrom
+                    )
                 }
             } catch {
-                let needsSettings = (error as? AIError)?.needsSettings ?? false
-                let message = AIError.displayMessage(for: error)
+                let diagnostic = AIErrorDiagnostic.from(error, provider: attemptedProvider)
+                if diagnostic.kind == .cancelled { return }
                 await MainActor.run {
                     guard let self, self.lookupGeneration == generation else { return }
-                    if needsSettings { self.aiSetup = message }
+                    if diagnostic.needsSettings { self.aiSetup = diagnostic.userMessage }
                     self.lookup?.status = .failed(
-                        message: message,
-                        fallbackDefinition: preliminary.isEmpty ? nil : preliminary,
-                        needsSettings: needsSettings
+                        diagnostic: diagnostic,
+                        fallbackDefinition: preliminary.isEmpty ? nil : preliminary
                     )
                 }
             }

@@ -266,15 +266,15 @@ public enum WebBridgeMessage: Equatable, Sendable {
             case "dismiss-bar":
                 return .dismissBar
             case "copy":
-                guard let code = body["code"] as? String else { return nil }
+                guard let code = bridgeString(body["code"]) else { return nil }
                 return .copy(code: code)
             case "note", "open-highlight":
-                guard let id = body["id"] as? String else { return nil }
+                guard let id = bridgeString(body["id"]) else { return nil }
                 return .openAnnotation(id: id, option: body["option"] as? Bool == true)
             case "scroll":
                 return .scroll(scrollY: body["scrollY"] as? Double, index: parseInt(body["index"]))
             case "context-highlight":
-                return .contextHighlight(id: body["id"] as? String)
+                return .contextHighlight(id: bridgeString(body["id"]))
             case "spine":
                 guard let index = parseInt(body["index"]) else { return nil }
                 return .spine(index: index)
@@ -287,14 +287,14 @@ public enum WebBridgeMessage: Equatable, Sendable {
     }
 
     public static func parseSelection(_ object: [String: Any]) -> WebSelectionPayload? {
-        guard let text = object["text"] as? String else { return nil }
+        guard let text = bridgeString(object["text"]) else { return nil }
         return WebSelectionPayload(
             text: text,
             index: parseInt(object["index"]),
-            cfi: object["cfi"] as? String,
-            prefix: object["prefix"] as? String ?? "",
-            suffix: object["suffix"] as? String ?? "",
-            sentence: object["sentence"] as? String ?? text,
+            cfi: bridgeString(object["cfi"]),
+            prefix: bridgeString(object["prefix"]) ?? "",
+            suffix: bridgeString(object["suffix"]) ?? "",
+            sentence: bridgeString(object["sentence"]) ?? text,
             ttsStart: parseTTSPosition(object["tts"]),
             rect: parseRect(object["rect"])
         )
@@ -304,10 +304,14 @@ public enum WebBridgeMessage: Equatable, Sendable {
         WebTTSHit(
             position: parseTTSPosition(object["position"]),
             sectionIndex: parseInt(object["sectionIndex"]),
-            text: object["text"] as? String ?? "",
-            prefix: object["prefix"] as? String ?? "",
-            suffix: object["suffix"] as? String ?? ""
+            text: bridgeString(object["text"]) ?? "",
+            prefix: bridgeString(object["prefix"]) ?? "",
+            suffix: bridgeString(object["suffix"]) ?? ""
         )
+    }
+
+    private static func bridgeString(_ value: Any?) -> String? {
+        (value as? String)?.nativeUTF8Copy
     }
 
     public static func parseInt(_ value: Any?) -> Int? {

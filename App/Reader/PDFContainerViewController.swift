@@ -497,13 +497,13 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func captureSelection(showBar: Bool = true) {
-        guard let selection = pdfView.currentSelection, let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+        guard let selection = pdfView.currentSelection, let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines).nativeUTF8Copy, !text.isEmpty else {
             session.selection = nil
             return
         }
         let page = selection.pages.first
         let pageNumber = page.flatMap { pdfView.document?.index(for: $0) }.map { $0 + 1 }
-        let pageText = page?.string ?? ""
+        let pageText = (page?.string ?? "").nativeUTF8Copy
         let span = SentenceSpan.sentence(containing: text, in: pageText)
         var rects: [[Double]] = []
         if let page {

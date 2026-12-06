@@ -671,9 +671,7 @@ func parseDate(_ raw: String?) -> Date? {
 }
 
 func isoNow() -> String {
-    SyncDateFormatters.lock.lock()
-    defer { SyncDateFormatters.lock.unlock() }
-    return SyncDateFormatters.fractional.string(from: Date())
+    ISO8601Clock.fractionalString()
 }
 
 public func newChangeId() -> String { IDs.make("c") }

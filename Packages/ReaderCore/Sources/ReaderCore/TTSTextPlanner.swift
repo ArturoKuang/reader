@@ -17,13 +17,47 @@ public struct TTSStartMatch: Equatable, Sendable {
 public enum TTSTextPlanner {
     public static let defaultMaxUTF16Length = 360
 
+    /// Geometry and source UTF-16 ranges of one visual line in a PDF page's top or bottom margin.
+    public struct PageLine: Equatable, Sendable {
+        /// UTF-16 ranges inside `PageSource.text` that make up this visual line.
+        public var utf16Ranges: [TTSUTF16Range]
+        /// Visual top of the line as a fraction of visual page height (`0` = top edge, `1` = bottom edge).
+        public var normalizedMinY: Double
+        /// Visual bottom of the line as a fraction of visual page height (`0` = top edge, `1` = bottom edge).
+        public var normalizedMaxY: Double
+        /// Visual line height as a fraction of visual page height.
+        public var normalizedHeight: Double
+        /// Text of the visual line.
+        public var text: String
+
+        public var normalizedMidY: Double { (normalizedMinY + normalizedMaxY) * 0.5 }
+
+        public init(
+            utf16Ranges: [TTSUTF16Range],
+            normalizedMinY: Double,
+            normalizedMaxY: Double,
+            normalizedHeight: Double,
+            text: String
+        ) {
+            self.utf16Ranges = utf16Ranges
+            self.normalizedMinY = normalizedMinY
+            self.normalizedMaxY = normalizedMaxY
+            self.normalizedHeight = normalizedHeight
+            self.text = text
+        }
+    }
+
     public struct PageSource: Equatable, Sendable {
         public var pageIndex: Int
         public var text: String
+        /// Optional visual lines from the top and bottom margin bands of the page, used
+        /// to skip running headers, footers, and page numbers without shifting UTF-16 locators.
+        public var marginLines: [PageLine]
 
-        public init(pageIndex: Int, text: String) {
+        public init(pageIndex: Int, text: String, marginLines: [PageLine] = []) {
             self.pageIndex = pageIndex
             self.text = text
+            self.marginLines = marginLines
         }
     }
 
@@ -63,9 +97,15 @@ public enum TTSTextPlanner {
     /// Chapters follow the outline; pages before the first entry form their own
     /// chapter. Without a usable outline, pages are grouped in fixed chunks.
     /// Chapters with no speakable text are omitted.
-    public static func planPDF(pages: [PageSource], outline: [OutlineBound], fallbackChunkSize: Int = 10) -> [TTSChapterPlan] {
+    public static func planPDF(
+        pages: [PageSource],
+        outline: [OutlineBound],
+        bookTitles: [String] = [],
+        fallbackChunkSize: Int = 10
+    ) -> [TTSChapterPlan] {
         let ordered = pages.sorted { $0.pageIndex < $1.pageIndex }
         guard let lastPage = ordered.last?.pageIndex else { return [] }
+        let excludedByPage = TTSPDFChromeFilter.excludedRanges(in: ordered, outline: outline, bookTitles: bookTitles)
 
         var bounds: [OutlineBound] = []
         let sorted = outline.enumerated()
@@ -98,23 +138,53 @@ public enum TTSTextPlanner {
             var drafts: [TTSDocumentSegment] = []
             var sentenceBase = 0
             for page in group.pages {
-                let pieces = split(page.text, maxUTF16Length: defaultMaxUTF16Length, lineBreaks: .soft)
-                for piece in pieces {
-                    // Same UTF-16 length, so offsets into the page stay valid.
-                    let spoken = String(String.UnicodeScalarView(piece.text.unicodeScalars.map {
-                        CharacterSet.newlines.contains($0) ? " " : $0
-                    }))
-                    drafts.append(TTSDocumentSegment(
-                        sentenceIndex: sentenceBase + piece.sentence,
-                        text: spoken,
-                        wordRanges: piece.words,
-                        locator: .pdf(pageIndex: page.pageIndex, utf16Range: piece.range)
-                    ))
+                let slices = keptSlices(of: page.text, excluding: excludedByPage[page.pageIndex] ?? [])
+                for slice in slices {
+                    let pieces = split(slice.text, maxUTF16Length: defaultMaxUTF16Length, lineBreaks: .soft)
+                    for piece in pieces {
+                        // Same UTF-16 length, so offsets into the page stay valid.
+                        let spoken = String(String.UnicodeScalarView(piece.text.unicodeScalars.map {
+                            CharacterSet.newlines.contains($0) ? " " : $0
+                        }))
+                        let pageRange = TTSUTF16Range(
+                            location: slice.utf16Offset + piece.range.location,
+                            length: piece.range.length
+                        )
+                        drafts.append(TTSDocumentSegment(
+                            sentenceIndex: sentenceBase + piece.sentence,
+                            text: spoken,
+                            wordRanges: piece.words,
+                            locator: .pdf(pageIndex: page.pageIndex, utf16Range: pageRange)
+                        ))
+                    }
+                    sentenceBase += (pieces.last?.sentence).map { $0 + 1 } ?? 0
                 }
-                sentenceBase += (pieces.last?.sentence).map { $0 + 1 } ?? 0
             }
             return (group.title, drafts)
         })
+    }
+
+    /// Splits `text` into contiguous non-excluded slices while keeping each slice's
+    /// exact UTF-16 start offset in `text`.
+    private static func keptSlices(of text: String, excluding excluded: [TTSUTF16Range]) -> [(utf16Offset: Int, text: String)] {
+        guard !excluded.isEmpty else { return [(0, text)] }
+        let nsText = text as NSString
+        let total = nsText.length
+        guard total > 0 else { return [] }
+        var slices: [(utf16Offset: Int, text: String)] = []
+        var cursor = 0
+        for range in excluded {
+            let start = min(max(range.location, cursor), total)
+            let end = min(max(range.end, start), total)
+            if start > cursor {
+                slices.append((cursor, nsText.substring(with: NSRange(location: cursor, length: start - cursor))))
+            }
+            cursor = max(cursor, end)
+        }
+        if cursor < total {
+            slices.append((cursor, nsText.substring(with: NSRange(location: cursor, length: total - cursor))))
+        }
+        return slices
     }
 
     /// One chapter per section that has speakable text.

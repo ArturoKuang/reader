@@ -526,6 +526,7 @@ final class CoreTests: XCTestCase {
         let claude = ClaudeCommand.invocation(executable: "/opt/homebrew/bin/claude", prompt: "Answer", workingDirectory: "/tmp/job")
         XCTAssertEqual(claude.arguments, [
             "--print", "--verbose", "--output-format", "stream-json",
+            "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands",
             "--permission-mode", "dontAsk",
             "--tools", "Read,Grep,Glob",
             "--allowedTools", "Read,Grep,Glob",
@@ -551,10 +552,34 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(fastCodex.arguments.contains("gpt-6.2-sol"))
         XCTAssertTrue(fastCodex.arguments.contains("model_reasoning_effort=\"low\""))
 
-        let gemini = GeminiCommand.invocation(executable: "/opt/homebrew/bin/gemini", prompt: "Define", workingDirectory: "/tmp")
-        XCTAssertTrue(gemini.arguments.contains("--skip-trust"))
-        XCTAssertTrue(gemini.arguments.contains("gemini-4-neon"))
-        XCTAssertEqual(try CLIOutput.parseGemini("{\"response\":\"Short meaning.\"}"), "Short meaning.")
+        let agy = AgyCommand.invocation(executable: "/Users/test/.local/bin/agy", prompt: "Answer", workingDirectory: "/tmp/job")
+        XCTAssertEqual(agy.arguments, [
+            "--print", "Answer",
+            "--output-format", "stream-json",
+            "--disable-slash-commands",
+            "--settings", AgyCommand.readOnlySettings,
+            "--model", "gemini-4-neon",
+        ])
+        XCTAssertFalse(agy.arguments.contains("--dangerously-skip-permissions"))
+
+        let fastAgy = AgyCommand.fastLookupInvocation(executable: "/Users/test/.local/bin/agy", prompt: "Define", workingDirectory: "/tmp")
+        XCTAssertTrue(fastAgy.arguments.contains("--model"))
+        XCTAssertTrue(fastAgy.arguments.contains("gemini-4-neon"))
+        XCTAssertTrue(fastAgy.arguments.contains("--effort"))
+        XCTAssertTrue(fastAgy.arguments.contains("low"))
+        XCTAssertFalse(fastAgy.arguments.contains("--dangerously-skip-permissions"))
+
+        let agyStream = """
+        {"event":"init","conversation_id":"c1","init":{"cwd":"/tmp","tools":[],"permission_mode":"request-review"}}
+        {"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"Short "}}
+        {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"meaning."}}
+        {"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"Short meaning.\\n"}}
+        """
+        XCTAssertEqual(try CLIOutput.parseAgy(agyStream), "Short meaning.")
+        XCTAssertEqual(try CLIOutput.parseAgy("{\"status\":\"SUCCESS\",\"response\":\"Direct JSON.\"}"), "Direct JSON.")
+        XCTAssertThrowsError(try CLIOutput.parseAgy("{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"authentication required\"}}")) { error in
+            XCTAssertTrue(AIError.displayMessage(for: error).contains("authentication required"))
+        }
 
         let parsedDef = WordLookupParser.parse("```json\n{\"partOfSpeech\":\"adjective\",\"definition\":\"Narrowly focused on local concerns.\",\"inContext\":\"Describes rules that fail outside familiar settings.\"}\n```")
         XCTAssertEqual(parsedDef.partOfSpeech, "adjective")
@@ -592,12 +617,15 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(anthropic.headers["anthropic-version"], "2023-06-01")
         XCTAssertEqual(try AnthropicProvider.parse("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n"), "Hi")
 
-        XCTAssertEqual(AISettings.default.defaultProvider, .openai)
+        XCTAssertEqual(AISettings.default.defaultProvider, .agyCLI)
+        XCTAssertEqual(AISettings.default.lookupProvider, .agyCLI)
         XCTAssertFalse(AISettings.default.suggestedNotes)
 
         let transport = FakeTransport(body: "data: {\"choices\":[{\"delta\":{\"content\":\"Shared needs.\"}}]}\n\ndata: [DONE]\n")
         let runner = FakeRunner()
-        let router = AIRouter(settings: .default, openAIKey: "sk-test", transport: transport, runner: runner)
+        var openAISettings = AISettings.default
+        openAISettings.defaultProvider = .openai
+        let router = AIRouter(settings: openAISettings, openAIKey: "sk-test", transport: transport, runner: runner)
         let book = BookText(title: "Origin", pages: [BookPage(marker: "p. 63", section: "Ch. 3", text: "struggle", page: 63)])
         let result = try sync {
             try await router.answer(book: book, focus: Focus(quote: "struggle", page: 63, section: "Ch. 3"), purpose: .ask("Why?"), cliDirectory: "/tmp", fs: LocalFileSystem())
@@ -653,12 +681,20 @@ final class CoreTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(cancelStarted), 2)
     }
 
-    func testSettingsDefaultIsChatGPT() throws {
+    func testSettingsDefaultIsAgyAndMigratesRemovedGeminiProvider() throws {
         let data = try JSONEncoder().encode(AISettings.default)
         let decoded = try JSONDecoder().decode(AISettings.self, from: data)
         XCTAssertEqual(decoded, .default)
-        XCTAssertEqual(decoded.defaultProvider, .openai)
+        XCTAssertEqual(decoded.defaultProvider, .agyCLI)
+        XCTAssertEqual(decoded.lookupProvider, .agyCLI)
+        XCTAssertEqual(decoded.agyModel, "gemini-4-neon")
         XCTAssertTrue(decoded.fastLookupEnabled)
+
+        let legacyJSON = Data(#"{"defaultProvider":"geminiCLI","lookupProvider":"geminiCLI","geminiCLIPath":"/opt/homebrew/bin/gemini","suggestedNotes":true}"#.utf8)
+        let migrated = try JSONDecoder().decode(AISettings.self, from: legacyJSON)
+        XCTAssertEqual(migrated.defaultProvider, .agyCLI)
+        XCTAssertEqual(migrated.lookupProvider, .agyCLI)
+        XCTAssertTrue(migrated.suggestedNotes)
     }
 
     func testFastLookupRouterOrdersBySpeedAndFallsBack() throws {
@@ -666,12 +702,18 @@ final class CoreTests: XCTestCase {
             var calls: [String] = []
             func run(_ invocation: CLIInvocation, timeout: TimeInterval, onStdout: @escaping (String) -> Void) throws -> CommandResult {
                 calls.append(invocation.executable)
-                if invocation.executable.contains("claude") {
-                    return CommandResult(exitCode: 1, stdout: #"{"type":"result","is_error":true,"result":"rate limited"}"#, stderr: "", timedOut: false, cancelled: false)
+                if invocation.executable.contains("agy") {
+                    return CommandResult(
+                        exitCode: 1,
+                        stdout: #"{"event":"result","result":{"status":"ERROR","response":"","error":"rate limited"}}"#,
+                        stderr: "",
+                        timedOut: false,
+                        cancelled: false
+                    )
                 }
                 return CommandResult(
                     exitCode: 0,
-                    stdout: #"{"type":"item.completed","item":{"type":"agent_message","text":"{\"partOfSpeech\":\"noun\",\"definition\":\"A lasting effect.\",\"inContext\":\"The lingering consequence of an idea.\"}"}}"#,
+                    stdout: #"{"type":"result","is_error":false,"result":"{\"partOfSpeech\":\"noun\",\"definition\":\"A lasting effect.\",\"inContext\":\"The lingering consequence of an idea.\"}"}"#,
                     stderr: "",
                     timedOut: false,
                     cancelled: false
@@ -682,15 +724,16 @@ final class CoreTests: XCTestCase {
 
         let router = FastLookupRouter()
         let initial = router.candidates(
+            agyPath: "/Users/test/.local/bin/agy",
             claudePath: "/usr/local/bin/claude",
             codexPath: "/opt/homebrew/bin/codex",
-            geminiPath: "/opt/homebrew/bin/gemini",
             codexSolModel: "gpt-6.2-sol"
         )
-        XCTAssertEqual(initial.map(\.provider), [.claudeCLI, .codexCLI, .geminiCLI])
-        XCTAssertEqual(initial[0].label, "Sonnet · low effort")
-        XCTAssertEqual(initial[1].label, "Sol 6.2 · low effort")
-        XCTAssertEqual(initial[2].label, "Gemini 4 Neon · low effort")
+        XCTAssertEqual(initial.map(\.provider), [.agyCLI, .claudeCLI, .codexCLI])
+        XCTAssertEqual(initial[0].label, "Agy Neon · low effort")
+        XCTAssertEqual(initial[0].model, "gemini-4-neon")
+        XCTAssertEqual(initial[1].label, "Sonnet · low effort")
+        XCTAssertEqual(initial[2].label, "Sol 6.2 · low effort")
 
         let runner = FakeLookupRunner()
         let outcome = try router.lookup(
@@ -702,19 +745,19 @@ final class CoreTests: XCTestCase {
             workingDirectory: NSTemporaryDirectory(),
             runner: runner
         )
-        XCTAssertEqual(runner.calls, ["/usr/local/bin/claude", "/opt/homebrew/bin/codex"])
-        XCTAssertEqual(outcome.provider, .codexCLI)
+        XCTAssertEqual(runner.calls, ["/Users/test/.local/bin/agy", "/usr/local/bin/claude"])
+        XCTAssertEqual(outcome.provider, .claudeCLI)
         XCTAssertEqual(outcome.result.partOfSpeech, "noun")
         XCTAssertEqual(outcome.result.definition, "A lasting effect.")
 
-        // After Claude failed and Codex succeeded, Codex should now be tried first.
+        // After Agy failed and Claude succeeded, Claude should now be tried first.
         let afterFallback = router.candidates(
+            agyPath: "/Users/test/.local/bin/agy",
             claudePath: "/usr/local/bin/claude",
             codexPath: "/opt/homebrew/bin/codex",
-            geminiPath: "/opt/homebrew/bin/gemini",
             codexSolModel: "gpt-6.2-sol"
         )
-        XCTAssertEqual(afterFallback.first?.provider, .codexCLI)
+        XCTAssertEqual(afterFallback.first?.provider, .claudeCLI)
     }
 
     func testResolveSolModelPrefers62AndFallsBackToHighestSol() throws {

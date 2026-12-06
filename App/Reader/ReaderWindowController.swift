@@ -185,7 +185,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         content.allowsFullHeightLayout = true
         let inspector = NSSplitViewItem(inspectorWithViewController: panelHost)
         inspector.minimumThickness = 280
-        inspector.maximumThickness = 320
+        inspector.maximumThickness = 380
         inspector.canCollapse = true
         inspector.allowsFullHeightLayout = true
         split.splitView.dividerStyle = .thin
@@ -264,6 +264,10 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                     session.sidebar = session.sidebarBeforeSearch ?? .thumbnails
                     session.searchHits = []
                     self.applyChrome()
+                    return nil
+                }
+                if session.isAskInFlight {
+                    session.stopAsk()
                     return nil
                 }
             }

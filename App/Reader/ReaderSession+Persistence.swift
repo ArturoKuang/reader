@@ -301,14 +301,15 @@ extension ReaderSession {
         saveViewQuietly()
     }
 
-    func show(tab: PanelTab) {
+    func show(tab: PanelTab, forceOpen: Bool = false) {
         let opens = UserDefaults.standard.object(forKey: "reader.openInspector") as? Bool ?? true
-        guard panelVisible || opens else { return }
+        guard forceOpen || panelVisible || opens else { return }
         panelVisible = true
         panelTab = tab
         package.state.panelVisible = true
         package.state.panelTab = tab
         saveViewQuietly()
+        onApplyChrome?()
     }
 
     func updatePage(_ page: Int, count: Int, section: String?) {

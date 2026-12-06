@@ -38,7 +38,7 @@ enum WebTTSScript {
     (function () {
       if (window.readerTTSExtractSections) return;
 
-      const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-copy-btn, .reader-copy, script, style, noscript, template, title, [hidden], [aria-hidden="true"], svg, rt, rp, [epub\\:type~="noteref"], [epub\\:type~="pagebreak"], [epub\\:type~="footnote"]';
+      const EXCLUDE = '[data-tts-exclude="true"], .reader-glyph, .reader-note-pill, .reader-copy-btn, .reader-copy, script, style, noscript, template, title, [hidden], [aria-hidden="true"], svg, rt, rp, [epub\\:type~="noteref"], [epub\\:type~="pagebreak"], [epub\\:type~="footnote"], [role="doc-pagebreak"]';
       const BLOCKS = new Set(["address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "td", "th", "tr", "ul"]);
       const SECTIONS = "section[data-tts-section], section[id^='spine-']";
 

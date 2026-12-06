@@ -20,7 +20,7 @@ final class FeatureIntegrationTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    // MARK: - AI with Fakes (OpenAI, Anthropic, Claude CLI, Codex CLI)
+    // MARK: - AI with Fakes (Agy CLI, OpenAI, Anthropic, Claude CLI, Codex CLI)
 
     func testAIQuestionFlowWithHTTPAndCLIFakes() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
@@ -39,6 +39,7 @@ final class FeatureIntegrationTests: XCTestCase {
         _ = try env.secrets.update(account: "anthropic", secret: "fake-anthropic-key-for-tests")
 
         var settings = env.settings.load()
+        settings.agyCLIPath = "/fake/bin/agy"
         settings.claudeCLIPath = "/fake/bin/claude"
         settings.codexCLIPath = "/fake/bin/codex"
         settings.openAIModel = "gpt-4o-mini"
@@ -64,6 +65,27 @@ final class FeatureIntegrationTests: XCTestCase {
             rects: [],
             ttsStart: nil
         )
+
+        // 0. Agy CLI fake (default provider)
+        fakeCLI.reset()
+        let agyAnswer = "Agy CLI scripted response for \(quote.quote)."
+        fakeCLI.enqueueAgy(text: agyAnswer)
+        session.selection = selection
+        XCTAssertEqual(session.provider, .agyCLI)
+        session.ask(purpose: .ask("Explain via Agy CLI."))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Agy CLI ask timed out")
+        XCTAssertEqual(session.answer, agyAnswer)
+        XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
+        let agyInv = try XCTUnwrap(fakeCLI.recordedInvocations.first)
+        XCTAssertEqual(agyInv.executable, "/fake/bin/agy")
+        XCTAssertTrue(agyInv.arguments.contains("--print"))
+        XCTAssertTrue(agyInv.arguments.contains("--output-format"))
+        XCTAssertTrue(agyInv.arguments.contains("stream-json"))
+        XCTAssertTrue(agyInv.arguments.contains("--disable-slash-commands"))
+        XCTAssertTrue(agyInv.arguments.contains("--settings"))
+        XCTAssertTrue(agyInv.arguments.contains("--model"))
+        XCTAssertTrue(agyInv.arguments.contains("gemini-4-neon"))
+        XCTAssertFalse(agyInv.arguments.contains("--dangerously-skip-permissions"))
 
         // 1. OpenAI HTTP fake
         fakeHTTP.reset()
@@ -429,6 +451,175 @@ final class FeatureIntegrationTests: XCTestCase {
         XCTAssertEqual(savedState.page, 5)
         XCTAssertTrue(savedState.bookmarks.contains(where: { $0.id == "b_ext" && $0.title == "External Bookmark" }), "Quiet view save must not overwrite external bookmark edit")
         XCTAssertTrue(session.package.state.bookmarks.contains(where: { $0.id == "b_ext" }))
+
+        try staged.hashGuard.verify()
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+
+    // MARK: - AI Redesign Reliability (Multi-turn, Focus Divergence, Diagnostics, Cached Lookup, Suggest Note)
+
+    func testAIRedesignMultiTurnFocusDivergenceDiagnosticsCachedLookupAndSuggestNote() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "ai-redesign")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let env = AppEnvironment.current
+        let fakeHTTP = try XCTUnwrap(env.fakeHTTPTransport)
+        let fakeCLI = try XCTUnwrap(env.fakeCommandRunner)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
+        var settings = env.settings.load()
+        settings.agyCLIPath = "/fake/bin/agy"
+        settings.claudeCLIPath = "/fake/bin/claude"
+        settings.codexCLIPath = "/fake/bin/codex"
+        settings.defaultProvider = .openai
+        settings.fastLookupEnabled = true
+        settings.suggestedNotes = true
+        env.settings.save(settings)
+        FastLookupRouter.shared.resetCooldowns()
+
+        let seq = env.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+        if session.bookText == nil {
+            XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.bookTextReady, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+        }
+
+        let sel1 = SelectionContext(
+            text: quote.quote,
+            page: quote.page,
+            cfi: nil,
+            section: "Chapter 1",
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: [],
+            ttsStart: nil
+        )
+        let sel2 = SelectionContext(
+            text: "A completely different second passage.",
+            page: quote.page,
+            cfi: nil,
+            section: "Chapter 1",
+            prefix: "",
+            suffix: "",
+            sentence: "A completely different second passage.",
+            rects: [],
+            ttsStart: nil
+        )
+
+        // 1. Force-opening Ask AI expands a collapsed inspector even when reader.openInspector is false.
+        let prevOpenInspector = UserDefaults.standard.object(forKey: "reader.openInspector")
+        defer {
+            if let prevOpenInspector {
+                UserDefaults.standard.set(prevOpenInspector, forKey: "reader.openInspector")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "reader.openInspector")
+            }
+        }
+        UserDefaults.standard.set(false, forKey: "reader.openInspector")
+        session.panelVisible = false
+        wc.applyChrome()
+        session.openAskAI()
+        XCTAssertTrue(session.panelVisible)
+        XCTAssertEqual(session.panelTab, .askAI)
+
+        // 2. Single source of truth askTarget + multi-turn history + non-destructive selection divergence.
+        fakeHTTP.reset()
+        fakeHTTP.enqueueOpenAI(text: "First answer citing (p. 1).")
+        fakeHTTP.enqueueOpenAI(text: "Follow-up answer building on turn 1.")
+        session.selection = sel1
+        session.askTarget = .provider(.openai)
+        session.question = "What is the main point?"
+        session.askCurrentQuestion()
+        XCTAssertEqual(session.question, "", "Composer must clear immediately on send")
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Turn 1 timed out")
+        XCTAssertEqual(session.askTurns.count, 1)
+
+        // Changing live selection must NOT wipe the conversation; it produces .diverged state.
+        session.selection = sel2
+        if case .diverged(let threadFocus, _, let live) = session.askFocusState {
+            XCTAssertEqual(threadFocus.text, sel1.text)
+            XCTAssertEqual(live.text, sel2.text)
+        } else {
+            XCTFail("Expected AskFocusState.diverged, got \(session.askFocusState)")
+        }
+        XCTAssertEqual(session.askTurns.count, 1)
+
+        // Follow-up turn sends prior conversation history in OpenAI messages array.
+        session.question = "Tell me more."
+        session.askCurrentQuestion()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Turn 2 timed out")
+        XCTAssertEqual(session.askTurns.count, 2)
+        let secondReq = try XCTUnwrap(fakeHTTP.recordedRequests.last)
+        let secondBody = try XCTUnwrap(JSONSerialization.jsonObject(with: secondReq.body) as? [String: Any])
+        let secondMsgs = try XCTUnwrap(secondBody["messages"] as? [[String: Any]])
+        XCTAssertTrue(secondMsgs.contains { ($0["role"] as? String) == "assistant" && (($0["content"] as? String)?.contains("First answer citing (p. 1).") == true) })
+
+        // Explicit switch resets thread onto sel2 cleanly.
+        session.switchAskFocusToLiveSelection()
+        XCTAssertTrue(session.askTurns.isEmpty)
+        XCTAssertEqual(session.askFocusState.activeFocus?.text, sel2.text)
+
+        // 3. CLI auth failure surfaces structured AIErrorDiagnostic with copyable login command.
+        fakeCLI.reset()
+        fakeCLI.enqueue(stdout: "", stderr: "Error: Not logged in. Please run `claude login`.", exitCode: 1)
+        session.askTarget = .provider(.claudeCLI)
+        session.askUsingActiveTarget(purpose: .explainSimply)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "CLI auth error turn timed out")
+        let failedTurn = try XCTUnwrap(session.askTurns.last)
+        if case .failed(let diagnostic, _) = failedTurn.status {
+            XCTAssertEqual(diagnostic.copyableCommand, "claude login")
+        } else {
+            XCTFail("Expected failed turn with AIErrorDiagnostic, got \(failedTurn.status)")
+        }
+
+        // 4. Cached 0ms Lookup recall + Ask AI handoff.
+        fakeCLI.reset()
+        fakeCLI.enqueueClaude(text: #"{"partOfSpeech":"noun","definition":"A swift fox.","inContext":"Refers to the fox in this passage."}"#)
+        session.selection = sel1
+        session.lookUp()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            if case .ready = session.lookup?.status { return true }
+            return false
+        }, "First lookup timed out")
+        XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
+
+        // Looking up the same word again hits 0ms cached recall without spawning a new CLI call.
+        session.lookUp()
+        if case .cached = session.lookup?.status {
+            // Expected
+        } else {
+            XCTFail("Expected 0ms cached lookup status, got \(String(describing: session.lookup?.status))")
+        }
+        XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
+
+        // Handoff to Ask AI opens inspector with prefilled prompt and pinned passage.
+        session.handoffLookupToAskAI()
+        XCTAssertNil(session.lookup)
+        XCTAssertEqual(session.panelTab, .askAI)
+        XCTAssertTrue(session.question.contains("used in this passage?"))
+        XCTAssertTrue(session.askFocusPinned)
+
+        // 5. Opt-in NotePopover suggestNote flow.
+        fakeHTTP.reset()
+        fakeHTTP.enqueueOpenAI(text: "Concise drafted reading note.")
+        session.askTarget = .provider(.openai)
+        var draftStates: [NoteSuggestionState] = []
+        session.suggestNote(quote: sel1.text, page: sel1.page, section: sel1.section) { state in
+            draftStates.append(state)
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            draftStates.contains {
+                if case .ready(let draft, _) = $0 { return draft == "Concise drafted reading note." }
+                return false
+            }
+        }, "suggestNote did not reach .ready state")
 
         try staged.hashGuard.verify()
         AppTestHarness.closeDocument(doc, windowController: wc)

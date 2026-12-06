@@ -27,27 +27,27 @@ enum SettingsStore {
         AppEnvironment.current.settings.save(settings)
     }
 
-    /// Detects installed AI CLIs (`claude`, `codex`, `gemini`) and fills in missing or stale paths.
+    /// Detects installed AI CLIs (`agy`, `claude`, `codex`) and fills in missing or stale paths.
     /// If the current default provider is an API provider with no Keychain key (or a missing CLI),
-    /// promotes the first available CLI so models work out of the box.
+    /// promotes the first available CLI (preferring `agy`) so models work out of the box.
     static func autoConfigureCLIsInBackground() {
         guard AppEnvironment.current.allowsCLIDiscovery else { return }
         Task.detached(priority: .utility) {
+            let detectedAgy = CLILocator.locate("agy")
             let detectedClaude = CLILocator.locate("claude")
             let detectedCodex = CLILocator.locate("codex")
-            let detectedGemini = CLILocator.locate("gemini")
             await MainActor.run {
                 let current = load()
                 var updated = current
                 let fm = FileManager.default
+                if updated.agyCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
+                    updated.agyCLIPath = detectedAgy
+                }
                 if updated.claudeCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
                     updated.claudeCLIPath = detectedClaude
                 }
                 if updated.codexCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
                     updated.codexCLIPath = detectedCodex
-                }
-                if updated.geminiCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
-                    updated.geminiCLIPath = detectedGemini
                 }
                 let defaultUsable: Bool
                 switch updated.defaultProvider {
@@ -55,20 +55,20 @@ enum SettingsStore {
                     defaultUsable = !(AppEnvironment.current.secrets.load(account: "openai")?.isEmpty ?? true)
                 case .anthropic:
                     defaultUsable = !(AppEnvironment.current.secrets.load(account: "anthropic")?.isEmpty ?? true)
+                case .agyCLI:
+                    defaultUsable = updated.agyCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 case .claudeCLI:
                     defaultUsable = updated.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 case .codexCLI:
                     defaultUsable = updated.codexCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-                case .geminiCLI:
-                    defaultUsable = updated.geminiCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 }
                 if !defaultUsable {
-                    if let p = updated.claudeCLIPath, fm.isExecutableFile(atPath: p) {
+                    if let p = updated.agyCLIPath, fm.isExecutableFile(atPath: p) {
+                        updated.defaultProvider = .agyCLI
+                    } else if let p = updated.claudeCLIPath, fm.isExecutableFile(atPath: p) {
                         updated.defaultProvider = .claudeCLI
                     } else if let p = updated.codexCLIPath, fm.isExecutableFile(atPath: p) {
                         updated.defaultProvider = .codexCLI
-                    } else if let p = updated.geminiCLIPath, fm.isExecutableFile(atPath: p) {
-                        updated.defaultProvider = .geminiCLI
                     }
                 }
                 if updated != current {
@@ -137,6 +137,8 @@ enum CLILocator {
             home + "/.npm-global/bin/\(name)",
             home + "/.volta/bin/\(name)",
             home + "/.asdf/shims/\(name)",
+            home + "/.fnm/current/bin/\(name)",
+            home + "/.local/share/mise/shims/\(name)",
         ])
         let nvmRoot = home + "/.nvm/versions/node"
         if let versions = try? fm.contentsOfDirectory(atPath: nvmRoot) {
@@ -236,12 +238,119 @@ enum AskTarget: Hashable, Sendable {
     case provider(ProviderID)
 }
 
+enum AskMode: String, Hashable, CaseIterable, Sendable {
+    case ask
+    case tutor
+
+    var label: String {
+        switch self {
+        case .ask: return "Ask"
+        case .tutor: return "Tutor"
+        }
+    }
+}
+
+enum AskPhase: Equatable {
+    case extractingBook
+    case stagingWorkspace
+    case running(providerLabel: String, activity: String?, startedAt: Date)
+    case streaming(providerLabel: String, startedAt: Date)
+
+    var startedAt: Date? {
+        switch self {
+        case .extractingBook, .stagingWorkspace: return nil
+        case .running(_, _, let startedAt), .streaming(_, let startedAt): return startedAt
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .extractingBook:
+            return "Extracting book text…"
+        case .stagingWorkspace:
+            return "Staging workspace…"
+        case .running(let label, let activity, _):
+            if let activity, !activity.isEmpty {
+                return "\(label) · \(activity)"
+            }
+            return "Running \(label)…"
+        case .streaming(let label, _):
+            return "Streaming from \(label)…"
+        }
+    }
+}
+
+enum AskTurnStatus: Equatable {
+    case inFlight(phase: AskPhase, partialText: String)
+    case completed(text: String, provider: ProviderID?, providerLabel: String, elapsedSeconds: TimeInterval)
+    case failed(diagnostic: AIErrorDiagnostic, partialText: String)
+    case cancelled(partialText: String)
+}
+
+struct AskTurn: Identifiable, Equatable {
+    let id: UUID
+    let prompt: String
+    let purpose: AIPurpose?
+    let tutorCommand: TutorCommand?
+    let createdAt: Date
+    var status: AskTurnStatus
+
+    var displayText: String {
+        switch status {
+        case .inFlight(_, let partial): return partial
+        case .completed(let text, _, _, _): return text
+        case .failed(let diagnostic, let partial): return partial.isEmpty ? diagnostic.headline : partial
+        case .cancelled(let partial): return partial.isEmpty ? "Stopped." : partial
+        }
+    }
+}
+
+/// Non-destructive passage focus state for the Ask AI inspector.
+enum AskFocusState: Equatable {
+    case none
+    case active(focus: SelectionContext, pinned: Bool)
+    case diverged(threadFocus: SelectionContext, pinned: Bool, liveSelection: SelectionContext)
+
+    var activeFocus: SelectionContext? {
+        switch self {
+        case .none: return nil
+        case .active(let focus, _): return focus
+        case .diverged(let threadFocus, _, _): return threadFocus
+        }
+    }
+
+    var isPinned: Bool {
+        switch self {
+        case .none: return false
+        case .active(_, let pinned), .diverged(_, let pinned, _): return pinned
+        }
+    }
+}
+
 /// Exclusive state of an in-flight or finished word lookup popover.
 /// Prevents impossible combinations such as `busy == true` alongside an error message.
 enum LookupStatus: Equatable {
-    case loading(preliminaryDefinition: String?)
-    case ready(definition: String, explanation: String)
-    case failed(message: String, fallbackDefinition: String?, needsSettings: Bool)
+    case loading(providerLabel: String, startedAt: Date, preliminaryDefinition: String?)
+    case cached(definition: String, explanation: String, providerLabel: String, sentenceDiffers: Bool)
+    case ready(definition: String, explanation: String, providerLabel: String, fallbackFrom: String?)
+    case failed(diagnostic: AIErrorDiagnostic, fallbackDefinition: String?)
+}
+
+/// Opt-in NotePopover suggestion state. Hidden when `settings.suggestedNotes == false`.
+enum NoteSuggestionState: Equatable {
+    case hidden
+    case loading(providerLabel: String)
+    case ready(draft: String, providerLabel: String)
+    case failed(diagnostic: AIErrorDiagnostic)
+}
+
+/// Per-provider health state in Settings → AI Provider Health Matrix.
+enum ProviderHealthState: Equatable {
+    case unconfigured(reason: String)
+    case configured(detail: String)
+    case testing
+    case verified(latencySeconds: TimeInterval, detail: String)
+    case failed(diagnostic: AIErrorDiagnostic)
 }
 
 /// Mutually exclusive loaded document payload owned by `ReaderSession`.

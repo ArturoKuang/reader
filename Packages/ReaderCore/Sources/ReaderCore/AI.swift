@@ -8,36 +8,6 @@ import Glibc
 import Darwin
 #endif
 
-public enum AIError: Error, Equatable, Sendable {
-    case missingKey(provider: String)
-    case missingCLI(name: String)
-    case failed(provider: String, detail: String)
-
-    public var userMessage: String {
-        switch self {
-        case .missingKey(let provider):
-            return "Add a \(provider) API key in Settings."
-        case .missingCLI(let name):
-            return "\(name) was not found. Set its path in Settings."
-        case .failed(let provider, let detail):
-            return detail.isEmpty ? "\(provider) didn't answer." : "\(provider): \(detail)"
-        }
-    }
-
-    public var needsSettings: Bool {
-        switch self {
-        case .missingKey, .missingCLI: return true
-        case .failed: return false
-        }
-    }
-
-    public static func displayMessage(for error: Error) -> String {
-        (error as? AIError)?.userMessage
-            ?? (error as? ReaderFailure)?.message
-            ?? error.localizedDescription
-    }
-}
-
 public struct HTTPRequest: Equatable, Sendable {
     public var url: String
     public var method: String
@@ -66,12 +36,25 @@ public struct HTTPResponse: Equatable, Sendable {
 
 public protocol HTTPTransport {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse
+    func sendStreaming(_ request: HTTPRequest, onLine: @escaping @Sendable (String) -> Void) async throws -> HTTPResponse
+}
+
+public extension HTTPTransport {
+    func sendStreaming(_ request: HTTPRequest, onLine: @escaping @Sendable (String) -> Void) async throws -> HTTPResponse {
+        let response = try await send(request)
+        if (200..<300).contains(response.status) {
+            for line in response.text.split(separator: "\n", omittingEmptySubsequences: false) {
+                onLine(String(line))
+            }
+        }
+        return response
+    }
 }
 
 public struct URLSessionTransport: HTTPTransport {
     public init() {}
 
-    public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+    private func makeURLRequest(_ request: HTTPRequest) throws -> URLRequest {
         guard let url = URL(string: request.url) else { throw ReaderFailure("Bad URL \(request.url)") }
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = request.method
@@ -79,9 +62,33 @@ public struct URLSessionTransport: HTTPTransport {
             urlRequest.setValue(value, forHTTPHeaderField: key)
         }
         urlRequest.httpBody = request.body
+        return urlRequest
+    }
+
+    public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let urlRequest = try makeURLRequest(request)
         let (data, response) = try await URLSession.shared.data(for: urlRequest)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return HTTPResponse(status: status, body: data)
+    }
+
+    public func sendStreaming(_ request: HTTPRequest, onLine: @escaping @Sendable (String) -> Void) async throws -> HTTPResponse {
+        #if canImport(Darwin)
+        let urlRequest = try makeURLRequest(request)
+        let (bytes, response) = try await URLSession.shared.bytes(for: urlRequest)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var collected = ""
+        for try await line in bytes.lines {
+            try Task.checkCancellation()
+            collected += line + "\n"
+            if (200..<300).contains(status) {
+                onLine(line)
+            }
+        }
+        return HTTPResponse(status: status, body: Data(collected.utf8))
+        #else
+        return try await send(request)
+        #endif
     }
 }
 
@@ -133,6 +140,9 @@ public enum ClaudeCommand {
                 "--print",
                 "--verbose",
                 "--output-format", "stream-json",
+                "--no-session-persistence",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
                 "--permission-mode", "dontAsk",
                 "--tools", readOnlyTools,
                 "--allowedTools", readOnlyTools,
@@ -186,7 +196,7 @@ public enum CodexCommand {
             "--json",
         ]
         if let model, !model.isEmpty {
-            args.append(contentsOf: ["--ignore-user-config", "-m", model])
+            args.append(contentsOf: ["-m", model])
         }
         if let effort, !effort.isEmpty {
             args.append(contentsOf: ["-c", "model_reasoning_effort=\"\(effort)\""])
@@ -255,21 +265,53 @@ public enum CodexCommand {
     }
 }
 
-public enum GeminiCommand {
-    /// Non-interactive headless Gemini CLI invocation. Uses `--skip-trust` so temporary directories
-    /// do not block on workspace trust prompts.
+public enum AgyCommand {
+    public static let defaultModel = "gemini-4-neon"
+
+    /// Session-only settings enforcing read-only execution in headless mode:
+    /// disables `auto` mode's workspace edit auto-approval and explicitly denies
+    /// file writes, shell commands, MCP tools, and web actions.
+    public static let readOnlySettings = #"{"agentMode":"","toolPermission":"request-review","permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}"#
+
+    /// Non-interactive headless Antigravity CLI (`agy`) invocation.
+    /// Uses `--print`, `--output-format stream-json`, `--disable-slash-commands`, `--model`, and read-only `--settings`.
     public static func invocation(
         executable: String,
         prompt: String,
         workingDirectory: String,
-        model: String = "gemini-4-neon"
+        model: String? = defaultModel,
+        effort: String? = nil
     ) -> CLIInvocation {
-        var args = ["--skip-trust", "-o", "json"]
-        if !model.isEmpty {
-            args.append(contentsOf: ["-m", model])
+        var args = [
+            "--print", prompt,
+            "--output-format", "stream-json",
+            "--disable-slash-commands",
+            "--settings", readOnlySettings,
+        ]
+        if let model, !model.isEmpty {
+            args.append(contentsOf: ["--model", model])
         }
-        args.append(contentsOf: ["-p", prompt])
+        if let effort, !effort.isEmpty {
+            args.append(contentsOf: ["--effort", effort])
+        }
         return CLIInvocation(executable: executable, arguments: args, workingDirectory: workingDirectory)
+    }
+
+    /// Low-effort headless `agy` invocation for fast word lookups.
+    public static func fastLookupInvocation(
+        executable: String,
+        prompt: String,
+        workingDirectory: String,
+        model: String? = defaultModel,
+        effort: String = "low"
+    ) -> CLIInvocation {
+        invocation(
+            executable: executable,
+            prompt: prompt,
+            workingDirectory: workingDirectory,
+            model: model,
+            effort: effort
+        )
     }
 }
 
@@ -319,7 +361,10 @@ public enum CLIOutput {
             guard let json = JSONValue.parse(text)?.object else { continue }
             let type = json["type"]?.string ?? ""
             if type == "turn.failed" || type == "error" {
-                failed = json["message"]?.string ?? json["error"]?.string ?? "Codex failed."
+                failed = json["error"]?["message"]?.string
+                    ?? json["message"]?.string
+                    ?? json["error"]?.string
+                    ?? "Codex failed."
             }
             if let item = json["item"]?.object, item["type"]?.string == "agent_message", let message = item["text"]?.string, !message.isEmpty {
                 latest = message
@@ -335,22 +380,49 @@ public enum CLIOutput {
         return trimmed
     }
 
-    public static func parseGemini(_ stdout: String) throws -> String {
-        let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { throw ReaderFailure("Gemini returned no text.") }
-        if let json = JSONValue.parse(trimmed)?.object {
-            if let error = json["error"]?["message"]?.string, !error.isEmpty {
-                throw ReaderFailure(error)
+    public static func parseAgy(_ stdout: String) throws -> String {
+        var streamed = ""
+        var resultText: String?
+        var errorMessage: String?
+
+        func inspectResultObject(_ obj: [String: JSONValue]) {
+            let status = obj["status"]?.string?.uppercased()
+            if let error = obj["error"]?.string, !error.isEmpty {
+                errorMessage = error
+            } else if let status, status != "SUCCESS" {
+                errorMessage = "Agy ended with status \(status)."
             }
-            if let response = json["response"]?.string, !response.isEmpty { return response }
-            if let text = json["text"]?.string, !text.isEmpty { return text }
+            if let response = obj["response"]?.string, !response.isEmpty {
+                resultText = response
+            }
         }
-        for line in trimmed.split(separator: "\n").reversed() {
-            let s = String(line).trimmingCharacters(in: .whitespaces)
-            guard let json = JSONValue.parse(s)?.object else { continue }
-            if let response = json["response"]?.string, !response.isEmpty { return response }
-            if let text = json["text"]?.string, !text.isEmpty { return text }
+
+        for line in stdout.split(separator: "\n") {
+            let text = String(line).trimmingCharacters(in: .whitespaces)
+            guard let json = JSONValue.parse(text)?.object else { continue }
+            if let event = json["event"]?.string {
+                if event == "result", let resultObj = json["result"]?.object {
+                    inspectResultObject(resultObj)
+                } else if event == "step_update",
+                          let step = json["step_update"]?.object,
+                          step["step_type"]?.string == "agent_response",
+                          let delta = step["text_delta"]?.string, !delta.isEmpty {
+                    streamed += delta
+                }
+            } else if json["status"] != nil || json["response"] != nil || json["error"] != nil {
+                inspectResultObject(json)
+            }
         }
+
+        if let errorMessage { throw ReaderFailure(errorMessage) }
+        if let resultText, !resultText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return resultText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !streamed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return streamed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { throw ReaderFailure("Agy returned no text.") }
         return trimmed
     }
 
@@ -363,6 +435,8 @@ public enum CLIOutput {
     }
 }
 
+/// Incremental line-buffered parser for CLI JSONL output (`agy --output-format stream-json`,
+/// `claude --output-format stream-json`, `codex exec --json`) that surfaces live tool phases and clean assistant text.
 public enum CLIWorkspace {
     public static let prompt = "Answer the question in focus.md. Use book.txt for context and cite pages. Do not modify any files."
 
@@ -371,12 +445,13 @@ public enum CLIWorkspace {
         book: BookText,
         focus: Focus?,
         question: String,
+        history: [ConversationTurn] = [],
         originalBookPath: String?,
         fs: FileSystem
     ) throws {
         try fs.createDirectory(directory)
         try fs.writeString(Paths.join(directory, "book.txt"), PromptAssembly.bookFile(book))
-        try fs.writeString(Paths.join(directory, "focus.md"), PromptAssembly.focusFile(book: book, focus: focus, question: question))
+        try fs.writeString(Paths.join(directory, "focus.md"), PromptAssembly.focusFile(book: book, focus: focus, question: question, history: history))
         if let originalBookPath {
             let linkName = Paths.name(originalBookPath)
             if !linkName.isEmpty {
@@ -387,15 +462,29 @@ public enum CLIWorkspace {
 }
 
 public enum OpenAIProvider {
-    public static func request(apiKey: String, model: String, system: String, user: String, stream: Bool) -> HTTPRequest {
-        let payload: [String: Any] = [
+    public static func request(
+        apiKey: String,
+        model: String,
+        system: String,
+        user: String,
+        messages: [ConversationTurn]? = nil,
+        stream: Bool,
+        maxTokens: Int? = nil
+    ) -> HTTPRequest {
+        var wireMessages: [[String: String]] = [["role": "system", "content": system]]
+        if let messages, !messages.isEmpty {
+            wireMessages.append(contentsOf: messages.map { ["role": $0.role.rawValue, "content": $0.text] })
+        } else {
+            wireMessages.append(["role": "user", "content": user])
+        }
+        var payload: [String: Any] = [
             "model": model,
             "stream": stream,
-            "messages": [
-                ["role": "system", "content": system],
-                ["role": "user", "content": user],
-            ],
+            "messages": wireMessages,
         ]
+        if let maxTokens {
+            payload["max_tokens"] = maxTokens
+        }
         let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         return HTTPRequest(
             url: "https://api.openai.com/v1/chat/completions",
@@ -408,16 +497,20 @@ public enum OpenAIProvider {
         )
     }
 
+    public static func streamDelta(fromLine line: String) -> String? {
+        let raw = line.trimmingCharacters(in: .whitespaces)
+        guard raw.hasPrefix("data:") else { return nil }
+        let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        if payload == "[DONE]" || payload.isEmpty { return nil }
+        guard let json = JSONValue.parse(String(payload)) else { return nil }
+        return json["choices"]?.array?.first?["delta"]?["content"]?.string
+    }
+
     public static func parse(_ body: String) throws -> String {
         if body.contains("data:") {
             var text = ""
             for line in body.split(separator: "\n") {
-                let raw = String(line).trimmingCharacters(in: .whitespaces)
-                guard raw.hasPrefix("data:") else { continue }
-                let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                if payload == "[DONE]" { continue }
-                guard let json = JSONValue.parse(String(payload)) else { continue }
-                if let delta = json["choices"]?.array?.first?["delta"]?["content"]?.string {
+                if let delta = streamDelta(fromLine: String(line)) {
                     text += delta
                 }
             }
@@ -431,15 +524,27 @@ public enum OpenAIProvider {
 }
 
 public enum AnthropicProvider {
-    public static func request(apiKey: String, model: String, system: String, user: String, stream: Bool) -> HTTPRequest {
+    public static func request(
+        apiKey: String,
+        model: String,
+        system: String,
+        user: String,
+        messages: [ConversationTurn]? = nil,
+        stream: Bool,
+        maxTokens: Int = 4096
+    ) -> HTTPRequest {
+        let wireMessages: [[String: String]]
+        if let messages, !messages.isEmpty {
+            wireMessages = messages.map { ["role": $0.role.rawValue, "content": $0.text] }
+        } else {
+            wireMessages = [["role": "user", "content": user]]
+        }
         let payload: [String: Any] = [
             "model": model,
-            "max_tokens": 4096,
+            "max_tokens": maxTokens,
             "stream": stream,
             "system": system,
-            "messages": [
-                ["role": "user", "content": user],
-            ],
+            "messages": wireMessages,
         ]
         let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         return HTTPRequest(
@@ -454,15 +559,22 @@ public enum AnthropicProvider {
         )
     }
 
+    public static func streamDelta(fromLine line: String) -> String? {
+        let raw = line.trimmingCharacters(in: .whitespaces)
+        guard raw.hasPrefix("data:") else { return nil }
+        let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        guard let json = JSONValue.parse(String(payload)) else { return nil }
+        if json["type"]?.string == "content_block_delta", let delta = json["delta"]?["text"]?.string {
+            return delta
+        }
+        return nil
+    }
+
     public static func parse(_ body: String) throws -> String {
         if body.contains("content_block_delta") || body.contains("data:") {
             var text = ""
             for line in body.split(separator: "\n") {
-                let raw = String(line).trimmingCharacters(in: .whitespaces)
-                guard raw.hasPrefix("data:") else { continue }
-                let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                guard let json = JSONValue.parse(String(payload)) else { continue }
-                if json["type"]?.string == "content_block_delta", let delta = json["delta"]?["text"]?.string {
+                if let delta = streamDelta(fromLine: String(line)) {
                     text += delta
                 }
             }
@@ -514,541 +626,10 @@ public enum ProviderLabels {
             return "Answered by Claude Code (`claude --print`) · read the whole book, focused on your selection"
         case .codexCLI:
             return "Answered by Codex (`codex exec`) · read the whole book, focused on your selection"
-        case .geminiCLI:
-            return "Answered by Gemini CLI (`gemini -p`) · focused on your selection"
+        case .agyCLI:
+            return "Answered by Agy (`agy --print`) · read the whole book, focused on your selection"
         }
     }
 }
 
 /// Structured word lookup response for the Preview-like definition bubble and Words sidebar.
-public struct WordDefinitionResult: Equatable, Sendable {
-    public var partOfSpeech: String
-    public var definition: String
-    public var inContext: String
-
-    public init(partOfSpeech: String = "", definition: String, inContext: String = "") {
-        self.partOfSpeech = partOfSpeech
-        self.definition = definition
-        self.inContext = inContext
-    }
-}
-
-public enum WordLookupParser {
-    public static func prompt(word: String, sentence: String, bookTitle: String?, section: String?) -> String {
-        var lines = [
-            "Define the word \"\(word)\" concisely like the macOS Preview dictionary popup.",
-            "Return ONLY a JSON object with keys: \"partOfSpeech\" (e.g. noun, verb, adjective), \"definition\" (1 clear, concise sentence), and \"inContext\" (1 short plain-language sentence explaining what it means in the passage below).",
-        ]
-        if let bookTitle, !bookTitle.isEmpty {
-            lines.append("Book: \(bookTitle)")
-        }
-        if let section, !section.isEmpty {
-            lines.append("Section: \(section)")
-        }
-        if !sentence.isEmpty {
-            lines.append("Sentence: \"\(sentence)\"")
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    public static func parse(_ raw: String) -> WordDefinitionResult {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let jsonObj = extractJSON(trimmed) {
-            let pos = (jsonObj["partOfSpeech"]?.string ?? jsonObj["part_of_speech"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let def = (jsonObj["definition"]?.string ?? jsonObj["meaning"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let ctx = (jsonObj["inContext"]?.string ?? jsonObj["in_context"]?.string ?? jsonObj["explanation"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !def.isEmpty || !ctx.isEmpty {
-                return WordDefinitionResult(partOfSpeech: pos, definition: def.isEmpty ? ctx : def, inContext: ctx)
-            }
-        }
-        // Fallback: split first sentence as definition, remainder as context if multi-paragraph.
-        let paragraphs = trimmed
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        if paragraphs.count >= 2 {
-            return WordDefinitionResult(definition: paragraphs[0], inContext: paragraphs.dropFirst().joined(separator: " "))
-        }
-        return WordDefinitionResult(definition: trimmed, inContext: "")
-    }
-
-    private static func extractJSON(_ text: String) -> [String: JSONValue]? {
-        if let parsed = JSONValue.parse(text)?.object { return parsed }
-        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end else { return nil }
-        return JSONValue.parse(String(text[start...end]))?.object
-    }
-}
-
-public struct FastLookupCandidate: Equatable, Sendable {
-    public var provider: ProviderID
-    public var executable: String
-    public var model: String
-    public var label: String
-
-    public init(provider: ProviderID, executable: String, model: String, label: String) {
-        self.provider = provider
-        self.executable = executable
-        self.model = model
-        self.label = label
-    }
-}
-
-/// Picks the fastest available low-effort lookup model among Sonnet, Sol 6.2 (or latest Sol),
-/// and Gemini 4 Neon, caching observed latency and falling back automatically if a backend fails.
-public final class FastLookupRouter: @unchecked Sendable {
-    public static let shared = FastLookupRouter()
-    private let lock = NSLock()
-    private var latencySeconds: [ProviderID: TimeInterval] = [:]
-    private var failedUntil: [ProviderID: Date] = [:]
-
-    public init() {}
-
-    public func candidates(
-        claudePath: String?,
-        codexPath: String?,
-        geminiPath: String?,
-        codexSolModel: String? = nil,
-        now: Date = Date()
-    ) -> [FastLookupCandidate] {
-        var list: [FastLookupCandidate] = []
-        if let claudePath, !claudePath.isEmpty {
-            list.append(FastLookupCandidate(provider: .claudeCLI, executable: claudePath, model: "sonnet", label: "Sonnet · low effort"))
-        }
-        if let codexPath, !codexPath.isEmpty {
-            let model = codexSolModel ?? CodexCommand.resolveSolModel(home: NSHomeDirectory())
-            let display = model.replacingOccurrences(of: "gpt-", with: "").replacingOccurrences(of: "-sol", with: "")
-            let label = display.isEmpty ? "Sol · low effort" : "Sol \(display) · low effort"
-            list.append(FastLookupCandidate(provider: .codexCLI, executable: codexPath, model: model, label: label))
-        }
-        if let geminiPath, !geminiPath.isEmpty {
-            list.append(FastLookupCandidate(provider: .geminiCLI, executable: geminiPath, model: "gemini-4-neon", label: "Gemini 4 Neon · low effort"))
-        }
-
-        lock.lock()
-        let latencies = latencySeconds
-        let cooldowns = failedUntil
-        lock.unlock()
-
-        // Default speed order before measurements: Sonnet (0) -> Sol (1) -> Gemini 4 Neon (2).
-        // Healthy providers ordered by measured latency come before providers in failure cooldown.
-        func defaultRank(_ provider: ProviderID) -> Double {
-            switch provider {
-            case .claudeCLI: return 100
-            case .codexCLI: return 200
-            case .geminiCLI: return 300
-            default: return 400
-            }
-        }
-        return list.sorted { lhs, rhs in
-            let lhsCooling = (cooldowns[lhs.provider] ?? .distantPast) > now
-            let rhsCooling = (cooldowns[rhs.provider] ?? .distantPast) > now
-            if lhsCooling != rhsCooling { return !lhsCooling }
-            let lScore = latencies[lhs.provider] ?? defaultRank(lhs.provider)
-            let rScore = latencies[rhs.provider] ?? defaultRank(rhs.provider)
-            return lScore < rScore
-        }
-    }
-
-    public func recordSuccess(provider: ProviderID, elapsed: TimeInterval) {
-        lock.lock()
-        defer { lock.unlock() }
-        if let prev = latencySeconds[provider] {
-            latencySeconds[provider] = prev * 0.6 + elapsed * 0.4
-        } else {
-            latencySeconds[provider] = elapsed
-        }
-        failedUntil[provider] = nil
-    }
-
-    public func recordFailure(provider: ProviderID, now: Date = Date()) {
-        lock.lock()
-        defer { lock.unlock() }
-        failedUntil[provider] = now.addingTimeInterval(300)
-    }
-
-    public func lookup(
-        word: String,
-        sentence: String,
-        bookTitle: String?,
-        section: String?,
-        candidates: [FastLookupCandidate],
-        workingDirectory: String,
-        runner: CommandRunning,
-        timeout: TimeInterval = 45
-    ) throws -> (result: WordDefinitionResult, providerLabel: String, provider: ProviderID) {
-        guard !candidates.isEmpty else {
-            throw AIError.missingCLI(name: "Claude Code, Codex, or Gemini CLI")
-        }
-        let prompt = WordLookupParser.prompt(word: word, sentence: sentence, bookTitle: bookTitle, section: section)
-        var lastError: Error = ReaderFailure("No fast lookup model responded.")
-        for candidate in candidates {
-            let invocation: CLIInvocation
-            switch candidate.provider {
-            case .claudeCLI:
-                invocation = ClaudeCommand.fastLookupInvocation(
-                    executable: candidate.executable,
-                    prompt: prompt,
-                    workingDirectory: workingDirectory,
-                    model: candidate.model,
-                    effort: "low"
-                )
-            case .codexCLI:
-                invocation = CodexCommand.fastLookupInvocation(
-                    executable: candidate.executable,
-                    prompt: prompt,
-                    workingDirectory: workingDirectory,
-                    model: candidate.model,
-                    effort: "low"
-                )
-            case .geminiCLI:
-                invocation = GeminiCommand.invocation(
-                    executable: candidate.executable,
-                    prompt: prompt,
-                    workingDirectory: workingDirectory,
-                    model: candidate.model
-                )
-            default:
-                continue
-            }
-            let started = Date()
-            let output: CommandResult
-            do {
-                output = try runner.run(invocation, timeout: timeout) { _ in }
-            } catch {
-                recordFailure(provider: candidate.provider)
-                lastError = error
-                continue
-            }
-            if output.cancelled { throw ReaderFailure("Stopped.") }
-            if output.timedOut {
-                recordFailure(provider: candidate.provider)
-                lastError = ReaderFailure("\(candidate.label) timed out.")
-                continue
-            }
-            do {
-                let rawText: String
-                switch candidate.provider {
-                case .claudeCLI: rawText = try CLIOutput.parseClaude(output.stdout)
-                case .codexCLI: rawText = try CLIOutput.parseCodex(output.stdout)
-                case .geminiCLI:
-                    if output.exitCode != 0 {
-                        let detail = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                        throw ReaderFailure(detail.isEmpty ? "Gemini exited with status \(output.exitCode)." : detail)
-                    }
-                    rawText = try CLIOutput.parseGemini(output.stdout)
-                default: rawText = ""
-                }
-                if output.exitCode != 0 && rawText.isEmpty {
-                    let detail = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                    throw ReaderFailure(detail.isEmpty ? "\(candidate.label) exited with status \(output.exitCode)." : detail)
-                }
-                let parsed = WordLookupParser.parse(rawText)
-                recordSuccess(provider: candidate.provider, elapsed: Date().timeIntervalSince(started))
-                return (parsed, candidate.label, candidate.provider)
-            } catch {
-                recordFailure(provider: candidate.provider)
-                lastError = error
-                continue
-            }
-        }
-        throw lastError
-    }
-}
-
-public final class AIRouter {
-    public var settings: AISettings
-    public var openAIKey: String?
-    public var anthropicKey: String?
-    public var transport: HTTPTransport
-    public var runner: CommandRunning
-    public var onDelta: (String) -> Void
-
-    public init(settings: AISettings, openAIKey: String? = nil, anthropicKey: String? = nil, transport: HTTPTransport, runner: CommandRunning, onDelta: @escaping (String) -> Void = { _ in }) {
-        self.settings = settings
-        self.openAIKey = openAIKey
-        self.anthropicKey = anthropicKey
-        self.transport = transport
-        self.runner = runner
-        self.onDelta = onDelta
-    }
-
-    /// Sends immediately. Callers must not add a confirmation step.
-    public func answer(
-        book: BookText,
-        focus: Focus?,
-        purpose: AIPurpose,
-        provider override: ProviderID? = nil,
-        cliDirectory: String,
-        originalBookPath: String? = nil,
-        fs: FileSystem,
-        timeout: TimeInterval = 180
-    ) async throws -> AIResult {
-        let provider = resolve(purpose, override: override)
-        if provider.isCLI {
-            return try runCLI(provider: provider, book: book, focus: focus, purpose: purpose, directory: cliDirectory, originalBookPath: originalBookPath, fs: fs, timeout: timeout)
-        }
-        let budget = max(256, settings.contextTokens(for: provider) - 4096)
-        let prompt = PromptAssembly.assemble(book: book, focus: focus, purpose: purpose, tokenBudget: budget)
-        let text: String
-        switch provider {
-        case .openai:
-            guard let key = openAIKey, !key.isEmpty else { throw ReaderFailure("Add an OpenAI API key in Settings.") }
-            let request = OpenAIProvider.request(apiKey: key, model: settings.openAIModel, system: prompt.system, user: prompt.user, stream: true)
-            let response = try await transport.send(request)
-            guard (200..<300).contains(response.status) else {
-                throw ReaderFailure("OpenAI returned HTTP \(response.status). \(response.text.prefix(400))")
-            }
-            text = try OpenAIProvider.parse(response.text)
-        case .anthropic:
-            guard let key = anthropicKey, !key.isEmpty else { throw ReaderFailure("Add an Anthropic API key in Settings.") }
-            let request = AnthropicProvider.request(apiKey: key, model: settings.anthropicModel, system: prompt.system, user: prompt.user, stream: true)
-            let response = try await transport.send(request)
-            guard (200..<300).contains(response.status) else {
-                throw ReaderFailure("Anthropic returned HTTP \(response.status). \(response.text.prefix(400))")
-            }
-            text = try AnthropicProvider.parse(response.text)
-        case .claudeCLI, .codexCLI, .geminiCLI:
-            throw ReaderFailure("Internal: CLI provider handled elsewhere.")
-        }
-        onDelta(text)
-        return AIResult(text: text, provider: provider, providerLabel: ProviderLabels.describe(provider, contextMode: prompt.contextMode), contextMode: prompt.contextMode)
-    }
-
-    public func resolve(_ purpose: AIPurpose, override: ProviderID?) -> ProviderID {
-        if let override { return override }
-        switch purpose {
-        case .explainWord:
-            return settings.lookupUsesDefault ? settings.defaultProvider : settings.lookupProvider
-        default:
-            return settings.defaultProvider
-        }
-    }
-
-    private func runCLI(provider: ProviderID, book: BookText, focus: Focus?, purpose: AIPurpose, directory: String, originalBookPath: String?, fs: FileSystem, timeout: TimeInterval) throws -> AIResult {
-        let executable: String?
-        switch provider {
-        case .claudeCLI: executable = settings.claudeCLIPath
-        case .codexCLI: executable = settings.codexCLIPath
-        case .geminiCLI: executable = settings.geminiCLIPath
-        default: executable = nil
-        }
-        guard let executable, !executable.isEmpty else {
-            throw ReaderFailure("\(provider.label) was not found. Set its path in Settings.")
-        }
-        let question: String
-        switch purpose {
-        case .ask(let value): question = value
-        case .explainWord(let word): question = "In this passage, what does \"\(word)\" mean?"
-        case .explainSimply: question = "Explain this passage in simpler words."
-        case .summarizeSection: question = "Summarize this section."
-        case .suggestNote: question = "Suggest a short reading note for this passage."
-        }
-        try CLIWorkspace.write(directory: directory, book: book, focus: focus, question: question, originalBookPath: originalBookPath, fs: fs)
-        let invocation: CLIInvocation
-        switch provider {
-        case .claudeCLI:
-            invocation = ClaudeCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
-        case .codexCLI:
-            invocation = CodexCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory, model: CodexCommand.resolveSolModel(home: NSHomeDirectory(), fs: fs))
-        case .geminiCLI:
-            invocation = GeminiCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
-        default:
-            throw ReaderFailure("Not a terminal provider.")
-        }
-        var buffer = ""
-        let result = try runner.run(invocation, timeout: timeout) { chunk in
-            buffer += chunk
-            self.onDelta(buffer)
-        }
-        if result.cancelled { throw ReaderFailure("Stopped.") }
-        if result.timedOut { throw ReaderFailure("\(provider.label) timed out.") }
-        let text: String
-        switch provider {
-        case .claudeCLI: text = try CLIOutput.parseClaude(result.stdout.isEmpty ? buffer : result.stdout)
-        case .codexCLI: text = try CLIOutput.parseCodex(result.stdout.isEmpty ? buffer : result.stdout)
-        case .geminiCLI: text = try CLIOutput.parseGemini(result.stdout.isEmpty ? buffer : result.stdout)
-        default: text = ""
-        }
-        if result.exitCode != 0 && text.isEmpty {
-            let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ReaderFailure(detail.isEmpty ? "\(provider.label) exited with status \(result.exitCode)." : detail)
-        }
-        return AIResult(text: text, provider: provider, providerLabel: ProviderLabels.describe(provider, contextMode: .wholeBook), contextMode: .wholeBook)
-    }
-}
-
-final class LockedData: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-    func append(_ chunk: Data) {
-        lock.lock()
-        data.append(chunk)
-        lock.unlock()
-    }
-    func string() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return String(data: data, encoding: .utf8) ?? ""
-    }
-}
-
-public final class ProcessCommandRunner: CommandRunning {
-    private let lock = NSLock()
-    private var process: Process?
-    private var cancelled = false
-
-    public init() {}
-
-    public func cancel() {
-        lock.lock()
-        cancelled = true
-        let running = process
-        lock.unlock()
-        if let running, running.isRunning {
-            let pid = running.processIdentifier
-            if pid > 0 {
-                kill(pid, SIGKILL)
-            }
-            running.terminate()
-        }
-    }
-
-    /// Enriches PATH for GUI-launched apps so `#!/usr/bin/env node` CLIs (like codex/gemini)
-    /// and CLI helpers resolve Homebrew and user-local binaries reliably.
-    public static func enrichedPATH(existing: String?, executable: String, home: String = NSHomeDirectory()) -> String {
-        let trimmedHome = home.hasSuffix("/") ? String(home.dropLast()) : home
-        let execURL = URL(fileURLWithPath: executable)
-        let resolvedURL = execURL.resolvingSymlinksInPath()
-        var parts: [String] = [
-            execURL.deletingLastPathComponent().path,
-            resolvedURL.deletingLastPathComponent().path,
-            "\(trimmedHome)/.local/bin",
-            "/opt/homebrew/bin",
-            "/opt/homebrew/sbin",
-            "/usr/local/bin",
-            "\(trimmedHome)/.bun/bin",
-            "\(trimmedHome)/.npm-global/bin",
-        ]
-        if let existing, !existing.isEmpty {
-            parts.append(contentsOf: existing.split(separator: ":").map(String.init))
-        }
-        parts.append(contentsOf: ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
-        var seen = Set<String>()
-        var unique: [String] = []
-        for dir in parts where !dir.isEmpty && seen.insert(dir).inserted {
-            unique.append(dir)
-        }
-        return unique.joined(separator: ":")
-    }
-
-    public func run(_ invocation: CLIInvocation, timeout: TimeInterval, onStdout: @escaping (String) -> Void) throws -> CommandResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: invocation.executable)
-        process.arguments = invocation.arguments
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = Self.enrichedPATH(existing: env["PATH"], executable: invocation.executable)
-        process.environment = env
-        if let directory = invocation.workingDirectory {
-            process.currentDirectoryURL = URL(fileURLWithPath: directory)
-        }
-        process.standardInput = FileHandle.nullDevice
-        let stdout = Pipe()
-        let stderr = Pipe()
-        process.standardOutput = stdout
-        process.standardError = stderr
-        let exitSemaphore = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in
-            exitSemaphore.signal()
-        }
-        lock.lock()
-        cancelled = false
-        self.process = process
-        lock.unlock()
-
-        do {
-            try process.run()
-        } catch {
-            process.terminationHandler = nil
-            lock.lock()
-            self.process = nil
-            lock.unlock()
-            throw error
-        }
-
-        let outBox = LockedData()
-        let errBox = LockedData()
-        let group = DispatchGroup()
-        group.enter()
-        group.enter()
-        DispatchQueue.global().async {
-            let handle = stdout.fileHandleForReading
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                outBox.append(chunk)
-                if let text = String(data: chunk, encoding: .utf8) {
-                    onStdout(text)
-                }
-            }
-            group.leave()
-        }
-        DispatchQueue.global().async {
-            let handle = stderr.fileHandleForReading
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                errBox.append(chunk)
-            }
-            group.leave()
-        }
-
-        lock.lock()
-        let cancelledBeforeStart = cancelled
-        lock.unlock()
-        if cancelledBeforeStart && process.isRunning {
-            let pid = process.processIdentifier
-            if pid > 0 { kill(pid, SIGKILL) }
-            process.terminate()
-        }
-
-        let deadline: DispatchTime = timeout.isFinite
-            ? .now() + max(0, timeout)
-            : .distantFuture
-        let waitResult = exitSemaphore.wait(timeout: deadline)
-        var timedOut = false
-        if waitResult == .timedOut {
-            lock.lock()
-            let alreadyCancelled = cancelled
-            lock.unlock()
-            if !alreadyCancelled {
-                timedOut = true
-                if process.isRunning {
-                    let pid = process.processIdentifier
-                    process.terminate()
-                    if exitSemaphore.wait(timeout: .now() + 0.5) == .timedOut, pid > 0, process.isRunning {
-                        kill(pid, SIGKILL)
-                        _ = exitSemaphore.wait(timeout: .now() + 1.0)
-                    }
-                }
-            }
-        }
-        if process.isRunning {
-            process.waitUntilExit()
-        }
-        _ = group.wait(timeout: .now() + 2)
-
-        lock.lock()
-        let wasCancelled = cancelled
-        self.process = nil
-        lock.unlock()
-        let output = outBox.string()
-        let errors = errBox.string()
-        return CommandResult(
-            exitCode: process.terminationStatus,
-            stdout: output,
-            stderr: errors,
-            timedOut: !wasCancelled && timedOut,
-            cancelled: wasCancelled
-        )
-    }
-}

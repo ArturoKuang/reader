@@ -80,10 +80,10 @@ extension ReaderWindowController {
     @objc func rotateLeft(_ sender: Any?) { session?.rotate(clockwise: false); pdfController?.refreshAnnotations() }
     @objc func rotateRight(_ sender: Any?) { session?.rotate(clockwise: true); pdfController?.refreshAnnotations() }
     @objc func togglePanel(_ sender: Any?) { session?.togglePanel(); applyChrome() }
-    @objc func showNotesTab(_ sender: Any?) { session?.show(tab: .notes); applyChrome() }
-    @objc func showWordsTab(_ sender: Any?) { session?.show(tab: .words); applyChrome() }
-    @objc func showHighlightsTab(_ sender: Any?) { session?.show(tab: .highlights); applyChrome() }
-    @objc func showAskTab(_ sender: Any?) { session?.show(tab: .askAI); applyChrome() }
+    @objc func showNotesTab(_ sender: Any?) { session?.show(tab: .notes, forceOpen: true); applyChrome() }
+    @objc func showWordsTab(_ sender: Any?) { session?.show(tab: .words, forceOpen: true); applyChrome() }
+    @objc func showHighlightsTab(_ sender: Any?) { session?.show(tab: .highlights, forceOpen: true); applyChrome() }
+    @objc func showAskTab(_ sender: Any?) { session?.openAskAI(); applyChrome() }
 
     @objc func chooseLineSpacing(_ sender: NSMenuItem) {
         guard let session else { return }
@@ -390,7 +390,7 @@ extension ReaderWindowController {
     @objc func askAI(_ sender: Any?) {
         session?.withSelection { [weak self] in
             guard let self, let session = self.session else { return }
-            session.show(tab: .askAI)
+            session.openAskAI()
             self.applyChrome()
         }
     }
@@ -398,7 +398,7 @@ extension ReaderWindowController {
     @objc func explainSimply(_ sender: Any?) {
         session?.withSelection { [weak self] in
             guard let self, let session = self.session else { return }
-            session.ask(purpose: .explainSimply)
+            session.askUsingActiveTarget(purpose: .explainSimply)
             self.applyChrome()
         }
     }
@@ -406,7 +406,7 @@ extension ReaderWindowController {
     @objc func summarizeSection(_ sender: Any?) {
         session?.withSelection { [weak self] in
             guard let self, let session = self.session else { return }
-            session.ask(purpose: .summarizeSection)
+            session.askUsingActiveTarget(purpose: .summarizeSection)
             self.applyChrome()
         }
     }
