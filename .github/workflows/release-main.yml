@@ -51,10 +51,16 @@ jobs:
           chmod +x Scripts/ci/setup-caches.sh Scripts/ci/ensure-xcodeproj.sh
           Scripts/ci/setup-caches.sh --skip-mobile --skip-spec
 
-      - name: 3. Run Swift unit tests (ReaderCore & ReaderSync)
+      - name: 3. Run Swift unit tests (ReaderCore & ReaderSync in parallel)
         run: |
-          swift test --parallel --package-path Packages/ReaderCore --scratch-path "$READER_SWIFTPM_CACHE/ReaderCore"
-          swift test --parallel --package-path Packages/ReaderSync --scratch-path "$READER_SWIFTPM_CACHE/ReaderSync"
+          swift test --parallel --package-path Packages/ReaderCore --scratch-path "$READER_SWIFTPM_CACHE/ReaderCore" &
+          pid_core=$!
+          swift test --parallel --package-path Packages/ReaderSync --scratch-path "$READER_SWIFTPM_CACHE/ReaderSync" &
+          pid_sync=$!
+          rc=0
+          wait "$pid_core" || rc=1
+          wait "$pid_sync" || rc=1
+          exit "$rc"
 
       - name: Compute release metadata
         id: meta
