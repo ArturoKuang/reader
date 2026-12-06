@@ -98,6 +98,16 @@ def main() -> int:
         lines.append(f"| `{name}` | Other | {row.get('status', '?')} | {dur} | {row.get('detail', '')} |")
 
     lines += ["", f"_Sum of executed check durations: {total_secs}s (fast checks ran in parallel)._", ""]
+
+    # What failed, per failed check, so nobody has to download the log artifact to find out.
+    for name, row in results.items():
+        if row.get("status") != "FAIL":
+            continue
+        failures = log_dir / f"{name}.failures.txt"
+        body = failures.read_text(encoding="utf-8", errors="replace").strip() if failures.is_file() else ""
+        if not body:
+            body = f"(no failure lines captured; see {name}.log in the check-logs artifact)"
+        lines += [f"<details open><summary><code>{name}</code> failures</summary>", "", "```", body, "```", "", "</details>", ""]
     md = "\n".join(lines)
     print(md)
 
