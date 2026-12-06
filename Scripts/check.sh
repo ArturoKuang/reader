@@ -428,12 +428,14 @@ check_sync() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1
 
 check_mobile() {
   local m="$ROOT/apps/mobile"
+  local cache_dir="${READER_MOBILE_CACHE_DIR:-$TMP_ROOT/reader-mobile-cache}"
+  mkdir -p "$cache_dir/jest" "$cache_dir/eslint"
   local tmp_dir p_tsc p_tsx p_jest p_lint st=0
   tmp_dir="$(mktemp -d "$TMP_ROOT/reader-mobile-check.XXXXXX")"
-  ( npm --prefix "$m" run typecheck ) >"$tmp_dir/tsc.log" 2>&1 & p_tsc=$!
+  ( cd "$m" && ./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile "$cache_dir/tsconfig.tsbuildinfo" ) >"$tmp_dir/tsc.log" 2>&1 & p_tsc=$!
   ( cd "$m" && ./node_modules/.bin/tsx --test src/contract/*.test.ts src/highlight/*.test.ts src/formal/*.test.ts ) >"$tmp_dir/tsx.log" 2>&1 & p_tsx=$!
-  ( npm --prefix "$m" run test:jest ) >"$tmp_dir/jest.log" 2>&1 & p_jest=$!
-  ( npm --prefix "$m" run lint ) >"$tmp_dir/lint.log" 2>&1 & p_lint=$!
+  ( cd "$m" && ./node_modules/.bin/jest --watchman=false --ci --cacheDirectory "$cache_dir/jest" ) >"$tmp_dir/jest.log" 2>&1 & p_jest=$!
+  ( cd "$m" && ./node_modules/.bin/eslint . --cache --cache-location "$cache_dir/eslint/cache" ) >"$tmp_dir/lint.log" 2>&1 & p_lint=$!
 
   local name pid log rc
   for pair in "typecheck:$p_tsc:$tmp_dir/tsc.log" "tsx-tests:$p_tsx:$tmp_dir/tsx.log" "jest:$p_jest:$tmp_dir/jest.log" "lint:$p_lint:$tmp_dir/lint.log"; do

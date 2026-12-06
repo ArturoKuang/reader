@@ -92,8 +92,10 @@ else
 fi
 
 NPM_CACHE_DIR="$CACHE_ROOT/npm-cache"
-mkdir -p "$NPM_CACHE_DIR"
+MOBILE_CACHE_DIR="$CACHE_ROOT/mobile-cache"
+mkdir -p "$NPM_CACHE_DIR" "$MOBILE_CACHE_DIR"
 emit_env "npm_config_cache" "$NPM_CACHE_DIR"
+emit_env "READER_MOBILE_CACHE_DIR" "$MOBILE_CACHE_DIR"
 
 # 3. Pre-installed Python spec-venv reuse (fallback: create once in $CACHE_ROOT/spec-venv).
 if [ "$SKIP_SPEC" = 0 ]; then
