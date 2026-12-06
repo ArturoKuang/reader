@@ -41,8 +41,10 @@ if [ ! -x "$TSX" ]; then
   exit 1
 fi
 
-echo "==> [synce2e] typechecking mobile wire & sync types"
-npm --prefix "$MOBILE" run typecheck
+if [ "${READER_SYNCE2E_SKIP_TYPECHECK:-0}" != "1" ]; then
+  echo "==> [synce2e] typechecking mobile wire & sync types"
+  npm --prefix "$MOBILE" run typecheck
+fi
 
 echo "==> [synce2e] starting fake-sync-server.ts (FAKE_VALIDATE=1)"
 PORT_FIFO="$SCRATCH/server-stdout.fifo"
@@ -102,8 +104,13 @@ READER_SYNC_FAKE_URL="$FAKE_URL" swift test --package-path "$ROOT/Packages/Reade
 
 echo "==> [synce2e] building Swift ReaderSyncDriver"
 swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --product ReaderSyncDriver
-BIN_PATH="$(swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --show-bin-path)"
-DRIVER_BIN="$BIN_PATH/ReaderSyncDriver"
+DRIVER_BIN=""
+if [ -n "${READER_SWIFTPM_CACHE:-}" ] && [ -x "$READER_SWIFTPM_CACHE/ReaderSync-e2e/debug/ReaderSyncDriver" ]; then
+  DRIVER_BIN="$READER_SWIFTPM_CACHE/ReaderSync-e2e/debug/ReaderSyncDriver"
+else
+  BIN_PATH="$(swift build --package-path "$ROOT/Packages/ReaderSync" ${SWIFT_SCRATCH_ARGS[@]+"${SWIFT_SCRATCH_ARGS[@]}"} --show-bin-path)"
+  DRIVER_BIN="$BIN_PATH/ReaderSyncDriver"
+fi
 if [ ! -x "$DRIVER_BIN" ]; then
   echo "error: ReaderSyncDriver binary not found at $DRIVER_BIN" >&2
   exit 1

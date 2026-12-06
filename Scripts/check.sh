@@ -403,9 +403,9 @@ run() {
 swift_test_pkg() {
   local pkg="$1" cache_key="$2"
   if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
-    swift test --package-path "$pkg" --scratch-path "$READER_SWIFTPM_CACHE/$cache_key"
+    swift test --parallel --package-path "$pkg" --scratch-path "$READER_SWIFTPM_CACHE/$cache_key"
   else
-    swift test --package-path "$pkg"
+    swift test --parallel --package-path "$pkg"
   fi
 }
 
@@ -414,7 +414,29 @@ check_sync() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1
 
 check_mobile() {
   local m="$ROOT/apps/mobile"
-  npm --prefix "$m" run typecheck && npm --prefix "$m" test && npm --prefix "$m" run test:formal && npm --prefix "$m" run lint
+  local tmp_dir p_tsc p_tsx p_jest p_lint st=0
+  tmp_dir="$(mktemp -d "$TMP_ROOT/reader-mobile-check.XXXXXX")"
+  ( npm --prefix "$m" run typecheck ) >"$tmp_dir/tsc.log" 2>&1 & p_tsc=$!
+  ( cd "$m" && ./node_modules/.bin/tsx --test src/contract/*.test.ts src/highlight/*.test.ts src/formal/*.test.ts ) >"$tmp_dir/tsx.log" 2>&1 & p_tsx=$!
+  ( npm --prefix "$m" run test:jest ) >"$tmp_dir/jest.log" 2>&1 & p_jest=$!
+  ( npm --prefix "$m" run lint ) >"$tmp_dir/lint.log" 2>&1 & p_lint=$!
+
+  local name pid log rc
+  for pair in "typecheck:$p_tsc:$tmp_dir/tsc.log" "tsx-tests:$p_tsx:$tmp_dir/tsx.log" "jest:$p_jest:$tmp_dir/jest.log" "lint:$p_lint:$tmp_dir/lint.log"; do
+    name="${pair%%:*}"
+    local rest="${pair#*:}"
+    pid="${rest%%:*}"
+    log="${rest#*:}"
+    rc=0
+    wait "$pid" || rc=$?
+    echo "==> [mobile] $name (exit $rc)"
+    cat "$log"
+    if [ "$rc" -ne 0 ]; then
+      st=1
+    fi
+  done
+  rm -rf "$tmp_dir"
+  return "$st"
 }
 
 check_spec() {
@@ -536,7 +558,10 @@ run_target() {
 }
 
 run_parallel_group() {
-  local targets="$1" t why pids="" ran="" running=0 max_jobs="${READER_CHECK_JOBS:-4}"
+  local targets="$1" t why pids="" ran="" running=0 max_jobs="${READER_CHECK_JOBS:-6}"
+  case " $targets " in
+    *" mobile "*) export READER_SYNCE2E_SKIP_TYPECHECK=1 ;;
+  esac
   for t in $targets; do
     if ! why="$(check_prereqs "$t")"; then
       missing "$t" "$why"
