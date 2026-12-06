@@ -5,7 +5,7 @@ export { ConflictCard } from "./ConflictCard";
 export { CREDENTIAL_KEY, MemoryCredentialStore, createSecureCredentialStore } from "./credentials";
 export type { CredentialStore } from "./credentials";
 export { SyncEngine, epubChapterKey } from "./engine";
-export type { EngineDeps, ReadingPlace, ResumeOffer, SyncDevice } from "./engine";
+export type { EngineDeps, LocalShelfPatch, ReadingPlace, ResumeOffer, SyncDevice } from "./engine";
 export { EMULATOR_BASE_URL, PRODUCTION_BASE_URL, joinBase, parsePairingUrl } from "./pairing";
 export { createAsyncSyncStorage } from "./asyncStorage";
 export type { KeyValueStore } from "./asyncStorage";

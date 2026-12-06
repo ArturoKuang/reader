@@ -216,4 +216,66 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
 
     await rendered.unmount();
   });
+
+  it("still dispatches test/select after a parent rerender changes only loadBase64 identity", async () => {
+    (globalThis as { __DEV__?: boolean }).__DEV__ = true;
+    let urlHandler: ((event: { url: string }) => void) | null = null;
+    jest.spyOn(Linking, "addEventListener").mockImplementation((_type, handler) => {
+      urlHandler = handler as (event: { url: string }) => void;
+      return { remove: jest.fn() } as ReturnType<typeof Linking.addEventListener>;
+    });
+
+    const firstLoad = jest.fn(async () => "JVBERi0xLjQK");
+    const rendered = await render(
+      wrap(
+        <BookReader
+          book={sampleBook}
+          loadBase64={firstLoad}
+          onBack={() => undefined}
+          onOpenNotebook={() => undefined}
+        />,
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await act(async () => {
+      webOnMessage?.({
+        nativeEvent: {
+          data: JSON.stringify({
+            type: "corpus",
+            slices: [{ page: 1, section: "Page 1", text: "Call me Ishmael." }],
+          }),
+        },
+      });
+    });
+    expect(firstLoad).toHaveBeenCalledTimes(1);
+
+    // AppShell used to pass a new loadBase64 on every render (and whenever sync
+    // status changed). Reloading the book reset corpusReady and dropped the hook.
+    const secondLoad = jest.fn(async () => "JVBERi0xLjQK");
+    rendered.rerender(
+      wrap(
+        <BookReader
+          book={sampleBook}
+          loadBase64={secondLoad}
+          onBack={() => undefined}
+          onOpenNotebook={() => undefined}
+        />,
+      ),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(secondLoad).not.toHaveBeenCalled();
+    expect(firstLoad).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      urlHandler?.({ url: "readersync://test/select?quote=Ishmael&occurrence=1" });
+    });
+    const selectScript = injectedScripts.find((script) => script.includes("select-quote"));
+    expect(selectScript).toBeDefined();
+    expect(selectScript).toContain("Ishmael");
+
+    await rendered.unmount();
+  });
 });
