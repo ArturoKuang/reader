@@ -8,7 +8,7 @@ import WebKit
 import XCTest
 @testable import Reader
 
-final class CorpusIntegrationTests: XCTestCase {
+class CorpusIntegrationTestBase: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         AppTestHarness.closeAllOpenDocuments()
@@ -21,24 +21,20 @@ final class CorpusIntegrationTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    /// Runs every openable Tier S manifest book with `mac` in `platforms` across all 3 storage modes:
-    /// sidecar (writable), fallback (read-only), and vault (`.obsidian/`).
-    func testTierSCorpusAcrossAllStorageModes() throws {
+    /// Runs every openable Tier S manifest book with `mac` in `platforms` in one storage mode.
+    func runTierSCorpus(mode: AppStorageMode) throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
         let books = manifest.books(tier: .small, platform: .mac, opens: true)
         XCTAssertFalse(books.isEmpty, "Manifest must contain openable Tier S mac books")
 
         for book in books {
-            for mode in AppStorageMode.allCases {
-                try autoreleasepool {
-                    try runCorpusBookCase(book: book, mode: mode, paths: paths)
-                }
+            try autoreleasepool {
+                try runCorpusBookCase(book: book, mode: mode, paths: paths)
             }
         }
     }
 
-    /// Verifies new-edition re-anchoring for every Tier S book declaring `variants.newEdition`.
-    func testNewEditionReanchoring() throws {
+    func runNewEditionReanchoringSuite() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
         let booksWithNewEdition = manifest.books(tier: .small, platform: .mac, opens: true)
             .filter { $0.variants?.newEdition != nil }
@@ -56,8 +52,7 @@ final class CorpusIntegrationTests: XCTestCase {
         }
     }
 
-    /// Verifies every Tier S broken book (`opens == false`) fails cleanly, writes no sidecar, and does not crash.
-    func testBrokenBooksFailWithoutSidecarOrCrash() throws {
+    func runBrokenBooksSuite() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
         let brokenBooks = manifest.books(tier: .small, platform: .mac, opens: false)
         XCTAssertGreaterThanOrEqual(brokenBooks.count, 4, "Expected broken PDF, EPUB, and Markdown books")
@@ -958,5 +953,33 @@ final class CorpusIntegrationTests: XCTestCase {
             .replacingOccurrences(of: "'", with: "\\'")
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
+    }
+}
+
+final class CorpusSidecarIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusSidecarStorageMode() throws {
+        try runTierSCorpus(mode: .sidecar)
+    }
+}
+
+final class CorpusFallbackIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusFallbackStorageMode() throws {
+        try runTierSCorpus(mode: .fallback)
+    }
+}
+
+final class CorpusVaultIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusVaultStorageMode() throws {
+        try runTierSCorpus(mode: .vault)
+    }
+}
+
+final class CorpusIntegrationTests: CorpusIntegrationTestBase {
+    func testNewEditionReanchoring() throws {
+        try runNewEditionReanchoringSuite()
+    }
+
+    func testBrokenBooksFailWithoutSidecarOrCrash() throws {
+        try runBrokenBooksSuite()
     }
 }

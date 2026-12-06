@@ -133,6 +133,7 @@ public enum ProcessEnvironmentResolver {
     public static let qaRootKey = "READER_QA_ROOT"
     public static let qaSupportKey = "READER_QA_SUPPORT"
     public static let qaCachesKey = "READER_QA_CACHES"
+    public static let qaPerPidKey = "READER_QA_PER_PID"
     public static let testSyncURLKey = "READER_TEST_SYNC_URL"
     public static let testKokoroModelsKey = "READER_TEST_KOKORO_MODELS"
     public static let testAIScriptKey = "READER_TEST_AI_SCRIPT"
@@ -259,13 +260,26 @@ public enum ProcessEnvironmentResolver {
 
         let aiScript = nonEmpty(environment[testAIScriptKey])
 
+        var finalSupport = resolvedSupport
+        var finalCaches = resolvedCaches
+        var finalSignals = signalsFile
+        if environment[qaPerPidKey] == "1" {
+            let pidTag = "pid-\(getpid())"
+            finalSupport = Paths.join(resolvedSupport, pidTag)
+            finalCaches = Paths.join(resolvedCaches, pidTag)
+            if let sig = signalsFile {
+                let sigName = URL(fileURLWithPath: sig).lastPathComponent
+                finalSignals = Paths.join(Paths.parent(sig), "\(pidTag)-\(sigName)")
+            }
+        }
+
         return ResolvedProcessEnvironment(
             isTestMode: true,
-            paths: AppPathSet(support: resolvedSupport, caches: resolvedCaches),
+            paths: AppPathSet(support: finalSupport, caches: finalCaches),
             updater: .disabled,
             sync: syncPolicy,
             tts: ttsPolicy,
-            signalsFilePath: signalsFile,
+            signalsFilePath: finalSignals,
             aiScriptPath: aiScript,
             allowsCLIDiscovery: false,
             showsWelcomeOnEmptyLaunch: false,

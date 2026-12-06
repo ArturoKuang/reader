@@ -64,6 +64,7 @@ export READER_REPO_ROOT="$ROOT"
 export READER_APPTEST_ARTIFACT_DIR="$ARTIFACT_DIR"
 export READER_ISO_HOME
 export READER_ISO_TMP="${READER_ISO_TMP}/"
+export READER_QA_PER_PID=1
 
 if [ "${READER_APPTEST_SKIP_BUILD:-0}" = "1" ] && [ -x "$APP_BUNDLE/Contents/MacOS/Reader" ] && [ -d "$APP_BUNDLE/Contents/PlugIns/ReaderAppTests.xctest" ]; then
   echo "==> [apptest] reusing prebuilt ReaderTests products (isolated runtime bundle id: $READER_ISO_BUNDLE_ID)"
@@ -103,7 +104,20 @@ codesign --force --options runtime \
   --sign "-" \
   "$APP_BUNDLE"
 
-echo "==> [apptest] running ReaderAppTests (artifacts: $ARTIFACT_DIR)"
+PARALLEL_ARGS=()
+HAS_PARALLEL_FLAG=0
+HAS_ONLY_TESTING=0
+for arg in "$@"; do
+  case "$arg" in
+    -parallel-testing-enabled|-maximum-concurrent-test-simulator-destinations|-parallel-testing-worker-count) HAS_PARALLEL_FLAG=1 ;;
+    -only-testing:*) HAS_ONLY_TESTING=1 ;;
+  esac
+done
+if [ "$HAS_PARALLEL_FLAG" -eq 0 ] && [ "$HAS_ONLY_TESTING" -eq 0 ] && [ "${READER_APPTEST_WORKERS:-4}" -gt 1 ]; then
+  PARALLEL_ARGS=(-parallel-testing-enabled YES -parallel-testing-worker-count "${READER_APPTEST_WORKERS:-4}")
+fi
+
+echo "==> [apptest] running ReaderAppTests (artifacts: $ARTIFACT_DIR, workers: ${READER_APPTEST_WORKERS:-4})"
 xcodebuild \
   -project "$ROOT/Reader.xcodeproj" \
   -scheme ReaderTests \
@@ -111,6 +125,7 @@ xcodebuild \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$DERIVED" \
   ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
+  ${PARALLEL_ARGS[@]+"${PARALLEL_ARGS[@]}"} \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \
   test-without-building \
