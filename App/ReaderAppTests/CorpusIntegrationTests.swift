@@ -21,11 +21,17 @@ class CorpusIntegrationTestBase: XCTestCase {
         try super.tearDownWithError()
     }
 
-    /// Runs every openable Tier S manifest book with `mac` in `platforms` in one storage mode.
-    func runTierSCorpus(mode: AppStorageMode) throws {
+    /// Runs openable Tier S manifest books with `mac` in `platforms` for one storage mode,
+    /// optionally partitioned into `shardCount` deterministic interleaved shards for XCTest parallelism.
+    func runTierSCorpus(mode: AppStorageMode, shard: Int = 0, of shardCount: Int = 1) throws {
+        precondition(shardCount >= 1 && shard >= 0 && shard < shardCount)
         let (manifest, paths) = try AppTestHarness.loadManifest()
-        let books = manifest.books(tier: .small, platform: .mac, opens: true)
-        XCTAssertFalse(books.isEmpty, "Manifest must contain openable Tier S mac books")
+        let allBooks = manifest.books(tier: .small, platform: .mac, opens: true)
+        XCTAssertFalse(allBooks.isEmpty, "Manifest must contain openable Tier S mac books")
+        let books = shardCount == 1
+            ? allBooks
+            : allBooks.enumerated().filter { $0.offset % shardCount == shard }.map(\.element)
+        XCTAssertFalse(books.isEmpty, "Shard \(shard)/\(shardCount) must contain at least one book")
 
         for book in books {
             try autoreleasepool {
@@ -956,22 +962,28 @@ class CorpusIntegrationTestBase: XCTestCase {
     }
 }
 
-final class CorpusSidecarIntegrationTests: CorpusIntegrationTestBase {
-    func testTierSCorpusSidecarStorageMode() throws {
-        try runTierSCorpus(mode: .sidecar)
-    }
+final class CorpusSidecarPartAIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusSidecarPartA() throws { try runTierSCorpus(mode: .sidecar, shard: 0, of: 2) }
 }
 
-final class CorpusFallbackIntegrationTests: CorpusIntegrationTestBase {
-    func testTierSCorpusFallbackStorageMode() throws {
-        try runTierSCorpus(mode: .fallback)
-    }
+final class CorpusSidecarPartBIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusSidecarPartB() throws { try runTierSCorpus(mode: .sidecar, shard: 1, of: 2) }
 }
 
-final class CorpusVaultIntegrationTests: CorpusIntegrationTestBase {
-    func testTierSCorpusVaultStorageMode() throws {
-        try runTierSCorpus(mode: .vault)
-    }
+final class CorpusFallbackPartAIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusFallbackPartA() throws { try runTierSCorpus(mode: .fallback, shard: 0, of: 2) }
+}
+
+final class CorpusFallbackPartBIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusFallbackPartB() throws { try runTierSCorpus(mode: .fallback, shard: 1, of: 2) }
+}
+
+final class CorpusVaultPartAIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusVaultPartA() throws { try runTierSCorpus(mode: .vault, shard: 0, of: 2) }
+}
+
+final class CorpusVaultPartBIntegrationTests: CorpusIntegrationTestBase {
+    func testTierSCorpusVaultPartB() throws { try runTierSCorpus(mode: .vault, shard: 1, of: 2) }
 }
 
 final class CorpusIntegrationTests: CorpusIntegrationTestBase {
