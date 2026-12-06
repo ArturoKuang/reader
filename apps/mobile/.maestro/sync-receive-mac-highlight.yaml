@@ -5,12 +5,10 @@ tags:
   - full
   - sync
 env:
-  APP_ID: com.reader
   BOOK_TITLE: pdf-text-10p
   MAC_QUOTE: brown fox
 ---
-- launchApp:
-    clearState: true
+- runFlow: common/launch-clean.yaml
 - runFlow:
     file: common/pair-server.yaml
     env:

@@ -1,10 +1,11 @@
 # Shared subflow: pair the phone with the fake sync server via QR deep link (v=2).
 # Required env: PAIR_URL
 appId: ${APP_ID}
-env:
-  APP_ID: com.reader
 ---
-- openLink: ${PAIR_URL}
+- runFlow:
+    file: open-deep-link.yaml
+    env:
+      LINK: ${PAIR_URL}
 - extendedWaitUntil:
     visible:
       id: sync-status-chip
