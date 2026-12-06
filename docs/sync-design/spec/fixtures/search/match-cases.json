@@ -1,0 +1,281 @@
+{
+  "description": "Phone and Mac search match rules. Fold = per character: lowercase, NFKD, drop combining marks, \u00df->ss; whitespace runs -> one space; trim. Query splits on spaces into terms; a record matches when every term is a substring of at least one field. Fields: highlight [quote], note [body], word [word, definition]. Expected ids are compared as sets.",
+  "records": [
+    {
+      "id": "h1",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "Where your attention goes, your reading follows."
+      ]
+    },
+    {
+      "id": "h2",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "Attention is the scarcest thing you own."
+      ]
+    },
+    {
+      "id": "h3",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "Caf\u00e9 society met at the Stra\u00dfe corner."
+      ]
+    },
+    {
+      "id": "h4",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "Cafe\u0301 au lait, deconstructed"
+      ]
+    },
+    {
+      "id": "h5",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "two  spaces\tand\nnew line"
+      ]
+    },
+    {
+      "id": "h6",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "\u00c9COLE NORMALE"
+      ]
+    },
+    {
+      "id": "h7",
+      "kind": "highlight",
+      "bookId": "book-a",
+      "fields": [
+        "non\u00a0breaking space here"
+      ]
+    },
+    {
+      "id": "n1",
+      "kind": "note",
+      "bookId": "book-a",
+      "fields": [
+        "Compare with the attention residue idea from chapter 2."
+      ]
+    },
+    {
+      "id": "n2",
+      "kind": "note",
+      "bookId": "book-a",
+      "fields": [
+        "Na\u00efve readers skim."
+      ]
+    },
+    {
+      "id": "w1",
+      "kind": "word",
+      "bookId": "book-a",
+      "fields": [
+        "attentional",
+        "relating to attention"
+      ]
+    },
+    {
+      "id": "w2",
+      "kind": "word",
+      "bookId": "book-a",
+      "fields": [
+        "r\u00e9sum\u00e9",
+        "a short account of one's career"
+      ]
+    },
+    {
+      "id": "w3",
+      "kind": "word",
+      "bookId": "book-a",
+      "fields": [
+        "habit",
+        "a settled tendency"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "query": "attention",
+      "why": "lowercase term",
+      "ids": [
+        "h1",
+        "h2",
+        "n1",
+        "w1"
+      ]
+    },
+    {
+      "query": "ATTENTION",
+      "why": "case-insensitive",
+      "ids": [
+        "h1",
+        "h2",
+        "n1",
+        "w1"
+      ]
+    },
+    {
+      "query": "  attention   ",
+      "why": "query whitespace is trimmed",
+      "ids": [
+        "h1",
+        "h2",
+        "n1",
+        "w1"
+      ]
+    },
+    {
+      "query": "tent",
+      "why": "substring inside a word",
+      "ids": [
+        "h1",
+        "h2",
+        "n1",
+        "w1"
+      ]
+    },
+    {
+      "query": "cafe",
+      "why": "diacritics ignored (precomposed and decomposed text)",
+      "ids": [
+        "h3",
+        "h4"
+      ]
+    },
+    {
+      "query": "CAF\u00c9",
+      "why": "accented uppercase query",
+      "ids": [
+        "h3",
+        "h4"
+      ]
+    },
+    {
+      "query": "cafe\u0301",
+      "why": "decomposed query",
+      "ids": [
+        "h3",
+        "h4"
+      ]
+    },
+    {
+      "query": "strasse",
+      "why": "\u00df folds to ss",
+      "ids": [
+        "h3"
+      ]
+    },
+    {
+      "query": "stra\u00dfe",
+      "why": "\u00df in the query",
+      "ids": [
+        "h3"
+      ]
+    },
+    {
+      "query": "ecole",
+      "why": "accented capital in text",
+      "ids": [
+        "h6"
+      ]
+    },
+    {
+      "query": "naive",
+      "why": "diaeresis",
+      "ids": [
+        "n2"
+      ]
+    },
+    {
+      "query": "resume",
+      "why": "word field",
+      "ids": [
+        "w2"
+      ]
+    },
+    {
+      "query": "career",
+      "why": "definition field",
+      "ids": [
+        "w2"
+      ]
+    },
+    {
+      "query": "two spaces and new line",
+      "why": "runs of whitespace in text are one space",
+      "ids": [
+        "h5"
+      ]
+    },
+    {
+      "query": "spaces   and",
+      "why": "runs of whitespace in the query are one space",
+      "ids": [
+        "h5"
+      ]
+    },
+    {
+      "query": "non breaking",
+      "why": "no-break space is whitespace",
+      "ids": [
+        "h7"
+      ]
+    },
+    {
+      "query": "follows attention",
+      "why": "multiword: every term, any order",
+      "ids": [
+        "h1"
+      ]
+    },
+    {
+      "query": "attention scarcest reading",
+      "why": "multiword: all terms must be in the same record",
+      "ids": []
+    },
+    {
+      "query": "habit tendency",
+      "why": "multiword across a word's two fields",
+      "ids": [
+        "w3"
+      ]
+    },
+    {
+      "query": "attention residue",
+      "why": "phrase in a note body",
+      "ids": [
+        "n1"
+      ]
+    },
+    {
+      "query": "goes,",
+      "why": "punctuation is literal",
+      "ids": [
+        "h1"
+      ]
+    },
+    {
+      "query": "unrelated",
+      "why": "a note's quote is not searched, only its body",
+      "ids": []
+    },
+    {
+      "query": "",
+      "why": "empty query",
+      "ids": []
+    },
+    {
+      "query": "   ",
+      "why": "whitespace-only query",
+      "ids": []
+    }
+  ]
+}
