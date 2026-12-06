@@ -74,7 +74,9 @@ fi
 
 if [ "$WANT_CHANGED" = 1 ] && [ "$IS_INFO_ONLY" = 0 ]; then
   BASE=""
-  if [ -n "${READER_DIFF_BASE:-}" ] && git -C "$ROOT" rev-parse --verify "$READER_DIFF_BASE" >/dev/null 2>&1; then
+  if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && git -C "$ROOT" rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+    BASE="$(git -C "$ROOT" rev-parse HEAD^1)"
+  elif [ -n "${READER_DIFF_BASE:-}" ] && git -C "$ROOT" rev-parse --verify "$READER_DIFF_BASE" >/dev/null 2>&1; then
     BASE="$(git -C "$ROOT" merge-base HEAD "$READER_DIFF_BASE" 2>/dev/null || printf '%s' "$READER_DIFF_BASE")"
   elif git -C "$ROOT" rev-parse --verify origin/main >/dev/null 2>&1; then
     BASE="$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null || true)"

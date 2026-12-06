@@ -63,6 +63,14 @@ add() {
 }
 
 resolve_diff_base() {
+  # On GitHub Actions pull_request events, actions/checkout checks out refs/pull/<N>/merge
+  # where HEAD^1 is the current base branch tip and HEAD^2 is the PR head. Diffing against
+  # HEAD^1 avoids stale github.event.pull_request.base.sha pulling unrelated main commits
+  # into the PR diff when main advances while the PR is open.
+  if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && git -C "$ROOT" rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+    git -C "$ROOT" rev-parse HEAD^1
+    return
+  fi
   if [ -n "${READER_DIFF_BASE:-}" ] && git -C "$ROOT" rev-parse --verify "$READER_DIFF_BASE" >/dev/null 2>&1; then
     git -C "$ROOT" merge-base HEAD "$READER_DIFF_BASE" 2>/dev/null || printf '%s\n' "$READER_DIFF_BASE"
     return
