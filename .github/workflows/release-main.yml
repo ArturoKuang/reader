@@ -32,13 +32,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  formal-verify:
-    name: Formal Verification Gate (G0–G3)
+  # Formal verification (G0–G3) runs in PR checks (checks.yml) on mac-studio and nightly in
+  # formal-verify.yml. Release publishing stays on macmini-ci where reader-codesign.keychain-db lives,
+  # completely decoupling release builds from PR check queues.
+  build-and-release:
+    name: Build, Sign & Publish macOS Release
     runs-on: [self-hosted, macOS, ARM64, macmini-ci]
-    env:
-      CI: "true"
-      JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-      TLC_WORKERS: "4"
     steps:
       - name: 1. Checkout full history
         uses: actions/checkout@v4
@@ -46,60 +45,16 @@ jobs:
           fetch-depth: 0
           clean: false
 
-      - name: 2. Setup toolchain & warm runner caches
-        run: |
-          git clean -ffdx -e apps/mobile/node_modules
-          chmod +x Scripts/ci/setup-caches.sh Scripts/formal-verify.sh Scripts/static-analysis.sh Scripts/code-quality.sh Scripts/verify-harness-guard.sh Scripts/check-formal-drift.sh
-          Scripts/ci/setup-caches.sh --skip-spec
-          echo "FORMAL_REPORT_DIR=${{ runner.temp }}/formal-reports" >> "$GITHUB_ENV"
-          rm -rf "${{ runner.temp }}/formal-reports"
-          mkdir -p "${{ runner.temp }}/formal-reports"
-
-      - name: 3. G0 · Static analysis & code quality ratchet
-        run: ./Scripts/formal-verify.sh --mode standard --stage g0
-
-      - name: 4. G1 · TLA+ models & negative canary kill proofs
-        run: ./Scripts/formal-verify.sh --mode standard --stage g1
-
-      - name: 5. G2 · Swift & mobile formal conformance harnesses
-        run: ./Scripts/formal-verify.sh --mode standard --stage g2
-
-      - name: 6. G3 · Anti-cheat guard, drift check & formal report
-        run: ./Scripts/formal-verify.sh --mode standard --stage g3
-
-      - name: Upload formal verification report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: reader-release-formal-report-${{ github.run_id }}
-          path: ${{ runner.temp }}/formal-reports/
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Clean up TLC temp state
-        if: always()
-        run: |
-          rm -rf "${{ runner.temp }}"/tlc-reader-* "${TLC_META_ROOT:-/tmp}"/tlc-reader-* 2>/dev/null || true
-
-  build-and-release:
-    name: Build, Sign & Publish macOS Release
-    needs: formal-verify
-    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
-    steps:
-      - name: 1. Checkout full history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
       - name: 2. Setup toolchain & warm Swift caches
         run: |
-          chmod +x Scripts/ci/setup-caches.sh
+          git clean -ffdx -e apps/mobile/node_modules
+          chmod +x Scripts/ci/setup-caches.sh Scripts/ci/ensure-xcodeproj.sh
           Scripts/ci/setup-caches.sh --skip-mobile --skip-spec
 
       - name: 3. Run Swift unit tests (ReaderCore & ReaderSync)
         run: |
-          swift test --package-path Packages/ReaderCore --scratch-path "$READER_SWIFTPM_CACHE/ReaderCore"
-          swift test --package-path Packages/ReaderSync --scratch-path "$READER_SWIFTPM_CACHE/ReaderSync"
+          swift test --parallel --package-path Packages/ReaderCore --scratch-path "$READER_SWIFTPM_CACHE/ReaderCore"
+          swift test --parallel --package-path Packages/ReaderSync --scratch-path "$READER_SWIFTPM_CACHE/ReaderSync"
 
       - name: Compute release metadata
         id: meta

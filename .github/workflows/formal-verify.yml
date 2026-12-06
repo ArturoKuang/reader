@@ -14,7 +14,7 @@ on:
           - standard
           - deep
   schedule:
-    # Nightly deep formal verification at 09:30 UTC (01:30 PT) on macmini-ci
+    # Nightly deep formal verification at 09:30 UTC (01:30 PT) on mac-studio
     - cron: "30 9 * * *"
 
 permissions:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   formal-verify:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    runs-on: [self-hosted, macOS, ARM64, mac-studio]
     timeout-minutes: 25
     env:
       CI: "true"

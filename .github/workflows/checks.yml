@@ -21,7 +21,7 @@ jobs:
   checks:
     # Fork PRs are skipped here so untrusted code never executes on the self-hosted Mac mini.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    runs-on: [self-hosted, macOS, ARM64, mac-studio]
     timeout-minutes: 30
     env:
       CI: "true"
