@@ -144,4 +144,180 @@ final class WebDocumentSupportTests: XCTestCase {
         }
         XCTAssertEqual(headings, ["<h2>", "<h2 data-tts-exclude=\"true\">", "<h2 data-tts-exclude=\"true\">"])
     }
+
+    #if canImport(ObjectiveC)
+    /// Returns true when a 64-bit Swift `String` is backed by a bridged Cocoa `NSString`/`CFString`
+    /// (`Builtin.BridgeObject` bit 62 set on the second word, outside small-string inline storage).
+    private func isBridgedCocoaString(_ value: String) -> Bool {
+        precondition(MemoryLayout<String>.size == 16)
+        let words = unsafeBitCast(value, to: (UInt64, UInt64).self)
+        let isSmall = (words.1 & 0xE000_0000_0000_0000) == 0xE000_0000_0000_0000
+        return !isSmall && (words.1 & 0x4000_0000_0000_0000) != 0
+    }
+
+    /// Allocates a genuine CoreFoundation `__NSCFString` (via `__CFStringCreateImmutableFunnel3`)
+    /// rather than `NSString(string:)`, which on macOS 26 can wrap a Swift literal natively.
+    private func makeCFString(_ value: String) throws -> NSString {
+        let bytes = Array(value.utf8)
+        let cf: CFString? = bytes.withUnsafeBufferPointer { buf in
+            CFStringCreateWithBytes(
+                kCFAllocatorDefault,
+                buf.baseAddress,
+                buf.count,
+                CFStringBuiltInEncodings.UTF8.rawValue,
+                false
+            )
+        }
+        return try XCTUnwrap(cf) as NSString
+    }
+
+    func testWebBridgeMessageDetachesBridgedNSStringStorage() throws {
+        let rawText = try makeCFString("Chapter 1 — “dawn barometer” selected passage longer than 15 bytes")
+        let rawCFI = try makeCFString("epubcfi(/6/2!/4,/1:23,/1:40)")
+        let rawPrefix = try makeCFString("Earlier context prefix exceeding fifteen bytes ")
+        let rawSuffix = try makeCFString(" trailing suffix context exceeding fifteen bytes")
+        let rawSentence = try makeCFString("The full sentence containing “dawn barometer” and more text.")
+        let rawCode = try makeCFString("let copiedCodeSnippet = \"longer than fifteen bytes\"")
+        let rawID = try makeCFString("h_0123456789abcdef0123456789")
+
+        // Prove the inputs really start as bridged Cocoa CFStrings before parsing.
+        XCTAssertTrue(isBridgedCocoaString(rawText as String))
+        XCTAssertTrue(isBridgedCocoaString(rawCFI as String))
+
+        let selection = WebBridgeMessage.parseSelection([
+            "text": rawText,
+            "index": 1,
+            "cfi": rawCFI,
+            "prefix": rawPrefix,
+            "suffix": rawSuffix,
+            "sentence": rawSentence,
+        ])
+        XCTAssertEqual(selection?.text, rawText as String)
+        XCTAssertEqual(selection?.cfi, rawCFI as String)
+        XCTAssertEqual(selection?.prefix, rawPrefix as String)
+        XCTAssertEqual(selection?.suffix, rawSuffix as String)
+        XCTAssertEqual(selection?.sentence, rawSentence as String)
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.text)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.cfi)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.prefix)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.suffix)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.sentence)))
+
+        if case .copy(let code)? = WebBridgeMessage.parse(["kind": "copy", "code": rawCode]) {
+            XCTAssertEqual(code, rawCode as String)
+            XCTAssertFalse(isBridgedCocoaString(code))
+        } else {
+            XCTFail("Expected .copy message")
+        }
+
+        if case .openAnnotation(let id, _)? = WebBridgeMessage.parse(["kind": "note", "id": rawID]) {
+            XCTAssertEqual(id, rawID as String)
+            XCTAssertFalse(isBridgedCocoaString(id))
+        } else {
+            XCTFail("Expected .openAnnotation message")
+        }
+
+        if case .contextHighlight(let id)? = WebBridgeMessage.parse(["kind": "context-highlight", "id": rawID]) {
+            XCTAssertEqual(id, rawID as String)
+            XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(id)))
+        } else {
+            XCTFail("Expected .contextHighlight message")
+        }
+
+        let hit = WebBridgeMessage.parseTTSHit([
+            "text": rawText,
+            "prefix": rawPrefix,
+            "suffix": rawSuffix,
+        ])
+        XCTAssertEqual(hit.text, rawText as String)
+        XCTAssertFalse(isBridgedCocoaString(hit.text))
+        XCTAssertFalse(isBridgedCocoaString(hit.prefix))
+        XCTAssertFalse(isBridgedCocoaString(hit.suffix))
+    }
+
+    func testNativeUTF8CopyPreservesContentAndDetachesBridgedStorage() throws {
+        let samples = try [
+            makeCFString(""),
+            makeCFString("short"),
+            makeCFString("epubcfi(/6/2!/4,/1:23,/1:40)"),
+            makeCFString("Chapter 1 — “dawn barometer” café 🚀"),
+            makeCFString("embedded\0null\0bytes_longer_than_15"),
+        ]
+        for ns in samples {
+            let bridged = ns as String
+            let native = bridged.nativeUTF8Copy
+            XCTAssertEqual(native, bridged)
+            XCTAssertFalse(isBridgedCocoaString(native))
+        }
+    }
+
+    func testISO8601ClockProducesNativeSwiftStringsMatchingFormatter() {
+        let wholeFormatter = ISO8601DateFormatter()
+        let fracFormatter = ISO8601DateFormatter()
+        fracFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        let intervals: [TimeInterval] = [
+            0,
+            0.1,
+            0.999,
+            1.0,
+            -0.1,
+            -0.5,
+            -1.0,
+            -1.5,
+            -86_400.0,
+            -86_400.9,
+            951_782_399.9, // 2000-02-28T23:59:59Z
+            951_782_400.0, // 2000-02-29T00:00:00Z (leap day)
+            1_700_000_000.345,
+            1_709_164_800.0, // 2024-02-29T00:00:00Z
+            2_149_504_496.345,
+            4_107_542_399.0, // 2100-02-28T23:59:59Z
+            4_107_542_400.0, // 2100-03-01T00:00:00Z (non-leap century)
+            -2_208_988_800.0, // 1900-01-01T00:00:00Z
+        ]
+
+        for interval in intervals {
+            let date = Date(timeIntervalSince1970: interval)
+            let whole = ISO8601Clock.string(from: date)
+            XCTAssertEqual(whole, wholeFormatter.string(from: date), "whole mismatch for \(interval)")
+            XCTAssertFalse(isBridgedCocoaString(whole), "whole timestamp must not be bridged CFString")
+
+            let frac = ISO8601Clock.fractionalString(from: date)
+            XCTAssertEqual(frac, fracFormatter.string(from: date), "fractional mismatch for \(interval)")
+            XCTAssertFalse(isBridgedCocoaString(frac), "fractional timestamp must not be bridged CFString")
+        }
+
+        // Millisecond rounding carry across second boundary.
+        XCTAssertEqual(
+            ISO8601Clock.fractionalString(from: Date(timeIntervalSince1970: 1_700_000_000.9999)),
+            "2023-11-14T22:13:21.000Z"
+        )
+
+        // Extreme dates fall back safely and still stay native.
+        let future = ISO8601Clock.string(from: .distantFuture)
+        XCTAssertEqual(future, "4001-01-01T00:00:00Z")
+        XCTAssertFalse(isBridgedCocoaString(future))
+    }
+
+    func testNoteEditBufferDetachesBridgedNoteBody() throws {
+        let identity = FrontMatter(kind: "notes", document: "book.epub", fingerprint: "sha256:abc")
+        var package = SidecarPackage.empty(identity: identity)
+        let anchor = AnnotationAnchor(text: "selected quote text", cfi: "epubcfi(/6/2!/4,/1:0,/1:10)")
+        let now = ISO8601Clock.string()
+        _ = AnnotationEdit.addNote(toSelection: anchor, color: 1, highlightID: "h1", noteID: "h1", now: now, package: &package)
+
+        var buffer = NoteEditBuffer()
+        guard let begun = buffer.begin(id: "h1", newNoteID: "h1", package: &package, now: now) else {
+            return XCTFail("Expected NoteEditBuffer.begin to succeed")
+        }
+        let rawBody = try makeCFString("E2E popover note verification text exceeding fifteen bytes")
+        XCTAssertTrue(isBridgedCocoaString(rawBody as String))
+        XCTAssertTrue(buffer.queue(begun.token, body: rawBody as String))
+        XCTAssertTrue(buffer.flush(package: &package, now: ISO8601Clock.string()))
+        let storedBody = package.notes.notes.first?.body ?? ""
+        XCTAssertEqual(storedBody, rawBody as String)
+        XCTAssertFalse(isBridgedCocoaString(storedBody))
+    }
+    #endif
 }

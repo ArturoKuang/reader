@@ -107,7 +107,7 @@ public struct NoteEditBuffer: Sendable {
     @discardableResult
     public mutating func queue(_ token: NoteEditToken, body: String) -> Bool {
         guard edits[token] != nil else { return false }
-        edits[token]?.pending = body
+        edits[token]?.pending = body.nativeUTF8Copy
         return true
     }
 
@@ -170,7 +170,7 @@ public struct NoteEditBuffer: Sendable {
         edit.pending = nil
         defer { edits[token] = edit }
         guard let item = AnnotationIndex.resolve(id: edit.key, in: package) else { return false }
-        let text = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = pending.trimmingCharacters(in: .whitespacesAndNewlines).nativeUTF8Copy
         var noteID = item.note?.id
         if noteID == nil {
             guard let highlight = item.highlight, !AnnotationEdit.isBlankNote(text) else { return false }

@@ -1,14 +1,106 @@
 import Foundation
 
-/// Shared thread-safe ISO-8601 timestamp helper avoiding repeated formatter allocations.
+public extension String {
+    /// Materializes a Cocoa-bridged `NSString`/`CFString` into native Swift UTF-8 storage.
+    ///
+    /// On 64-bit Apple platforms, bridged `CFString`s longer than 15 UTF-8 bytes are stored
+    /// in Swift `String` with bit 62 set (`Builtin.BridgeObject`). When `/usr/bin/leaks`
+    /// scans untyped memory conservatively without Swift layout metadata, that tagged pointer
+    /// is not recognized as referencing the `CFString`, causing intermittent false-positive
+    /// leak reports. Decoding through UTF-8 produces an untagged native Swift buffer (or an
+    /// inline small string for <= 15 bytes) and drops the bridged `CFString` immediately.
+    var nativeUTF8Copy: String {
+        String(decoding: utf8, as: UTF8.self)
+    }
+}
+
+/// Lock-free UTC ISO-8601 timestamp helper producing native Swift UTF-8 strings with zero
+/// `CFString` / `ISO8601DateFormatter` allocations on the normal path.
 public enum ISO8601Clock {
-    private static let lock = NSLock()
-    private static let formatter = ISO8601DateFormatter()
+    private static let minFastInterval: TimeInterval = -62_167_219_200.0 // 0000-01-01T00:00:00Z
+    private static let maxFastInterval: TimeInterval = 253_402_300_799.0 // 9999-12-31T23:59:59Z
 
     public static func string(from date: Date = Date()) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return formatter.string(from: date)
+        format(date, fractionalSeconds: false)
+    }
+
+    public static func fractionalString(from date: Date = Date()) -> String {
+        format(date, fractionalSeconds: true)
+    }
+
+    private static func format(_ date: Date, fractionalSeconds: Bool) -> String {
+        let raw = date.timeIntervalSince1970
+        guard raw.isFinite, raw >= minFastInterval, raw < maxFastInterval else {
+            let fallback = ISO8601DateFormatter()
+            if fractionalSeconds {
+                fallback.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            }
+            return fallback.string(from: date).nativeUTF8Copy
+        }
+
+        var wholeSeconds = Int64(floor(raw))
+        var millis = 0
+        if fractionalSeconds {
+            millis = max(0, Int(((raw - Double(wholeSeconds)) * 1000.0).rounded()))
+            if millis >= 1000 {
+                millis -= 1000
+                wholeSeconds += 1
+            }
+        }
+
+        var days = wholeSeconds / 86_400
+        var secsOfDay = wholeSeconds % 86_400
+        if secsOfDay < 0 {
+            secsOfDay += 86_400
+            days -= 1
+        }
+
+        // Proleptic Gregorian civil_from_days (Howard Hinnant).
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        let y = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = Int(doy - (153 * mp + 2) / 5 + 1)
+        let month = Int(mp + (mp < 10 ? 3 : -9))
+        let year = Int(y + (month <= 2 ? 1 : 0))
+
+        let hour = Int(secsOfDay / 3_600)
+        let minute = Int((secsOfDay % 3_600) / 60)
+        let second = Int(secsOfDay % 60)
+
+        let zero: UInt8 = 48
+        var bytes: [UInt8] = [
+            zero + UInt8((year / 1_000) % 10),
+            zero + UInt8((year / 100) % 10),
+            zero + UInt8((year / 10) % 10),
+            zero + UInt8(year % 10),
+            45, // -
+            zero + UInt8(month / 10),
+            zero + UInt8(month % 10),
+            45, // -
+            zero + UInt8(day / 10),
+            zero + UInt8(day % 10),
+            84, // T
+            zero + UInt8(hour / 10),
+            zero + UInt8(hour % 10),
+            58, // :
+            zero + UInt8(minute / 10),
+            zero + UInt8(minute % 10),
+            58, // :
+            zero + UInt8(second / 10),
+            zero + UInt8(second % 10),
+        ]
+        if fractionalSeconds {
+            bytes.append(46) // .
+            bytes.append(zero + UInt8((millis / 100) % 10))
+            bytes.append(zero + UInt8((millis / 10) % 10))
+            bytes.append(zero + UInt8(millis % 10))
+        }
+        bytes.append(90) // Z
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 

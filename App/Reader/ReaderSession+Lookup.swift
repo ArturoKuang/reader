@@ -34,7 +34,7 @@ extension ReaderSession {
     }
 
     private func performLookUp(term: String, selection: SelectionContext, recordOccurrence: Bool, forceRefresh: Bool) {
-        let rawDefinition = ReaderDictionaryDefinition(term)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawDefinition = ReaderDictionaryDefinition(term)?.trimmingCharacters(in: .whitespacesAndNewlines).nativeUTF8Copy ?? ""
         let dictDefinition: String? = (rawDefinition.isEmpty || rawDefinition.hasPrefix("Error") || rawDefinition.contains("ReaderFailure"))
             ? nil
             : VocabularyFile.shortMeaning(rawDefinition)
