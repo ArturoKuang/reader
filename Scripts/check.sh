@@ -231,15 +231,17 @@ EOF
         RUN_RELEASE_GUARD=1 ;;
     esac
     case "$f" in
+      Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
       Packages/ReaderE2E/*|Packages/ReaderCore/*|Packages/ReaderTestSupport/*|Scripts/e2e.sh|Scripts/check.sh)
         RUN_E2E_UNIT_TESTS=1 ;;
     esac
     case "$f" in
+      Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
       Packages/ReaderBench/*|Packages/ReaderCore/*|Packages/ReaderTestSupport/*|Scripts/bench.sh|Scripts/perf.sh|Scripts/check.sh)
         RUN_BENCH_UNIT_TESTS=1 ;;
     esac
     case "$f" in
-      testdata/matrix.json|Scripts/matrix-plan.py) ;;
+      testdata/matrix.json|Scripts/matrix-plan.py|Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
       testdata/*)
         add app apptest
         [ "$HAS_E2E" = 1 ] && add e2e ;;

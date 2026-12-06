@@ -1,6 +1,6 @@
 name: Checks
 
-# Unified, diff-aware PR verification on the self-hosted Mac mini runner (testing spec §11 & §12).
+# Unified, diff-aware PR verification on the self-hosted Mac Studio runner (testing spec §11 & §12).
 # Runs Formal/Static gates (G0 static/ratchet, G1 TLA+ models & canaries, G3 anti-cheat guard)
 # alongside parallel fast checks (including G2 Swift/mobile formal harnesses), diff-selected
 # Xcode/GUI checks, and exclusive performance checks in ONE job so every PR uses one queue slot
@@ -19,14 +19,14 @@ concurrency:
 
 jobs:
   checks:
-    # Fork PRs are skipped here so untrusted code never executes on the self-hosted Mac mini.
+    # Fork PRs are skipped here so untrusted code never executes on the self-hosted Mac Studio.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, mac-studio]
     timeout-minutes: 30
     env:
       CI: "true"
       JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-      TLC_WORKERS: "4"
+      TLC_WORKERS: "6"
     steps:
       - name: 1. Checkout repository
         uses: actions/checkout@v4
@@ -108,7 +108,7 @@ jobs:
         run: python3 Scripts/ci/render-summary.py "$READER_CHECK_LOG_DIR" "PR Checks Summary"
 
       - name: Upload performance history
-        if: always()
+        if: always() && (steps.plan.outputs.run_bench == 'true' || steps.plan.outputs.run_perf == 'true')
         uses: actions/upload-artifact@v4
         with:
           name: perf-history
