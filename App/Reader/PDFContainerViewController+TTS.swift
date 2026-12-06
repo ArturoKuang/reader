@@ -16,17 +16,101 @@ extension PDFContainerViewController: TTSDocumentBridge {
 
     func buildTTSChapters(completion: @escaping ([TTSChapterPlan]) -> Void) {
         guard let document = pdfView.document else { return completion([]) }
-        // PDFKit text extraction stays on the main thread; only the planning moves off it.
-        let pages = (0..<document.pageCount).map {
-            TTSTextPlanner.PageSource(pageIndex: $0, text: document.page(at: $0)?.string ?? "")
+        // PDFKit text and margin geometry extraction stay on the main thread; only planning moves off it.
+        let pages = (0..<document.pageCount).map { index -> TTSTextPlanner.PageSource in
+            guard let page = document.page(at: index) else {
+                return TTSTextPlanner.PageSource(pageIndex: index, text: "")
+            }
+            let text = page.string ?? ""
+            let marginLines = Self.extractTTSMarginLines(on: page, text: text)
+            return TTSTextPlanner.PageSource(pageIndex: index, text: text, marginLines: marginLines)
         }
         let outline = session.outline.compactMap { row in
             row.page.map { TTSTextPlanner.OutlineBound(title: row.title, startPageIndex: $0 - 1) }
         }
+        let bookTitles = Self.ttsBookTitles(for: document, url: session.bookURL)
         DispatchQueue.global(qos: .userInitiated).async {
-            let plans = TTSTextPlanner.planPDF(pages: pages, outline: outline)
+            let plans = TTSTextPlanner.planPDF(pages: pages, outline: outline, bookTitles: bookTitles)
             DispatchQueue.main.async { completion(plans) }
         }
+    }
+
+    /// Collects candidate book titles from PDF metadata and the filename so running headers
+    /// matching the book title are skipped even in short excerpts.
+    static func ttsBookTitles(for document: PDFDocument, url: URL) -> [String] {
+        var titles: [String] = []
+        if let metaTitle = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String {
+            let trimmed = metaTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { titles.append(trimmed) }
+        }
+        let fileTitle = url.deletingPathExtension().lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fileTitle.isEmpty, !titles.contains(fileTitle) {
+            titles.append(fileTitle)
+        }
+        return titles
+    }
+
+    /// Extracts visual lines from the top and bottom margin bands of `page` in display-oriented
+    /// coordinates so `TTSPDFChromeFilter` can skip running headers, footers, and page numbers
+    /// while leaving body lines untouched and keeping UTF-16 locators aligned with `page.string`.
+    static func extractTTSMarginLines(on page: PDFPage, text: String) -> [TTSTextPlanner.PageLine] {
+        let utf16Length = (text as NSString).length
+        guard utf16Length > 0 else { return [] }
+        var cropBox = page.bounds(for: .cropBox)
+        if cropBox.isEmpty { cropBox = page.bounds(for: .mediaBox) }
+        let transform = page.transform(for: .cropBox)
+        let displayBox = cropBox.applying(transform)
+        guard displayBox.width > 1, displayBox.height > 1 else { return [] }
+
+        let inverse = transform.inverted()
+        let bandFraction = TTSPDFChromeFilter.extractionBandFraction
+        let bandHeight = displayBox.height * CGFloat(bandFraction)
+        let topBand = CGRect(x: displayBox.minX, y: displayBox.maxY - bandHeight, width: displayBox.width, height: bandHeight)
+        let bottomBand = CGRect(x: displayBox.minX, y: displayBox.minY, width: displayBox.width, height: bandHeight)
+
+        var lines: [TTSTextPlanner.PageLine] = []
+        var seenRanges = Set<TTSUTF16Range>()
+        let nsText = text as NSString
+        for band in [topBand, bottomBand] {
+            let pageRect = band.applying(inverse)
+            guard let selection = page.selection(for: pageRect) else { continue }
+            for line in selection.selectionsByLine() {
+                let rawBounds = line.bounds(for: page)
+                guard rawBounds.width > 0, rawBounds.height > 0 else { continue }
+                let displayBounds = rawBounds.applying(transform)
+                let minY = Double((displayBox.maxY - displayBounds.maxY) / displayBox.height)
+                let maxY = Double((displayBox.maxY - displayBounds.minY) / displayBox.height)
+                let height = Double(displayBounds.height / displayBox.height)
+                let midY = (minY + maxY) * 0.5
+                guard midY <= bandFraction || midY >= 1.0 - bandFraction else { continue }
+
+                let rangeCount = line.numberOfTextRanges(on: page)
+                var ranges: [TTSUTF16Range] = []
+                ranges.reserveCapacity(rangeCount)
+                for index in 0..<rangeCount {
+                    let nsRange = line.range(at: index, on: page)
+                    guard nsRange.location != NSNotFound, nsRange.location >= 0, nsRange.length > 0 else { continue }
+                    let end = min(nsRange.location + nsRange.length, utf16Length)
+                    guard end > nsRange.location else { continue }
+                    let range = TTSUTF16Range(location: nsRange.location, length: end - nsRange.location)
+                    if seenRanges.insert(range).inserted {
+                        ranges.append(range)
+                    }
+                }
+                guard !ranges.isEmpty else { continue }
+                let rawLineText = line.string ?? ranges.map { nsText.substring(with: $0.nsRange) }.joined(separator: " ")
+                let trimmed = rawLineText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                lines.append(TTSTextPlanner.PageLine(
+                    utf16Ranges: ranges,
+                    normalizedMinY: minY,
+                    normalizedMaxY: maxY,
+                    normalizedHeight: height,
+                    text: trimmed
+                ))
+            }
+        }
+        return lines
     }
 
     /// The first segment on the current page that is not above the top edge. A later page
