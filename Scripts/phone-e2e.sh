@@ -14,6 +14,8 @@
 #   --android-apk <path>          Debug Android APK to install (required unless already installed)
 #   --ios-app <path>              Debug iOS Simulator .app to install (required unless already installed)
 #   --out <dir>                   Report & JUnit output directory
+#   --metro-host <host:port>      Metro host for Android debug builds, re-sent after each
+#                                 clearState launch (default: $READER_METRO_HOST; unset = 10.0.2.2:8081)
 #   --dry-run                     Validate manifest, flows, and fake server without booting devices
 #   -h, --help                    Show this help
 #
@@ -33,9 +35,10 @@ ANDROID_AVDS="${READER_ANDROID_AVDS:-Reader_Phone_arm64,Reader_Tablet_arm64}"
 IOS_SIMS="${READER_IOS_SIMS:-iPhone 16,iPad Air 11-inch (M2)}"
 ANDROID_APK="${READER_ANDROID_APK:-}"
 IOS_APP="${READER_IOS_APP:-}"
+METRO_HOST="${READER_METRO_HOST:-}"
 OUT_DIR="${READER_CHECK_LOG_DIR:-/private/tmp/reader-phone-e2e}/phone-e2e-$(date +%Y%m%d-%H%M%S)"
 
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,6 +50,7 @@ while [ $# -gt 0 ]; do
     --android-apk) ANDROID_APK="${2:?missing value for --android-apk}"; shift 2 ;;
     --ios-app) IOS_APP="${2:?missing value for --ios-app}"; shift 2 ;;
     --out) OUT_DIR="${2:?missing value for --out}"; shift 2 ;;
+    --metro-host) METRO_HOST="${2:?missing value for --metro-host}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -198,10 +202,18 @@ run_maestro_suite_for_target() {
   local pair_url
   pair_url="$(mint_pair_url "$sync_base")"
 
+  # Android debug builds read METRO_HOST as the debug_http_host launch extra
+  # (plugins/withDebugMetroHost.js), so clearState does not lose the Metro host.
+  local -a metro_args=()
+  if [ "$plat" = android ] && [ -n "$METRO_HOST" ]; then
+    metro_args=(-e "METRO_HOST=$METRO_HOST")
+  fi
+
   echo "==> Running phone E2E flows on $plat ($label / $udid)"
   maestro --udid "$udid" test \
     --format junit --output "$target_out/smoke.xml" \
     -e "APP_ID=$app_id" \
+    ${metro_args[@]+"${metro_args[@]}"} \
     "$MAESTRO_DIR/highlight-smoke.yaml" \
     "$MAESTRO_DIR/notebook-smoke.yaml" \
     "$MAESTRO_DIR/sync-smoke.yaml" \
@@ -210,6 +222,7 @@ run_maestro_suite_for_target() {
   maestro --udid "$udid" test \
     --format junit --output "$target_out/pair.xml" \
     -e "APP_ID=$app_id" \
+    ${metro_args[@]+"${metro_args[@]}"} \
     -e "PAIR_URL=$pair_url" \
     "$MAESTRO_DIR/pair-qr-deeplink.yaml"
 
@@ -218,6 +231,7 @@ run_maestro_suite_for_target() {
     maestro --udid "$udid" test \
       --format junit --output "$target_out/corpus-${book_id}.xml" \
       -e "APP_ID=$app_id" \
+      ${metro_args[@]+"${metro_args[@]}"} \
       -e "BOOK_TITLE=$book_title" \
       -e "EXPECTED_POSITION=$expected_pos" \
       "$MAESTRO_DIR/corpus-open.yaml"
@@ -229,12 +243,14 @@ run_maestro_suite_for_target() {
   maestro --udid "$udid" test \
     --format junit --output "$target_out/offline-edit.xml" \
     -e "APP_ID=$app_id" \
+    ${metro_args[@]+"${metro_args[@]}"} \
     -e "OFFLINE_PHASE=edit" \
     "$MAESTRO_DIR/offline-edit-reconnect.yaml"
   curl -sf -X POST "http://127.0.0.1:${FAKE_PORT}/_admin/reset" >/dev/null
   maestro --udid "$udid" test \
     --format junit --output "$target_out/offline-reconnect.xml" \
     -e "APP_ID=$app_id" \
+    ${metro_args[@]+"${metro_args[@]}"} \
     -e "OFFLINE_PHASE=reconnect" \
     "$MAESTRO_DIR/offline-edit-reconnect.yaml"
 }

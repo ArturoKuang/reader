@@ -1,4 +1,5 @@
 import { progressRatio, type BookProgress } from "./progress";
+import type { BookUploadState } from "../sync/engine";
 import type { BookListItem, KnownBookFormat } from "../sync/wire";
 
 export type LibrarySource = "sample" | "synced" | "both";
@@ -32,6 +33,10 @@ export interface LibraryBook {
   page?: number;
   pageCount?: number;
   lastReadAt: number;
+  /** Added on this phone and not on the Mac mini yet. */
+  upload?: BookUploadState | null;
+  /** Listed by the Mac mini, but its file has not finished uploading from another device (spec §5.7). */
+  notReady?: boolean;
   testID?: string;
 }
 
@@ -47,6 +52,7 @@ export interface BuildLibraryInput {
   counts: Readonly<Record<string, LibraryCounts>>;
   progress: Readonly<Record<string, BookProgress | null | undefined>>;
   cachedSha: ReadonlySet<string>;
+  uploads?: Readonly<Record<string, BookUploadState>>;
 }
 
 /** Parses formats this phone can render; returns null for unknown future formats instead of misclassifying as PDF. */
@@ -100,6 +106,7 @@ function fromSample(
     page: progress?.page,
     pageCount: progress?.pageCount,
     lastReadAt: progress?.updatedAt ?? 0,
+    upload: null,
     testID: sample.testID,
   };
 }
@@ -130,12 +137,15 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook |
     page: progress?.page,
     pageCount: progress?.pageCount,
     lastReadAt: progress?.updatedAt ?? 0,
+    upload: input.uploads?.[id] ?? null,
+    notReady: !item.hasBlob && !item.files.some((file) => file.hasBlob),
   };
 }
 
 /**
  * Sample books always appear (and keep their Maestro testIDs). Synced books
- * that share a sample SHA are merged, not duplicated. Most recently read first.
+ * that share a sample SHA are merged, not duplicated. Books still uploading
+ * from this phone come first, then most recently read.
  */
 export function buildLibrary(input: BuildLibraryInput): LibraryBook[] {
   const used = new Set<string>();
@@ -158,6 +168,9 @@ export function buildLibrary(input: BuildLibraryInput): LibraryBook[] {
     if (mapped) books.push(mapped);
   }
   return books.sort((left, right) => {
+    const leftUpload = left.upload ? 1 : 0;
+    const rightUpload = right.upload ? 1 : 0;
+    if (leftUpload !== rightUpload) return rightUpload - leftUpload;
     if (right.lastReadAt !== left.lastReadAt) return right.lastReadAt - left.lastReadAt;
     const leftSample = left.source === "synced" ? 1 : 0;
     const rightSample = right.source === "synced" ? 1 : 0;
@@ -168,6 +181,10 @@ export function buildLibrary(input: BuildLibraryInput): LibraryBook[] {
 
 export function librarySubtitle(book: LibraryBook): string {
   const format = book.format.toUpperCase();
+  if (book.upload === "paused") return `${format} · On this phone only · Mac mini is full`;
+  if (book.upload === "queued") return `${format} · On this phone · uploads when you're connected`;
+  if (book.upload === "uploading") return `${format} · Adding to Mac mini…`;
+  if (book.upload === "failed") return `${format} · Upload failed`;
   if (book.waitingForSpace) return `${format} · Waiting for space`;
   const counts: string[] = [];
   if (book.progress !== null) counts.push(`${Math.round(book.progress * 100)}%`);
@@ -175,6 +192,7 @@ export function librarySubtitle(book: LibraryBook): string {
   counts.push(`${book.highlightCount} highlight${book.highlightCount === 1 ? "" : "s"}`);
   if (book.noteCount > 0) counts.push(`${book.noteCount} note${book.noteCount === 1 ? "" : "s"}`);
   counts.push(format);
+  if (book.source !== "sample" && !book.cached && book.notReady) return `On Mac mini · ${format} · Not ready yet`;
   if (book.source !== "sample" && !book.cached) {
     const size = book.size > 0 ? ` · ${formatSize(book.size)}` : "";
     return `On Mac mini · ${format}${size} · Tap to download`;

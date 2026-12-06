@@ -1,8 +1,6 @@
 # Shared subflow: open a book from the Library by testID (BOOK_ID) or title (BOOK_TITLE)
 # and wait for the reader surface and position label to be ready.
 appId: ${APP_ID}
-env:
-  APP_ID: com.reader
 ---
 - runFlow:
     when:

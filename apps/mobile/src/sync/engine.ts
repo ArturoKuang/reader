@@ -8,6 +8,7 @@ import { parsePairingUrl } from "./pairing";
 import { highlightToPayload, lookupToPayload, noteToPayload, positionToPayload, wordToPayload } from "./payload";
 import {
   emptyPersisted,
+  type LocalBook,
   type LocalRecord,
   type OutboxBatch,
   type OutboxChange,
@@ -23,7 +24,7 @@ import {
   PULL_INTERVAL_MS,
   type SyncStatus,
 } from "./status";
-import { SyncApiError, SyncNetworkError, type SyncTransport } from "./transport";
+import { SyncApiError, SyncNetworkError, UploadBusyError, type SyncTransport } from "./transport";
 import type {
   ChangeInput,
   ClientKind,
@@ -75,8 +76,12 @@ export interface EngineDeps {
   device: SyncDevice;
   session: EngineSession;
   pullLimit?: number;
+  /** Bytes of a book file kept on this phone (books added here). Null when it is gone. */
+  readBookFile?: (book: { sha256: string; format: string }) => Promise<Uint8Array | null>;
 }
 
+/** Upload progress of a book added on this phone. */
+export type BookUploadState = "queued" | "uploading" | "failed" | "paused";
 export interface LocalShelfPatch {
   deleteHighlights?: readonly string[];
   deleteNotes?: readonly string[];
@@ -163,12 +168,19 @@ export class SyncEngine {
   private flushTimer: TimerHandle | null = null;
   private positionTimer: TimerHandle | null = null;
   private readonly pausedBytes = new Map<string, Uint8Array>();
+  private uploading: string | null = null;
+  private readonly uploadErrors = new Map<string, string>();
   private loaded = false;
   private loadPromise: Promise<void> | null = null;
   private preLoadOps: { bookId: string; book: RegisterBookRequest; patch: LocalShelfPatch }[] = [];
   private persistChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: EngineDeps) {}
+
+  private get uploads(): string[] {
+    if (!Array.isArray(this.state.uploads)) this.state.uploads = [];
+    return this.state.uploads;
+  }
 
   /** Origin currently in use. Null until a QR has been redeemed or restored. */
   origin(): string | null {
@@ -317,12 +329,12 @@ export class SyncEngine {
    * Upload a book file. HTTP 507 disk_full or quota_exceeded pauses that book
    * and does not retry. Record push, pull, and register keep running.
    */
-  async uploadBook(bookId: string, bytes: Uint8Array): Promise<"uploaded" | "paused"> {
+  async uploadBook(bookId: string, bytes: Uint8Array, offset = 0): Promise<"uploaded" | "paused"> {
     const book = this.state.books.find((item) => item.bookId === bookId);
     if (!book) throw new SyncApiError(400, "unknown_book", `missing local book ${bookId}`);
     this.pausedBytes.set(bookId, bytes);
     try {
-      await this.deps.transport.uploadBlob(book.sha256, bytes);
+      await this.deps.transport.uploadBlob(book.sha256, bytes, offset);
     } catch (error) {
       if (!isStorageFull(error)) throw error;
       this.state.storageFull = true;
@@ -372,7 +384,7 @@ export class SyncEngine {
             this.clearPaused(bookId);
           }
         } catch (error) {
-          if (isRetryable(error)) continue;
+          if (isRetryable(error) || error instanceof UploadBusyError) continue;
           throw error;
         }
         continue;
@@ -385,7 +397,7 @@ export class SyncEngine {
           this.state.storageFull = true;
           continue;
         }
-        if (isRetryable(error)) continue;
+        if (isRetryable(error) || error instanceof UploadBusyError) continue;
         throw error;
       }
     }
@@ -422,6 +434,8 @@ export class SyncEngine {
       };
       this.state.books.push(book);
     } else {
+      // A new file for a known docId (an edited copy) must be registered so the server attaches it (spec §3.3).
+      if (book.sha256 !== input.sha256) book.registeredForServerId = null;
       book.sha256 = input.sha256;
       book.size = input.size;
       book.format = input.format;
@@ -430,6 +444,40 @@ export class SyncEngine {
       book.filename = input.filename;
     }
     return book.bookId;
+  }
+
+  /**
+   * A file added on this phone. The same SHA-256 already in the library is that
+   * book (nothing queued). Otherwise the book is tracked and queued for
+   * register + blob upload; the queue is persisted and keyed by book, so a
+   * restart or a retry never makes a second book.
+   */
+  async importBook(input: RegisterBookRequest): Promise<{ bookId: string; existing: boolean }> {
+    const known = this.bookIdForSha(input.sha256);
+    if (known) return { bookId: known, existing: true };
+    const bookId = await this.trackBook(input);
+    if (!this.uploads.includes(bookId)) this.uploads.push(bookId);
+    this.uploadErrors.delete(bookId);
+    await this.persist();
+    this.emit();
+    this.armFlushSoon();
+    return { bookId, existing: false };
+  }
+
+  /** Null once the book is on the server (or was never added here). */
+  uploadState(bookId: string): BookUploadState | null {
+    if (!this.uploads.includes(bookId)) return null;
+    if (this.uploading === bookId) return "uploading";
+    if (this.state.pausedBookIds.includes(bookId)) return "paused";
+    if (this.uploadErrors.has(bookId)) return "failed";
+    return "queued";
+  }
+
+  private bookIdForSha(sha256: string): string | null {
+    const local = this.state.books.find((book) => book.sha256 === sha256);
+    if (local) return local.bookId;
+    const listed = this.listed.find((item) => item.sha256 === sha256 || item.files.some((file) => file.sha256 === sha256));
+    return listed?.bookId ?? null;
   }
 
   async trackBook(input: RegisterBookRequest): Promise<string> {
@@ -547,9 +595,17 @@ export class SyncEngine {
   }
 
 
+  /** Server book list, plus books added here that the list does not show yet. */
   listedBooks(): BookListItem[] {
-    if (this.listed.length > 0) return clone(this.listed);
-    return this.state.books.map((book) => localBookToListItem(book));
+    if (this.listed.length === 0) return this.state.books.map((book) => localBookToListItem(book));
+    const listed = clone(this.listed);
+    for (const bookId of this.uploads) {
+      const book = this.state.books.find((item) => item.bookId === bookId);
+      if (book && !listed.some((item) => item.bookId === bookId || item.sha256 === book.sha256)) {
+        listed.push(localBookToListItem(book));
+      }
+    }
+    return listed;
   }
 
   latestPosition(bookId: string): StoredPosition | null {
@@ -667,6 +723,8 @@ export class SyncEngine {
         if (!page.hasMore || !progressed) break;
       }
       this.clearFailure();
+      // clearFailure cancels the backoff retry; queued uploads go out now that the server answers.
+      if (this.uploads.some((bookId) => !this.uploadErrors.has(bookId))) this.armFlushSoon();
       await this.refreshLibraryQuiet();
     } catch (error) {
       this.noteFailure(error);
@@ -682,7 +740,7 @@ export class SyncEngine {
       if ((this.state.pending?.changes.length ?? 0) > 0 && !this.state.inflight) return this.flush();
       return;
     }
-    this.flushing = this.flushOnce().finally(() => {
+    this.flushing = this.flushUploads().then(() => this.flushOnce()).finally(() => {
       this.flushing = null;
     });
     await this.flushing;
@@ -716,6 +774,8 @@ export class SyncEngine {
     const batch = this.state.inflight;
     if (!batch || batch.changes.length === 0) return;
     if (!this.deps.session.credential || !this.deps.session.baseUrl) return;
+    // Records for a book still uploading from this phone wait, so the book is never registered before its file.
+    if (batch.changes.some((change) => this.uploads.includes(change.bookId) && !this.uploadErrors.has(change.bookId))) return;
     let inFlight = false;
     try {
       await this.registerBooks(batch);
@@ -823,30 +883,83 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * Upload the blob first (HEAD, then resume from Upload-Offset), then register, so the Mac never
+   * lists a phone-added book without its file. One book at a time; the queue is persisted.
+   */
+  private async flushUploads(): Promise<void> {
+    if (this.uploads.length === 0 || !this.isPaired()) return;
+    let uploaded = false;
+    for (const queuedId of [...this.uploads]) {
+      const book = this.state.books.find((item) => item.bookId === queuedId);
+      if (!book) {
+        this.state.uploads = this.uploads.filter((id) => id !== queuedId);
+        continue;
+      }
+      if (this.state.pausedBookIds.includes(book.bookId)) continue;
+      this.uploading = book.bookId;
+      this.emit();
+      try {
+        const head = await this.deps.transport.headBlob(book.sha256);
+        if (!head.complete) {
+          const bytes = (await this.deps.readBookFile?.(book)) ?? null;
+          if (!bytes) throw new SyncApiError(404, "not_found", "The book file is no longer on this phone.");
+          if ((await this.uploadBook(book.bookId, bytes, head.offset)) === "paused") continue;
+        }
+        await this.registerBook(book);
+        this.state.uploads = this.uploads.filter((id) => id !== book.bookId);
+        this.uploadErrors.delete(book.bookId);
+        uploaded = true;
+        if (!this.state.inflight && (this.state.pending?.changes.length ?? 0) === 0) this.clearFailure();
+        await this.persist();
+      } catch (error) {
+        // Another upload holds the server's lock: stay queued without an error; the next sync retries.
+        if (error instanceof UploadBusyError) continue;
+        this.noteFailure(error);
+        if (isRetryable(error)) {
+          // Offline or the server is down: stays queued and retries with backoff.
+          this.scheduleBackoff();
+          break;
+        }
+        this.uploadErrors.set(book.bookId, error instanceof Error ? error.message : String(error));
+      } finally {
+        this.uploading = null;
+        this.emit();
+      }
+    }
+    // The book leaves the upload queue, so the library needs the server's record for it.
+    if (uploaded) await this.refreshLibraryQuiet();
+  }
+
   private async registerBooks(batch: OutboxBatch): Promise<void> {
     const bookIds = [...new Set(batch.changes.map((change) => change.bookId))];
     for (const bookId of bookIds) {
       const book = this.state.books.find((item) => item.bookId === bookId);
       if (!book) throw new SyncApiError(400, "unknown_book", `missing local book ${bookId}`);
-      if (book.registeredForServerId === this.state.serverId) continue;
-      const response = await this.deps.transport.registerBook({
-        sha256: book.sha256,
-        size: book.size,
-        format: book.format,
-        docId: book.docId,
-        title: book.title,
-        filename: book.filename,
-      });
-      if (response.bookId !== book.bookId) this.adoptBookId(book.bookId, response.bookId);
-      const current = this.state.books.find((item) => item.bookId === response.bookId);
-      if (current) current.registeredForServerId = this.state.serverId;
-      await this.persist();
+      await this.registerBook(book);
     }
+  }
+
+  private async registerBook(book: LocalBook): Promise<void> {
+    if (book.registeredForServerId === this.state.serverId) return;
+    const response = await this.deps.transport.registerBook({
+      sha256: book.sha256,
+      size: book.size,
+      format: book.format,
+      docId: book.docId,
+      title: book.title,
+      filename: book.filename,
+    });
+    if (response.bookId !== book.bookId) this.adoptBookId(book.bookId, response.bookId);
+    const current = this.state.books.find((item) => item.bookId === response.bookId);
+    if (current) current.registeredForServerId = this.state.serverId;
+    await this.persist();
   }
 
   private adoptBookId(from: string, to: string): void {
     const book = this.state.books.find((item) => item.bookId === from);
     if (book) book.bookId = to;
+    this.state.uploads = [...new Set(this.uploads.map((id) => (id === from ? to : id)))];
     for (const record of this.state.records) if (record.bookId === from) record.bookId = to;
     this.rebuildRecordIndex();
     for (const position of this.state.positions) if (position.bookId === from) position.bookId = to;

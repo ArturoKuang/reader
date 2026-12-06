@@ -263,8 +263,13 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
         />,
       ),
     );
+    // BookReader awaits several promises before it calls loadBase64, so one
+    // microtask is not enough to observe a reload. Drain the macrotask queue
+    // repeatedly; without the fix secondLoad is called inside this window.
     await act(async () => {
-      await Promise.resolve();
+      for (let i = 0; i < 25; i += 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
     });
     expect(secondLoad).not.toHaveBeenCalled();
     expect(firstLoad).toHaveBeenCalledTimes(1);
@@ -272,8 +277,10 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
     await act(async () => {
       urlHandler?.({ url: "readersync://test/select?quote=Ishmael&occurrence=1" });
     });
+    await waitFor(() =>
+      expect(injectedScripts.some((script) => script.includes("select-quote"))).toBe(true),
+    );
     const selectScript = injectedScripts.find((script) => script.includes("select-quote"));
-    expect(selectScript).toBeDefined();
     expect(selectScript).toContain("Ishmael");
 
     await rendered.unmount();

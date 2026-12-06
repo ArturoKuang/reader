@@ -1,0 +1,21 @@
+# Shared subflow: open a readersync:// deep link in the app under test.
+# iOS shows a system "Open in “Reader”?" prompt for custom schemes opened by
+# the simulator; tap Open when it appears. Android has no prompt.
+# Required env: LINK
+appId: ${APP_ID}
+---
+- openLink:
+    link: ${LINK}
+    autoVerify: false
+    browser: false
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - extendedWaitUntil:
+          visible: "Open"
+          timeout: 3000
+          optional: true
+      - tapOn:
+          text: "Open"
+          optional: true

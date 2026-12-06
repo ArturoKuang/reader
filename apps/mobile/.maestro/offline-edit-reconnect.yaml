@@ -6,7 +6,6 @@ tags:
   - full
   - sync
 env:
-  APP_ID: com.reader
   BOOK_TITLE: pdf-text-10p
   OFFLINE_QUOTE: brown%20fox
   OFFLINE_NOTE: "Edited offline on phone"

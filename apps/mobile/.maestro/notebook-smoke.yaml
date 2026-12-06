@@ -1,5 +1,5 @@
 # Notebook smoke for Reader QA.
-# Android application id: com.reader
+# App id comes from the runner: -e APP_ID=com.reader (Android) or com.reader.Reader (iOS).
 #
 # Opens the per-book notebook from the Reader top bar.
 # Selectors: library-pdf, reader-surface, reader-notebook, notebook-screen,
@@ -8,8 +8,6 @@ appId: ${APP_ID}
 tags:
   - smoke
   - full
-env:
-  APP_ID: com.reader
 ---
 - launchApp
 - assertVisible:
