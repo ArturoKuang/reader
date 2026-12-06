@@ -123,8 +123,10 @@ fi
 echo "==> Toolchain verified: $TLA_JAR (sha256=${ACTUAL_SHA:0:12}...) with $JAVA_BIN"
 
 SCRATCH_META="$(mktemp -d "${META_BASE%/}/tlc-reader-XXXXXX")"
+G0_LOG=""
 cleanup() {
   rm -rf "$SCRATCH_META"
+  [[ -n "${G0_LOG:-}" ]] && rm -f "$G0_LOG"
 }
 trap cleanup EXIT
 
@@ -135,18 +137,34 @@ G1_RESULTS_JSON="$REPORT_DIR/.g1-results.json"
 G2_STATUS_FILE="$REPORT_DIR/.g2-status"
 G2_DETAIL_FILE="$REPORT_DIR/.g2-detail"
 
-# G0: Static Analysis & Code Quality Ratchet
+# G0 & G1: When running both stages together (e.g., PR checks), overlap read-only G0 static
+# analysis with G1 TLA+/TLC model checking since they share zero mutable state.
+OVERLAP_G0_G1=0
+if [[ -z "$ONLY_STAGE" && "$SKIP_STATIC" -eq 0 ]]; then
+  OVERLAP_G0_G1=1
+fi
+
 G0_STATUS="skipped"
+G0_PID=""
+G0_LOG=""
 if want_stage g0; then
   if [[ "$SKIP_STATIC" -eq 0 ]]; then
-    if "$ROOT/Scripts/static-analysis.sh"; then
-      G0_STATUS="pass"
+    if [[ "$OVERLAP_G0_G1" -eq 1 ]]; then
+      G0_LOG="$(mktemp "${TMPDIR:-/tmp}/reader-g0.XXXXXX")"
+      "$ROOT/Scripts/static-analysis.sh" >"$G0_LOG" 2>&1 &
+      G0_PID=$!
     else
-      G0_STATUS="fail"
-      OVERALL_FAIL=1
+      if "$ROOT/Scripts/static-analysis.sh"; then
+        G0_STATUS="pass"
+      else
+        G0_STATUS="fail"
+        OVERALL_FAIL=1
+      fi
+      printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
     fi
+  else
+    printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
   fi
-  printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
 elif [[ -f "$G0_STATUS_FILE" ]]; then
   G0_STATUS="$(cat "$G0_STATUS_FILE")"
 fi
@@ -184,10 +202,10 @@ if single_model:
         print(f"FAIL: unknown model {single_model!r}", file=sys.stderr)
         sys.exit(2)
 
-# Run independent TLC model + canary JVM invocations concurrently in standard mode
-# (capped so total TLC threads fit comfortably within host cores and RAM).
+# Run independent TLC model + canary JVM invocations concurrently in standard mode.
+# Smaller models and canaries finish in ~1s, freeing cores for the largest model (ReaderClientSync).
 parallel_jobs = 1 if mode == "deep" else min(len(models) * 2, max(1, int(os.environ.get("TLC_PARALLEL_JOBS", "6"))))
-per_tlc_workers = str(max(1, int(workers) // 2)) if parallel_jobs > 1 else str(workers)
+per_tlc_workers = str(max(2, int(workers))) if mode == "standard" else str(workers)
 per_tlc_xmx = "1g" if (parallel_jobs > 1 and mode == "standard") else tlc_xmx
 
 def run_tlc(spec_rel, cfg_rel, tag):
@@ -314,6 +332,18 @@ PY
   printf '%s' "$G1_STATUS" > "$G1_STATUS_FILE"
 elif [[ -f "$G1_STATUS_FILE" ]]; then
   G1_STATUS="$(cat "$G1_STATUS_FILE")"
+fi
+
+if [[ -n "$G0_PID" ]]; then
+  if wait "$G0_PID"; then
+    G0_STATUS="pass"
+  else
+    G0_STATUS="fail"
+    OVERALL_FAIL=1
+  fi
+  cat "$G0_LOG"
+  rm -f "$G0_LOG"
+  printf '%s' "$G0_STATUS" > "$G0_STATUS_FILE"
 fi
 
 # G2: Swift & Mobile TypeScript Formal Harnesses
