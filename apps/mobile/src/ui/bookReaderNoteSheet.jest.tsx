@@ -174,7 +174,7 @@ const book: LibraryBook = {
   fingerprint: "sha256:sample",
   sha256: "aa".repeat(32),
   size: 1024,
-  filename: "ishmael.pdf",
+  filename: "ishmael-pdf.pdf",
   source: "sample",
   cached: true,
   waitingForSpace: false,
