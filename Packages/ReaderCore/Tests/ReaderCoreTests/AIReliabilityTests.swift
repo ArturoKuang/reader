@@ -125,6 +125,30 @@ final class AIReliabilityTests: XCTestCase {
         XCTAssertEqual(e3, [.textDelta(" on variation (p. 12).")])
     }
 
+    func testAgyStreamParserEmitsToolPhasesAndIncrementalTextWithoutSpuriousNewlines() {
+        let parser = CLIStreamParser(provider: .agyCLI)
+        let toolChunk = #"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/tmp/ws/book.txt"}}}}"# + "\n"
+        let delta1 = #"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hel"}}"# + "\n"
+        let delta2 = #"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"lo world"}}"# + "\n"
+        let resultChunk = #"{"event":"result","result":{"status":"SUCCESS","response":"Hello world (p. 4)."}}"# + "\n"
+
+        XCTAssertEqual(parser.feed(toolChunk), [.phase("Reading book.txt…")])
+        XCTAssertEqual(parser.feed(delta1), [.textDelta("Hel")])
+        XCTAssertEqual(parser.feed(delta2), [.textDelta("lo world")])
+        XCTAssertEqual(parser.feed(resultChunk), [.textDelta(" (p. 4).")])
+    }
+
+    func testAgyAuthErrorDiagnosticProvidesAgyLoginCommand() {
+        let diagnostic = AIErrorDiagnostic.classifyCLI(
+            provider: .agyCLI,
+            exitCode: 1,
+            stdout: "",
+            stderr: "Error: authentication required. Run agy interactively to sign in."
+        )
+        XCTAssertEqual(diagnostic.kind, .authExpired(provider: .agyCLI, loginCommand: "agy"))
+        XCTAssertEqual(diagnostic.copyableCommand, "agy")
+    }
+
     func testMultiTurnPromptAssemblyAndCLIWorkspaceIncludeHistory() throws {
         let book = BookText(title: "Origin", pages: [BookPage(marker: "p. 1", text: "Variation under nature.", page: 1)])
         let history = [
@@ -169,9 +193,9 @@ final class AIReliabilityTests: XCTestCase {
 
         let router = FastLookupRouter()
         let candidates = router.candidates(
+            agyPath: nil,
             claudePath: "/fake/claude",
             codexPath: "/fake/codex",
-            geminiPath: nil,
             codexSolModel: "gpt-6.2-sol"
         )
         let outcome = try router.lookupWithMetadata(
@@ -187,11 +211,11 @@ final class AIReliabilityTests: XCTestCase {
         XCTAssertEqual(outcome.fallbackFrom, "Sonnet · low effort")
         XCTAssertEqual(outcome.result.definition, "A swift fallback.")
 
-        let snapBefore = router.snapshot(claudePath: "/fake/claude", codexPath: "/fake/codex", geminiPath: nil, codexSolModel: "gpt-6.2-sol")
+        let snapBefore = router.snapshot(agyPath: nil, claudePath: "/fake/claude", codexPath: "/fake/codex", codexSolModel: "gpt-6.2-sol")
         XCTAssertNotNil(snapBefore.first(where: { $0.provider == .claudeCLI })?.cooldownUntil)
 
         router.resetCooldowns()
-        let snapAfter = router.snapshot(claudePath: "/fake/claude", codexPath: "/fake/codex", geminiPath: nil, codexSolModel: "gpt-6.2-sol")
+        let snapAfter = router.snapshot(agyPath: nil, claudePath: "/fake/claude", codexPath: "/fake/codex", codexSolModel: "gpt-6.2-sol")
         XCTAssertNil(snapAfter.first(where: { $0.provider == .claudeCLI })?.cooldownUntil)
     }
 

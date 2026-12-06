@@ -636,24 +636,24 @@ public struct MarkEntry: Equatable, Sendable, Identifiable {
 }
 
 public enum ProviderID: String, Codable, Equatable, Sendable, CaseIterable {
-    case openai
-    case anthropic
+    case agyCLI
     case claudeCLI
     case codexCLI
-    case geminiCLI
+    case openai
+    case anthropic
 
     public var label: String {
         switch self {
-        case .openai: return "ChatGPT"
-        case .anthropic: return "Claude"
+        case .agyCLI: return "Agy"
         case .claudeCLI: return "Claude Code"
         case .codexCLI: return "Codex"
-        case .geminiCLI: return "Gemini CLI"
+        case .openai: return "ChatGPT"
+        case .anthropic: return "Claude"
         }
     }
 
     public var isCLI: Bool {
-        self == .claudeCLI || self == .codexCLI || self == .geminiCLI
+        self == .agyCLI || self == .claudeCLI || self == .codexCLI
     }
 }
 
@@ -661,11 +661,12 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var defaultProvider: ProviderID
     public var openAIModel: String
     public var anthropicModel: String
+    public var agyModel: String
     public var openAIContextTokens: Int
     public var anthropicContextTokens: Int
+    public var agyCLIPath: String?
     public var claudeCLIPath: String?
     public var codexCLIPath: String?
-    public var geminiCLIPath: String?
     public var fastLookupEnabled: Bool
     public var lookupUsesDefault: Bool
     public var lookupProvider: ProviderID
@@ -679,17 +680,18 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var ttsVoiceIdentifier: String?
 
     public init(
-        defaultProvider: ProviderID = .openai,
+        defaultProvider: ProviderID = .agyCLI,
         openAIModel: String = "gpt-4.1",
         anthropicModel: String = "claude-sonnet-4-5",
+        agyModel: String = AgyCommand.defaultModel,
         openAIContextTokens: Int = 1_047_576,
         anthropicContextTokens: Int = 200_000,
+        agyCLIPath: String? = nil,
         claudeCLIPath: String? = nil,
         codexCLIPath: String? = nil,
-        geminiCLIPath: String? = nil,
         fastLookupEnabled: Bool = true,
         lookupUsesDefault: Bool = true,
-        lookupProvider: ProviderID = .openai,
+        lookupProvider: ProviderID = .agyCLI,
         suggestedNotes: Bool = false,
         showSelectionBar: Bool = true,
         ttsRateMultiplier: Double = 1.0,
@@ -698,11 +700,12 @@ public struct AISettings: Codable, Equatable, Sendable {
         self.defaultProvider = defaultProvider
         self.openAIModel = openAIModel
         self.anthropicModel = anthropicModel
+        self.agyModel = agyModel
         self.openAIContextTokens = openAIContextTokens
         self.anthropicContextTokens = anthropicContextTokens
+        self.agyCLIPath = agyCLIPath
         self.claudeCLIPath = claudeCLIPath
         self.codexCLIPath = codexCLIPath
-        self.geminiCLIPath = geminiCLIPath
         self.fastLookupEnabled = fastLookupEnabled
         self.lookupUsesDefault = lookupUsesDefault
         self.lookupProvider = lookupProvider
@@ -713,25 +716,34 @@ public struct AISettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case defaultProvider, openAIModel, anthropicModel, openAIContextTokens, anthropicContextTokens
-        case claudeCLIPath, codexCLIPath, geminiCLIPath, fastLookupEnabled
+        case defaultProvider, openAIModel, anthropicModel, agyModel, openAIContextTokens, anthropicContextTokens
+        case agyCLIPath, claudeCLIPath, codexCLIPath, fastLookupEnabled
         case lookupUsesDefault, lookupProvider, suggestedNotes, showSelectionBar
         case ttsRateMultiplier, ttsVoiceIdentifier
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        defaultProvider = try container.decodeIfPresent(ProviderID.self, forKey: .defaultProvider) ?? .openai
+        if let rawDefault = try container.decodeIfPresent(String.self, forKey: .defaultProvider) {
+            defaultProvider = ProviderID(rawValue: rawDefault) ?? .agyCLI
+        } else {
+            defaultProvider = .agyCLI
+        }
         openAIModel = try container.decodeIfPresent(String.self, forKey: .openAIModel) ?? "gpt-4.1"
         anthropicModel = try container.decodeIfPresent(String.self, forKey: .anthropicModel) ?? "claude-sonnet-4-5"
+        agyModel = try container.decodeIfPresent(String.self, forKey: .agyModel) ?? AgyCommand.defaultModel
         openAIContextTokens = try container.decodeIfPresent(Int.self, forKey: .openAIContextTokens) ?? 1_047_576
         anthropicContextTokens = try container.decodeIfPresent(Int.self, forKey: .anthropicContextTokens) ?? 200_000
+        agyCLIPath = try container.decodeIfPresent(String.self, forKey: .agyCLIPath)
         claudeCLIPath = try container.decodeIfPresent(String.self, forKey: .claudeCLIPath)
         codexCLIPath = try container.decodeIfPresent(String.self, forKey: .codexCLIPath)
-        geminiCLIPath = try container.decodeIfPresent(String.self, forKey: .geminiCLIPath)
         fastLookupEnabled = try container.decodeIfPresent(Bool.self, forKey: .fastLookupEnabled) ?? true
         lookupUsesDefault = try container.decodeIfPresent(Bool.self, forKey: .lookupUsesDefault) ?? true
-        lookupProvider = try container.decodeIfPresent(ProviderID.self, forKey: .lookupProvider) ?? .openai
+        if let rawLookup = try container.decodeIfPresent(String.self, forKey: .lookupProvider) {
+            lookupProvider = ProviderID(rawValue: rawLookup) ?? .agyCLI
+        } else {
+            lookupProvider = .agyCLI
+        }
         suggestedNotes = try container.decodeIfPresent(Bool.self, forKey: .suggestedNotes) ?? false
         showSelectionBar = try container.decodeIfPresent(Bool.self, forKey: .showSelectionBar) ?? true
         ttsRateMultiplier = try container.decodeIfPresent(Double.self, forKey: .ttsRateMultiplier) ?? 1.0
@@ -743,11 +755,12 @@ public struct AISettings: Codable, Equatable, Sendable {
         try container.encode(defaultProvider, forKey: .defaultProvider)
         try container.encode(openAIModel, forKey: .openAIModel)
         try container.encode(anthropicModel, forKey: .anthropicModel)
+        try container.encode(agyModel, forKey: .agyModel)
         try container.encode(openAIContextTokens, forKey: .openAIContextTokens)
         try container.encode(anthropicContextTokens, forKey: .anthropicContextTokens)
+        try container.encodeIfPresent(agyCLIPath, forKey: .agyCLIPath)
         try container.encodeIfPresent(claudeCLIPath, forKey: .claudeCLIPath)
         try container.encodeIfPresent(codexCLIPath, forKey: .codexCLIPath)
-        try container.encodeIfPresent(geminiCLIPath, forKey: .geminiCLIPath)
         try container.encode(fastLookupEnabled, forKey: .fastLookupEnabled)
         try container.encode(lookupUsesDefault, forKey: .lookupUsesDefault)
         try container.encode(lookupProvider, forKey: .lookupProvider)
@@ -763,7 +776,7 @@ public struct AISettings: Codable, Equatable, Sendable {
         switch provider {
         case .openai: return openAIContextTokens
         case .anthropic: return anthropicContextTokens
-        case .claudeCLI, .codexCLI, .geminiCLI: return Int.max
+        case .agyCLI, .claudeCLI, .codexCLI: return Int.max
         }
     }
 
@@ -771,7 +784,8 @@ public struct AISettings: Codable, Equatable, Sendable {
         switch provider {
         case .openai: return openAIModel
         case .anthropic: return anthropicModel
-        case .claudeCLI, .codexCLI, .geminiCLI: return nil
+        case .agyCLI: return agyModel.isEmpty ? nil : agyModel
+        case .claudeCLI, .codexCLI: return nil
         }
     }
 }

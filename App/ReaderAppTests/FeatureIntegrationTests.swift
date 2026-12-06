@@ -20,7 +20,7 @@ final class FeatureIntegrationTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    // MARK: - AI with Fakes (OpenAI, Anthropic, Claude CLI, Codex CLI)
+    // MARK: - AI with Fakes (Agy CLI, OpenAI, Anthropic, Claude CLI, Codex CLI)
 
     func testAIQuestionFlowWithHTTPAndCLIFakes() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
@@ -39,6 +39,7 @@ final class FeatureIntegrationTests: XCTestCase {
         _ = try env.secrets.update(account: "anthropic", secret: "fake-anthropic-key-for-tests")
 
         var settings = env.settings.load()
+        settings.agyCLIPath = "/fake/bin/agy"
         settings.claudeCLIPath = "/fake/bin/claude"
         settings.codexCLIPath = "/fake/bin/codex"
         settings.openAIModel = "gpt-4o-mini"
@@ -64,6 +65,27 @@ final class FeatureIntegrationTests: XCTestCase {
             rects: [],
             ttsStart: nil
         )
+
+        // 0. Agy CLI fake (default provider)
+        fakeCLI.reset()
+        let agyAnswer = "Agy CLI scripted response for \(quote.quote)."
+        fakeCLI.enqueueAgy(text: agyAnswer)
+        session.selection = selection
+        XCTAssertEqual(session.provider, .agyCLI)
+        session.ask(purpose: .ask("Explain via Agy CLI."))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !session.asking }, "Agy CLI ask timed out")
+        XCTAssertEqual(session.answer, agyAnswer)
+        XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
+        let agyInv = try XCTUnwrap(fakeCLI.recordedInvocations.first)
+        XCTAssertEqual(agyInv.executable, "/fake/bin/agy")
+        XCTAssertTrue(agyInv.arguments.contains("--print"))
+        XCTAssertTrue(agyInv.arguments.contains("--output-format"))
+        XCTAssertTrue(agyInv.arguments.contains("stream-json"))
+        XCTAssertTrue(agyInv.arguments.contains("--disable-slash-commands"))
+        XCTAssertTrue(agyInv.arguments.contains("--settings"))
+        XCTAssertTrue(agyInv.arguments.contains("--model"))
+        XCTAssertTrue(agyInv.arguments.contains("gemini-4-neon"))
+        XCTAssertFalse(agyInv.arguments.contains("--dangerously-skip-permissions"))
 
         // 1. OpenAI HTTP fake
         fakeHTTP.reset()
@@ -451,6 +473,7 @@ final class FeatureIntegrationTests: XCTestCase {
         let fakeCLI = try XCTUnwrap(env.fakeCommandRunner)
         _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
         var settings = env.settings.load()
+        settings.agyCLIPath = "/fake/bin/agy"
         settings.claudeCLIPath = "/fake/bin/claude"
         settings.codexCLIPath = "/fake/bin/codex"
         settings.defaultProvider = .openai

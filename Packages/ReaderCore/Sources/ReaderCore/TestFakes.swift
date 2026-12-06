@@ -197,7 +197,7 @@ public final class FakeAITransport: HTTPTransport, @unchecked Sendable {
 }
 
 /// Test-mode `CommandRunning` that records every `CLIInvocation` (executable + argv) and returns
-/// scripted output without spawning `claude`, `codex`, `gemini`, or any subprocess.
+/// scripted output without spawning `agy`, `claude`, `codex`, or any subprocess.
 public final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
     public typealias CommandHandler = @Sendable (CLIInvocation, TimeInterval, (String) -> Void) throws -> CommandResult
 
@@ -261,6 +261,18 @@ public final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
             timedOut: timedOut,
             cancelled: cancelled
         ))
+    }
+
+    /// Enqueues an Agy stream-json result line carrying `text` (and optional `conversationID`).
+    public func enqueueAgy(text: String, conversationID: String? = nil) {
+        let resultObj: [String: Any] = [
+            "conversation_id": conversationID ?? "",
+            "status": "SUCCESS",
+            "response": text,
+        ]
+        let obj: [String: Any] = ["event": "result", "result": resultObj]
+        let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data()
+        enqueue(stdout: String(decoding: data, as: UTF8.self) + "\n")
     }
 
     /// Enqueues a Claude Code stream-json result line carrying `text` (and optional `sessionID`).

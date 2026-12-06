@@ -27,7 +27,7 @@ struct AISettingsTab: View {
                     ForEach(ProviderID.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .accessibilityIdentifier(AccessibilityID.settingsDefaultProviderPicker)
-                Text("Installed CLIs (Claude Code, Codex, Gemini CLI) are detected automatically and run read-only.")
+                Text("Installed CLIs (Agy, Claude Code, Codex) are detected automatically and run read-only.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -61,11 +61,13 @@ struct AISettingsTab: View {
                 }
 
                 DisclosureGroup("CLI Paths & Detection", isExpanded: $showCLIPaths) {
+                    TextField("agy path", text: Binding(get: { settings.agyCLIPath ?? "" }, set: { settings.agyCLIPath = $0.isEmpty ? nil : $0 }))
+                        .font(AITheme.codeFont)
+                    TextField("agy model", text: $settings.agyModel)
+                        .font(AITheme.codeFont)
                     TextField("claude path", text: Binding(get: { settings.claudeCLIPath ?? "" }, set: { settings.claudeCLIPath = $0.isEmpty ? nil : $0 }))
                         .font(AITheme.codeFont)
                     TextField("codex path", text: Binding(get: { settings.codexCLIPath ?? "" }, set: { settings.codexCLIPath = $0.isEmpty ? nil : $0 }))
-                        .font(AITheme.codeFont)
-                    TextField("gemini path", text: Binding(get: { settings.geminiCLIPath ?? "" }, set: { settings.geminiCLIPath = $0.isEmpty ? nil : $0 }))
                         .font(AITheme.codeFont)
                     HStack(spacing: 10) {
                         Button("Detect Installed CLIs") { detectInstalledCLIs(manual: true) }
@@ -85,7 +87,7 @@ struct AISettingsTab: View {
             }
 
             Section("Word Look Up") {
-                Toggle("Use fastest available low-effort model (Sonnet, Sol, or Gemini Neon)", isOn: $settings.fastLookupEnabled)
+                Toggle("Use fastest available low-effort model (Agy Neon, Sonnet, or Sol)", isOn: $settings.fastLookupEnabled)
                 if settings.fastLookupEnabled {
                     fastLookupCascadeView
                 } else {
@@ -112,9 +114,9 @@ struct AISettingsTab: View {
             refreshProviderBaselineHealth()
             guard AppEnvironment.current.allowsCLIDiscovery else { return }
             let fm = FileManager.default
-            let needsDetect = (settings.claudeCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
+            let needsDetect = (settings.agyCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
+                || (settings.claudeCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
                 || (settings.codexCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
-                || (settings.geminiCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true)
             if needsDetect {
                 detectInstalledCLIs(manual: false)
             }
@@ -264,16 +266,16 @@ struct AISettingsTab: View {
             return openAIKey.isEmpty ? .unconfigured(reason: "No API key") : .configured(detail: settings.openAIModel)
         case .anthropic:
             return anthropicKey.isEmpty ? .unconfigured(reason: "No API key") : .configured(detail: settings.anthropicModel)
+        case .agyCLI:
+            guard let path = settings.agyCLIPath, !path.isEmpty else { return .unconfigured(reason: "Not installed") }
+            if checksDisk && !fm.isExecutableFile(atPath: path) { return .unconfigured(reason: "Not executable") }
+            return .configured(detail: path)
         case .claudeCLI:
             guard let path = settings.claudeCLIPath, !path.isEmpty else { return .unconfigured(reason: "Not installed") }
             if checksDisk && !fm.isExecutableFile(atPath: path) { return .unconfigured(reason: "Not executable") }
             return .configured(detail: path)
         case .codexCLI:
             guard let path = settings.codexCLIPath, !path.isEmpty else { return .unconfigured(reason: "Not installed") }
-            if checksDisk && !fm.isExecutableFile(atPath: path) { return .unconfigured(reason: "Not executable") }
-            return .configured(detail: path)
-        case .geminiCLI:
-            guard let path = settings.geminiCLIPath, !path.isEmpty else { return .unconfigured(reason: "Not installed") }
             if checksDisk && !fm.isExecutableFile(atPath: path) { return .unconfigured(reason: "Not executable") }
             return .configured(detail: path)
         }
@@ -290,9 +292,9 @@ struct AISettingsTab: View {
 
     private func refreshLookupCascade() {
         lookupCascade = FastLookupRouter.shared.snapshot(
+            agyPath: settings.agyCLIPath,
             claudePath: settings.claudeCLIPath,
-            codexPath: settings.codexCLIPath,
-            geminiPath: settings.geminiCLIPath
+            codexPath: settings.codexCLIPath
         )
     }
 
@@ -301,9 +303,9 @@ struct AISettingsTab: View {
         switch settings.defaultProvider {
         case .openai: return !openAIKey.isEmpty
         case .anthropic: return !anthropicKey.isEmpty
+        case .agyCLI: return settings.agyCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
         case .claudeCLI: return settings.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
         case .codexCLI: return settings.codexCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-        case .geminiCLI: return settings.geminiCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
         }
     }
 
@@ -314,31 +316,31 @@ struct AISettingsTab: View {
         }
         detectingCLIs = true
         Task.detached(priority: .userInitiated) {
+            let agy = CLILocator.locate("agy")
             let claude = CLILocator.locate("claude")
             let codex = CLILocator.locate("codex")
-            let gemini = CLILocator.locate("gemini")
             await MainActor.run {
                 let fm = FileManager.default
+                if manual || (settings.agyCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
+                    settings.agyCLIPath = agy
+                }
                 if manual || (settings.claudeCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
                     settings.claudeCLIPath = claude
                 }
                 if manual || (settings.codexCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
                     settings.codexCLIPath = codex
                 }
-                if manual || (settings.geminiCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
-                    settings.geminiCLIPath = gemini
-                }
                 if !aiReady {
-                    if let p = settings.claudeCLIPath, fm.isExecutableFile(atPath: p) {
+                    if let p = settings.agyCLIPath, fm.isExecutableFile(atPath: p) {
+                        settings.defaultProvider = .agyCLI
+                    } else if let p = settings.claudeCLIPath, fm.isExecutableFile(atPath: p) {
                         settings.defaultProvider = .claudeCLI
                     } else if let p = settings.codexCLIPath, fm.isExecutableFile(atPath: p) {
                         settings.defaultProvider = .codexCLI
-                    } else if let p = settings.geminiCLIPath, fm.isExecutableFile(atPath: p) {
-                        settings.defaultProvider = .geminiCLI
                     }
                 }
                 if manual {
-                    let found = [claude != nil ? "claude" : nil, codex != nil ? "codex" : nil, gemini != nil ? "gemini" : nil].compactMap { $0 }
+                    let found = [agy != nil ? "agy" : nil, claude != nil ? "claude" : nil, codex != nil ? "codex" : nil].compactMap { $0 }
                     keyStatus = found.isEmpty ? "No CLI found on PATH." : "Detected: \(found.joined(separator: ", "))"
                 }
                 detectingCLIs = false
@@ -364,9 +366,9 @@ struct AISettingsTab: View {
             let tmpDir = Paths.join(NSTemporaryDirectory(), "reader-ping-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(atPath: tmpDir) }
             var resolved = current
+            resolved.agyCLIPath = CLILocator.resolvedPath(override: resolved.agyCLIPath, name: "agy")
             resolved.claudeCLIPath = CLILocator.resolvedPath(override: resolved.claudeCLIPath, name: "claude")
             resolved.codexCLIPath = CLILocator.resolvedPath(override: resolved.codexCLIPath, name: "codex")
-            resolved.geminiCLIPath = CLILocator.resolvedPath(override: resolved.geminiCLIPath, name: "gemini")
             let finalResolved = resolved
             let env = AppEnvironment.current
             let router = AIRouter(

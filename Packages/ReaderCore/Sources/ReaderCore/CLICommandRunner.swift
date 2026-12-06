@@ -41,8 +41,8 @@ public final class ProcessCommandRunner: CommandRunning {
         }
     }
 
-    /// Enriches PATH for GUI-launched apps so `#!/usr/bin/env node` CLIs (like codex/gemini)
-    /// and CLI helpers resolve Homebrew and user-local binaries reliably.
+    /// Enriches PATH for GUI-launched apps so `#!/usr/bin/env node` CLIs (like codex)
+    /// and user-local CLIs (like agy/claude) resolve Homebrew and user-local binaries reliably.
     public static func enrichedPATH(existing: String?, executable: String, home: String = NSHomeDirectory()) -> String {
         let trimmedHome = home.hasSuffix("/") ? String(home.dropLast()) : home
         let execURL = URL(fileURLWithPath: executable)

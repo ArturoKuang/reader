@@ -117,8 +117,8 @@ public struct FastLookupOutcome: Equatable, Sendable {
     }
 }
 
-/// Picks the fastest available low-effort lookup model among Sonnet, Sol 6.2 (or latest Sol),
-/// and Gemini 4 Neon, caching observed latency and falling back automatically if a backend fails.
+/// Picks the fastest available low-effort lookup model among Agy, Sonnet, and Sol 6.2 (or latest Sol),
+/// caching observed latency and falling back automatically if a backend fails.
 public final class FastLookupRouter: @unchecked Sendable {
     public static let shared = FastLookupRouter()
     private let lock = NSLock()
@@ -128,13 +128,16 @@ public final class FastLookupRouter: @unchecked Sendable {
     public init() {}
 
     public func candidates(
+        agyPath: String? = nil,
         claudePath: String?,
         codexPath: String?,
-        geminiPath: String?,
         codexSolModel: String? = nil,
         now: Date = Date()
     ) -> [FastLookupCandidate] {
         var list: [FastLookupCandidate] = []
+        if let agyPath, !agyPath.isEmpty {
+            list.append(FastLookupCandidate(provider: .agyCLI, executable: agyPath, model: AgyCommand.defaultModel, label: "Agy Neon · low effort"))
+        }
         if let claudePath, !claudePath.isEmpty {
             list.append(FastLookupCandidate(provider: .claudeCLI, executable: claudePath, model: "sonnet", label: "Sonnet · low effort"))
         }
@@ -144,22 +147,19 @@ public final class FastLookupRouter: @unchecked Sendable {
             let label = display.isEmpty ? "Sol · low effort" : "Sol \(display) · low effort"
             list.append(FastLookupCandidate(provider: .codexCLI, executable: codexPath, model: model, label: label))
         }
-        if let geminiPath, !geminiPath.isEmpty {
-            list.append(FastLookupCandidate(provider: .geminiCLI, executable: geminiPath, model: "gemini-4-neon", label: "Gemini 4 Neon · low effort"))
-        }
 
         lock.lock()
         let latencies = latencySeconds
         let cooldowns = failedUntil
         lock.unlock()
 
-        // Default speed order before measurements: Sonnet (0) -> Sol (1) -> Gemini 4 Neon (2).
+        // Default speed order before measurements: Agy (0) -> Sonnet (1) -> Sol (2).
         // Healthy providers ordered by measured latency come before providers in failure cooldown.
         func defaultRank(_ provider: ProviderID) -> Double {
             switch provider {
-            case .claudeCLI: return 100
-            case .codexCLI: return 200
-            case .geminiCLI: return 300
+            case .agyCLI: return 100
+            case .claudeCLI: return 200
+            case .codexCLI: return 300
             default: return 400
             }
         }
@@ -174,16 +174,16 @@ public final class FastLookupRouter: @unchecked Sendable {
     }
 
     public func snapshot(
+        agyPath: String? = nil,
         claudePath: String?,
         codexPath: String?,
-        geminiPath: String?,
         codexSolModel: String? = nil,
         now: Date = Date()
     ) -> [FastLookupProviderStatus] {
         let ranked = candidates(
+            agyPath: agyPath,
             claudePath: claudePath,
             codexPath: codexPath,
-            geminiPath: geminiPath,
             codexSolModel: codexSolModel,
             now: now
         )
@@ -260,7 +260,7 @@ public final class FastLookupRouter: @unchecked Sendable {
         timeout: TimeInterval = 45
     ) throws -> FastLookupOutcome {
         guard !candidates.isEmpty else {
-            throw AIError.missingCLI(name: "Claude Code, Codex, or Gemini CLI")
+            throw AIError.missingCLI(name: "Agy, Claude Code, or Codex")
         }
         let prompt = WordLookupParser.prompt(word: word, sentence: sentence, bookTitle: bookTitle, section: section)
         var lastError: Error = ReaderFailure("No fast lookup model responded.")
@@ -268,6 +268,14 @@ public final class FastLookupRouter: @unchecked Sendable {
         for candidate in candidates {
             let invocation: CLIInvocation
             switch candidate.provider {
+            case .agyCLI:
+                invocation = AgyCommand.fastLookupInvocation(
+                    executable: candidate.executable,
+                    prompt: prompt,
+                    workingDirectory: workingDirectory,
+                    model: candidate.model,
+                    effort: "low"
+                )
             case .claudeCLI:
                 invocation = ClaudeCommand.fastLookupInvocation(
                     executable: candidate.executable,
@@ -283,13 +291,6 @@ public final class FastLookupRouter: @unchecked Sendable {
                     workingDirectory: workingDirectory,
                     model: candidate.model,
                     effort: "low"
-                )
-            case .geminiCLI:
-                invocation = GeminiCommand.invocation(
-                    executable: candidate.executable,
-                    prompt: prompt,
-                    workingDirectory: workingDirectory,
-                    model: candidate.model
                 )
             default:
                 continue
@@ -337,15 +338,15 @@ public final class FastLookupRouter: @unchecked Sendable {
         let stdout = result.stdout.isEmpty ? fallbackStdout : result.stdout
         let parsedResult: Result<String, Error> = Result {
             switch provider {
+            case .agyCLI: return try CLIOutput.parseAgy(stdout)
             case .claudeCLI: return try CLIOutput.parseClaude(stdout)
             case .codexCLI: return try CLIOutput.parseCodex(stdout)
-            case .geminiCLI: return try CLIOutput.parseGemini(stdout)
             default: return ""
             }
         }
         switch parsedResult {
         case .success(let text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-            if result.exitCode != 0 && provider == .geminiCLI {
+            if result.exitCode != 0 && provider == .agyCLI {
                 throw AIErrorDiagnostic.classifyCLI(provider: provider, exitCode: result.exitCode, stdout: stdout, stderr: result.stderr)
             }
             return text

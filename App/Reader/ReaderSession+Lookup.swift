@@ -113,9 +113,9 @@ extension ReaderSession {
         let currentSettings = env.settings.load()
         self.settings = currentSettings
         let cachedCandidates = FastLookupRouter.shared.candidates(
+            agyPath: currentSettings.agyCLIPath,
             claudePath: currentSettings.claudeCLIPath,
-            codexPath: currentSettings.codexCLIPath,
-            geminiPath: currentSettings.geminiCLIPath
+            codexPath: currentSettings.codexCLIPath
         )
         let initialProviderLabel: String
         if currentSettings.fastLookupEnabled {
@@ -156,9 +156,9 @@ extension ReaderSession {
             do {
                 let outcome: FastLookupOutcome
                 let fastCandidates = FastLookupRouter.shared.candidates(
+                    agyPath: resolvedSettings.agyCLIPath,
                     claudePath: resolvedSettings.claudeCLIPath,
-                    codexPath: resolvedSettings.codexCLIPath,
-                    geminiPath: resolvedSettings.geminiCLIPath
+                    codexPath: resolvedSettings.codexCLIPath
                 )
 
                 if resolvedSettings.fastLookupEnabled && !fastCandidates.isEmpty {
