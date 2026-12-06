@@ -148,7 +148,8 @@ final class E2EDriverRouter {
                 finish(try ok(request.id, result))
 
             case "metrics":
-                E2EMetricsAndSnapshot.metrics { result in
+                let timingsOnly = boolParam("timingsOnly", in: request.params) ?? false
+                E2EMetricsAndSnapshot.metrics(timingsOnly: timingsOnly) { result in
                     finish(self.encodeOK(request.id, result))
                 }
 
@@ -213,6 +214,11 @@ final class E2EDriverRouter {
 
     private func intParam(_ key: String, in params: [String: E2EWireJSON]) -> Int? {
         params[key]?.value.int
+    }
+
+    private func boolParam(_ key: String, in params: [String: E2EWireJSON]) -> Bool? {
+        guard case .bool(let flag)? = params[key]?.value else { return nil }
+        return flag
     }
 
     private func stringArrayParam(_ key: String, in params: [String: E2EWireJSON]) -> [String] {

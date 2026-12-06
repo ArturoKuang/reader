@@ -378,7 +378,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             if !process.isRunning {
                 throw LauncherError.launchFailed("Reader process \(pid) exited early with status \(process.terminationStatus)")
             }
-            Thread.sleep(forTimeInterval: 0.01)
+            Thread.sleep(forTimeInterval: 0.004)
         }
         // A launch that never opened its socket must not outlive the run: the flow fails here, and
         // the copy it started used to stay behind as a PPID 1 orphan in /private/tmp.
@@ -397,7 +397,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         // Wait up to 5 seconds for graceful exit after quit command.
         let graceDeadline = Date().addingTimeInterval(5.0)
         while Date() < graceDeadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.05)
+            Thread.sleep(forTimeInterval: 0.01)
         }
 
         guard isProcessAlive(pid) else { return }

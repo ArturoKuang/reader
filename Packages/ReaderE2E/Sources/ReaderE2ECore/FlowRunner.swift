@@ -29,7 +29,7 @@ public struct FlowRunnerConfiguration: Sendable {
 
     public init(
         defaultTimeoutSeconds: Double = 10.0,
-        pollIntervalSeconds: Double = 0.025,
+        pollIntervalSeconds: Double = 0.010,
         runLeaksBeforeStop: Bool = true,
         leaksAllowlist: LeaksAllowlist = LeaksAllowlist(),
         memoryThresholds: MemoryGrowthThresholds = .default,
@@ -989,7 +989,7 @@ public final class FlowRunner: @unchecked Sendable {
         case .recordMetrics(let rawName):
             let name = sub(rawName)
             let driver = try requireDriver(state)
-            let snap = try driver.metrics()
+            let snap = try driver.metrics(timingsOnly: true)
             state.recordedMetrics[name] = snap
             let startIndex = min(state.lastRecordedTimingCount, snap.timings.count)
             let freshTimings = snap.timings.dropFirst(startIndex)

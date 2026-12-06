@@ -269,7 +269,16 @@ enum E2EMetricsAndSnapshot {
         return E2ESnapshotResult(snapshots: snapshots)
     }
 
-    static func metrics(completion: @escaping (E2EMetricsSnapshot) -> Void) {
+    static func metrics(timingsOnly: Bool = false, completion: @escaping (E2EMetricsSnapshot) -> Void) {
+        if timingsOnly {
+            completion(E2EMetricsSnapshot(
+                timings: readRecordedTimings(),
+                processes: [],
+                domNodeCount: nil,
+                highlightElementCount: nil
+            ))
+            return
+        }
         // Flush pending CoreAnimation layer/window removals to WindowServer and yield briefly on
         // the main run loop so deferred NSWindow/PDFTilePool surface teardowns finish before
         // sampling task_vm_info.phys_footprint.

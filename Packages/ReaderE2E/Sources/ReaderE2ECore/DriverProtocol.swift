@@ -748,6 +748,13 @@ public protocol E2EDriver: Sendable {
     func state() throws -> AppState
     func snapshot(window: String?) throws -> SnapshotResult
     func metrics() throws -> MetricsSnapshot
+    func metrics(timingsOnly: Bool) throws -> MetricsSnapshot
     func appearance(mode: AppearanceMode) throws -> AppearanceResult
     func quit() throws -> QuitResult
+}
+
+public extension E2EDriver {
+    func metrics(timingsOnly: Bool) throws -> MetricsSnapshot {
+        try metrics()
+    }
 }

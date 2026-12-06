@@ -116,7 +116,12 @@ public final class SocketE2EDriver: E2EDriver, @unchecked Sendable {
     }
 
     public func metrics() throws -> MetricsSnapshot {
-        try send(.metrics, params: [:])
+        try metrics(timingsOnly: false)
+    }
+
+    public func metrics(timingsOnly: Bool) throws -> MetricsSnapshot {
+        let params: [String: WireJSON] = timingsOnly ? ["timingsOnly": WireJSON(.bool(true))] : [:]
+        return try send(.metrics, params: params)
     }
 
     public func appearance(mode: AppearanceMode) throws -> AppearanceResult {
