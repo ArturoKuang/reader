@@ -37,6 +37,11 @@ enum AccessibilityID {
     static let askAIDefineButton = "ask-ai-define-button"
     static let askAIInput = "ask-ai-input"
     static let askAIProviderPicker = "ask-ai-provider-picker"
+    static let askAIModePicker = "ask-ai-mode-picker"
+    static let askAISendButton = "ask-ai-send-button"
+    static let askAIPinFocusButton = "ask-ai-pin-focus-button"
+    static let askAISwitchFocusButton = "ask-ai-switch-focus-button"
+    static let askAINewThreadButton = "ask-ai-new-thread-button"
 
     // MARK: - Selection Bar
     static let selectionBar = "selection-bar"
@@ -50,6 +55,7 @@ enum AccessibilityID {
     static let selectionNoteButton = "selection-note-button"
     static let selectionLookupButton = "selection-lookup-button"
     static let selectionAIButton = "selection-ai-button"
+    static let selectionAIMenuButton = "selection-ai-menu-button"
     static let selectionListenButton = "selection-listen-button"
     static let selectionCopyButton = "selection-copy-button"
 
@@ -62,6 +68,8 @@ enum AccessibilityID {
     static let notePopoverEditor = "highlight-note-input"
     static let notePopoverSavedLabel = "note-popover-saved-label"
     static let notePopoverMoreButton = "note-popover-more-button"
+    static let notePopoverDraftButton = "note-popover-draft-button"
+    static let notePopoverDraftTray = "note-popover-draft-tray"
     static let noteColor1 = "note-color-1"
     static let noteColor2 = "note-color-2"
     static let noteColor3 = "note-color-3"
@@ -129,6 +137,15 @@ enum AccessibilityID {
     static let settingsSelectionBarToggle = "settings-selection-bar-toggle"
     static let settingsOpenInspectorToggle = "settings-open-inspector-toggle"
     static let settingsDefaultProviderPicker = "settings-default-provider-picker"
+    static let settingsResetCooldownsButton = "settings-reset-cooldowns-button"
+    static func settingsProviderTest(_ provider: String) -> String {
+        "settings-provider-test-\(provider)"
+    }
+
+    // MARK: - Lookup Card
+    static let lookupCard = "lookup-card"
+    static let lookupRefreshButton = "lookup-refresh-button"
+    static let lookupAskAIButton = "lookup-ask-ai-button"
 
     static let wordsBrowser = "words-browser"
     static let wordsSearchField = "words-search-field"

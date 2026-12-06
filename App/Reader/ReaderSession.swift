@@ -13,6 +13,7 @@ protocol ReaderSessionPresenting: AnyObject {
     func presenterDismissNoteEditors(_ tokens: [NoteEditToken], for session: ReaderSession)
     func presenterReadFromSelection(for session: ReaderSession)
     func presenterCaptureSelection(for session: ReaderSession, done: @escaping () -> Void)
+    func presenterApplyChrome(for session: ReaderSession)
 }
 
 final class ReaderSession: ObservableObject {
@@ -34,13 +35,17 @@ final class ReaderSession: ObservableObject {
     @Published var needsReanchor: Bool
     @Published var toast: String?
     @Published var concepts: [Concept] = []
-    @Published var tutorLines: [String] = []
+    @Published var askTurns: [AskTurn] = []
+    @Published var askThreadFocus: SelectionContext?
+    @Published var askFocusPinned = false
+    var askPromptHistory: [String] = []
+    var askGeneration = 0
     var usesVault = false
     var vaultName: String?
     var vaultRoot: String?
     var bookFolder: String?
-    var tutorAvailable = false
-    var claudeSessionID: String?
+    @Published var tutorAvailable = false
+    @Published var claudeSessionID: String?
     /// Schedules a vault write.
     var onVaultFlush: (() -> Void)?
     /// Writes vault notes immediately (⌘S). `onVaultFlush` only schedules a short debounce.
@@ -65,9 +70,16 @@ final class ReaderSession: ObservableObject {
     @Published var vaultVocabularyFile = ""
     @Published var vaultEnabled = true
     var vaultLoose = false
-    @Published var askTarget: AskTarget
+    @Published var askTarget: AskTarget {
+        didSet {
+            if case .provider(let chosen) = askTarget, provider != chosen {
+                provider = chosen
+            }
+        }
+    }
     @Published var focusQuestion = 0
     @Published var aiSetup: String?
+    var onApplyChrome: (() -> Void)?
     var pendingReaderLink: ReaderLink?
     @Published var sidebar: SidebarMode
     @Published var panelVisible: Bool
@@ -166,7 +178,9 @@ final class ReaderSession: ObservableObject {
     var lookupGeneration = 0
     var runner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var lookupRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
+    var noteSuggestRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var activeAskTask: Task<Void, Never>?
+    var noteSuggestTask: Task<Void, Never>?
     var lastAnnotationHit: String?
     var settingsObserver: NSObjectProtocol?
     var toastTimer: Timer?
@@ -260,9 +274,11 @@ final class ReaderSession: ObservableObject {
         viewStateTimer?.invalidate()
         noteSaveTimer?.invalidate()
         activeAskTask?.cancel()
+        noteSuggestTask?.cancel()
         bookTextTask?.cancel()
         runner.cancel()
         lookupRunner.cancel()
+        noteSuggestRunner.cancel()
     }
 
     /// Each pane registers itself. A new highlight then repaints every view of this book.
@@ -351,6 +367,10 @@ final class ReaderSession: ObservableObject {
             } else {
                 done()
             }
+        }
+        onApplyChrome = { [weak self] in
+            guard let self else { return }
+            self.activePresenter()?.presenterApplyChrome(for: self)
         }
     }
 

@@ -526,6 +526,7 @@ final class CoreTests: XCTestCase {
         let claude = ClaudeCommand.invocation(executable: "/opt/homebrew/bin/claude", prompt: "Answer", workingDirectory: "/tmp/job")
         XCTAssertEqual(claude.arguments, [
             "--print", "--verbose", "--output-format", "stream-json",
+            "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands",
             "--permission-mode", "dontAsk",
             "--tools", "Read,Grep,Glob",
             "--allowedTools", "Read,Grep,Glob",

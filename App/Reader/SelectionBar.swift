@@ -130,6 +130,10 @@ final class SelectionBarController: NSObject {
     @objc func noteClicked(_ sender: Any?) { session?.addNote(); dismiss() }
     @objc func lookUpClicked(_ sender: Any?) { session?.lookUp(); dismiss() }
     @objc func askClicked(_ sender: Any?) {
+        session?.openAskAI()
+        dismiss()
+    }
+    @objc func askMenuClicked(_ sender: Any?) {
         guard let view = sender as? NSView else { return }
         let menu = NSMenu()
         let explain = NSMenuItem(title: "Explain", action: #selector(explainFromBar(_:)), keyEquivalent: "")
@@ -142,12 +146,11 @@ final class SelectionBarController: NSObject {
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
     }
-    @objc func explainFromBar(_ sender: Any?) { session?.ask(purpose: .explainSimply); dismiss() }
-    @objc func summarizeFromBar(_ sender: Any?) { session?.ask(purpose: .summarizeSection); dismiss() }
-    @objc func defineFromBar(_ sender: Any?) { session?.ask(purpose: .ask("Define the difficult terms in this passage.")); dismiss() }
+    @objc func explainFromBar(_ sender: Any?) { session?.askUsingActiveTarget(purpose: .explainSimply); dismiss() }
+    @objc func summarizeFromBar(_ sender: Any?) { session?.askUsingActiveTarget(purpose: .summarizeSection); dismiss() }
+    @objc func defineFromBar(_ sender: Any?) { session?.askUsingActiveTarget(purpose: .ask("Define the difficult terms in this passage.")); dismiss() }
     @objc func askFromBar(_ sender: Any?) {
-        session?.focusQuestion += 1
-        session?.show(tab: .askAI)
+        session?.openAskAI()
         dismiss()
     }
     @objc func listenClicked(_ sender: Any?) {
@@ -292,7 +295,7 @@ private final class SelectionChrome: NSView {
         let actions: [(String, String, String, String, Selector)] = [
             ("note.text", "Note", "Add Note (⇧⌘N)", AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
             ("character.book.closed", "Look Up", "Look Up Word (⌃⌘D)", AccessibilityID.selectionLookupButton, #selector(SelectionBarController.lookUpClicked(_:))),
-            ("sparkles", "Ask AI", "Ask AI about Selection (⌘K)", AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
+            ("text.bubble", "Ask AI", "Ask AI about Selection (⌘K)", AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
             ("speaker.wave.2", "Listen", "Read from Here (⌥⌘R)", AccessibilityID.selectionListenButton, #selector(SelectionBarController.listenClicked(_:))),
             ("doc.on.doc", "Copy", "Copy Selection (⌘C)", AccessibilityID.selectionCopyButton, #selector(SelectionBarController.copyClicked(_:))),
         ]
@@ -304,6 +307,15 @@ private final class SelectionChrome: NSView {
             button.target = target
             button.action = action.4
             views.append(button)
+            if action.3 == AccessibilityID.selectionAIButton && size != .ultraCompact {
+                let menuBtn = BarButton(symbol: "chevron.down", title: "Quick AI Actions", showsTitle: false, iconWidth: 18)
+                menuBtn.toolTip = "Quick AI Actions (Explain, Summarize, Define Terms)"
+                menuBtn.setAccessibilityIdentifier(AccessibilityID.selectionAIMenuButton)
+                menuBtn.setAccessibilityLabel("Quick AI Actions")
+                menuBtn.target = target
+                menuBtn.action = #selector(SelectionBarController.askMenuClicked(_:))
+                views.append(menuBtn)
+            }
         }
         return Row(views: views)
     }
@@ -497,9 +509,14 @@ private final class BarButton: NSControl {
             NSColor.quaternaryLabelColor.setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
         }
-        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        let isChevron = symbol == "chevron.down"
+        let symbolPointSize: CGFloat = isChevron ? 9 : 12
+        let tint: NSColor = isChevron ? .secondaryLabelColor : .labelColor
+        let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [tint]))
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: titleText)?.withSymbolConfiguration(config)
-        let icon = NSRect(x: showsTitle ? 10 : (bounds.width - 14) / 2, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        let iconSide: CGFloat = isChevron ? 10 : 14
+        let icon = NSRect(x: showsTitle ? 10 : (bounds.width - iconSide) / 2, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
         image?.draw(in: icon)
         guard showsTitle else { return }
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
