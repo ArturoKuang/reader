@@ -30,11 +30,16 @@ if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
   XCODE_PKG_ARGS=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
 fi
 APP_BUNDLE="$DERIVED/Build/Products/Debug/Reader.app"
+ORIG_BUNDLE_ID=""
 cleanup() {
   local rc=$?
   if [ -d "$APP_BUNDLE" ]; then
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
       -u "$APP_BUNDLE" >/dev/null 2>&1 || true
+    # Restore Info.plist bundle ID so subsequent incremental xcodebuild runs don't see a mutated product.
+    if [ -n "$ORIG_BUNDLE_ID" ] && [ -f "$APP_BUNDLE/Contents/Info.plist" ]; then
+      /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ORIG_BUNDLE_ID" "$APP_BUNDLE/Contents/Info.plist" >/dev/null 2>&1 || true
+    fi
   fi
   reader_iso_finish "$rc" || rc=$?
   exit "$rc"
@@ -60,7 +65,11 @@ export READER_ISO_TMP="${READER_ISO_TMP}/"
 echo "==> [apptest] ensuring Reader.xcodeproj"
 "$ROOT/Scripts/ci/ensure-xcodeproj.sh"
 
-echo "==> [apptest] building ReaderTests (bundle id: $READER_ISO_BUNDLE_ID)"
+# Build with stable project.yml bundle IDs (matching check.sh app) so Xcode never invalidates
+# ReaderCore/ReaderSync/ReaderKokoro frameworks inside shared DerivedData across runs.
+# Isolate cfprefsd/UserDefaults by stamping READER_ISO_BUNDLE_ID into Reader.app/Contents/Info.plist
+# right before codesign and restoring it in cleanup().
+echo "==> [apptest] building ReaderTests (isolated runtime bundle id: $READER_ISO_BUNDLE_ID)"
 xcodebuild \
   -project "$ROOT/Reader.xcodeproj" \
   -scheme ReaderTests \
@@ -68,16 +77,17 @@ xcodebuild \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$DERIVED" \
   ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
-  "PRODUCT_BUNDLE_IDENTIFIER=$READER_ISO_BUNDLE_ID" \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \
-  OTHER_CODE_SIGN_FLAGS="--options=runtime" \
   build-for-testing
 
 if [ ! -x "$APP_BUNDLE/Contents/MacOS/Reader" ]; then
   echo "error: built Reader.app missing at $APP_BUNDLE" >&2
   exit 1
 fi
+
+ORIG_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo 'com.reader.Reader')"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $READER_ISO_BUNDLE_ID" "$APP_BUNDLE/Contents/Info.plist"
 
 # Re-sign Debug host app explicitly with hardened runtime + Debug test entitlements so
 # ad-hoc signing never strips hardened runtime and XCTest injection succeeds cleanly.
@@ -94,7 +104,6 @@ xcodebuild \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$DERIVED" \
   ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
-  "PRODUCT_BUNDLE_IDENTIFIER=$READER_ISO_BUNDLE_ID" \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="-" \
   test-without-building \

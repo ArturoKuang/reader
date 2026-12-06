@@ -482,7 +482,7 @@ check_app() {
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
     ${pkg_args[@]+"${pkg_args[@]}"} \
-    CODE_SIGN_IDENTITY=- build || return 1
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build || return 1
   if [ "${READER_SKIP_RELEASE_CHECK:-0}" = "1" ]; then
     echo "app: skipping Release build on PR (no E2E/build-config files changed; release-main.yml enforces before release)"
     return 0
