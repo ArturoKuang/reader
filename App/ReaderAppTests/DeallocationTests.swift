@@ -143,6 +143,58 @@ final class DeallocationTests: XCTestCase {
         assertGraphDeallocated(primaryGraph, label: "side-by-side-primary")
     }
 
+    // 3b. Splitting the same PDF pane side-by-side and closing the split pane
+    func testDeallocationSplitPDFPaneAndClosingIt() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let pdfBook = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+
+        let stagedPDF = try AppTestHarness.stageBook(pdfBook, mode: .sidecar, paths: paths, caseName: "dealloc-split-pdf")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            stagedPDF.cleanup()
+        }
+
+        var primaryGraph = WeakObjectGraph()
+        weak var splitPDFVC: PDFContainerViewController?
+        weak var splitPDFView: PDFView?
+        weak var splitPDFDocument: PDFDocument?
+
+        try autoreleasepool {
+            let env = AppEnvironment.current
+            let seq1 = env.signals.latestSeq
+            let (doc, wc) = try AppTestHarness.openDocument(at: stagedPDF.openURL, timeout: 20)
+            XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: stagedPDF.bookFileURL.path, timeout: 20))
+            primaryGraph = captureGraph(doc: doc, wc: wc)
+
+            wc.splitSideBySide(nil)
+            XCTAssertEqual(wc.readingPanes.count, 2, "Split should open a second PDF pane")
+            let pane2 = wc.readingPanes[1]
+            splitPDFVC = pane2.pdf
+            splitPDFView = pane2.pdf?.pdfView
+            splitPDFDocument = pane2.pdf?.pdfView.document
+            XCTAssertNotNil(splitPDFVC)
+            XCTAssertNotNil(splitPDFView)
+            XCTAssertNotNil(splitPDFDocument)
+
+            wc.focusNextPane(nil)
+            wc.closePaneOrWindow(nil)
+            XCTAssertEqual(wc.readingPanes.count, 1, "Closing split pane should leave 1 pane")
+        }
+
+        _ = AppTestHarness.waitUntil(timeout: 3.0) {
+            splitPDFVC == nil && splitPDFView == nil && splitPDFDocument == nil
+        }
+        AppTestHarness.drainRunLoop(cycles: 2)
+        var splitAlive: [String] = []
+        if splitPDFVC != nil { splitAlive.append("split PDFContainerViewController") }
+        if splitPDFView != nil { splitAlive.append("split PDFView") }
+        if splitPDFDocument != nil { splitAlive.append("split PDFDocument") }
+        XCTAssertTrue(splitAlive.isEmpty, "Closing split PDF pane leaked: \(splitAlive.joined(separator: ", "))")
+
+        AppTestHarness.closeAllOpenDocuments()
+        assertGraphDeallocated(primaryGraph, label: "split-pdf-primary")
+    }
+
     // 4. Switching documents in the same window (replacing the inactive pane with a third document)
     func testDeallocationSwitchingDocumentsInSameWindow() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()

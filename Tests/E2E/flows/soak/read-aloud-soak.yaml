@@ -11,8 +11,10 @@ env:
 - launchApp:
     clearState: true
     env:
-      MallocStackLogging: "0"
-- runFlow: common/open-book.yaml
+      # Lite stack logging tracks live allocations only (bounded footprint across 600 cycles)
+      # while preserving allocation stacks so `leaks` can verify Apple's allowlisted frame.
+      MallocStackLogging: "lite"
+- runFlow: ../common/open-book.yaml
 - tapOn:
     menu: [Tools, Read Aloud]
 - waitForSignal:
@@ -30,6 +32,8 @@ env:
           id: tts-play-pause-button
       - assertState:
           ttsStatus: paused
+      - tapOn:
+          id: tts-back-button
       - tapOn:
           id: tts-play-pause-button
       - assertState:

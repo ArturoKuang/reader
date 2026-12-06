@@ -248,6 +248,27 @@ extension PDFContainerViewController {
         }
         annotations.removeAll()
         highlightIDs.removeAll()
+        ttsOverlay.pdfView = nil
+        ttsOverlay.removeFromSuperview()
+        overlay.pdfView = nil
+        overlay.session = nil
+        overlay.removeFromSuperview()
+        pdfView.session = nil
+        pdfView.onMouseUp = nil
+        pdfView.highlightIDAt = nil
+        pdfView.onOpenHighlight = nil
+        pdfView.prepareSelection = nil
+        pdfView.onReadAloud = nil
+        pdfView.isTTSActive = nil
+        pdfView.onTTSMouseDown = nil
+        pdfView.onTTSClickSeek = nil
+        pdfView.containsSelectionAt = nil
+        pdfView.beginFind = nil
+        pdfView.onPageDrawn = nil
+        pdfView.onPageTurnKey = nil
+        // Do not nil `pdfView.document` here: PDFKit schedules a delayed
+        // `-[PDFAccessibilityNodeAnnotation _reinsertAnnotation]` perform that
+        // dereferences the document if it is cleared before the view deallocates.
         pdfView.removeFromSuperview()
     }
 

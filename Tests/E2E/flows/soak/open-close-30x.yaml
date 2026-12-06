@@ -12,7 +12,7 @@ storage: [sidecar]
 - repeat:
     times: 30
     commands:
-      - runFlow: common/open-book.yaml
+      - runFlow: ../common/open-book.yaml
       - tapOn:
           menu: [File, Close]
       - assertState:

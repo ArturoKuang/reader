@@ -258,6 +258,13 @@ async function main(): Promise<void> {
     const pathname = url.pathname;
 
     if (method === "GET" && pathname === "/_admin/state") {
+      const recordSummaries = mock.recordSummaries();
+      const recordCountsByKind: Record<string, number> = {};
+      for (const rec of recordSummaries) {
+        if (!rec.deleted) {
+          recordCountsByKind[rec.kind] = (recordCountsByKind[rec.kind] ?? 0) + 1;
+        }
+      }
       writeJson(res, 200, {
         ...mock.stats(),
         baseUrl: mock.baseUrl ?? null,
@@ -268,6 +275,8 @@ async function main(): Promise<void> {
         httpError: httpErrorFault,
         validate: config.validate,
         validationFailures,
+        recordCountsByKind,
+        recordSummaries,
       });
       return;
     }

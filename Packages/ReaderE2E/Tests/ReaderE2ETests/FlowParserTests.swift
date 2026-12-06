@@ -236,4 +236,92 @@ final class FlowParserTests: XCTestCase {
         )
         XCTAssertEqual(rendered, "pdf-text-10p|pdf|sidecar|brown fox|hello|from-env|${unknown}")
     }
+
+    func testParsesAssertSyncServerStep() throws {
+        let yaml = """
+        - assertSyncServer:
+            url: "${env.READER_TEST_SYNC_URL}"
+            minRecords: 1
+            minBooks: 1
+            maxValidationFailures: 0
+            timeout: 15
+        """
+        let flow = try FlowParser.parse(yaml: yaml, sourcePath: "sync.yaml")
+        XCTAssertEqual(flow.steps.count, 1)
+        if case .assertSyncServer(let assertion, let timeout) = flow.steps[0].kind {
+            XCTAssertEqual(assertion.url, "${env.READER_TEST_SYNC_URL}")
+            XCTAssertEqual(assertion.minRecords, 1)
+            XCTAssertEqual(assertion.minBooks, 1)
+            XCTAssertEqual(assertion.maxValidationFailures, 0)
+            XCTAssertEqual(timeout, 15)
+        } else {
+            XCTFail("Expected assertSyncServer step")
+        }
+    }
+
+    func testValidateIncludesDetectsMissingTargetsNestedInRepeatAndCycles() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/reader-e2e-includes-\(UUID().uuidString)")
+        let fm = FileManager.default
+        try fm.createDirectory(at: root.appendingPathComponent("common"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("soak"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "- openBook\n".write(to: root.appendingPathComponent("common/open-book.yaml"), atomically: true, encoding: .utf8)
+
+        let badSoak = root.appendingPathComponent("soak/broken.yaml")
+        try """
+        - repeat:
+            times: 2
+            commands:
+              - runFlow: common/open-book.yaml
+        """.write(to: badSoak, atomically: true, encoding: .utf8)
+        let badFlow = try FlowParser.parseFile(at: badSoak.path)
+        XCTAssertThrowsError(try FlowParser.validateIncludes(for: badFlow)) { error in
+            guard case FlowParseError.missingIncludedFlow(_, _, let include, let resolved) = error else {
+                XCTFail("Expected missingIncludedFlow, got \(error)")
+                return
+            }
+            XCTAssertEqual(include, "common/open-book.yaml")
+            XCTAssertTrue(resolved.hasSuffix("/soak/common/open-book.yaml"))
+        }
+
+        let goodSoak = root.appendingPathComponent("soak/good.yaml")
+        try """
+        - repeat:
+            times: 2
+            commands:
+              - runFlow: ../common/open-book.yaml
+        """.write(to: goodSoak, atomically: true, encoding: .utf8)
+        let goodFlow = try FlowParser.parseFile(at: goodSoak.path)
+        XCTAssertNoThrow(try FlowParser.validateIncludes(for: goodFlow))
+
+        let cycleA = root.appendingPathComponent("cycle-a.yaml")
+        let cycleB = root.appendingPathComponent("cycle-b.yaml")
+        try "- runFlow: cycle-b.yaml\n".write(to: cycleA, atomically: true, encoding: .utf8)
+        try "- runFlow: cycle-a.yaml\n".write(to: cycleB, atomically: true, encoding: .utf8)
+        let cycleFlow = try FlowParser.parseFile(at: cycleA.path)
+        XCTAssertThrowsError(try FlowParser.validateIncludes(for: cycleFlow)) { error in
+            guard case FlowParseError.cyclicFlowInclude = error else {
+                XCTFail("Expected cyclicFlowInclude, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testAllRepositoryE2EFlowsParseAndHaveValidIncludes() throws {
+        // Repo root is 4 levels above Packages/ReaderE2E/Tests/ReaderE2ETests/FlowParserTests.swift
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let flowsDir = repoRoot.appendingPathComponent("Tests/E2E/flows").path
+        let flowPaths = try ReaderFlowCLI.discoverFlows(at: flowsDir)
+        XCTAssertFalse(flowPaths.isEmpty, "Expected E2E flows under \(flowsDir)")
+        for path in flowPaths {
+            let flow = try FlowParser.parseFile(at: path)
+            try FlowParser.validateIncludes(for: flow)
+        }
+    }
 }

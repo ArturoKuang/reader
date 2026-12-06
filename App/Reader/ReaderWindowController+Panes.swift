@@ -86,7 +86,8 @@ extension ReaderWindowController: ReaderSessionPresenting {
         paneHost.addPane(pane.viewController, sideBySide: sideBySide && wide)
         if let pdf = pane.pdf, let active = current.pdf {
             let position = active.currentPosition()
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak pdf] in
+                guard let pdf else { return }
                 pdf.reveal(position)
                 pdf.freezeLayout()
             }

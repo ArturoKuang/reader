@@ -248,6 +248,23 @@ export class MockSyncServer {
     };
   }
 
+  recordSummaries(): { bookId: string; kind: RecordKind; id: string; deleted: boolean; quote?: string }[] {
+    const out: { bookId: string; kind: RecordKind; id: string; deleted: boolean; quote?: string }[] = [];
+    for (const rec of this.records.values()) {
+      const rawQuote = rec.payload && typeof rec.payload === "object"
+        ? (rec.payload as Record<string, unknown>).quote
+        : undefined;
+      out.push({
+        bookId: rec.bookId,
+        kind: rec.kind,
+        id: rec.id,
+        deleted: rec.deleted,
+        ...(typeof rawQuote === "string" ? { quote: rawQuote } : {}),
+      });
+    }
+    return out;
+  }
+
   forgetBook(bookId: string): void {
     this.books.delete(bookId);
     const prefix = `${bookId}\u0000book\u0000`;

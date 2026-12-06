@@ -6,15 +6,27 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
     public var pattern: String
     public var isRegex: Bool
     public var reason: String
+    public var minSizeBytes: Int?
+    public var maxSizeBytes: Int?
+    public var maxCount: Int?
+    public var requiredTypes: [String]
 
-    public init(pattern: String, isRegex: Bool = false, reason: String = "") {
+    public init(
+        pattern: String,
+        isRegex: Bool = false,
+        reason: String = "",
+        minSizeBytes: Int? = nil,
+        maxSizeBytes: Int? = nil,
+        maxCount: Int? = nil,
+        requiredTypes: [String] = []
+    ) {
         self.pattern = pattern
         self.isRegex = isRegex
         self.reason = reason
-    }
-
-    public func matches(_ record: LeakRecord) -> Bool {
-        ([record.summary] + record.frames).contains(where: matches)
+        self.minSizeBytes = minSizeBytes
+        self.maxSizeBytes = maxSizeBytes
+        self.maxCount = maxCount
+        self.requiredTypes = requiredTypes
     }
 
     public func matches(_ text: String) -> Bool {
@@ -26,6 +38,52 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
             return regex.firstMatch(in: text, options: [], range: range) != nil
         }
         return text.contains(pattern)
+    }
+
+    public func matchesRequiredType(_ summary: String) -> Bool {
+        guard !requiredTypes.isEmpty else { return true }
+        return requiredTypes.contains { typeName in
+            let escaped = NSRegularExpression.escapedPattern(for: typeName)
+            guard let regex = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9_])\(escaped)(?![A-Za-z0-9_])", options: []) else {
+                return false
+            }
+            let range = NSRange(summary.startIndex..<summary.endIndex, in: summary)
+            return regex.firstMatch(in: summary, options: [], range: range) != nil
+        }
+    }
+
+    func hasReaderFrameBelowMatch(in normalizedFrames: [String]) -> Bool {
+        guard let matchIndex = normalizedFrames.lastIndex(where: { matches($0) && !ReaderFrame.isReaderCode($0) }) else {
+            return false
+        }
+        return normalizedFrames[matchIndex...].contains(where: ReaderFrame.isReaderCode)
+    }
+
+    public func matches(_ record: LeakRecord) -> Bool {
+        if LeaksChecker.isReaderFrame(record.summary) {
+            return false
+        }
+        if minSizeBytes != nil || maxSizeBytes != nil {
+            guard let size = record.sizeBytes else { return false }
+            if let minSizeBytes, size < minSizeBytes { return false }
+            if let maxSizeBytes, size > maxSizeBytes { return false }
+        }
+        if !matchesRequiredType(record.summary) {
+            return false
+        }
+
+        let normalizedFrames = LeaksChecker.normalizedRootToLeafFrames(record.frames)
+        if let matchIndex = normalizedFrames.lastIndex(where: { matches($0) && !ReaderFrame.isReaderCode($0) }) {
+            // Allow Apple framework allocations triggered from Reader (e.g. main.swift:9 -> AppKit,
+            // or Reader -> DCSCopyTextDefinition), but reject any leak where Reader code appears
+            // at or deeper (closer to the allocation) than the allowlisted framework frame.
+            return !normalizedFrames[matchIndex...].contains(where: ReaderFrame.isReaderCode)
+        }
+        if matches(record.summary) {
+            // Summary-only match fails closed if any non-entry stack frame belongs to Reader.
+            return !normalizedFrames.contains(where: ReaderFrame.isReaderCode)
+        }
+        return false
     }
 }
 
@@ -42,13 +100,13 @@ public struct LeaksAllowlist: Equatable, Sendable {
     }
 
     /// Parses allowlist entries. Each non-empty, non-comment line has the form:
-    ///   `<substring-or-re:regex> # <reason>`
+    ///   `<substring-or-re:regex> [min_size=<B>,max_size=<B>,max_count=<N>] # <reason>`
     public static func parse(_ text: String) -> LeaksAllowlist {
         var rules: [LeaksAllowlistRule] = []
         for rawLine in text.components(separatedBy: .newlines) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-            let patternPart: String
+            var patternPart: String
             let reasonPart: String
             if let hashRange = trimmed.range(of: " # ") {
                 patternPart = String(trimmed[..<hashRange.lowerBound]).trimmingCharacters(in: .whitespaces)
@@ -58,16 +116,63 @@ public struct LeaksAllowlist: Equatable, Sendable {
                 reasonPart = ""
             }
             guard !patternPart.isEmpty else { continue }
+
+            var minSizeBytes: Int?
+            var maxSizeBytes: Int?
+            var maxCount: Int?
+            var requiredTypes: [String] = []
+            if patternPart.hasSuffix("]"),
+               let bracketStart = patternPart.range(of: " [", options: .backwards) {
+                let optionsBody = String(patternPart[bracketStart.upperBound..<patternPart.index(before: patternPart.endIndex)])
+                let parsed = parseRuleOptions(optionsBody)
+                if parsed.isValid {
+                    minSizeBytes = parsed.minSizeBytes
+                    maxSizeBytes = parsed.maxSizeBytes
+                    maxCount = parsed.maxCount
+                    requiredTypes = parsed.requiredTypes
+                    patternPart = String(patternPart[..<bracketStart.lowerBound]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            guard !patternPart.isEmpty else { continue }
+
             if patternPart.hasPrefix("re:") {
                 let expr = String(patternPart.dropFirst(3)).trimmingCharacters(in: .whitespaces)
                 if !expr.isEmpty {
-                    rules.append(LeaksAllowlistRule(pattern: expr, isRegex: true, reason: reasonPart))
+                    rules.append(LeaksAllowlistRule(pattern: expr, isRegex: true, reason: reasonPart, minSizeBytes: minSizeBytes, maxSizeBytes: maxSizeBytes, maxCount: maxCount, requiredTypes: requiredTypes))
                 }
             } else {
-                rules.append(LeaksAllowlistRule(pattern: patternPart, isRegex: false, reason: reasonPart))
+                rules.append(LeaksAllowlistRule(pattern: patternPart, isRegex: false, reason: reasonPart, minSizeBytes: minSizeBytes, maxSizeBytes: maxSizeBytes, maxCount: maxCount, requiredTypes: requiredTypes))
             }
         }
         return LeaksAllowlist(rules: rules)
+    }
+
+    private static func parseRuleOptions(_ body: String) -> (isValid: Bool, minSizeBytes: Int?, maxSizeBytes: Int?, maxCount: Int?, requiredTypes: [String]) {
+        let pairs = body.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !pairs.isEmpty else { return (false, nil, nil, nil, []) }
+        var minSize: Int?, maxSize: Int?, maxCount: Int?
+        var requiredTypes: [String] = []
+        for pair in pairs {
+            let parts = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { return (false, nil, nil, nil, []) }
+            switch parts[0] {
+            case "min_size":
+                guard let value = Int(parts[1]), value >= 0 else { return (false, nil, nil, nil, []) }
+                minSize = value
+            case "max_size":
+                guard let value = Int(parts[1]), value >= 0 else { return (false, nil, nil, nil, []) }
+                maxSize = value
+            case "max_count":
+                guard let value = Int(parts[1]), value >= 0 else { return (false, nil, nil, nil, []) }
+                maxCount = value
+            case "type":
+                let types = parts[1].split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                guard !types.isEmpty else { return (false, nil, nil, nil, []) }
+                requiredTypes.append(contentsOf: types)
+            default: return (false, nil, nil, nil, [])
+            }
+        }
+        return (true, minSize, maxSize, maxCount, requiredTypes)
     }
 
     /// A rule never hides a leak that Reader's own code allocated.
@@ -78,15 +183,13 @@ public struct LeaksAllowlist: Equatable, Sendable {
     ///   cache). A Reader frame between that Apple frame and the allocation, or a rule that only
     ///   matches the summary line (CATransition, QuartzCore zone), fails the run.
     public func matchingRule(for record: LeakRecord) -> LeaksAllowlistRule? {
-        let frames = ReaderFrame.outermostFirst(record.frames)
-        guard let innermostReader = frames.lastIndex(where: ReaderFrame.isReaderCode) else {
-            return rules.first { $0.matches(record) }
-        }
+        let normalizedFrames = LeaksChecker.normalizedRootToLeafFrames(record.frames)
+        let taintedByReaderBelowApple = rules.contains { $0.hasReaderFrameBelowMatch(in: normalizedFrames) }
         return rules.first { rule in
-            guard let anchor = frames.lastIndex(where: { rule.matches($0) && !ReaderFrame.isReaderCode($0) }) else {
+            if taintedByReaderBelowApple && rule.requiredTypes.isEmpty {
                 return false
             }
-            return anchor > innermostReader
+            return rule.matches(record)
         }
     }
 }
@@ -137,12 +240,20 @@ public enum ReaderFrame {
 public struct LeakRecord: Equatable, Sendable {
     public var address: String?
     public var sizeBytes: Int?
+    public var instanceCount: Int
     public var summary: String
     public var frames: [String]
 
-    public init(address: String? = nil, sizeBytes: Int? = nil, summary: String, frames: [String] = []) {
+    public init(
+        address: String? = nil,
+        sizeBytes: Int? = nil,
+        instanceCount: Int = 1,
+        summary: String,
+        frames: [String] = []
+    ) {
         self.address = address
         self.sizeBytes = sizeBytes
+        self.instanceCount = max(1, instanceCount)
         self.summary = summary
         self.frames = frames
     }
@@ -175,7 +286,8 @@ public struct LeaksEvaluation: Equatable, Sendable {
     public var passed: Bool {
         if !summaryFound { return false }
         if !unallowed.isEmpty { return false }
-        if reportedLeakCount > 0 && allowed.isEmpty { return false }
+        let allowedInstances = allowed.reduce(0) { $0 + $1.instanceCount }
+        if reportedLeakCount > allowedInstances { return false }
         return true
     }
 
@@ -206,9 +318,54 @@ public enum LeaksChecker {
         options: []
     )
     private static let stackHeaderRegex = try? NSRegularExpression(
-        pattern: #"STACK OF\s+\d+\s+INSTANCE.*:\s*(.*)"#,
+        pattern: #"STACK OF\s+(\d+)\s+INSTANCE.*:\s*(.*)"#,
         options: []
     )
+    /// Matches Reader's own app/package module or binary frames (never Apple symbols like CGPDFReader).
+    private static let readerFrameRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_])(?:com\.reader\.Reader|(?:Reader|ReaderCore|ReaderSync|ReaderKokoro)(?:\.debug\.dylib)?)(?=$|[\s.):])"#,
+        options: []
+    )
+    private static let rootFrameRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_])(?:start|main|_pthread_start|thread_start|start_wqthread|_pthread_wqthread)(?=$|[\s+(])"#,
+        options: []
+    )
+    private static let allocatorLeafRegex = try? NSRegularExpression(
+        pattern: #"(?:_malloc\b|_calloc\b|_realloc\b|malloc_zone_|_Block_copy\b|operator new|_CFRuntimeCreateInstance\b|\+\[NSObject new\]|class_createInstance|swift_allocObject|swift_slowAlloc)"#,
+        options: []
+    )
+
+    public static func isReaderFrame(_ text: String) -> Bool {
+        guard let regex = readerFrameRegex else { return false }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
+    }
+
+    public static func containsReaderFrame(_ record: LeakRecord) -> Bool {
+        isReaderFrame(record.summary) || record.frames.contains(where: isReaderFrame)
+    }
+
+    /// Normalizes stack frames to root-to-leaf order (`leaks --list` emits root-to-leaf;
+    /// grouped `STACK OF` output and some synthetic stacks are leaf-to-root).
+    static func normalizedRootToLeafFrames(_ frames: [String]) -> [String] {
+        guard frames.count > 1, let first = frames.first, let last = frames.last else {
+            return frames
+        }
+        let firstIsRoot = matches(rootFrameRegex, in: first)
+        let lastIsRoot = matches(rootFrameRegex, in: last)
+        let firstIsLeaf = matches(allocatorLeafRegex, in: first)
+        let lastIsLeaf = matches(allocatorLeafRegex, in: last)
+        if (lastIsRoot && !firstIsRoot) || (firstIsLeaf && !lastIsLeaf) {
+            return Array(frames.reversed())
+        }
+        return frames
+    }
+
+    private static func matches(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        guard let regex else { return false }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, options: [], range: range) != nil
+    }
 
     public static func evaluate(output: String, allowlist: LeaksAllowlist) -> LeaksEvaluation {
         let (summaryFound, reportedCount, reportedBytes) = parseTotals(output)
@@ -216,8 +373,27 @@ public enum LeaksChecker {
 
         var allowed: [LeakRecord] = []
         var unallowed: [LeakRecord] = []
+        var ruleUseCounts: [Int: Int] = [:]
         for record in records {
-            if allowlist.matchingRule(for: record) != nil {
+            let normalizedFrames = normalizedRootToLeafFrames(record.frames)
+            let taintedByReaderBelowApple = allowlist.rules.contains { $0.hasReaderFrameBelowMatch(in: normalizedFrames) }
+            var matchedIndex: Int?
+            for (idx, rule) in allowlist.rules.enumerated() {
+                if taintedByReaderBelowApple && rule.requiredTypes.isEmpty {
+                    continue
+                }
+                guard rule.matches(record) else { continue }
+                if let maxCount = rule.maxCount {
+                    let used = ruleUseCounts[idx, default: 0]
+                    if used + record.instanceCount > maxCount {
+                        continue
+                    }
+                }
+                matchedIndex = idx
+                break
+            }
+            if let idx = matchedIndex {
+                ruleUseCounts[idx, default: 0] += record.instanceCount
                 allowed.append(record)
             } else {
                 unallowed.append(record)
@@ -263,6 +439,10 @@ public enum LeaksChecker {
             if trimmed.isEmpty {
                 continue
             }
+            if trimmed.hasPrefix("Binary Images:") {
+                flush()
+                break
+            }
 
             if let regex = leakLineRegex,
                let match = regex.firstMatch(in: trimmed, options: [], range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)) {
@@ -274,9 +454,10 @@ public enum LeaksChecker {
             }
 
             if let regex = stackHeaderRegex,
-               regex.firstMatch(in: trimmed, options: [], range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)) != nil {
+               let match = regex.firstMatch(in: trimmed, options: [], range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)) {
                 flush()
-                current = LeakRecord(summary: trimmed, frames: [])
+                let count = Range(match.range(at: 1), in: trimmed).flatMap { Int(trimmed[$0]) } ?? 1
+                current = LeakRecord(instanceCount: count, summary: trimmed, frames: [])
                 continue
             }
 
@@ -313,7 +494,10 @@ public enum LeaksChecker {
         if let first = line.first, first.isNumber {
             return line.contains("0x") || line.contains(" ")
         }
-        if line.hasPrefix("0x") || line.contains(" + ") {
+        if line.hasPrefix("0x") {
+            return !line.contains(" - ")
+        }
+        if line.contains(" + ") {
             return true
         }
         return false

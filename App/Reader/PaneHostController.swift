@@ -41,6 +41,7 @@ final class PaneHostController: NSViewController {
     func replace(at index: Int, with controller: NSViewController) {
         guard panes.indices.contains(index) else { return }
         let old = panes[index]
+        split.removeArrangedSubview(old.view)
         old.view.removeFromSuperview()
         old.removeFromParent()
         addChild(controller)
@@ -60,6 +61,7 @@ final class PaneHostController: NSViewController {
     func closeActive() -> Bool {
         guard panes.count > 1 else { return false }
         let pane = panes.remove(at: activeIndex)
+        split.removeArrangedSubview(pane.view)
         pane.view.removeFromSuperview()
         pane.removeFromParent()
         activeIndex = min(activeIndex, panes.count - 1)
