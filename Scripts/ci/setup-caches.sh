@@ -138,3 +138,6 @@ if [ "$SKIP_MOBILE" = 0 ] && [ -f "$ROOT/apps/mobile/package-lock.json" ]; then
     printf '%s\n' "$CACHE_KEY" > "$STAMP_FILE"
   fi
 fi
+
+# Stale LaunchServices records from isolated scratch launches slow every cold launch (perf app.launch).
+"$ROOT/Scripts/ci/prune-launchservices.sh" || true

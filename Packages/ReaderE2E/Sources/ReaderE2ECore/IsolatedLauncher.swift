@@ -380,6 +380,10 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             }
             Thread.sleep(forTimeInterval: 0.01)
         }
+        // A launch that never opened its socket must not outlive the run: the flow fails here, and
+        // the copy it started used to stay behind as a PPID 1 orphan in /private/tmp.
+        terminateOwnedProcess(pid: pid, scratchDir: session.scratchDir)
+        session.pid = nil
         throw LauncherError.socketDidNotAppear(path: session.socketPath, timeoutSeconds: socketStartupTimeoutSeconds)
     }
 
@@ -429,7 +433,13 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
     }
 
     public func cleanup(session: IsolatedSession, keepEvidence: Bool) {
+        // stop() clears session.pid once the app is gone; a pid still set here means stop() threw or
+        // was skipped, so end the scratch copy before its folder and LaunchServices record go away.
+        if let pid = session.pid {
+            terminateOwnedProcess(pid: pid, scratchDir: session.scratchDir)
+        }
         cleanBundleState(bundleID: session.bundleID)
+        unregisterScratchApp(scratchDir: session.scratchDir)
         guard !keepEvidence else { return }
         restoreWritablePermissions(under: session.booksDir)
         try? FileManager.default.removeItem(atPath: session.scratchDir)
@@ -451,10 +461,39 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
             guard let command = String(data: data, encoding: .utf8) else { return false }
-            return command.contains(scratchDir)
+            return Self.command(command, containsScratch: scratchDir)
         } catch {
             return false
         }
+    }
+
+    /// SIGTERM, then SIGKILL after 5 s, and only for a pid whose argv contains our scratch path.
+    private func terminateOwnedProcess(pid: Int32, scratchDir: String) {
+        guard isProcessAlive(pid), processOwnsScratch(pid: pid, scratchDir: scratchDir) else { return }
+        Darwin.kill(pid, SIGTERM)
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline && isProcessAlive(pid) {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: scratchDir) {
+            Darwin.kill(pid, SIGKILL)
+        }
+    }
+
+    /// scratchDir is canonical (`/private/tmp/r-e2e-…`), but ps reports the path the process was
+    /// exec'd under, which on macOS is often the `/tmp` symlink form. Accept either spelling of the
+    /// same unique scratch folder.
+    static func command(_ command: String, containsScratch scratchDir: String) -> Bool {
+        guard !scratchDir.isEmpty else { return false }
+        var forms = [scratchDir]
+        for (canonical, alias) in [("/private/tmp/", "/tmp/"), ("/private/var/", "/var/"), ("/private/etc/", "/etc/")] {
+            if scratchDir.hasPrefix(canonical) {
+                forms.append(alias + scratchDir.dropFirst(canonical.count))
+            } else if scratchDir.hasPrefix(alias) {
+                forms.append(canonical + scratchDir.dropFirst(alias.count))
+            }
+        }
+        return forms.contains { command.contains($0) }
     }
 
     private func isProcessAlive(_ pid: Int32) -> Bool {
@@ -473,6 +512,25 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
                 _ = try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: full)
             }
         }
+    }
+
+    static let lsregisterPath =
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+    /// Launching the scratch copy registers it with LaunchServices. Deleting the scratch folder does
+    /// not remove that record, so every launch used to leave one behind; with ~1,900 stale records on
+    /// the CI Mac mini, cold launch slowed by ~70 ms. Unregister the copy before it is deleted
+    /// (and even when evidence is kept, since nothing launches it again).
+    private func unregisterScratchApp(scratchDir: String) {
+        guard !scratchDir.isEmpty,
+              FileManager.default.isExecutableFile(atPath: Self.lsregisterPath) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: Self.lsregisterPath)
+        proc.arguments = ["-u", scratchDir + "/Reader.app"]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        guard (try? proc.run()) != nil else { return }
+        proc.waitUntilExit()
     }
 
     private func cleanBundleState(bundleID: String) {
