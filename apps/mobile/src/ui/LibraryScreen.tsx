@@ -26,12 +26,14 @@ import { tokens } from "./tokens";
 export function LibraryScreen({
   onOpenBook,
   onOpenConflict,
+  onOpenSearch,
   downloadingId,
   incoming,
   onIncomingHandled,
 }: {
   onOpenBook: (book: LibraryBook) => void;
   onOpenConflict?: (conflict: OpenConflict, book: LibraryBook) => void;
+  onOpenSearch?: (books: readonly LibraryBook[]) => void;
   downloadingId?: string | null;
   /** A file shared to Reader or opened in it. It is added, then opened. */
   incoming?: IncomingBook | null;
@@ -209,6 +211,21 @@ export function LibraryScreen({
           }}
         />
       </View>
+      {onOpenSearch ? (
+        <Pressable
+          testID="library-search"
+          onPress={() => onOpenSearch(books)}
+          accessibilityRole="search"
+          accessibilityLabel="Search highlights, notes and words"
+          style={styles.searchWrap}
+        >
+          <View style={styles.searchField}>
+            <Text style={styles.searchPlaceholder} numberOfLines={1}>
+              Search highlights, notes and words
+            </Text>
+          </View>
+        </Pressable>
+      ) : null}
       <ScrollView
         testID="library-list"
         contentContainerStyle={[styles.list, { paddingBottom: Math.max(insets.bottom, 16) }]}
@@ -332,6 +349,9 @@ const styles = StyleSheet.create({
     lineHeight: tokens.type.title.lineHeight,
     flex: 1,
   },
+  searchWrap: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 14, paddingVertical: 4 },
+  searchField: { minHeight: 36, borderRadius: 10, paddingHorizontal: 12, justifyContent: "center", backgroundColor: tokens.line },
+  searchPlaceholder: { color: "#8E8E93", fontSize: 16 },
   list: { paddingBottom: tokens.space[4] },
   addButton: {
     minWidth: tokens.touchTarget,

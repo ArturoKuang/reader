@@ -5,7 +5,6 @@ tags:
   - full
   - sync
 env:
-  APP_ID: com.reader
   BOOK_TITLE: pdf-text-10p
 ---
 - launchApp

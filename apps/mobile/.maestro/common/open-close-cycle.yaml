@@ -1,7 +1,6 @@
 # Shared subflow: one open/close book cycle for memory soak loops (spec §7.9 part 4).
 appId: ${APP_ID}
 env:
-  APP_ID: com.reader
   BOOK_ID: library-pdf
 ---
 - runFlow:

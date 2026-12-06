@@ -75,6 +75,7 @@
         }
       ],
       "./plugins/withDebugCleartext",
+      "./plugins/withDebugMetroHost",
       "./plugins/withOpenBookFiles"
     ]
   }

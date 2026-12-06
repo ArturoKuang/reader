@@ -92,12 +92,12 @@
       "docId": "urn:reader:corpus:vertical-japanese"
     },
     {
-      "file": "apps/mobile/assets/samples/ishmael.epub",
+      "file": "apps/mobile/assets/samples/ishmael-epub.epub",
       "format": "epub",
       "docId": "urn:public-domain:moby-dick-opening"
     },
     {
-      "file": "apps/mobile/assets/samples/ishmael.pdf",
+      "file": "apps/mobile/assets/samples/ishmael-pdf.pdf",
       "format": "pdf",
       "docId": "4b1e77c0"
     },

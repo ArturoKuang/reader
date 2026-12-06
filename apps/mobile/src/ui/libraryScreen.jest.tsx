@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import type { ReactElement } from "react";
-import { render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { LibraryScreen } from "./LibraryScreen";
 
@@ -71,5 +71,17 @@ describe("add book", () => {
     const button = await screen.findByRole("button", { name: "Add book" });
     expect(button).toBeTruthy();
     expect(screen.getByTestId("library-add-book")).toHaveStyle({ minHeight: 44, minWidth: 44 });
+  });
+});
+
+describe("library search field", () => {
+  it("opens search with the books on screen", async () => {
+    const onOpenSearch = jest.fn();
+    await render(wrap(<LibraryScreen onOpenBook={() => undefined} onOpenSearch={onOpenSearch} />));
+    await waitFor(() => expect(screen.getByTestId("library-long-title")).toBeTruthy());
+    expect(screen.getByText("Search highlights, notes and words")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("library-search"));
+    expect(onOpenSearch).toHaveBeenCalledTimes(1);
+    expect((onOpenSearch.mock.calls[0]![0] as { id: string }[]).map((book) => book.id)).toHaveLength(1);
   });
 });

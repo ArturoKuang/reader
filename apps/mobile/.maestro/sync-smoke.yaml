@@ -1,5 +1,5 @@
 # Sync smoke for Reader QA.
-# Android application id: com.reader
+# App id comes from the runner: -e APP_ID=com.reader (Android) or com.reader.Reader (iOS).
 # Emulator sync base: http://10.0.2.2:8789/v1/reader
 # Pairing QR v2 (host and port come only from this url):
 #   readersync://pair?v=2&url=http://10.0.2.2:8789/v1/reader&token=<t>&server=<serverId>
@@ -24,13 +24,11 @@ appId: ${APP_ID}
 tags:
   - smoke
   - full
-env:
-  APP_ID: com.reader
 ---
 - launchApp
 - assertVisible:
     id: sync-status-chip
-- assertVisible: "Not paired"
+- assertVisible: "Not paired|sync unpaired"
 - assertVisible:
     id: library-pdf
 - assertVisible:

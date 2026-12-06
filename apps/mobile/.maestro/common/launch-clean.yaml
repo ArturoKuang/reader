@@ -1,0 +1,21 @@
+# Shared subflow: launch the app with cleared state.
+# clearState also wipes the Android debug app's Metro host setting, so the app
+# would fall back to 10.0.2.2:8081. Pass -e METRO_HOST=<host:port> to send it
+# again as the debug_http_host launch extra (read by plugins/withDebugMetroHost.js
+# in debug builds only).
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      true: ${METRO_HOST != null && METRO_HOST != ''}
+    commands:
+      - launchApp:
+          clearState: true
+          arguments:
+            debug_http_host: ${METRO_HOST}
+- runFlow:
+    when:
+      true: ${METRO_HOST == null || METRO_HOST == ''}
+    commands:
+      - launchApp:
+          clearState: true

@@ -10,7 +10,8 @@ import type { LibraryBook } from "../library/catalog";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
-import { backFrom, libraryRoute, notebookRoute, readerRoute, type AppRoute, type JumpTo } from "./navigation";
+import { SearchScreen } from "./SearchScreen";
+import { backFrom, libraryRoute, notebookRoute, readerRoute, searchRoute, type AppRoute, type JumpTo } from "./navigation";
 import { tokens } from "./tokens";
 
 const NOT_READY = "This book is still uploading to your Mac mini. It will be ready after the next sync.";
@@ -97,6 +98,21 @@ export function AppShell() {
             void openBook(book);
           }}
           onOpenConflict={(_conflict, book) => setRoute(notebookRoute(book))}
+          onOpenSearch={(books) => {
+            setDownloadError(null);
+            setRoute(searchRoute(books));
+          }}
+        />
+      ) : null}
+      {route.name === "search" ? (
+        <SearchScreen
+          books={route.books}
+          downloadingId={downloadingId}
+          error={downloadError}
+          onCancel={() => setRoute(libraryRoute)}
+          onOpen={(book, entry) => {
+            void openBook(book, entry.jumpTo);
+          }}
         />
       ) : null}
       {route.name === "reader" ? (

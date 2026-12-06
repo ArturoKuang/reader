@@ -37,6 +37,8 @@ final class SyncController: ObservableObject {
     private var changedSessions: [ObjectIdentifier: ReaderSession] = [:]
     /// What was last ingested for each open book, so unchanged books are not ingested again.
     private var ingested: [ObjectIdentifier: IngestedBook] = [:]
+    /// Pre-sync baseline retained while a pulled note waits for an open note editor to close.
+    private var deferredEditorBaselines: [ObjectIdentifier: SessionSyncBaseline] = [:]
 
     private struct IngestedBook {
         var signature: BookIngestSignature
@@ -112,6 +114,15 @@ final class SyncController: ObservableObject {
     }
 
     func stop() {
+        // Synchronously stage any flushed edits on deferred records into the durable outbox
+        // before termination so relaunch pushes them against their pinned pre-projection base versions.
+        var sessionsToReconcile: [ObjectIdentifier: ReaderSession] = changedSessions
+        for session in liveSessions() {
+            sessionsToReconcile[ObjectIdentifier(session)] = session
+        }
+        for session in sessionsToReconcile.values {
+            _ = stageDeferredMutationsOnClose(for: session)
+        }
         timer?.invalidate()
         timer = nil
         debouncedSyncTask?.cancel()
@@ -130,14 +141,28 @@ final class SyncController: ObservableObject {
                     self.scheduleDebouncedSync(for: session)
                 }
             }
+            session.onNoteEditEnded = { [weak self, weak session] in
+                guard let self, let session else { return }
+                Task { @MainActor in
+                    await self.retryDeferredProjectionAfterNoteEditClosed(for: session)
+                }
+            }
         }
         Task { await applyPulledRecords(to: session) }
     }
 
     func unregister(_ session: ReaderSession) {
-        openSessions.removeValue(forKey: ObjectIdentifier(session))
-        ingested[ObjectIdentifier(session)] = nil
+        let staged = stageDeferredMutationsOnClose(for: session)
+        let key = ObjectIdentifier(session)
+        openSessions.removeValue(forKey: key)
+        ingested[key] = nil
+        deferredEditorBaselines.removeValue(forKey: key)
         session.onSyncNeeded = nil
+        session.onNoteEditEnded = nil
+        if staged {
+            changedSessions[key] = session
+            scheduleDebouncedSync(for: session)
+        }
     }
 
     func refreshStatus() {
@@ -176,15 +201,34 @@ final class SyncController: ObservableObject {
             sessions[ObjectIdentifier(session)] = session
         }
         let pending = sessions.compactMapValues { pendingIngest(for: $0, engine: engine) }
+        var preSyncBaselines: [ObjectIdentifier: SessionSyncBaseline] = [:]
+        for session in liveSessions() where !session.isMarkdown {
+            let fingerprint = session.fingerprint
+            let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
+            let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
+            preSyncBaselines[ObjectIdentifier(session)] = SessionSyncBaseline(
+                highlights: session.package.highlights.highlights,
+                notes: session.package.notes.notes,
+                words: session.package.words.words,
+                store: engine.store,
+                bookIds: [bookId, fingerprint]
+            )
+        }
         do {
             // Ingest what changed, then push/pull.
             try await engine.sync(snapshots: pending.values.map(\.snapshot))
             for (id, item) in pending where openSessions[id] != nil {
-                ingested[id] = item.record
+                // Only record `ingested` if the session was not modified again while sync was in flight.
+                if let live = openSessions[id]?.session,
+                   let stamp = BookFileStamp(url: live.bookURL),
+                   let currentSnap = snapshot(from: live),
+                   BookIngestSignature(file: stamp, snapshot: currentSnap) == item.record.signature {
+                    ingested[id] = item.record
+                }
             }
             lastMessage = ""
             for session in liveSessions() {
-                await applyPulledRecords(to: session)
+                await applyPulledRecords(to: session, baseline: preSyncBaselines[ObjectIdentifier(session)])
             }
         } catch let error as SyncAPIError {
             lastMessage = error.message
@@ -310,6 +354,7 @@ final class SyncController: ObservableObject {
         }
         for key in staleKeys {
             openSessions.removeValue(forKey: key)
+            deferredEditorBaselines.removeValue(forKey: key)
         }
         return result
     }
@@ -338,25 +383,80 @@ final class SyncController: ObservableObject {
         )
     }
 
-    private func applyPulledRecords(to session: ReaderSession) async {
-        guard let engine, !session.isMarkdown else { return }
+    private func stageDeferredMutationsOnClose(for session: ReaderSession) -> Bool {
+        guard let engine, !session.isMarkdown else { return false }
+        session.flushNoteBodies()
+        let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
-        // Apply only newly pulled records for this book, skipping any record that is
-        // currently locally deleted or dirty in SyncStore so deleted notes cannot resurrect.
+        let staged = engine.stageDeferredSessionMutations(
+            bookIds: [bookId, fingerprint],
+            baseline: deferredEditorBaselines[key],
+            liveHighlights: session.package.highlights.highlights,
+            liveNotes: session.package.notes.notes,
+            liveWords: session.package.words.words
+        )
+        return !staged.isEmpty
+    }
+
+    private func retryDeferredProjectionAfterNoteEditClosed(for session: ReaderSession) async {
+        guard !isSyncing, let engine, !session.isMarkdown else { return }
+        let key = ObjectIdentifier(session)
+        let fingerprint = session.fingerprint
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
+        let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
+        let hasPending = !engine.peekPendingProjectionRecords(forBookIds: [bookId, fingerprint]).isEmpty
+        guard deferredEditorBaselines[key] != nil || hasPending else { return }
+        await applyPulledRecords(to: session, baseline: deferredEditorBaselines[key])
+    }
+
+    private func applyPulledRecords(to session: ReaderSession, baseline: SessionSyncBaseline? = nil) async {
+        guard let engine, !session.isMarkdown else { return }
+        let key = ObjectIdentifier(session)
+        let fingerprint = session.fingerprint
+        let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
+        let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
+        // Protect in-flight edits made during the sync pass and leave skipped records queued
+        // in SQLite/memory so they are never permanently dropped.
         let bookIds: Set<String> = [bookId, fingerprint]
-        let pending = engine.takePendingProjectionRecords(forBookIds: bookIds)
-        guard !pending.isEmpty else { return }
-        let safeRecords = pending.filter { record in
-            if let local = engine.store.record(bookId: record.bookId, kind: record.kind, recordId: record.recordId) {
-                if local.dirty { return false }
-                if local.deleted && !record.deleted { return false }
+        let activeNoteIDs = Set(session.noteEdits.tokens.compactMap { token -> String? in
+            guard let editKey = session.noteEdits.annotationID(for: token) else { return nil }
+            return AnnotationIndex.resolve(id: editKey, in: session.package)?.note?.id ?? editKey
+        })
+        let effectiveBaseline = deferredEditorBaselines[key] ?? baseline
+        let plan = engine.planSessionProjection(
+            bookIds: bookIds,
+            baseline: effectiveBaseline,
+            liveHighlights: session.package.highlights.highlights,
+            liveNotes: session.package.notes.notes,
+            liveWords: session.package.words.words,
+            activeEditingNoteIDs: activeNoteIDs
+        )
+        if !plan.deferredForActiveEditors.isEmpty {
+            if deferredEditorBaselines[key] == nil {
+                deferredEditorBaselines[key] = effectiveBaseline ?? SessionSyncBaseline(
+                    highlights: session.package.highlights.highlights,
+                    notes: session.package.notes.notes,
+                    words: session.package.words.words,
+                    store: engine.store,
+                    bookIds: bookIds
+                )
             }
-            return true
+        } else {
+            deferredEditorBaselines.removeValue(forKey: key)
         }
-        guard !safeRecords.isEmpty else { return }
-        VaultRecordProjector.shared.apply(records: safeRecords, to: session)
+        if !plan.recordsToProject.isEmpty {
+            VaultRecordProjector.shared.apply(records: plan.recordsToProject, to: session)
+        }
+        if plan.needsFollowUpSync {
+            changedSessions[key] = session
+            if isSyncing {
+                syncAgain = true
+            } else {
+                scheduleDebouncedSync(for: session)
+            }
+        }
     }
 
     func applyOpeningPosition(to session: ReaderSession) {
