@@ -328,9 +328,12 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         }
 
         // Copy app bundle inside scratch directory so argv ALWAYS contains scratchDir (spec §4).
+        // Prefer atomic APFS clonefile(2) so 10 parallel workers do not copy ~90 MB x 180 files concurrently.
         let scratchApp = session.scratchDir + "/Reader.app"
         if !fm.fileExists(atPath: scratchApp) {
-            try fm.copyItem(atPath: appBundlePath, toPath: scratchApp)
+            if Darwin.clonefile(appBundlePath, scratchApp, 0) != 0 {
+                try fm.copyItem(atPath: appBundlePath, toPath: scratchApp)
+            }
         }
         let executablePath = scratchApp + "/Contents/MacOS/Reader"
         guard fm.isExecutableFile(atPath: executablePath) else {

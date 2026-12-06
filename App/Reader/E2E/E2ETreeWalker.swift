@@ -139,7 +139,12 @@ final class E2ETreeWalker {
         let ref = nextRef(for: element, in: window, frame: screenFrame, role: role)
 
         var childrenNodes: [E2EElementNode] = []
-        if depth < 48, visited.insert(objID).inserted {
+        let className = NSStringFromClass(type(of: element))
+        let isOpaqueDocumentContent = role == "AXWebArea"
+            || className == "PDFDocumentView"
+            || className == "WKWebView"
+            || className == "WKContentView"
+        if !isOpaqueDocumentContent, depth < 48, visited.insert(objID).inserted {
             let childObjects = collectChildren(of: element, in: window)
             for child in childObjects {
                 if let view = child as? NSView, view.isHiddenOrHasHiddenAncestor {
@@ -185,15 +190,14 @@ final class E2ETreeWalker {
                 appendUnique(raw as AnyObject)
             }
         }
-        if let obj = element as? NSObject {
+        if !gotAXChildren, let obj = element as? NSObject {
             if let axChildren = callObjectSelector(obj, "accessibilityChildren") as? [AnyObject],
                !axChildren.isEmpty {
                 gotAXChildren = true
                 for raw in axChildren {
                     appendUnique(raw)
                 }
-            } else if !gotAXChildren,
-                      let axChildren = obj.accessibilityAttributeValue(.children) as? [AnyObject],
+            } else if let axChildren = obj.accessibilityAttributeValue(.children) as? [AnyObject],
                       !axChildren.isEmpty {
                 gotAXChildren = true
                 for raw in axChildren {
