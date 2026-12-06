@@ -129,9 +129,17 @@ public protocol AppLauncher: Sendable {
     func stageAdditionalBook(session: inout IsolatedSession, sourcePath: String) throws -> String
 
     func cleanup(session: IsolatedSession, keepEvidence: Bool)
+
+    func setAsyncCleanup(_ enabled: Bool)
+
+    func waitForPendingCleanups()
 }
 
 public extension AppLauncher {
+    func setAsyncCleanup(_ enabled: Bool) {}
+
+    func waitForPendingCleanups() {}
+
     func stageAdditionalBook(session: inout IsolatedSession, sourcePath: String) throws -> String {
         let fm = FileManager.default
         let extraDir = session.booksDir + "/extra"
@@ -189,6 +197,10 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
     public let tmpRoot: String
     public let enableMallocStackLogging: Bool
     public let socketStartupTimeoutSeconds: Double
+    private let asyncCleanupLock = NSLock()
+    private var asyncCleanupEnabled = false
+    private let cleanupQueue = DispatchQueue(label: "com.reader.e2e.cleanup", qos: .utility, attributes: .concurrent)
+    private let cleanupGroup = DispatchGroup()
 
     public init(
         appBundlePath: String,
@@ -432,17 +444,46 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         session.trackedBookHashes[bookPath] = try BookHasher.sha256(at: bookPath)
     }
 
+    public func setAsyncCleanup(_ enabled: Bool) {
+        asyncCleanupLock.lock()
+        asyncCleanupEnabled = enabled
+        asyncCleanupLock.unlock()
+    }
+
     public func cleanup(session: IsolatedSession, keepEvidence: Bool) {
         // stop() clears session.pid once the app is gone; a pid still set here means stop() threw or
-        // was skipped, so end the scratch copy before its folder and LaunchServices record go away.
+        // was skipped, so end the scratch copy synchronously before scheduling disk/LaunchServices cleanup.
         if let pid = session.pid {
             terminateOwnedProcess(pid: pid, scratchDir: session.scratchDir)
         }
-        cleanBundleState(bundleID: session.bundleID)
-        unregisterScratchApp(scratchDir: session.scratchDir)
-        guard !keepEvidence else { return }
-        restoreWritablePermissions(under: session.booksDir)
-        try? FileManager.default.removeItem(atPath: session.scratchDir)
+        let bundleID = session.bundleID
+        let scratchDir = session.scratchDir
+        let booksDir = session.booksDir
+        let runCleanup = { [self] in
+            cleanBundleState(bundleID: bundleID)
+            unregisterScratchApp(scratchDir: scratchDir)
+            guard !keepEvidence else { return }
+            restoreWritablePermissions(under: booksDir)
+            try? FileManager.default.removeItem(atPath: scratchDir)
+        }
+
+        asyncCleanupLock.lock()
+        let isAsync = asyncCleanupEnabled
+        asyncCleanupLock.unlock()
+
+        if isAsync {
+            cleanupGroup.enter()
+            cleanupQueue.async { [self] in
+                defer { cleanupGroup.leave() }
+                runCleanup()
+            }
+        } else {
+            runCleanup()
+        }
+    }
+
+    public func waitForPendingCleanups() {
+        cleanupGroup.wait()
     }
 
     // MARK: - Safety Helpers

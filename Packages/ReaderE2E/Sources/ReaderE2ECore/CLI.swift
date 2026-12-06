@@ -239,6 +239,7 @@ public enum ReaderFlowCLI {
             launcher: launcher,
             config: runnerConfig
         )
+        launcher.waitForPendingCleanups()
         let suite = SuiteRunResult(
             results: results,
             totalDurationSeconds: Date().timeIntervalSince(suiteStart),
@@ -441,6 +442,11 @@ public enum ReaderFlowCLI {
 
         if !parallelItems.isEmpty {
             let effectiveWorkers = min(workerCount, parallelItems.count)
+            launcher.setAsyncCleanup(true)
+            defer {
+                launcher.setAsyncCleanup(false)
+                launcher.waitForPendingCleanups()
+            }
             // Longest-Processing-Time-First (LPT) ordering so heavy multi-step / leaks-checked flows
             // start immediately and short flows backfill the tail across parallel workers.
             let scheduledParallel = parallelItems.sorted { a, b in
