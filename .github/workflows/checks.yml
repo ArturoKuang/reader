@@ -72,10 +72,13 @@ jobs:
         if: steps.plan.outputs.run_app == 'true'
         env:
           READER_SKIP_RELEASE_CHECK: ${{ steps.plan.outputs.run_release_guard == 'true' && '0' || '1' }}
+          READER_APP_BUILD_FOR_TESTING: ${{ steps.plan.outputs.run_apptest == 'true' && '1' || '0' }}
         run: Scripts/check.sh app
 
       - name: 7. Hosted app integration & deallocation tests (apptest)
         if: steps.plan.outputs.run_apptest == 'true'
+        env:
+          READER_APPTEST_SKIP_BUILD: ${{ steps.plan.outputs.run_app == 'true' && '1' || '0' }}
         run: Scripts/check.sh apptest
 
       - name: 8. Mac E2E flows & leaks · parallel workers (e2e)

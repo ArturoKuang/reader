@@ -28,6 +28,9 @@ fi
 XCODE_PKG_ARGS=()
 if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
   XCODE_PKG_ARGS=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
+  if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ]; then
+    XCODE_PKG_ARGS+=(-onlyUsePackageVersionsFromResolvedFile)
+  fi
 fi
 APP_BUNDLE="$DERIVED/Build/Products/Debug/Reader.app"
 ORIG_BUNDLE_ID=""
@@ -62,24 +65,28 @@ export READER_APPTEST_ARTIFACT_DIR="$ARTIFACT_DIR"
 export READER_ISO_HOME
 export READER_ISO_TMP="${READER_ISO_TMP}/"
 
-echo "==> [apptest] ensuring Reader.xcodeproj"
-"$ROOT/Scripts/ci/ensure-xcodeproj.sh"
+if [ "${READER_APPTEST_SKIP_BUILD:-0}" = "1" ] && [ -x "$APP_BUNDLE/Contents/MacOS/Reader" ] && [ -d "$APP_BUNDLE/Contents/PlugIns/ReaderAppTests.xctest" ]; then
+  echo "==> [apptest] reusing prebuilt ReaderTests products (isolated runtime bundle id: $READER_ISO_BUNDLE_ID)"
+else
+  echo "==> [apptest] ensuring Reader.xcodeproj"
+  "$ROOT/Scripts/ci/ensure-xcodeproj.sh"
 
-# Build with stable project.yml bundle IDs (matching check.sh app) so Xcode never invalidates
-# ReaderCore/ReaderSync/ReaderKokoro frameworks inside shared DerivedData across runs.
-# Isolate cfprefsd/UserDefaults by stamping READER_ISO_BUNDLE_ID into Reader.app/Contents/Info.plist
-# right before codesign and restoring it in cleanup().
-echo "==> [apptest] building ReaderTests (isolated runtime bundle id: $READER_ISO_BUNDLE_ID)"
-xcodebuild \
-  -project "$ROOT/Reader.xcodeproj" \
-  -scheme ReaderTests \
-  -configuration Debug \
-  -destination "platform=macOS,arch=arm64" \
-  -derivedDataPath "$DERIVED" \
-  ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
-  CODE_SIGN_STYLE=Manual \
-  CODE_SIGN_IDENTITY="-" \
-  build-for-testing
+  # Build with stable project.yml bundle IDs (matching check.sh app) so Xcode never invalidates
+  # ReaderCore/ReaderSync/ReaderKokoro frameworks inside shared DerivedData across runs.
+  # Isolate cfprefsd/UserDefaults by stamping READER_ISO_BUNDLE_ID into Reader.app/Contents/Info.plist
+  # right before codesign and restoring it in cleanup().
+  echo "==> [apptest] building ReaderTests (isolated runtime bundle id: $READER_ISO_BUNDLE_ID)"
+  xcodebuild \
+    -project "$ROOT/Reader.xcodeproj" \
+    -scheme ReaderTests \
+    -configuration Debug \
+    -destination "platform=macOS,arch=arm64" \
+    -derivedDataPath "$DERIVED" \
+    ${XCODE_PKG_ARGS[@]+"${XCODE_PKG_ARGS[@]}"} \
+    CODE_SIGN_STYLE=Manual \
+    CODE_SIGN_IDENTITY="-" \
+    build-for-testing
+fi
 
 if [ ! -x "$APP_BUNDLE/Contents/MacOS/Reader" ]; then
   echo "error: built Reader.app missing at $APP_BUNDLE" >&2

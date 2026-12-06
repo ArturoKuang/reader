@@ -493,12 +493,22 @@ check_app() {
   local pkg_args=()
   if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
     pkg_args=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
+    if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ]; then
+      pkg_args+=(-onlyUsePackageVersionsFromResolvedFile)
+    fi
   fi
   "$ROOT/Scripts/ci/ensure-xcodeproj.sh" || return 1
-  xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
-    -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
-    ${pkg_args[@]+"${pkg_args[@]}"} \
-    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build || return 1
+  if [ "${READER_APP_BUILD_FOR_TESTING:-0}" = "1" ]; then
+    xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme ReaderTests -configuration Debug \
+      -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
+      ${pkg_args[@]+"${pkg_args[@]}"} \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build-for-testing || return 1
+  else
+    xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
+      -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
+      ${pkg_args[@]+"${pkg_args[@]}"} \
+      CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build || return 1
+  fi
   if [ "${READER_SKIP_RELEASE_CHECK:-0}" = "1" ]; then
     echo "app: skipping Release build on PR (no E2E/build-config files changed; release-main.yml enforces before release)"
     return 0
@@ -506,7 +516,7 @@ check_app() {
   xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
     ${pkg_args[@]+"${pkg_args[@]}"} \
-    CODE_SIGN_IDENTITY=- build || return 1
+    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build || return 1
   "$ROOT/Scripts/check-release-driver.sh" "$derived/Build/Products/Release/Reader.app"
 }
 
