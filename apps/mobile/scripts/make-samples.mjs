@@ -182,8 +182,8 @@ const epub = zipStore([
   { name: "OEBPS/chapter1.xhtml", data: Buffer.from(chapter1) },
   { name: "OEBPS/chapter2.xhtml", data: Buffer.from(chapter2) },
 ]);
-writeFileSync(join(out, "ishmael.pdf"), pdf);
-writeFileSync(join(out, "ishmael.epub"), epub);
+writeFileSync(join(out, "ishmael-pdf.pdf"), pdf);
+writeFileSync(join(out, "ishmael-epub.epub"), epub);
 
 function fingerprint(data) {
   return `sha256:${createHash("sha256").update(data).digest("hex")}`;
@@ -192,14 +192,14 @@ function fingerprint(data) {
 const catalog = {
   pdf: {
     title: "Moby-Dick, opening",
-    file: "ishmael.pdf",
+    file: "ishmael-pdf.pdf",
     format: "pdf",
     fingerprint: fingerprint(pdf),
     pdfId: "4b1e77c0",
   },
   epub: {
     title: "Moby-Dick, opening",
-    file: "ishmael.epub",
+    file: "ishmael-epub.epub",
     format: "epub",
     fingerprint: fingerprint(epub),
     epubId: "urn:public-domain:moby-dick-opening",
