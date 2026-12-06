@@ -157,14 +157,30 @@ while [ $i -le $# ]; do
 done
 
 build_bench_bin() {
+  if [ -n "${BUILT_BENCH_BIN:-}" ] && [ -x "$BUILT_BENCH_BIN" ]; then
+    printf '%s\n' "$BUILT_BENCH_BIN"
+    return 0
+  fi
   swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --product reader-bench >/dev/null
+  if [ -x "$BENCH_SCRATCH/release/reader-bench" ]; then
+    printf '%s\n' "$BENCH_SCRATCH/release/reader-bench"
+    return 0
+  fi
   local bin_dir
   bin_dir="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --show-bin-path)"
   printf '%s\n' "$bin_dir/reader-bench"
 }
 
 build_flow_bin() {
+  if [ -n "${BUILT_FLOW_BIN:-}" ] && [ -x "$BUILT_FLOW_BIN" ]; then
+    printf '%s\n' "$BUILT_FLOW_BIN"
+    return 0
+  fi
   swift build --package-path "$E2E_PKG" --scratch-path "$E2E_SCRATCH" -c debug --product reader-flow >/dev/null
+  if [ -x "$E2E_SCRATCH/debug/reader-flow" ]; then
+    printf '%s\n' "$E2E_SCRATCH/debug/reader-flow"
+    return 0
+  fi
   local bin_dir
   bin_dir="$(swift build --package-path "$E2E_PKG" --scratch-path "$E2E_SCRATCH" -c debug --show-bin-path)"
   printf '%s\n' "$bin_dir/reader-flow"
@@ -566,6 +582,7 @@ EOF
 }
 
 BIN="$(build_bench_bin)"
+BUILT_BENCH_BIN="$BIN"
 
 case "$MODE" in
   machine-key)

@@ -121,6 +121,11 @@ if [ "$IS_INFO_ONLY" = 0 ] && [ "$TIER" = "L" ]; then
 fi
 
 swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --product reader-bench >/dev/null
-BIN_DIR="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --show-bin-path)"
+if [ -x "$BENCH_SCRATCH/release/reader-bench" ]; then
+  BENCH_BIN="$BENCH_SCRATCH/release/reader-bench"
+else
+  BIN_DIR="$(swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --show-bin-path)"
+  BENCH_BIN="$BIN_DIR/reader-bench"
+fi
 
-exec "$BIN_DIR/reader-bench" --repo "$ROOT" --corpus-dir "$CORPUS_DIR" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
+exec "$BENCH_BIN" --repo "$ROOT" --corpus-dir "$CORPUS_DIR" ${PASS_ARGS[@]+"${PASS_ARGS[@]}"}
