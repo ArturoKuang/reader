@@ -29,7 +29,7 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
         self.requiredTypes = requiredTypes
     }
 
-    private func matchesPattern(_ text: String) -> Bool {
+    public func matches(_ text: String) -> Bool {
         if isRegex {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
                 return false
@@ -53,10 +53,10 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
     }
 
     func hasReaderFrameBelowMatch(in normalizedFrames: [String]) -> Bool {
-        guard let matchIndex = normalizedFrames.lastIndex(where: matchesPattern) else {
+        guard let matchIndex = normalizedFrames.lastIndex(where: { matches($0) && !ReaderFrame.isReaderCode($0) }) else {
             return false
         }
-        return normalizedFrames[matchIndex...].contains(where: LeaksChecker.isReaderFrame)
+        return normalizedFrames[matchIndex...].contains(where: ReaderFrame.isReaderCode)
     }
 
     public func matches(_ record: LeakRecord) -> Bool {
@@ -73,15 +73,15 @@ public struct LeaksAllowlistRule: Equatable, Sendable {
         }
 
         let normalizedFrames = LeaksChecker.normalizedRootToLeafFrames(record.frames)
-        if let matchIndex = normalizedFrames.lastIndex(where: matchesPattern) {
+        if let matchIndex = normalizedFrames.lastIndex(where: { matches($0) && !ReaderFrame.isReaderCode($0) }) {
             // Allow Apple framework allocations triggered from Reader (e.g. main.swift:9 -> AppKit,
             // or Reader -> DCSCopyTextDefinition), but reject any leak where Reader code appears
             // at or deeper (closer to the allocation) than the allowlisted framework frame.
-            return !normalizedFrames[matchIndex...].contains(where: LeaksChecker.isReaderFrame)
+            return !normalizedFrames[matchIndex...].contains(where: ReaderFrame.isReaderCode)
         }
-        if matchesPattern(record.summary) {
-            // Summary-only match fails closed if any stack frame belongs to Reader.
-            return !normalizedFrames.contains(where: LeaksChecker.isReaderFrame)
+        if matches(record.summary) {
+            // Summary-only match fails closed if any non-entry stack frame belongs to Reader.
+            return !normalizedFrames.contains(where: ReaderFrame.isReaderCode)
         }
         return false
     }
@@ -175,6 +175,13 @@ public struct LeaksAllowlist: Equatable, Sendable {
         return (true, minSize, maxSize, maxCount, requiredTypes)
     }
 
+    /// A rule never hides a leak that Reader's own code allocated.
+    ///
+    /// - No Reader frame in the stack (process entry frames aside): any rule may match.
+    /// - Reader frames present: only a rule that names an Apple *frame* may match, and every Reader
+    ///   frame must sit above it (a caller, e.g. Reader -> DCSCopyTextDefinition -> DictionaryServices
+    ///   cache). A Reader frame between that Apple frame and the allocation, or a rule that only
+    ///   matches the summary line (CATransition, QuartzCore zone), fails the run.
     public func matchingRule(for record: LeakRecord) -> LeaksAllowlistRule? {
         let normalizedFrames = LeaksChecker.normalizedRootToLeafFrames(record.frames)
         let taintedByReaderBelowApple = rules.contains { $0.hasReaderFrameBelowMatch(in: normalizedFrames) }
@@ -184,6 +191,49 @@ public struct LeaksAllowlist: Equatable, Sendable {
             }
             return rule.matches(record)
         }
+    }
+}
+
+/// Recognizes stack frames that belong to Reader's own modules in `leaks` output.
+public enum ReaderFrame {
+    /// Process entry frames every main-thread stack passes through (`main.swift`, the debug dylib
+    /// entry point, the run loop's `autoreleasepool` wrapper). They are not where a leak is made.
+    private static let entrySymbols = ["main.swift", "__debug_main_executable_dylib_entry_point", "autoreleasepool<"]
+
+    /// `0x10519434c (Reader.debug.dylib) symbol` (leaks --list), `0x100004200 Reader symbol`, or
+    /// `2   ReaderCore   0x... symbol` (STACK OF ... INSTANCES).
+    private static let moduleRegex = try? NSRegularExpression(
+        pattern: #"^(?:0x[0-9a-fA-F]+\s+\(([^)]+)\)|0x[0-9a-fA-F]+\s+(\S+)|\d+\s+(\S+)\s+0x)"#
+    )
+
+    public static func module(of frame: String) -> String? {
+        let text = frame.trimmingCharacters(in: .whitespaces)
+        guard let regex = moduleRegex,
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) else {
+            return nil
+        }
+        for group in 1...3 {
+            if let range = Range(match.range(at: group), in: text) { return String(text[range]) }
+        }
+        return nil
+    }
+
+    public static func isReaderModule(_ module: String) -> Bool {
+        // Reader, Reader.debug.dylib, ReaderCore, ReaderSync, ReaderKokoro, ReaderCore_<hash>_PackageProduct,
+        // and the bundle-id form com.reader.Reader.*. Case-sensitive so Apple's "ScreenReader" never matches.
+        module.hasPrefix("Reader") || module.hasPrefix("com.reader.")
+    }
+
+    /// `Call stack:` lines list `start` first; `STACK OF` blocks can list the allocation first.
+    public static func outermostFirst(_ frames: [String]) -> [String] {
+        guard let first = frames.first, let last = frames.last, frames.count > 1 else { return frames }
+        let isStart: (String) -> Bool = { $0.contains(" start") && !$0.contains("_start") }
+        return isStart(last) && !isStart(first) ? frames.reversed() : frames
+    }
+
+    public static func isReaderCode(_ frame: String) -> Bool {
+        guard let module = module(of: frame), isReaderModule(module) else { return false }
+        return !entrySymbols.contains { frame.contains($0) }
     }
 }
 

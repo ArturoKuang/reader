@@ -11,7 +11,7 @@ import {
   presentStatus,
   unpairedStatus,
 } from "./controller";
-import type { ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
+import type { LocalShelfPatch, ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
 import type { LocalRecord, StoredPosition } from "./storage";
 import type { SyncStatus } from "./status";
 import type { BookListItem, ClientKind, Locator, OpenConflict, RegisterBookRequest } from "./wire";
@@ -26,6 +26,7 @@ export interface SyncController {
   recheckStorage(): Promise<void>;
   retryNow(): Promise<void>;
   ensureBook(input: RegisterBookRequest): Promise<string>;
+  applyLocalShelf(bookId: string, book: RegisterBookRequest, patch: LocalShelfPatch): Promise<void>;
   putHighlight(bookId: string, highlight: HighlightRecord): Promise<void>;
   putNote(bookId: string, note: NoteRecord): Promise<void>;
   deleteHighlight(bookId: string, highlightId: string): Promise<void>;
@@ -208,6 +209,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         const bookId = await engine.trackBook(input);
         refresh();
         return bookId;
+      },
+      applyLocalShelf: (bookId, book, patch) => {
+        const engine = engineRef.current;
+        if (!engine) return Promise.resolve();
+        return engine.applyLocalShelf(bookId, book, patch).then(() => {
+          refresh();
+        });
       },
       putHighlight: (bookId, highlight) =>
         withEngine(async (engine) => {

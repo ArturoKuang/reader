@@ -156,6 +156,12 @@ reader_iso_finish() {
   [ -n "$READER_ISO_SCRATCH" ] || return "$status"
   reader_iso_verify_books || status=1
   reader_iso_clean_bundle_state
+  # Launching the scratch copy registered it with LaunchServices; deleting the folder does not
+  # remove that record, and stale records slow every later cold launch on the machine.
+  if [ -d "$READER_ISO_SCRATCH/Reader.app" ]; then
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+      -u "$READER_ISO_SCRATCH/Reader.app" >/dev/null 2>&1 || true
+  fi
   if [ "$status" -ne 0 ] || [ "$READER_ISO_KEEP" = 1 ]; then
     echo "evidence kept in $READER_ISO_SCRATCH" >&2
   else
