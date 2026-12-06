@@ -393,7 +393,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
             if !process.isRunning {
                 throw LauncherError.launchFailed("Reader process \(pid) exited early with status \(process.terminationStatus)")
             }
-            Thread.sleep(forTimeInterval: 0.004)
+            SystemRunnerClock.strictSleep(seconds: 0.004)
         }
         // A launch that never opened its socket must not outlive the run: the flow fails here, and
         // the copy it started used to stay behind as a PPID 1 orphan in /private/tmp.
@@ -412,7 +412,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         // Wait up to 5 seconds for graceful exit after quit command.
         let graceDeadline = Date().addingTimeInterval(5.0)
         while Date() < graceDeadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.01)
+            SystemRunnerClock.strictSleep(seconds: 0.01)
         }
 
         guard isProcessAlive(pid) else { return }
@@ -425,7 +425,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
 
         let termDeadline = Date().addingTimeInterval(5.0)
         while Date() < termDeadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.05)
+            SystemRunnerClock.strictSleep(seconds: 0.05)
         }
         if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: session.scratchDir) {
             Darwin.kill(pid, SIGKILL)
@@ -517,7 +517,7 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
         Darwin.kill(pid, SIGTERM)
         let deadline = Date().addingTimeInterval(5.0)
         while Date() < deadline && isProcessAlive(pid) {
-            Thread.sleep(forTimeInterval: 0.05)
+            SystemRunnerClock.strictSleep(seconds: 0.05)
         }
         if isProcessAlive(pid) && processOwnsScratch(pid: pid, scratchDir: scratchDir) {
             Darwin.kill(pid, SIGKILL)

@@ -7,14 +7,37 @@ public protocol RunnerClock: Sendable {
 }
 
 public struct SystemRunnerClock: RunnerClock {
+    private static let strictTimerQueue = DispatchQueue(
+        label: "com.reader.e2e.strict-sleep",
+        qos: .userInteractive,
+        attributes: .concurrent
+    )
+
     public init() {}
 
     public func now() -> Date { Date() }
 
     public func sleep(seconds: Double) {
-        if seconds > 0 {
-            Thread.sleep(forTimeInterval: seconds)
+        Self.strictSleep(seconds: seconds)
+    }
+
+    /// Uses a `.strict` zero-leeway DispatchSourceTimer so macOS background/headless timer
+    /// coalescing (which stretches `Thread.sleep(0.01)` to 60-90ms on unattended runners)
+    /// does not inflate E2E polling loops.
+    public static func strictSleep(seconds: Double) {
+        guard seconds > 0 else { return }
+        let clamped = min(seconds, 3600.0)
+        let nanos = Int(clamped * 1_000_000_000.0)
+        guard nanos > 0 else { return }
+        let sem = DispatchSemaphore(value: 0)
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: strictTimerQueue)
+        timer.schedule(deadline: .now() + .nanoseconds(nanos), leeway: .nanoseconds(0))
+        timer.setEventHandler {
+            sem.signal()
+            timer.cancel()
         }
+        timer.resume()
+        sem.wait()
     }
 }
 
@@ -1071,6 +1094,7 @@ public final class FlowRunner: @unchecked Sendable {
     private func waitForSettle(driver: E2EDriver, timeout: Double) throws {
         let deadline = clock.now().addingTimeInterval(timeout)
         while true {
+            var nextSleep = config.pollIntervalSeconds
             do {
                 let appState = try driver.state()
                 if appState.idle.isSettled {
@@ -1082,6 +1106,14 @@ public final class FlowRunner: @unchecked Sendable {
                         actual: "settled=\(appState.idle.settled) idleMs=\(Int(appState.idle.mainRunLoopIdleMs)) webLoading=\(appState.idle.webLoading) animating=\(appState.idle.animating)"
                     )
                 }
+                if config.pollIntervalSeconds < 0.05 {
+                    if appState.idle.webLoading || appState.idle.animating {
+                        nextSleep = max(config.pollIntervalSeconds, 0.025)
+                    } else {
+                        let remainingIdle = max(0.002, (20.5 - appState.idle.mainRunLoopIdleMs) / 1000.0)
+                        nextSleep = min(0.021, remainingIdle)
+                    }
+                }
             } catch let err as StepFailureError {
                 throw err
             } catch {
@@ -1092,7 +1124,7 @@ public final class FlowRunner: @unchecked Sendable {
                     )
                 }
             }
-            clock.sleep(seconds: config.pollIntervalSeconds)
+            clock.sleep(seconds: nextSleep)
         }
     }
 
@@ -1106,7 +1138,9 @@ public final class FlowRunner: @unchecked Sendable {
         let effectiveTimeout = timeout ?? config.defaultTimeoutSeconds
         let deadline = clock.now().addingTimeInterval(effectiveTimeout)
         var lastError: Error?
+        var attempt = 0
         while true {
+            attempt += 1
             if settle {
                 let remaining = max(0.05, deadline.timeIntervalSince(clock.now()))
                 try waitForSettle(driver: driver, timeout: remaining)
@@ -1131,7 +1165,10 @@ public final class FlowRunner: @unchecked Sendable {
                     actual: lastError.map(String.init(describing:)) ?? "timed out"
                 )
             }
-            clock.sleep(seconds: config.pollIntervalSeconds)
+            let retrySleep = (config.pollIntervalSeconds < 0.05 && attempt >= 3)
+                ? max(config.pollIntervalSeconds, 0.030)
+                : config.pollIntervalSeconds
+            clock.sleep(seconds: retrySleep)
         }
     }
 
