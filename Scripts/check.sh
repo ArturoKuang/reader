@@ -50,6 +50,8 @@ FULL_LIVE_SYNC=0
 SUGGEST_FULL=""
 DOCS_ONLY=0
 RUN_RELEASE_GUARD=1
+RUN_E2E_UNIT_TESTS=1
+RUN_BENCH_UNIT_TESTS=1
 RESULTS=""
 FAILED=0
 SKIPPED=0
@@ -217,6 +219,8 @@ EOF
   # Narrow Release build + E2E symbol guard on PRs to build/E2E/entitlements changes (release-main.yml
   # always enforces it before packaging any release).
   RUN_RELEASE_GUARD=0
+  RUN_E2E_UNIT_TESTS=0
+  RUN_BENCH_UNIT_TESTS=0
   # shellcheck disable=SC2086
   add $FAST_CHECKS
 
@@ -225,6 +229,14 @@ EOF
     case "$f" in
       project.yml|App/Reader/E2E/*|App/Reader/AppDelegate.swift|App/Reader/main.swift|App/Reader/Reader.entitlements|Scripts/check-release-driver.sh|Scripts/package-macos.sh|.github/workflows/release-main.yml)
         RUN_RELEASE_GUARD=1 ;;
+    esac
+    case "$f" in
+      Packages/ReaderE2E/*|Packages/ReaderCore/*|Packages/ReaderTestSupport/*|Scripts/e2e.sh|Scripts/check.sh)
+        RUN_E2E_UNIT_TESTS=1 ;;
+    esac
+    case "$f" in
+      Packages/ReaderBench/*|Packages/ReaderCore/*|Packages/ReaderTestSupport/*|Scripts/bench.sh|Scripts/perf.sh|Scripts/check.sh)
+        RUN_BENCH_UNIT_TESTS=1 ;;
     esac
     case "$f" in
       testdata/matrix.json|Scripts/matrix-plan.py) ;;
@@ -304,6 +316,8 @@ PY
       echo "fast_checks=$fast_sel"
       echo "run_app=$run_app"
       echo "run_release_guard=$([ "$RUN_RELEASE_GUARD" = 1 ] && echo true || echo false)"
+      echo "run_e2e_unit_tests=$([ "$RUN_E2E_UNIT_TESTS" = 1 ] && echo true || echo false)"
+      echo "run_bench_unit_tests=$([ "$RUN_BENCH_UNIT_TESTS" = 1 ] && echo true || echo false)"
       echo "run_apptest=$run_apptest"
       echo "run_e2e=$run_e2e"
       echo "run_bench=$run_bench"
@@ -464,7 +478,9 @@ check_matrix() {
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
 
 check_bench() {
-  swift_test_pkg "$ROOT/Packages/ReaderBench" "ReaderBench-test" || return 1
+  if [ "${READER_SKIP_BENCH_UNIT_TESTS:-0}" != "1" ]; then
+    swift_test_pkg "$ROOT/Packages/ReaderBench" "ReaderBench-test" || return 1
+  fi
   if [ "$FULL_MODE" = 1 ]; then
     "$ROOT/Scripts/bench.sh" --all
   else
@@ -500,7 +516,9 @@ check_apptest() {
 
 check_e2e() {
   [ "$HAS_E2E" = 1 ] || { echo "error: Scripts/e2e.sh not found" >&2; return 1; }
-  swift_test_pkg "$ROOT/Packages/ReaderE2E" "ReaderE2E" || return 1
+  if [ "${READER_SKIP_E2E_UNIT_TESTS:-0}" != "1" ]; then
+    swift_test_pkg "$ROOT/Packages/ReaderE2E" "ReaderE2E" || return 1
+  fi
   if [ "$FULL_MODE" = 1 ]; then
     READER_CHECK_LOG_DIR="$LOG_DIR" "$ROOT/Scripts/e2e.sh" --include-tags full
   else

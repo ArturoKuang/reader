@@ -113,7 +113,19 @@ fi
 
 # Ensure tier L corpus + annotation sets exist and are cached before running tier L benchmarks.
 if [ "$IS_INFO_ONLY" = 0 ] && [ "$TIER" = "L" ]; then
-  if [ "$INCLUDE_300MB" = 1 ]; then
+  CORPUS_BIN=""
+  if [ -n "${READER_SWIFTPM_CACHE:-}" ] && [ -x "$READER_SWIFTPM_CACHE/CorpusTool/debug/ReaderCorpus" ]; then
+    if [ -z "$(find "$ROOT/Scripts/CorpusTool" -maxdepth 3 \( -name '*.swift' -o -name 'Package.swift' \) -newer "$READER_SWIFTPM_CACHE/CorpusTool/debug/ReaderCorpus" 2>/dev/null)" ]; then
+      CORPUS_BIN="$READER_SWIFTPM_CACHE/CorpusTool/debug/ReaderCorpus"
+    fi
+  fi
+  if [ -n "$CORPUS_BIN" ]; then
+    if [ "$INCLUDE_300MB" = 1 ]; then
+      READER_CORPUS_DIR="$CORPUS_DIR" "$CORPUS_BIN" "$ROOT" --tier L --include-300mb >/dev/null
+    else
+      READER_CORPUS_DIR="$CORPUS_DIR" "$CORPUS_BIN" "$ROOT" --tier L >/dev/null
+    fi
+  elif [ "$INCLUDE_300MB" = 1 ]; then
     READER_CORPUS_DIR="$CORPUS_DIR" "$ROOT/Scripts/make-corpus.swift" --tier L --include-300mb >/dev/null
   else
     READER_CORPUS_DIR="$CORPUS_DIR" "$ROOT/Scripts/make-corpus.swift" --tier L >/dev/null
