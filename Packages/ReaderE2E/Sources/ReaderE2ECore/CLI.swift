@@ -290,10 +290,17 @@ public enum ReaderFlowCLI {
 
     /// Tags that require exclusive CPU/memory measurement and therefore never overlap with parallel workers.
     private static let exclusiveTags: Set<String> = ["growth", "soak", "perf"]
+    /// Tags that require strict 1-at-a-time host exclusivity (wall-clock timings or long soak loops).
+    private static let strictlySerialTags: Set<String> = ["soak", "perf"]
 
     public static func isExclusiveCase(_ flowCase: ExpandedFlowCase) -> Bool {
         let tags = Set(flowCase.flow.header.tags.map { $0.lowercased() })
         return !tags.isDisjoint(with: exclusiveTags)
+    }
+
+    private static func isStrictlySerialCase(_ flowCase: ExpandedFlowCase) -> Bool {
+        let tags = Set(flowCase.flow.header.tags.map { $0.lowercased() })
+        return !tags.isDisjoint(with: strictlySerialTags)
     }
 
     private static func estimatedWorkWeight(_ flowCase: ExpandedFlowCase, runLeaks: Bool) -> Int {
@@ -363,16 +370,17 @@ public enum ReaderFlowCLI {
         let indexed = Array(cases.enumerated())
         let parallelItems = indexed.filter { !isExclusiveCase($0.element) }
         let exclusiveItems = indexed.filter { isExclusiveCase($0.element) }
+        let serialExclusiveItems = exclusiveItems.filter { isStrictlySerialCase($0.element) }
+        let growthExclusiveItems = exclusiveItems.filter { !isStrictlySerialCase($0.element) }
 
         let storageLock = NSLock()
         let printLock = NSLock()
         var ordered = Array<FlowCaseResult?>(repeating: nil, count: cases.count)
 
-        // Run exclusive (growth/soak/perf) cases first on a quiet WindowServer/host before
-        // fanning out parallel workers so footprint/timing measurements stay noise-free.
-        if !exclusiveItems.isEmpty {
-            emit("Running \(exclusiveItems.count) exclusive (growth/soak/perf) cases sequentially...")
-            for item in exclusiveItems {
+        // Run strictly serial (soak/perf) cases 1-at-a-time on a quiet host.
+        if !serialExclusiveItems.isEmpty {
+            emit("Running \(serialExclusiveItems.count) exclusive (soak/perf) cases sequentially...")
+            for item in serialExclusiveItems {
                 var caseConfig = config
                 caseConfig.runLeaksBeforeStop = config.runLeaksBeforeStop && leaksPerCase[item.offset]
                 let runner = FlowRunner(
@@ -386,6 +394,49 @@ public enum ReaderFlowCLI {
                 let result = runner.runCase(item.element)
                 ordered[item.offset] = result
             }
+        }
+
+        // Run isolated memory-growth cases in their own dedicated phase (never overlapping parallel workers).
+        // Each growth process measures strictly its own per-process phys_footprint, so up to 3 isolated
+        // format processes can execute concurrently without cross-process footprint contamination.
+        if !growthExclusiveItems.isEmpty {
+            let growthWorkers = min(workerCount, min(3, growthExclusiveItems.count))
+            emit("Running \(growthExclusiveItems.count) isolated growth cases across \(growthWorkers) dedicated worker(s)...")
+            let semaphore = DispatchSemaphore(value: growthWorkers)
+            let group = DispatchGroup()
+            let queue = DispatchQueue(label: "com.reader.e2e.growth", attributes: .concurrent)
+            for item in growthExclusiveItems {
+                let runLeaks = config.runLeaksBeforeStop && leaksPerCase[item.offset]
+                semaphore.wait()
+                group.enter()
+                queue.async {
+                    defer {
+                        semaphore.signal()
+                        group.leave()
+                    }
+                    var caseConfig = config
+                    caseConfig.runLeaksBeforeStop = runLeaks
+                    var lines: [String] = [ConsoleReporter.formatCaseHeader(item.element)]
+                    let runner = FlowRunner(
+                        launcher: launcher,
+                        config: caseConfig,
+                        onStepResult: { stepResult in
+                            lines.append(ConsoleReporter.formatStep(stepResult))
+                        }
+                    )
+                    let result = runner.runCase(item.element)
+                    storageLock.lock()
+                    ordered[item.offset] = result
+                    storageLock.unlock()
+
+                    printLock.lock()
+                    for line in lines {
+                        emit(line)
+                    }
+                    printLock.unlock()
+                }
+            }
+            group.wait()
         }
 
         if !parallelItems.isEmpty {
