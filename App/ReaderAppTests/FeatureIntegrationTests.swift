@@ -352,4 +352,85 @@ final class FeatureIntegrationTests: XCTestCase {
 
         AppTestHarness.closeDocument(doc, windowController: wc)
     }
+
+    // MARK: - Sidecar Unreadable Block Preservation & External Edit Merge
+
+    func testSidecarPreservesDamagedAnchorAndMergesExternalEditsOnSave() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "sidecar-preserve-merge")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let bookData = try Data(contentsOf: staged.bookFileURL)
+        let fp = SHA256.fingerprint(bookData)
+        let sidecarDir = staged.bookFileURL.deletingPathExtension().appendingPathExtension("reader")
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let notesPath = sidecarDir.appendingPathComponent("notes.md")
+        let initialNotes = """
+        ---
+        reader: notes
+        version: 1
+        document: \(staged.bookFileURL.lastPathComponent)
+        fingerprint: \(fp)
+        ---
+
+        # Notes · \(staged.bookFileURL.deletingPathExtension().lastPathComponent)
+
+        ## p. 1
+        <!-- reader {"id":"n_damaged", broken json -->
+        > damaged anchor quote
+
+        Preserve this hand-written note body verbatim.
+
+        ## p. 2
+        <!-- reader {"id":"n_orig","page":2,"prefix":"","quote":"original quote","suffix":""} -->
+        > original quote
+
+        Original note text.
+        """
+        try initialNotes.write(to: notesPath, atomically: true, encoding: .utf8)
+
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertNotNil(session.notice, "Opening sidecar with damaged anchor must surface a warning notice")
+        XCTAssertEqual(session.notes.map(\.id), ["n_orig"])
+
+        // Edit n_orig externally on disk while the book is open, AND add a local note in Reader.
+        let externallyEdited = initialNotes.replacingOccurrences(of: "Original note text.", with: "Edited outside Reader.")
+        try externallyEdited.write(to: notesPath, atomically: true, encoding: .utf8)
+
+        session.package.notes.notes.append(
+            NoteEntry(id: "n_local", page: 3, quote: "local quote", prefix: "", suffix: "", body: "Added in Reader.")
+        )
+        try session.saveNow()
+
+        let savedText = try String(contentsOf: notesPath, encoding: .utf8)
+        XCTAssertTrue(savedText.contains("<!-- reader {\"id\":\"n_damaged\", broken json -->\n> damaged anchor quote\n\nPreserve this hand-written note body verbatim."), "Damaged anchor block must survive save verbatim")
+        XCTAssertTrue(savedText.contains("Edited outside Reader."), "External edit to untouched note must win on save")
+        XCTAssertTrue(savedText.contains("Added in Reader."), "Local note added in Reader must also be saved")
+        XCTAssertEqual(session.notes.first(where: { $0.id == "n_orig" })?.body, "Edited outside Reader.")
+        XCTAssertEqual(session.notes.first(where: { $0.id == "n_local" })?.body, "Added in Reader.")
+
+        // External bookmark edit in state.json must survive a quiet scroll/zoom view save.
+        let statePath = sidecarDir.appendingPathComponent("state.json")
+        var diskState = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: statePath))
+        diskState.bookmarks.append(Bookmark(id: "b_ext", page: 4, title: "External Bookmark"))
+        let stateEncoder = JSONEncoder()
+        stateEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try stateEncoder.encode(diskState).write(to: statePath, options: .atomic)
+
+        session.viewRestorePending = false
+        session.page = 5
+        session.saveViewNow()
+        let savedState = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: statePath))
+        XCTAssertEqual(savedState.page, 5)
+        XCTAssertTrue(savedState.bookmarks.contains(where: { $0.id == "b_ext" && $0.title == "External Bookmark" }), "Quiet view save must not overwrite external bookmark edit")
+        XCTAssertTrue(session.package.state.bookmarks.contains(where: { $0.id == "b_ext" }))
+
+        try staged.hashGuard.verify()
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
 }

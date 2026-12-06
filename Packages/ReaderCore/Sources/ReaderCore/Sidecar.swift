@@ -123,6 +123,19 @@ public struct SidecarPackage: Equatable, Sendable {
         copy.marks.frontMatter.fingerprint = fingerprint
         return copy
     }
+
+    public var allWarnings: [String] {
+        notes.warnings + highlights.warnings + words.warnings + marks.warnings
+    }
+
+    public var warningSummary: String? {
+        let all = allWarnings
+        guard !all.isEmpty else { return nil }
+        if all.count == 1 {
+            return "\(all[0]) Kept the unreadable text in place."
+        }
+        return "Kept \(all.count) unreadable sidecar blocks in place (\(all[0]))."
+    }
 }
 
 public struct OpenResult: Equatable, Sendable {
@@ -257,6 +270,9 @@ public enum SidecarStore {
                 needsReanchor = true
                 notice = [notice, "This file doesn't match the notes saved beside it. Reader can re-find each entry by its quoted text."].compactMap { $0 }.joined(separator: " ")
             }
+            if let warning = package.warningSummary {
+                notice = [notice, warning].compactMap { $0 }.joined(separator: " ")
+            }
             let result = OpenResult(package: package, directory: sibling, placement: .sibling, notice: notice, needsReanchor: needsReanchor, renamedFrom: renamedFrom, hasSavedViewState: hadViewState)
             record(result, fingerprint: fingerprint, pdfID: pdfID, epubID: epubID, title: resolvedTitle, bookPath: bookPath, index: &index, now: now)
             return result
@@ -275,11 +291,14 @@ public enum SidecarStore {
                 package = package.refreshingFingerprint(fingerprint)
                 try package.write(to: existing.sidecarPath, fs: fs)
             }
+            let moveNotice = ["This book moved. Its notes are still in the previous folder.", package.warningSummary]
+                .compactMap { $0 }
+                .joined(separator: " ")
             let result = OpenResult(
                 package: package,
                 directory: existing.sidecarPath,
                 placement: existing.placement,
-                notice: "This book moved. Its notes are still in the previous folder.",
+                notice: moveNotice,
                 offerMoveTo: sibling,
                 renamedFrom: renamedFrom,
                 hasSavedViewState: hadViewState
