@@ -12,6 +12,7 @@ public final class SocketE2EDriver: E2EDriver, @unchecked Sendable {
 
     private let lock = NSLock()
     private var nextID: Int = 1
+    private var permissionsVerified = false
 
     public init(
         socketPath: String,
@@ -142,12 +143,27 @@ public final class SocketE2EDriver: E2EDriver, @unchecked Sendable {
         return id
     }
 
+    private struct TypedResponseEnvelope<ResultType: Decodable>: Decodable {
+        var id: String
+        var ok: Bool
+        var result: ResultType?
+        var error: E2EWireError?
+    }
+
     private func send<ResultType: Decodable>(
         _ command: E2ECommandName,
         params: [String: WireJSON]
     ) throws -> ResultType {
         if verifyPermissions {
-            try checkSocketPermissions()
+            lock.lock()
+            let alreadyVerified = permissionsVerified
+            lock.unlock()
+            if !alreadyVerified {
+                try checkSocketPermissions()
+                lock.lock()
+                permissionsVerified = true
+                lock.unlock()
+            }
         }
         let reqID = allocateRequestID()
         let envelope = E2ERequestEnvelope(id: reqID, command: command, params: params)
@@ -157,12 +173,22 @@ public final class SocketE2EDriver: E2EDriver, @unchecked Sendable {
         payload.append(0x0A) // newline delimiter
 
         let replyLine = try exchange(payload: payload, command: command.rawValue)
-        let response: E2EResponseEnvelope
+        let decoder = JSONDecoder()
+        let response: TypedResponseEnvelope<ResultType>
         do {
-            response = try JSONDecoder().decode(E2EResponseEnvelope.self, from: replyLine)
+            response = try decoder.decode(TypedResponseEnvelope<ResultType>.self, from: replyLine)
         } catch {
+            if let fallback = try? decoder.decode(E2EResponseEnvelope.self, from: replyLine) {
+                guard fallback.id == reqID else {
+                    throw E2EDriverError.mismatchedResponseID(expected: reqID, actual: fallback.id)
+                }
+                if !fallback.ok {
+                    let err = fallback.error ?? E2EWireError(code: "error", message: "Unknown driver error")
+                    throw E2EDriverError.remoteError(command: command.rawValue, code: err.code, message: err.message)
+                }
+            }
             let preview = String(data: replyLine.prefix(240), encoding: .utf8) ?? "<binary>"
-            throw E2EDriverError.malformedResponse("Failed to decode envelope (\(error)): \(preview)")
+            throw E2EDriverError.malformedResponse("Failed to decode result for '\(command.rawValue)': \(error) (\(preview))")
         }
 
         guard response.id == reqID else {
@@ -172,11 +198,11 @@ public final class SocketE2EDriver: E2EDriver, @unchecked Sendable {
             let err = response.error ?? E2EWireError(code: "error", message: "Unknown driver error")
             throw E2EDriverError.remoteError(command: command.rawValue, code: err.code, message: err.message)
         }
-
-        let resultJSON = response.result ?? WireJSON(.object([:]))
-        let encodedResult = try encoder.encode(resultJSON)
+        if let result = response.result {
+            return result
+        }
         do {
-            return try JSONDecoder().decode(ResultType.self, from: encodedResult)
+            return try decoder.decode(ResultType.self, from: Data("{}".utf8))
         } catch {
             throw E2EDriverError.malformedResponse(
                 "Failed to decode result for '\(command.rawValue)': \(error)"

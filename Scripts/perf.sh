@@ -158,11 +158,23 @@ while [ $i -le $# ]; do
   i=$((i + 1))
 done
 
+is_bin_fresh() {
+  local bin="$1"; shift
+  [ -x "$bin" ] || return 1
+  local stale
+  stale="$(find "$@" -maxdepth 4 \( -name '*.swift' -o -name 'Package.swift' -o -name 'Package.resolved' \) -newer "$bin" -print -quit 2>/dev/null || true)"
+  [ -z "$stale" ]
+}
+
 build_bench_bin() {
   local config="${1:-release}"
   if [ "$config" = "debug" ]; then
     if [ -n "${BUILT_BENCH_DEBUG_BIN:-}" ] && [ -x "$BUILT_BENCH_DEBUG_BIN" ]; then
       printf '%s\n' "$BUILT_BENCH_DEBUG_BIN"
+      return 0
+    fi
+    if is_bin_fresh "$BENCH_DEBUG_SCRATCH/debug/reader-bench" "$BENCH_PKG/Sources" "$BENCH_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderSync/Sources" "$ROOT/Packages/ReaderTestSupport/Sources"; then
+      printf '%s\n' "$BENCH_DEBUG_SCRATCH/debug/reader-bench"
       return 0
     fi
     swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_DEBUG_SCRATCH" -c debug --product reader-bench >/dev/null
@@ -179,6 +191,10 @@ build_bench_bin() {
     printf '%s\n' "$BUILT_BENCH_BIN"
     return 0
   fi
+  if is_bin_fresh "$BENCH_SCRATCH/release/reader-bench" "$BENCH_PKG/Sources" "$BENCH_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderSync/Sources" "$ROOT/Packages/ReaderTestSupport/Sources"; then
+    printf '%s\n' "$BENCH_SCRATCH/release/reader-bench"
+    return 0
+  fi
   swift build --package-path "$BENCH_PKG" --scratch-path "$BENCH_SCRATCH" -c release --product reader-bench >/dev/null
   if [ -x "$BENCH_SCRATCH/release/reader-bench" ]; then
     printf '%s\n' "$BENCH_SCRATCH/release/reader-bench"
@@ -192,6 +208,10 @@ build_bench_bin() {
 build_flow_bin() {
   if [ -n "${BUILT_FLOW_BIN:-}" ] && [ -x "$BUILT_FLOW_BIN" ]; then
     printf '%s\n' "$BUILT_FLOW_BIN"
+    return 0
+  fi
+  if is_bin_fresh "$E2E_SCRATCH/debug/reader-flow" "$E2E_PKG/Sources" "$E2E_PKG/Package.swift" "$ROOT/Packages/ReaderCore/Sources" "$ROOT/Packages/ReaderTestSupport/Sources"; then
+    printf '%s\n' "$E2E_SCRATCH/debug/reader-flow"
     return 0
   fi
   swift build --package-path "$E2E_PKG" --scratch-path "$E2E_SCRATCH" -c debug --product reader-flow >/dev/null
