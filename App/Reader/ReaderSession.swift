@@ -141,6 +141,7 @@ final class ReaderSession: ObservableObject {
     var onPageChange: (() -> Void)?
     var onAnnotationsChanged: (() -> Void)?
     var onSyncNeeded: (() -> Void)?
+    var onNoteEditEnded: (() -> Void)?
     var annotationObservers: [ObjectIdentifier: () -> Void] = [:]
     private struct WeakPresenter {
         weak var value: ReaderSessionPresenting?

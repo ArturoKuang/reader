@@ -397,17 +397,28 @@ final class PDFReadAloudInteractionTests: XCTestCase {
             )))
         }
         guard let first = events.first else { return }
-        // PDFView.mouseDown may enter a modal tracking loop; enqueue follow-ups first.
-        for follow in events.dropFirst() {
-            NSApp.postEvent(follow, atStart: false)
-        }
         window.makeKeyAndOrderFront(nil)
+        while NSApp.nextEvent(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp], until: .distantPast, inMode: .default, dequeue: true
+        ) != nil {}
+        // PDFView.mouseDown may enter a modal tracking loop; put follow-ups at the front
+        // of the event queue in order so stray WindowServer events cannot preempt them.
+        for follow in events.dropFirst().reversed() {
+            NSApp.postEvent(follow, atStart: true)
+        }
         let hit = window.contentView?.hitTest(first.locationInWindow) ?? view
         hit.mouseDown(with: first)
         while let pending = NSApp.nextEvent(
             matching: [.leftMouseDragged, .leftMouseUp], until: Date(timeIntervalSinceNow: 0.05), inMode: .default, dequeue: true
         ) {
-            window.sendEvent(pending)
+            switch pending.type {
+            case .leftMouseUp:
+                hit.mouseUp(with: pending)
+            case .leftMouseDragged:
+                hit.mouseDragged(with: pending)
+            default:
+                window.sendEvent(pending)
+            }
         }
         AppTestHarness.drainRunLoop()
     }
