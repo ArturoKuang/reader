@@ -56,16 +56,22 @@ final class TTSIntegrationTests: XCTestCase {
 
         pdf.ttsSessionActive = true
         var seeks: [NSPoint] = []
+        // Measure the word where it is at the moment of the seek; layout can settle after `target` was taken.
+        var wordAtSeek: NSPoint?
         let realSeek = pdfView.onTTSClickSeek
         pdfView.onTTSClickSeek = { point in
             seeks.append(point)
+            wordAtSeek = try? self.viewCenter(of: clickWord, on: page, in: pdfView)
             realSeek?(point)
         }
 
         sendMouse([(.leftMouseDown, target), (.leftMouseUp, target)], to: pdfView)
 
         XCTAssertEqual(seeks.count, 1, "A click while listening must seek")
-        if let seek = seeks.first { XCTAssertLessThanOrEqual(hypot(seek.x - target.x, seek.y - target.y), 4.0) }
+        if let seek = seeks.first {
+            let word = try XCTUnwrap(wordAtSeek, "The clicked word must be measurable at the moment of the seek")
+            XCTAssertLessThanOrEqual(hypot(seek.x - word.x, seek.y - word.y), 4.0)
+        }
         XCTAssertTrue(pdfView.currentSelection?.string?.isEmpty ?? true, "The retained selection must be cleared")
         XCTAssertNil(session.selection)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1) { !wc.selectionBar.isShowing }, "SelectionBar must not show for a seek")
