@@ -467,8 +467,11 @@ public final class FlowRunner: @unchecked Sendable {
         switch step.kind {
         case .launchApp(let clearState, let arguments, let env):
             let resolvedArgs = arguments.map(sub)
-            let resolvedEnv = env.mapValues(sub)
+            var resolvedEnv = env.mapValues(sub)
             try validateLaunchEnvironment(resolvedEnv)
+            if !config.runLeaksBeforeStop && resolvedEnv["MallocStackLogging"] == nil {
+                resolvedEnv["MallocStackLogging"] = "0"
+            }
             if state.driver != nil {
                 try launcher.stop(session: &state.session, driver: state.driver)
                 state.driver = nil

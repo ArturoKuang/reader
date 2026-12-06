@@ -84,7 +84,7 @@ jobs:
       - name: 8. Mac E2E flows & leaks · parallel workers (e2e)
         if: steps.plan.outputs.run_e2e == 'true'
         env:
-          READER_E2E_JOBS: "4"
+          READER_E2E_JOBS: "8"
           READER_E2E_LEAKS_MODE: "per-flow"
           READER_SKIP_E2E_UNIT_TESTS: ${{ steps.plan.outputs.run_e2e_unit_tests == 'true' && '0' || '1' }}
           READER_E2E_APP: ${{ steps.plan.outputs.run_app == 'true' && format('{0}/Build/Products/Debug/Reader.app', env.READER_BUILD_DIR) || '' }}

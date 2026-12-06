@@ -535,24 +535,27 @@ public final class IsolatedAppLauncher: AppLauncher, @unchecked Sendable {
 
     private func cleanBundleState(bundleID: String) {
         guard !bundleID.isEmpty else { return }
-        let defaults = Process()
-        defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        defaults.arguments = ["delete", bundleID]
-        defaults.standardOutput = Pipe()
-        defaults.standardError = Pipe()
-        try? defaults.run()
-        defaults.waitUntilExit()
-
         let realHome = NSHomeDirectory()
         let fm = FileManager.default
+        let plistPath = "\(realHome)/Library/Preferences/\(bundleID).plist"
+        if fm.fileExists(atPath: plistPath) {
+            let defaults = Process()
+            defaults.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
+            defaults.arguments = ["delete", bundleID]
+            defaults.standardOutput = Pipe()
+            defaults.standardError = Pipe()
+            try? defaults.run()
+            defaults.waitUntilExit()
+        }
+
         let paths = [
-            "\(realHome)/Library/Preferences/\(bundleID).plist",
+            plistPath,
             "\(realHome)/Library/Preferences/\(bundleID).plist.lockfile",
             "\(realHome)/Library/Saved Application State/\(bundleID).savedState",
             "\(realHome)/Library/Caches/\(bundleID)",
             "\(realHome)/Library/HTTPStorages/\(bundleID)",
         ]
-        for path in paths {
+        for path in paths where fm.fileExists(atPath: path) {
             try? fm.removeItem(atPath: path)
         }
     }

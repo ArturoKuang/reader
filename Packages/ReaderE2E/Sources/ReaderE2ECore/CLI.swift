@@ -296,6 +296,28 @@ public enum ReaderFlowCLI {
         return !tags.isDisjoint(with: exclusiveTags)
     }
 
+    private static func estimatedWorkWeight(_ flowCase: ExpandedFlowCase, runLeaks: Bool) -> Int {
+        func stepWeight(_ steps: [FlowStep]) -> Int {
+            var total = 0
+            for step in steps {
+                switch step.kind {
+                case .repeatSteps(let times, _, _, _, let commands):
+                    total += (times ?? 3) * max(1, stepWeight(commands))
+                case .runFlow(_, let inlineSteps, _):
+                    total += inlineSteps.map(stepWeight) ?? 4
+                case .launchApp:
+                    total += 4
+                case .stopApp:
+                    total += 2
+                default:
+                    total += 1
+                }
+            }
+            return total
+        }
+        return stepWeight(flowCase.flow.steps) + (runLeaks ? 12 : 0)
+    }
+
     /// Returns a per-case boolean array indicating whether automatic `leaks` checks run for each case.
     public static func leaksFlags(for cases: [ExpandedFlowCase], mode: LeaksMode) -> [Bool] {
         switch mode {
@@ -368,12 +390,20 @@ public enum ReaderFlowCLI {
 
         if !parallelItems.isEmpty {
             let effectiveWorkers = min(workerCount, parallelItems.count)
-            emit("Running \(parallelItems.count) isolated E2E cases across \(effectiveWorkers) parallel workers (leaks=\(leaksMode.rawValue))...")
+            // Longest-Processing-Time-First (LPT) ordering so heavy multi-step / leaks-checked flows
+            // start immediately and short flows backfill the tail across parallel workers.
+            let scheduledParallel = parallelItems.sorted { a, b in
+                let wa = Self.estimatedWorkWeight(a.element, runLeaks: config.runLeaksBeforeStop && leaksPerCase[a.offset])
+                let wb = Self.estimatedWorkWeight(b.element, runLeaks: config.runLeaksBeforeStop && leaksPerCase[b.offset])
+                if wa != wb { return wa > wb }
+                return a.offset < b.offset
+            }
+            emit("Running \(scheduledParallel.count) isolated E2E cases across \(effectiveWorkers) parallel workers (leaks=\(leaksMode.rawValue))...")
             let semaphore = DispatchSemaphore(value: effectiveWorkers)
             let group = DispatchGroup()
             let queue = DispatchQueue(label: "com.reader.e2e.workers", attributes: .concurrent)
 
-            for item in parallelItems {
+            for item in scheduledParallel {
                 let runLeaks = config.runLeaksBeforeStop && leaksPerCase[item.offset]
                 semaphore.wait()
                 group.enter()
