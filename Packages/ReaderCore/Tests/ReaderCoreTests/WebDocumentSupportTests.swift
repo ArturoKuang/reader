@@ -155,14 +155,30 @@ final class WebDocumentSupportTests: XCTestCase {
         return !isSmall && (words.1 & 0x4000_0000_0000_0000) != 0
     }
 
-    func testWebBridgeMessageDetachesBridgedNSStringStorage() {
-        let rawText = NSString(string: "Chapter 1 — “dawn barometer” selected passage longer than 15 bytes")
-        let rawCFI = NSString(string: "epubcfi(/6/2!/4,/1:23,/1:40)")
-        let rawPrefix = NSString(string: "Earlier context prefix exceeding fifteen bytes ")
-        let rawSuffix = NSString(string: " trailing suffix context exceeding fifteen bytes")
-        let rawSentence = NSString(string: "The full sentence containing “dawn barometer” and more text.")
-        let rawCode = NSString(string: "let copiedCodeSnippet = \"longer than fifteen bytes\"")
-        let rawID = NSString(string: "h_0123456789abcdef0123456789")
+    /// Allocates a genuine CoreFoundation `__NSCFString` (via `__CFStringCreateImmutableFunnel3`)
+    /// rather than `NSString(string:)`, which on macOS 26 can wrap a Swift literal natively.
+    private func makeCFString(_ value: String) throws -> NSString {
+        let bytes = Array(value.utf8)
+        let cf: CFString? = bytes.withUnsafeBufferPointer { buf in
+            CFStringCreateWithBytes(
+                kCFAllocatorDefault,
+                buf.baseAddress,
+                buf.count,
+                CFStringBuiltInEncodings.UTF8.rawValue,
+                false
+            )
+        }
+        return try XCTUnwrap(cf) as NSString
+    }
+
+    func testWebBridgeMessageDetachesBridgedNSStringStorage() throws {
+        let rawText = try makeCFString("Chapter 1 — “dawn barometer” selected passage longer than 15 bytes")
+        let rawCFI = try makeCFString("epubcfi(/6/2!/4,/1:23,/1:40)")
+        let rawPrefix = try makeCFString("Earlier context prefix exceeding fifteen bytes ")
+        let rawSuffix = try makeCFString(" trailing suffix context exceeding fifteen bytes")
+        let rawSentence = try makeCFString("The full sentence containing “dawn barometer” and more text.")
+        let rawCode = try makeCFString("let copiedCodeSnippet = \"longer than fifteen bytes\"")
+        let rawID = try makeCFString("h_0123456789abcdef0123456789")
 
         // Prove the inputs really start as bridged Cocoa CFStrings before parsing.
         XCTAssertTrue(isBridgedCocoaString(rawText as String))
@@ -181,11 +197,11 @@ final class WebDocumentSupportTests: XCTestCase {
         XCTAssertEqual(selection?.prefix, rawPrefix as String)
         XCTAssertEqual(selection?.suffix, rawSuffix as String)
         XCTAssertEqual(selection?.sentence, rawSentence as String)
-        XCTAssertFalse(isBridgedCocoaString(selection!.text))
-        XCTAssertFalse(isBridgedCocoaString(selection!.cfi!))
-        XCTAssertFalse(isBridgedCocoaString(selection!.prefix))
-        XCTAssertFalse(isBridgedCocoaString(selection!.suffix))
-        XCTAssertFalse(isBridgedCocoaString(selection!.sentence))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.text)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.cfi)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.prefix)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.suffix)))
+        XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(selection?.sentence)))
 
         if case .copy(let code)? = WebBridgeMessage.parse(["kind": "copy", "code": rawCode]) {
             XCTAssertEqual(code, rawCode as String)
@@ -203,7 +219,7 @@ final class WebDocumentSupportTests: XCTestCase {
 
         if case .contextHighlight(let id)? = WebBridgeMessage.parse(["kind": "context-highlight", "id": rawID]) {
             XCTAssertEqual(id, rawID as String)
-            XCTAssertFalse(isBridgedCocoaString(id!))
+            XCTAssertFalse(isBridgedCocoaString(try XCTUnwrap(id)))
         } else {
             XCTFail("Expected .contextHighlight message")
         }
@@ -219,13 +235,13 @@ final class WebDocumentSupportTests: XCTestCase {
         XCTAssertFalse(isBridgedCocoaString(hit.suffix))
     }
 
-    func testNativeUTF8CopyPreservesContentAndDetachesBridgedStorage() {
-        let samples = [
-            NSString(string: ""),
-            NSString(string: "short"),
-            NSString(string: "epubcfi(/6/2!/4,/1:23,/1:40)"),
-            NSString(string: "Chapter 1 — “dawn barometer” café 🚀"),
-            NSString(string: "embedded\0null\0bytes_longer_than_15"),
+    func testNativeUTF8CopyPreservesContentAndDetachesBridgedStorage() throws {
+        let samples = try [
+            makeCFString(""),
+            makeCFString("short"),
+            makeCFString("epubcfi(/6/2!/4,/1:23,/1:40)"),
+            makeCFString("Chapter 1 — “dawn barometer” café 🚀"),
+            makeCFString("embedded\0null\0bytes_longer_than_15"),
         ]
         for ns in samples {
             let bridged = ns as String
@@ -284,7 +300,7 @@ final class WebDocumentSupportTests: XCTestCase {
         XCTAssertFalse(isBridgedCocoaString(future))
     }
 
-    func testNoteEditBufferDetachesBridgedNoteBody() {
+    func testNoteEditBufferDetachesBridgedNoteBody() throws {
         let identity = FrontMatter(kind: "notes", document: "book.epub", fingerprint: "sha256:abc")
         var package = SidecarPackage.empty(identity: identity)
         let anchor = AnnotationAnchor(text: "selected quote text", cfi: "epubcfi(/6/2!/4,/1:0,/1:10)")
@@ -295,7 +311,7 @@ final class WebDocumentSupportTests: XCTestCase {
         guard let begun = buffer.begin(id: "h1", newNoteID: "h1", package: &package, now: now) else {
             return XCTFail("Expected NoteEditBuffer.begin to succeed")
         }
-        let rawBody = NSString(string: "E2E popover note verification text exceeding fifteen bytes")
+        let rawBody = try makeCFString("E2E popover note verification text exceeding fifteen bytes")
         XCTAssertTrue(isBridgedCocoaString(rawBody as String))
         XCTAssertTrue(buffer.queue(begun.token, body: rawBody as String))
         XCTAssertTrue(buffer.flush(package: &package, now: ISO8601Clock.string()))
