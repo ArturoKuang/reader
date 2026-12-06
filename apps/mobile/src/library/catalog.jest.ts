@@ -12,7 +12,7 @@ const samples = [
     fingerprint: `sha256:${PDF}`,
     sha256: PDF,
     size: 1397,
-    filename: "ishmael.pdf",
+    filename: "ishmael-pdf.pdf",
     testID: "library-pdf",
   },
   {
@@ -21,7 +21,7 @@ const samples = [
     fingerprint: "sha256:" + "cd".repeat(32),
     sha256: "cd".repeat(32),
     size: 2284,
-    filename: "ishmael.epub",
+    filename: "ishmael-epub.epub",
     testID: "library-epub",
   },
 ];
