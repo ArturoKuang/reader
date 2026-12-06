@@ -263,7 +263,7 @@ enum AppTestHarness {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }
-            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.015))
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
         }
         return condition()
     }
@@ -271,12 +271,13 @@ enum AppTestHarness {
     static func drainRunLoop(cycles: Int = 2) {
         for _ in 0..<cycles {
             autoreleasepool {
-                _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.03))
+                _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
             }
         }
     }
 
     static func closeDocument(_ document: ReaderDocument?, windowController: ReaderWindowController?) {
+        guard document != nil || windowController != nil else { return }
         autoreleasepool {
             if let wc = windowController {
                 wc.window?.close()
@@ -289,14 +290,17 @@ enum AppTestHarness {
     }
 
     static func closeAllOpenDocuments() {
+        let openDocs = NSDocumentController.shared.documents
+        let openWindows = NSApp.windows.filter { $0.windowController is ReaderWindowController }
+        guard !openDocs.isEmpty || !openWindows.isEmpty else { return }
         autoreleasepool {
-            for doc in NSDocumentController.shared.documents {
+            for doc in openDocs {
                 for wc in doc.windowControllers {
                     wc.window?.close()
                 }
                 doc.close()
             }
-            for window in NSApp.windows where window.windowController is ReaderWindowController {
+            for window in openWindows {
                 window.close()
             }
         }
