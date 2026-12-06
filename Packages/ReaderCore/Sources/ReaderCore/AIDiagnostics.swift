@@ -220,9 +220,9 @@ public struct AIErrorDiagnostic: Error, Equatable, Sendable {
 
     private static func defaultLoginCommand(for provider: ProviderID) -> String? {
         switch provider {
+        case .agyCLI: return "agy"
         case .claudeCLI: return "claude login"
         case .codexCLI: return "codex login"
-        case .geminiCLI: return "gemini"
         case .openai, .anthropic: return nil
         }
     }
@@ -320,12 +320,12 @@ public final class CLIStreamParser {
     private func parseLine(_ line: String) -> [AIStreamEvent] {
         guard let json = JSONValue.parse(line)?.object else { return [] }
         switch provider {
+        case .agyCLI:
+            return parseAgyLine(json)
         case .claudeCLI:
             return parseClaudeLine(json)
         case .codexCLI:
             return parseCodexLine(json)
-        case .geminiCLI:
-            return parseGeminiLine(json)
         case .openai, .anthropic:
             return []
         }
@@ -370,17 +370,42 @@ public final class CLIStreamParser {
         return []
     }
 
-    private func parseGeminiLine(_ json: [String: JSONValue]) -> [AIStreamEvent] {
-        if let response = json["response"]?.string, !response.isEmpty {
-            return emitTextDelta(response, isSnapshot: true)
+    private func parseAgyLine(_ json: [String: JSONValue]) -> [AIStreamEvent] {
+        let event = json["event"]?.string ?? ""
+        if event == "step_update", let step = json["step_update"]?.object {
+            let stepType = step["step_type"]?.string ?? ""
+            if stepType == "tool" {
+                let state = step["state"]?.string?.uppercased() ?? ""
+                if state != "DONE" {
+                    let toolName = step["tool_name"]?.string ?? step["tool_info"]?["name"]?.string ?? "tool"
+                    let params = step["tool_info"]?["parameters"]
+                    let path = params?["Path"]?.string ?? params?["file_path"]?.string ?? params?["path"]?.string
+                    return [.phase(Self.describeAgyTool(name: toolName, path: path))]
+                }
+                return []
+            }
+            if stepType == "agent_response", let delta = step["text_delta"]?.string, !delta.isEmpty {
+                return emitTextDelta(delta, isSnapshot: false, separateBlocks: false)
+            }
+            return []
         }
-        if let text = json["text"]?.string, !text.isEmpty {
-            return emitTextDelta(text, isSnapshot: true)
+        if event == "result", let result = json["result"]?.object {
+            let status = result["status"]?.string?.uppercased()
+            if status == nil || status == "SUCCESS",
+               let response = result["response"]?.string, !response.isEmpty {
+                return emitTextDelta(response, isSnapshot: true)
+            }
+            return []
+        }
+        let status = json["status"]?.string?.uppercased()
+        if (status == nil || status == "SUCCESS"),
+           let response = json["response"]?.string, !response.isEmpty {
+            return emitTextDelta(response, isSnapshot: true)
         }
         return []
     }
 
-    private func emitTextDelta(_ text: String, isSnapshot: Bool) -> [AIStreamEvent] {
+    private func emitTextDelta(_ text: String, isSnapshot: Bool, separateBlocks: Bool = true) -> [AIStreamEvent] {
         if isSnapshot {
             if text == accumulatedText { return [] }
             if text.hasPrefix(accumulatedText) {
@@ -391,7 +416,8 @@ public final class CLIStreamParser {
             accumulatedText = text
             return [.textDelta(text)]
         } else {
-            let needsSeparator = !accumulatedText.isEmpty
+            let needsSeparator = separateBlocks
+                && !accumulatedText.isEmpty
                 && !accumulatedText.hasSuffix("\n")
                 && !accumulatedText.hasSuffix(" ")
                 && !text.hasPrefix("\n")
@@ -400,6 +426,23 @@ public final class CLIStreamParser {
             accumulatedText += delta
             return [.textDelta(delta)]
         }
+    }
+
+    private static func describeAgyTool(name: String, path: String?) -> String {
+        let lower = name.lowercased()
+        if lower == "read_file" || lower == "view_file" || lower == "read" {
+            if let path, !path.isEmpty {
+                return "Reading \(Paths.name(path))…"
+            }
+            return "Reading book…"
+        }
+        if lower == "grep_search" || lower == "grep" {
+            return "Searching book…"
+        }
+        if lower == "find_by_name" || lower == "list_dir" || lower == "glob" {
+            return "Inspecting workspace…"
+        }
+        return "Using \(name)…"
     }
 
     private static func describeClaudeTool(name: String, path: String?) -> String {

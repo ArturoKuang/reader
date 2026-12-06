@@ -73,12 +73,13 @@ enum AppTestHarness {
         let env = AppEnvironment.current
         let fm = FileManager.default
         let support = env.paths.support
-        for name in ["index.json", "marks.md", "Sidecars", "Marks"] {
+        for name in ["index.json", "marks.md", "settings.json", "Sidecars", "Marks"] {
             let path = Paths.join(support, name)
             try? fm.removeItem(atPath: path)
         }
         UserDefaults.standard.removeObject(forKey: "reader.unlinkedVaults")
         GlobalMarkHub.shared.publish([], source: UUID(), applicationSupport: support, fs: env.fs)
+        env.settings.invalidateCache()
         env.fakeHTTPTransport?.reset()
         env.fakeCommandRunner?.reset()
         env.inMemorySecretBackend?.resetCounts()

@@ -27,27 +27,27 @@ enum SettingsStore {
         AppEnvironment.current.settings.save(settings)
     }
 
-    /// Detects installed AI CLIs (`claude`, `codex`, `gemini`) and fills in missing or stale paths.
+    /// Detects installed AI CLIs (`agy`, `claude`, `codex`) and fills in missing or stale paths.
     /// If the current default provider is an API provider with no Keychain key (or a missing CLI),
-    /// promotes the first available CLI so models work out of the box.
+    /// promotes the first available CLI (preferring `agy`) so models work out of the box.
     static func autoConfigureCLIsInBackground() {
         guard AppEnvironment.current.allowsCLIDiscovery else { return }
         Task.detached(priority: .utility) {
+            let detectedAgy = CLILocator.locate("agy")
             let detectedClaude = CLILocator.locate("claude")
             let detectedCodex = CLILocator.locate("codex")
-            let detectedGemini = CLILocator.locate("gemini")
             await MainActor.run {
                 let current = load()
                 var updated = current
                 let fm = FileManager.default
+                if updated.agyCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
+                    updated.agyCLIPath = detectedAgy
+                }
                 if updated.claudeCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
                     updated.claudeCLIPath = detectedClaude
                 }
                 if updated.codexCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
                     updated.codexCLIPath = detectedCodex
-                }
-                if updated.geminiCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
-                    updated.geminiCLIPath = detectedGemini
                 }
                 let defaultUsable: Bool
                 switch updated.defaultProvider {
@@ -55,20 +55,20 @@ enum SettingsStore {
                     defaultUsable = !(AppEnvironment.current.secrets.load(account: "openai")?.isEmpty ?? true)
                 case .anthropic:
                     defaultUsable = !(AppEnvironment.current.secrets.load(account: "anthropic")?.isEmpty ?? true)
+                case .agyCLI:
+                    defaultUsable = updated.agyCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 case .claudeCLI:
                     defaultUsable = updated.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 case .codexCLI:
                     defaultUsable = updated.codexCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-                case .geminiCLI:
-                    defaultUsable = updated.geminiCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
                 }
                 if !defaultUsable {
-                    if let p = updated.claudeCLIPath, fm.isExecutableFile(atPath: p) {
+                    if let p = updated.agyCLIPath, fm.isExecutableFile(atPath: p) {
+                        updated.defaultProvider = .agyCLI
+                    } else if let p = updated.claudeCLIPath, fm.isExecutableFile(atPath: p) {
                         updated.defaultProvider = .claudeCLI
                     } else if let p = updated.codexCLIPath, fm.isExecutableFile(atPath: p) {
                         updated.defaultProvider = .codexCLI
-                    } else if let p = updated.geminiCLIPath, fm.isExecutableFile(atPath: p) {
-                        updated.defaultProvider = .geminiCLI
                     }
                 }
                 if updated != current {

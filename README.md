@@ -2,7 +2,7 @@
 
 Reader is a native macOS app for reading PDF and EPUB. It keeps Preview’s viewing behavior — sidebar modes, continuous scroll, single page, two pages, pinch zoom — and adds a side panel for notes, looked-up words, highlights, and AI.
 
-The app is not sandboxed. It is meant to be signed with a Developer ID and notarized for direct download, not shipped on the Mac App Store. That is what lets it launch the `claude` and `codex` command-line tools and write a notes package next to a book in any folder.
+The app is not sandboxed. It is meant to be signed with a Developer ID and notarized for direct download, not shipped on the Mac App Store. That is what lets it launch the `agy`, `claude`, and `codex` command-line tools and write a notes package next to a book in any folder.
 
 ## Build and run on a Mac
 
@@ -30,17 +30,23 @@ All of Reader's secrets (both API keys and the Mac mini sync credential) live in
 
 The release build is ad-hoc signed, so macOS treats each update as a new app and asks again the first time it reads the item. Choose **Always Allow** to stop the prompts until the next update.
 
-ChatGPT is the default for Ask AI and for the in-context part of Look Up. Pick another provider in Settings, or just for one question in the Ask AI panel. Reader sends the book as soon as you ask. It does not show a confirmation step.
+Agy (`agy`) is the default for Ask AI and for the in-context part of Look Up. Pick another provider in Settings, or just for one question in the Ask AI panel. Reader sends the book as soon as you ask. It does not show a confirmation step.
 
-### Claude Code and Codex
+### Agy, Claude Code, and Codex
 
-Install and sign in to the tools themselves (`claude` / `claude auth`, and `codex`). Reader does not collect those logins.
+Install and sign in to the tools themselves (`agy`, `claude` / `claude auth`, and `codex`). Reader does not collect those logins.
 
-Settings → **Detect installed CLIs** asks your login shell (`zsh -lic 'command -v …'`) because an app opened from the Dock does not see Homebrew’s PATH. You can also type a path by hand.
+Settings → **Detect installed CLIs** asks your login shell (`zsh -lc 'command -v …'`) because an app opened from the Dock does not see Homebrew’s PATH. You can also type a path by hand.
 
 What Reader actually runs (checked against the public CLI docs, not guessed from the design draft):
 
 ```bash
+agy --print "Answer the question in focus.md. Use book.txt for context and cite pages. Do not modify any files." \
+  --output-format stream-json \
+  --disable-slash-commands \
+  --settings '{"agentMode":"","toolPermission":"request-review","permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}' \
+  --model gemini-4-neon
+
 claude --print --verbose --output-format stream-json \
   --permission-mode dontAsk \
   --tools Read,Grep,Glob \

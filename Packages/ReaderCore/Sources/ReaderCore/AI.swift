@@ -265,21 +265,53 @@ public enum CodexCommand {
     }
 }
 
-public enum GeminiCommand {
-    /// Non-interactive headless Gemini CLI invocation. Uses `--skip-trust` so temporary directories
-    /// do not block on workspace trust prompts.
+public enum AgyCommand {
+    public static let defaultModel = "gemini-4-neon"
+
+    /// Session-only settings enforcing read-only execution in headless mode:
+    /// disables `auto` mode's workspace edit auto-approval and explicitly denies
+    /// file writes, shell commands, MCP tools, and web actions.
+    public static let readOnlySettings = #"{"agentMode":"","toolPermission":"request-review","permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}"#
+
+    /// Non-interactive headless Antigravity CLI (`agy`) invocation.
+    /// Uses `--print`, `--output-format stream-json`, `--disable-slash-commands`, `--model`, and read-only `--settings`.
     public static func invocation(
         executable: String,
         prompt: String,
         workingDirectory: String,
-        model: String = "gemini-4-neon"
+        model: String? = defaultModel,
+        effort: String? = nil
     ) -> CLIInvocation {
-        var args = ["--skip-trust", "-o", "json"]
-        if !model.isEmpty {
-            args.append(contentsOf: ["-m", model])
+        var args = [
+            "--print", prompt,
+            "--output-format", "stream-json",
+            "--disable-slash-commands",
+            "--settings", readOnlySettings,
+        ]
+        if let model, !model.isEmpty {
+            args.append(contentsOf: ["--model", model])
         }
-        args.append(contentsOf: ["-p", prompt])
+        if let effort, !effort.isEmpty {
+            args.append(contentsOf: ["--effort", effort])
+        }
         return CLIInvocation(executable: executable, arguments: args, workingDirectory: workingDirectory)
+    }
+
+    /// Low-effort headless `agy` invocation for fast word lookups.
+    public static func fastLookupInvocation(
+        executable: String,
+        prompt: String,
+        workingDirectory: String,
+        model: String? = defaultModel,
+        effort: String = "low"
+    ) -> CLIInvocation {
+        invocation(
+            executable: executable,
+            prompt: prompt,
+            workingDirectory: workingDirectory,
+            model: model,
+            effort: effort
+        )
     }
 }
 
@@ -348,22 +380,49 @@ public enum CLIOutput {
         return trimmed
     }
 
-    public static func parseGemini(_ stdout: String) throws -> String {
-        let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { throw ReaderFailure("Gemini returned no text.") }
-        if let json = JSONValue.parse(trimmed)?.object {
-            if let error = json["error"]?["message"]?.string, !error.isEmpty {
-                throw ReaderFailure(error)
+    public static func parseAgy(_ stdout: String) throws -> String {
+        var streamed = ""
+        var resultText: String?
+        var errorMessage: String?
+
+        func inspectResultObject(_ obj: [String: JSONValue]) {
+            let status = obj["status"]?.string?.uppercased()
+            if let error = obj["error"]?.string, !error.isEmpty {
+                errorMessage = error
+            } else if let status, status != "SUCCESS" {
+                errorMessage = "Agy ended with status \(status)."
             }
-            if let response = json["response"]?.string, !response.isEmpty { return response }
-            if let text = json["text"]?.string, !text.isEmpty { return text }
+            if let response = obj["response"]?.string, !response.isEmpty {
+                resultText = response
+            }
         }
-        for line in trimmed.split(separator: "\n").reversed() {
-            let s = String(line).trimmingCharacters(in: .whitespaces)
-            guard let json = JSONValue.parse(s)?.object else { continue }
-            if let response = json["response"]?.string, !response.isEmpty { return response }
-            if let text = json["text"]?.string, !text.isEmpty { return text }
+
+        for line in stdout.split(separator: "\n") {
+            let text = String(line).trimmingCharacters(in: .whitespaces)
+            guard let json = JSONValue.parse(text)?.object else { continue }
+            if let event = json["event"]?.string {
+                if event == "result", let resultObj = json["result"]?.object {
+                    inspectResultObject(resultObj)
+                } else if event == "step_update",
+                          let step = json["step_update"]?.object,
+                          step["step_type"]?.string == "agent_response",
+                          let delta = step["text_delta"]?.string, !delta.isEmpty {
+                    streamed += delta
+                }
+            } else if json["status"] != nil || json["response"] != nil || json["error"] != nil {
+                inspectResultObject(json)
+            }
         }
+
+        if let errorMessage { throw ReaderFailure(errorMessage) }
+        if let resultText, !resultText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return resultText.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !streamed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return streamed.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let trimmed = stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { throw ReaderFailure("Agy returned no text.") }
         return trimmed
     }
 
@@ -376,8 +435,8 @@ public enum CLIOutput {
     }
 }
 
-/// Incremental line-buffered parser for CLI JSONL output (`claude --output-format stream-json`,
-/// `codex exec --json`, `gemini -o json`) that surfaces live tool phases and clean assistant text.
+/// Incremental line-buffered parser for CLI JSONL output (`agy --output-format stream-json`,
+/// `claude --output-format stream-json`, `codex exec --json`) that surfaces live tool phases and clean assistant text.
 public enum CLIWorkspace {
     public static let prompt = "Answer the question in focus.md. Use book.txt for context and cite pages. Do not modify any files."
 
@@ -567,8 +626,8 @@ public enum ProviderLabels {
             return "Answered by Claude Code (`claude --print`) · read the whole book, focused on your selection"
         case .codexCLI:
             return "Answered by Codex (`codex exec`) · read the whole book, focused on your selection"
-        case .geminiCLI:
-            return "Answered by Gemini CLI (`gemini -p`) · focused on your selection"
+        case .agyCLI:
+            return "Answered by Agy (`agy --print`) · read the whole book, focused on your selection"
         }
     }
 }

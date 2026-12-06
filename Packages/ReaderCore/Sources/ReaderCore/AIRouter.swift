@@ -116,7 +116,7 @@ public final class AIRouter {
                 throw AIErrorDiagnostic.classifyHTTP(provider: .anthropic, status: response.status, body: response.text)
             }
             text = try AnthropicProvider.parse(response.text)
-        case .claudeCLI, .codexCLI, .geminiCLI:
+        case .agyCLI, .claudeCLI, .codexCLI:
             throw ReaderFailure("Internal: CLI provider handled elsewhere.")
         }
         if accumulator.isEmpty {
@@ -167,7 +167,7 @@ public final class AIRouter {
             }
             _ = try AnthropicProvider.parse(response.text)
             return Date().timeIntervalSince(started)
-        case .claudeCLI, .codexCLI, .geminiCLI:
+        case .agyCLI, .claudeCLI, .codexCLI:
             let executable = cliExecutable(for: provider)
             guard let executable, !executable.isEmpty else {
                 throw AIErrorDiagnostic.missingCLI(provider: provider)
@@ -175,6 +175,13 @@ public final class AIRouter {
             try fs.createDirectory(cliDirectory)
             let invocation: CLIInvocation
             switch provider {
+            case .agyCLI:
+                invocation = AgyCommand.invocation(
+                    executable: executable,
+                    prompt: "Reply with OK.",
+                    workingDirectory: cliDirectory,
+                    model: settings.agyModel
+                )
             case .claudeCLI:
                 invocation = ClaudeCommand.fastLookupInvocation(
                     executable: executable,
@@ -190,12 +197,6 @@ public final class AIRouter {
                     workingDirectory: cliDirectory,
                     model: CodexCommand.resolveSolModel(home: NSHomeDirectory(), fs: fs),
                     effort: "low"
-                )
-            case .geminiCLI:
-                invocation = GeminiCommand.invocation(
-                    executable: executable,
-                    prompt: "Reply with OK.",
-                    workingDirectory: cliDirectory
                 )
             default:
                 throw AIErrorDiagnostic.missingCLI(provider: provider)
@@ -220,9 +221,9 @@ public final class AIRouter {
 
     private func cliExecutable(for provider: ProviderID) -> String? {
         switch provider {
+        case .agyCLI: return settings.agyCLIPath
         case .claudeCLI: return settings.claudeCLIPath
         case .codexCLI: return settings.codexCLIPath
-        case .geminiCLI: return settings.geminiCLIPath
         default: return nil
         }
     }
@@ -261,12 +262,17 @@ public final class AIRouter {
         )
         let invocation: CLIInvocation
         switch provider {
+        case .agyCLI:
+            invocation = AgyCommand.invocation(
+                executable: executable,
+                prompt: CLIWorkspace.prompt,
+                workingDirectory: directory,
+                model: settings.agyModel
+            )
         case .claudeCLI:
             invocation = ClaudeCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
         case .codexCLI:
             invocation = CodexCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
-        case .geminiCLI:
-            invocation = GeminiCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
         default:
             throw ReaderFailure("Not a terminal provider.")
         }

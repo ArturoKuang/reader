@@ -5,9 +5,9 @@ extension ReaderSession {
     static func withResolvedCLIs(_ base: AISettings) -> AISettings {
         guard AppEnvironment.current.allowsCLIDiscovery else { return base }
         var copy = base
+        copy.agyCLIPath = CLILocator.resolvedPath(override: copy.agyCLIPath, name: "agy")
         copy.claudeCLIPath = CLILocator.resolvedPath(override: copy.claudeCLIPath, name: "claude")
         copy.codexCLIPath = CLILocator.resolvedPath(override: copy.codexCLIPath, name: "codex")
-        copy.geminiCLIPath = CLILocator.resolvedPath(override: copy.geminiCLIPath, name: "gemini")
         return copy
     }
 
@@ -18,7 +18,7 @@ extension ReaderSession {
         switch provider {
         case .openai: return AppEnvironment.current.secrets.load(account: "openai")
         case .anthropic: return AppEnvironment.current.secrets.load(account: "anthropic")
-        case .claudeCLI, .codexCLI, .geminiCLI: return nil
+        case .agyCLI, .claudeCLI, .codexCLI: return nil
         }
     }
 
@@ -32,15 +32,15 @@ extension ReaderSession {
         switch provider {
         case .openai: return !(apiKey(for: .openai, chosen: .openai)?.isEmpty ?? true)
         case .anthropic: return !(apiKey(for: .anthropic, chosen: .anthropic)?.isEmpty ?? true)
+        case .agyCLI: return hasCLI(settings.agyCLIPath)
         case .claudeCLI: return hasCLI(settings.claudeCLIPath)
         case .codexCLI: return hasCLI(settings.codexCLIPath)
-        case .geminiCLI: return hasCLI(settings.geminiCLIPath)
         }
     }
 
     static func resolveUsableProvider(requested: ProviderID, settings: AISettings) -> ProviderID {
         if isProviderUsable(requested, settings: settings) { return requested }
-        for fallback: ProviderID in [.claudeCLI, .codexCLI, .geminiCLI, .openai, .anthropic]
+        for fallback: ProviderID in [.agyCLI, .claudeCLI, .codexCLI, .openai, .anthropic]
         where isProviderUsable(fallback, settings: settings) {
             return fallback
         }
@@ -93,9 +93,9 @@ extension ReaderSession {
             if candidate.isCLI {
                 let path: String?
                 switch candidate {
+                case .agyCLI: path = currentSettings.agyCLIPath
                 case .claudeCLI: path = currentSettings.claudeCLIPath
                 case .codexCLI: path = currentSettings.codexCLIPath
-                case .geminiCLI: path = currentSettings.geminiCLIPath
                 default: path = nil
                 }
                 guard let path, !path.isEmpty else { return false }

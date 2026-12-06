@@ -122,12 +122,12 @@ final class AuditRegressionTests: XCTestCase {
             func cancel() {}
         }
         let router = FastLookupRouter()
-        let candidates = router.candidates(claudePath: "/bin/claude", codexPath: "/bin/codex", geminiPath: nil, codexSolModel: "gpt-6.2-sol")
+        let candidates = router.candidates(agyPath: nil, claudePath: "/bin/claude", codexPath: "/bin/codex", codexSolModel: "gpt-6.2-sol")
         let runner = CancellingRunner()
         XCTAssertThrowsError(try router.lookup(word: "test", sentence: "a test", bookTitle: nil, section: nil, candidates: candidates, workingDirectory: NSTemporaryDirectory(), runner: runner))
         XCTAssertEqual(runner.calls, 1)
         // Cancelled provider must NOT be put into cooldown behind the second candidate.
-        let after = router.candidates(claudePath: "/bin/claude", codexPath: "/bin/codex", geminiPath: nil, codexSolModel: "gpt-6.2-sol")
+        let after = router.candidates(agyPath: nil, claudePath: "/bin/claude", codexPath: "/bin/codex", codexSolModel: "gpt-6.2-sol")
         XCTAssertEqual(after.first?.provider, .claudeCLI)
     }
 
