@@ -140,4 +140,19 @@ if [ "$SKIP_MOBILE" = 0 ] && [ -f "$ROOT/apps/mobile/package-lock.json" ]; then
 fi
 
 # Stale LaunchServices records from isolated scratch launches slow every cold launch (perf app.launch).
-"$ROOT/Scripts/ci/prune-launchservices.sh" || true
+# IsolatedLauncher and e2e.sh unregister on exit, so throttle full lsregister -dump sweeps to once
+# every 15 minutes (override via READER_LS_PRUNE_INTERVAL_SEC=0 to force immediately).
+LS_PRUNE_STAMP="$CACHE_ROOT/.ls-prune-stamp"
+LS_PRUNE_INTERVAL="${READER_LS_PRUNE_INTERVAL_SEC:-900}"
+NOW_EPOCH="$(date +%s)"
+LAST_PRUNE=0
+if [ -f "$LS_PRUNE_STAMP" ]; then
+  LAST_PRUNE="$(cat "$LS_PRUNE_STAMP" 2>/dev/null || echo 0)"
+fi
+if [ "$LS_PRUNE_INTERVAL" -le 0 ] 2>/dev/null || [ $((NOW_EPOCH - LAST_PRUNE)) -ge "$LS_PRUNE_INTERVAL" ]; then
+  if "$ROOT/Scripts/ci/prune-launchservices.sh"; then
+    printf '%s\n' "$NOW_EPOCH" > "$LS_PRUNE_STAMP"
+  fi
+else
+  echo "prune-launchservices: skipped (last pruned $((NOW_EPOCH - LAST_PRUNE))s ago, interval=${LS_PRUNE_INTERVAL}s)"
+fi

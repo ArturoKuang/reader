@@ -157,7 +157,9 @@ if want_stage g1; then
   echo "==> G1: TLA+/TLC model checking (mode=$MODE, workers=$TLC_WORKERS, heap=$TLC_XMX, meta=$META_BASE)"
   G1_STATUS="pass"
   if ! python3 - "$ROOT" "$JAVA_BIN" "$TLA_JAR" "$TLC_WORKERS" "$TLC_XMX" "$SCRATCH_META" "$MODE" "$SINGLE_MODEL" "$G1_RESULTS_JSON" <<'PY'
+import concurrent.futures
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -182,8 +184,11 @@ if single_model:
         print(f"FAIL: unknown model {single_model!r}", file=sys.stderr)
         sys.exit(2)
 
-results = []
-failed = False
+# Run independent TLC model + canary JVM invocations concurrently in standard mode
+# (capped so total TLC threads fit comfortably within host cores and RAM).
+parallel_jobs = 1 if mode == "deep" else min(len(models) * 2, max(1, int(os.environ.get("TLC_PARALLEL_JOBS", "6"))))
+per_tlc_workers = str(max(1, int(workers) // 2)) if parallel_jobs > 1 else str(workers)
+per_tlc_xmx = "1g" if (parallel_jobs > 1 and mode == "standard") else tlc_xmx
 
 def run_tlc(spec_rel, cfg_rel, tag):
     spec_path = root / spec_rel
@@ -193,13 +198,13 @@ def run_tlc(spec_rel, cfg_rel, tag):
     cmd = [
         java_bin,
         "-XX:+UseParallelGC",
-        f"-Xmx{tlc_xmx}",
+        f"-Xmx{per_tlc_xmx}",
         "-cp",
         tla_jar,
         "tlc2.TLC",
         "-noGenerateSpecTE",
         "-workers",
-        str(workers),
+        per_tlc_workers,
         "-cleanup",
         "-metadir",
         str(meta_dir),
@@ -227,12 +232,34 @@ def run_tlc(spec_rel, cfg_rel, tag):
         violated = mv.group(1) or "Deadlock"
     return proc.returncode, elapsed, states_gen, states_distinct, diameter, violated, output
 
-for model in models:
+tasks = []
+for idx, model in enumerate(models):
+    name = model["name"]
+    cfg_key = "deep_config" if mode == "deep" else "config"
+    tasks.append((idx, "model", model["spec"], model[cfg_key], f"{name}-{mode}"))
+    tasks.append((idx, "canary", model["spec"], model["canary_config"], f"{name}-canary"))
+
+outputs = {}
+if parallel_jobs > 1:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=parallel_jobs) as pool:
+        futs = {
+            pool.submit(run_tlc, spec_rel, cfg_rel, tag): (idx, kind)
+            for idx, kind, spec_rel, cfg_rel, tag in tasks
+        }
+        for fut in concurrent.futures.as_completed(futs):
+            outputs[futs[fut]] = fut.result()
+else:
+    for idx, kind, spec_rel, cfg_rel, tag in tasks:
+        outputs[(idx, kind)] = run_tlc(spec_rel, cfg_rel, tag)
+
+results = []
+failed = False
+for idx, model in enumerate(models):
     name = model["name"]
     cfg_key = "deep_config" if mode == "deep" else "config"
     cfg_rel = model[cfg_key]
     spec_rel = model["spec"]
-    rc, elapsed, gen, distinct, diam, violated, out = run_tlc(spec_rel, cfg_rel, f"{name}-{mode}")
+    rc, elapsed, gen, distinct, diam, violated, out = outputs[(idx, "model")]
     model_ok = rc == 0 and "Model checking completed. No error has been found." in out
     if model_ok:
         print(f"  [PASS] {name} ({mode}): {gen} generated, {distinct} distinct, depth={diam}, {elapsed}s")
@@ -243,7 +270,7 @@ for model in models:
 
     canary_rel = model["canary_config"]
     expected_inv = model["canary_expected_invariant"]
-    crc, celapsed, cgen, cdistinct, _, cviolated, cout = run_tlc(spec_rel, canary_rel, f"{name}-canary")
+    crc, celapsed, cgen, cdistinct, _, cviolated, cout = outputs[(idx, "canary")]
     canary_killed = (crc != 0) and (expected_inv in cout)
     if canary_killed:
         print(f"  [KILL] {name} canary rejected as expected ({expected_inv}, {celapsed}s)")
