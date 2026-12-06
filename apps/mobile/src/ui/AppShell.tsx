@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { readAssetBase64 } from "../reader/installViewer";
 import { epubModule, pdfModule } from "../reader/samples";
@@ -13,9 +13,14 @@ import { tokens } from "./tokens";
 
 export function AppShell() {
   const sync = useSync();
+  const syncRef = useRef(sync);
   const [route, setRoute] = useState<AppRoute>(libraryRoute);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    syncRef.current = sync;
+  }, [sync]);
 
   const loadBase64 = useCallback(async (book: LibraryBook): Promise<string> => {
     if (book.source !== "synced") {
@@ -23,13 +28,20 @@ export function AppShell() {
     }
     const cached = await readCachedBookBase64(book.sha256, book.format);
     if (cached) return cached;
-    if (!sync) throw new Error("Pair this phone to download books from your Mac mini.");
-    const downloaded = await sync.downloadBook(book.id);
+    const controller = syncRef.current;
+    if (!controller) throw new Error("Pair this phone to download books from your Mac mini.");
+    const downloaded = await controller.downloadBook(book.id);
     await writeCachedBook(downloaded.sha256, book.format, downloaded.bytes);
     const written = await readCachedBookBase64(downloaded.sha256, book.format);
     if (!written) throw new Error("The downloaded book could not be saved.");
     return written;
-  }, [sync]);
+  }, []);
+
+  // Stable across sync-controller identity changes; only changes when the open book route does.
+  const loadOpenBookBase64 = useCallback(() => {
+    if (route.name !== "reader") return Promise.reject(new Error("No book is open."));
+    return loadBase64(route.book);
+  }, [loadBase64, route]);
 
   async function openBook(book: LibraryBook, jumpTo?: JumpTo) {
     setDownloadError(null);
@@ -67,7 +79,7 @@ export function AppShell() {
           key={route.book.id + (route.jumpTo?.highlightId ?? "")}
           book={route.book}
           jumpTo={route.jumpTo}
-          loadBase64={() => loadBase64(route.book)}
+          loadBase64={loadOpenBookBase64}
           onBack={() => setRoute(libraryRoute)}
           onOpenNotebook={() => setRoute(notebookRoute(route.book))}
         />

@@ -124,6 +124,7 @@ export function BookReader({
   const openedRef = useRef(false);
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
+  const loadBase64Ref = useRef(loadBase64);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeIdRef = useRef<string | null>(null);
@@ -238,6 +239,10 @@ export function BookReader({
   }, [jumpTo]);
 
   useEffect(() => {
+    loadBase64Ref.current = loadBase64;
+  }, [loadBase64]);
+
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
@@ -247,7 +252,7 @@ export function BookReader({
         const saved = syncRef.current ? syncRef.current.mergeShelf(loaded, book.fingerprint) : loaded;
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
         const root = await viewerRoot();
-        const encoded = await loadBase64();
+        const encoded = await loadBase64Ref.current();
         const worker = book.format === "pdf" ? await new File(root, "pdfjs", "pdf.worker.min.mjs").text() : null;
         if (cancelled) return;
         bookBytesRef.current = byteLengthFromBase64(encoded);
@@ -269,7 +274,7 @@ export function BookReader({
       cancelled = true;
       loadedRef.current = false;
     };
-  }, [book.fingerprint, book.format, loadBase64]);
+  }, [book.fingerprint, book.format]);
 
   useEffect(() => {
     const controller = syncRef.current;
