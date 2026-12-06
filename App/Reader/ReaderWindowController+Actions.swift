@@ -208,7 +208,7 @@ extension ReaderWindowController {
     // MARK: - Popovers & Navigation
 
     func showSelectionBar(relativeTo rect: NSRect, in host: NSView) {
-        guard let session else { return }
+        guard let session, host.window != nil else { return }
         selectionBar.show(session: session, relativeTo: rect, of: host)
     }
 
@@ -230,7 +230,7 @@ extension ReaderWindowController {
     }
 
     private func showNote(_ id: String, relativeTo rect: NSRect?, of host: NSView) {
-        guard let session else { return }
+        guard let session, host.window != nil else { return }
         let anchor = rect ?? NSRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)
         notePopover.closeIfShown()
         guard let token = session.beginNoteEdit(id: id) else { return }

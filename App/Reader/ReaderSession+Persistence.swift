@@ -199,7 +199,7 @@ extension ReaderSession {
     }
 
     func saveViewQuietly() {
-        guard !viewRestorePending else { return }
+        guard !viewRestorePending, !isClosed else { return }
         captureState()
         if usesVault {
             onSaveVaultState?()
@@ -230,7 +230,9 @@ extension ReaderSession {
 
     /// Writes view state shortly after zoom, scroll, page, or frame changes.
     func scheduleViewStateSave() {
-        let arm = {
+        guard !isClosed else { return }
+        let arm = { [weak self] in
+            guard let self, !self.isClosed else { return }
             self.viewStateTimer?.invalidate()
             let timer = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
                 self?.saveViewQuietly()
@@ -243,6 +245,23 @@ extension ReaderSession {
         } else {
             DispatchQueue.main.async(execute: arm)
         }
+    }
+
+    func cancelPendingViewStateSave() {
+        viewStateTimer?.invalidate()
+        viewStateTimer = nil
+    }
+
+    /// Marks the session closed after document teardown so late timers or async callbacks
+    /// cannot recreate sidecar state files after the document has closed.
+    func markClosed() {
+        isClosed = true
+        viewStateTimer?.invalidate()
+        viewStateTimer = nil
+        noteSaveTimer?.invalidate()
+        noteSaveTimer = nil
+        toastTimer?.invalidate()
+        toastTimer = nil
     }
 
     func saveViewNow() {

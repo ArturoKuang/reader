@@ -430,6 +430,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         flushPendingEdits()
         for pane in readingPanes {
             pane.controller.tearDown()
+            pane.session.cancelPendingViewStateSave()
             pane.session.detachPresenter(self)
         }
         readingPanes.removeAll()
