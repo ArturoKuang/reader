@@ -791,37 +791,52 @@ final class FormalPropertyTests: XCTestCase {
             inputs.append(String((0..<len).map { _ in rng.pick(hostileAlphabet) }))
         }
 
+        var quotedInputs: [String] = []
+        quotedInputs.reserveCapacity(inputs.count)
         for (idx, value) in inputs.enumerated() {
             let quoted = UpdateSwapScript.shellQuote(value)
             XCTAssertTrue(quoted.hasPrefix("'") && quoted.hasSuffix("'"), "\(FormalConfig.seedTag(seed, caseIndex: idx)) shellQuote not wrapped in single quotes")
+            quotedInputs.append(quoted)
+        }
 
-            // Execute /bin/sh -c "printf -- '%s' <quoted>" and check byte-exact round-trip.
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "printf -- '%s' \(quoted)"]
-            let stdoutPipe = Pipe()
-            let stderrPipe = Pipe()
-            process.standardOutput = stdoutPipe
-            process.standardError = stderrPipe
-            try process.run()
-            process.waitUntilExit()
+        // Batch all byte-exact POSIX /bin/sh round-trips into one shell invocation using NUL delimiters
+        // (falls back per-item on failure for exact per-case diagnostics). Every hostile input is still
+        // parsed and expanded by real /bin/sh in the exact same way, including canary injection checks.
+        let batchCommand = quotedInputs.map { "printf -- '%s\\0' \($0)" }.joined(separator: "; ")
+        let batchProcess = Process()
+        batchProcess.executableURL = URL(fileURLWithPath: "/bin/sh")
+        batchProcess.arguments = ["-c", batchCommand]
+        let batchStdout = Pipe()
+        let batchStderr = Pipe()
+        batchProcess.standardOutput = batchStdout
+        batchProcess.standardError = batchStderr
+        try batchProcess.run()
+        batchProcess.waitUntilExit()
 
-            let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            let outString = String(data: outData, encoding: .utf8)
-            let errString = String(data: errData, encoding: .utf8) ?? ""
+        let batchOutData = batchStdout.fileHandleForReading.readDataToEndOfFile()
+        let batchErrString = String(data: batchStderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        XCTAssertEqual(
+            batchProcess.terminationStatus, 0,
+            "\(FormalConfig.seedTag(seed)) batched /bin/sh failed (stderr=\(batchErrString))"
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: canaryFile),
+            "\(FormalConfig.seedTag(seed)) shell injection executed canary command"
+        )
 
+        var decodedOutputs: [String] = []
+        var chunkStart = batchOutData.startIndex
+        for idx in batchOutData.indices where batchOutData[idx] == 0 {
+            let slice = batchOutData[chunkStart..<idx]
+            decodedOutputs.append(String(decoding: slice, as: UTF8.self))
+            chunkStart = batchOutData.index(after: idx)
+        }
+        XCTAssertEqual(chunkStart, batchOutData.endIndex, "\(FormalConfig.seedTag(seed)) trailing bytes after NUL delimiter")
+        XCTAssertEqual(decodedOutputs.count, inputs.count, "\(FormalConfig.seedTag(seed)) batched output count mismatch")
+        for (idx, value) in inputs.enumerated() where idx < decodedOutputs.count {
             XCTAssertEqual(
-                process.terminationStatus, 0,
-                "\(FormalConfig.seedTag(seed, caseIndex: idx)) /bin/sh failed (stderr=\(errString)) for value=\(value.debugDescription)"
-            )
-            XCTAssertEqual(
-                outString, value,
+                decodedOutputs[idx], value,
                 "\(FormalConfig.seedTag(seed, caseIndex: idx)) shellQuote round-trip mismatch for value=\(value.debugDescription)"
-            )
-            XCTAssertFalse(
-                FileManager.default.fileExists(atPath: canaryFile),
-                "\(FormalConfig.seedTag(seed, caseIndex: idx)) shell injection executed canary command for value=\(value.debugDescription)"
             )
         }
 
