@@ -104,33 +104,45 @@ public enum AudiobookTextAligner {
             $0.chapterIndex > nearChapter || ($0.chapterIndex == nearChapter && $0.segmentIndex >= nearSegment)
         } ?? max(0, docWords.count - 1)
 
-        let sliceStart = max(0, centerIdx - searchRadiusWords)
-        let sliceEnd = min(docWords.count, centerIdx + searchRadiusWords)
-        let subDoc = Array(docWords[sliceStart..<sliceEnd])
-        let subDocTokens = subDoc.map(\.normalized)
-        let audioNorms = audioTokens.map(\.1)
-
-        // Find the best anchor offset in `subDoc` via 2-gram/3-gram voting, then run bounded alignment.
-        let pairs = alignWindowTokens(docTokens: subDocTokens, audioTokens: audioNorms)
-        var aligned: [AudiobookAlignedWord] = []
-        aligned.reserveCapacity(pairs.count)
-        for (localDocIdx, audioTokenIdx) in pairs {
-            let dw = subDoc[localDocIdx]
-            let aw = windowWords[audioTokens[audioTokenIdx].0]
-            aligned.append(
-                AudiobookAlignedWord(
-                    chapterIndex: dw.chapterIndex,
-                    segmentIndex: dw.segmentIndex,
-                    wordRange: dw.wordRange,
-                    startSec: aw.startSec,
-                    endSec: aw.endSec,
-                    confidence: aw.confidence
-                )
+        func runRange(_ range: Range<Int>) -> WindowAlignmentResult {
+            guard range.lowerBound < range.upperBound else {
+                return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
+            }
+            let subDoc = Array(docWords[range])
+            let pairs = alignWindowTokens(docTokens: subDoc.map(\.normalized), audioTokens: audioTokens.map(\.1))
+            var aligned: [AudiobookAlignedWord] = []
+            aligned.reserveCapacity(pairs.count)
+            for (localDocIdx, audioTokenIdx) in pairs {
+                let dw = subDoc[localDocIdx]
+                let aw = windowWords[audioTokens[audioTokenIdx].0]
+                aligned.append(AudiobookAlignedWord(
+                    chapterIndex: dw.chapterIndex, segmentIndex: dw.segmentIndex,
+                    wordRange: dw.wordRange, startSec: aw.startSec, endSec: aw.endSec, confidence: aw.confidence
+                ))
+            }
+            return WindowAlignmentResult(
+                alignedWords: aligned,
+                matchRatio: Double(pairs.count) / Double(max(1, audioTokens.count))
             )
         }
 
-        let ratio = Double(pairs.count) / Double(max(1, audioTokens.count))
-        return WindowAlignmentResult(alignedWords: aligned, matchRatio: ratio)
+        let localStart = max(0, centerIdx - searchRadiusWords)
+        let localEnd = min(docWords.count, centerIdx + searchRadiusWords)
+        var best = runRange(localStart..<localEnd)
+
+        // If local search missed (e.g. coarse chapter estimate drifted or user scrubbed across a long chapter),
+        // widen to the full chapter plus adjacent margins.
+        if best.matchRatio < 0.35 {
+            let chStart = docWords.firstIndex { $0.chapterIndex >= nearChapter } ?? localStart
+            let chEnd = docWords.lastIndex { $0.chapterIndex <= nearChapter }.map { $0 + 1 } ?? localEnd
+            let wideStart = max(0, min(localStart, chStart - 600))
+            let wideEnd = min(docWords.count, max(localEnd, chEnd + 600))
+            if wideStart < localStart || wideEnd > localEnd {
+                let widened = runRange(wideStart..<wideEnd)
+                if widened.matchRatio > best.matchRatio { best = widened }
+            }
+        }
+        return best
     }
 
     /// Matches a document chapter to an embedded `.m4b` chapter marker by title or ordinal.
@@ -301,10 +313,13 @@ public enum AudiobookTextAligner {
 
         var prevDoc = 0
         var prevAudio = 0
-        for anchor in spine {
+        for (anchorIdx, anchor) in spine.enumerated() {
             if anchor.doc > prevDoc && anchor.audio > prevAudio {
+                let gapDocStart = anchorIdx == 0
+                    ? max(prevDoc, anchor.doc - max(anchor.audio * 3, 40))
+                    : prevDoc
                 let gapPairs = localAlignGap(
-                    docTokens: docTokens, docRange: prevDoc..<anchor.doc,
+                    docTokens: docTokens, docRange: gapDocStart..<anchor.doc,
                     audioTokens: audioTokens, audioRange: prevAudio..<anchor.audio
                 )
                 result.append(contentsOf: gapPairs)
@@ -324,8 +339,9 @@ public enum AudiobookTextAligner {
         }
 
         if prevDoc < docTokens.count && prevAudio < audioTokens.count {
+            let tailDocEnd = min(docTokens.count, prevDoc + max((audioTokens.count - prevAudio) * 3, 40))
             let tailPairs = localAlignGap(
-                docTokens: docTokens, docRange: prevDoc..<docTokens.count,
+                docTokens: docTokens, docRange: prevDoc..<tailDocEnd,
                 audioTokens: audioTokens, audioRange: prevAudio..<audioTokens.count
             )
             result.append(contentsOf: tailPairs)

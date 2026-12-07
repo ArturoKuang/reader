@@ -269,4 +269,89 @@ final class AudiobookSyncTests: XCTestCase {
             1
         )
     }
+
+    func testChapterTimeRangeKeepsFullMarkerDurationDuringSparseRollingSync() {
+        let sentences = (0..<60).map { "Sentence number \($0) contains distinct vocabulary for rolling sync testing." }
+        let ch0 = makePlan(chapterIndex: 0, title: "11 The Multiverse", sentences: sentences)
+        let audioChapters = [
+            AudiobookChapterMarker(index: 0, title: "Chapter 11", startSec: 39_923, endSec: 47_132)
+        ]
+
+        // Only 10 words aligned in a single 30s rolling window (< 50% of chapter).
+        let sparseWords = (0..<10).map { i in
+            AudiobookAlignedWord(
+                chapterIndex: 0,
+                segmentIndex: 5,
+                wordRange: TTSUTF16Range(location: i * 4, length: 3),
+                startSec: 40_500 + Double(i) * 0.4,
+                endSec: 40_500 + Double(i) * 0.4 + 0.35
+            )
+        }
+        let sparseIndex = AudiobookAlignmentIndex(words: sparseWords, documentWordCount: ch0.totalWordCount)
+        let sparseRange = sparseIndex.chapterTimeRange(
+            forChapter: 0, in: [ch0], audioChapters: audioChapters, totalDuration: 72_000
+        )
+        XCTAssertEqual(sparseRange.start, 39_923, accuracy: 0.1)
+        XCTAssertEqual(sparseRange.end, 47_132, accuracy: 0.1)
+    }
+
+    func testAlignWindowWidensToFullChapterWhenScrubbedPastSearchRadius() {
+        var sentences: [String] = []
+        for i in 0..<250 {
+            sentences.append("Filler paragraph number \(i) discussing generic physics concepts and scientific explanations.")
+        }
+        sentences.append("Even the space outside cannot be ordinary space because exiles could return by that route.")
+        let ch0 = makePlan(chapterIndex: 0, title: "11 The Multiverse", sentences: sentences)
+
+        let spoken = "Even the space outside cannot be ordinary space because exiles could return by that route"
+            .split(separator: " ")
+            .enumerated()
+            .map { idx, tok in
+                AudiobookTimedWord(word: String(tok), startSec: 40_500 + Double(idx) * 0.35, endSec: 40_500 + Double(idx) * 0.35 + 0.3)
+            }
+
+        // Start searching near segment 0 with a small radius (500 words); target is ~2500 words away in same chapter.
+        let result = AudiobookTextAligner.alignWindow(
+            windowWords: spoken,
+            chapters: [ch0],
+            nearChapter: 0,
+            nearSegment: 0,
+            searchRadiusWords: 500
+        )
+        XCTAssertGreaterThan(result.matchRatio, 0.8)
+        XCTAssertEqual(result.alignedWords.first?.segmentIndex, 250)
+    }
+
+    func testProjectAudioTimeConvergesTowardClickedTargetWord() {
+        let sentences = (0..<40).map { i in
+            "Word\(i) alpha beta gamma delta epsilon zeta eta theta iota."
+        }
+        let ch0 = makePlan(chapterIndex: 0, title: "11 The Multiverse", sentences: sentences)
+
+        // Window aligned to segments 20..22 at ~2.5 words/sec (30 words over 12s: t = 500..512).
+        var windowWords: [AudiobookAlignedWord] = []
+        var t = 500.0
+        for segIdx in 20...22 {
+            for r in ch0.segments[segIdx].wordRanges {
+                windowWords.append(AudiobookAlignedWord(
+                    chapterIndex: 0, segmentIndex: segIdx, wordRange: r, startSec: t, endSec: t + 0.35
+                ))
+                t += 0.4
+            }
+        }
+
+        // Target is segment 10 (100 words earlier -> ~40 seconds before t=500 -> ~460s).
+        let projectedBack = AudiobookAlignmentIndex.projectAudioTime(
+            forChapter: 0, segment: 10, utf16Offset: 0, in: [ch0], fromWindow: windowWords, totalDuration: 7200
+        )
+        XCTAssertNotNil(projectedBack)
+        XCTAssertEqual(projectedBack ?? 0, 460.0, accuracy: 3.0)
+
+        // Target is segment 30 (70 words after segment 23 -> ~28 seconds after t=512 -> ~540s).
+        let projectedForward = AudiobookAlignmentIndex.projectAudioTime(
+            forChapter: 0, segment: 30, utf16Offset: 0, in: [ch0], fromWindow: windowWords, totalDuration: 7200
+        )
+        XCTAssertNotNil(projectedForward)
+        XCTAssertEqual(projectedForward ?? 0, 540.0, accuracy: 4.0)
+    }
 }

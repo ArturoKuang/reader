@@ -35,6 +35,14 @@ actor AudiobookAsrService {
     private var idleTask: Task<Void, Never>?
     private var inFlight = 0
 
+    /// Ensures the Parakeet CoreML models are downloaded and loaded before extracting audio slices.
+    func ensureReady(onStatus: (@Sendable (String) -> Void)? = nil) async throws {
+        guard Self.isEnabledInCurrentEnvironment else { return }
+        idleTask?.cancel()
+        idleTask = nil
+        _ = try await ensureManager(onStatus: onStatus)
+    }
+
     func transcribeSlice(
         samples16kHz: [Float],
         offsetSec: Double,
@@ -147,6 +155,16 @@ enum AudiobookMediaReader {
             }
         }
         return LoadedMetadata(isPlayable: true, duration: duration, chapters: markers)
+    }
+
+    /// Stable local cache path under `Application Support/Reader/AudiobookSync/` for rolling windows.
+    static func syncCachePath(forAudioPath audioPath: String) -> String {
+        let support = AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.support)
+        let dir = Paths.join(support, "AudiobookSync")
+        let size = (try? FileManager.default.attributesOfItem(atPath: audioPath)[.size] as? NSNumber)?.int64Value ?? 0
+        let digest = SHA256.hash(data: Data("\(audioPath)|\(size)".utf8))
+        let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        return Paths.join(dir, "\(hex).sync.json")
     }
 
     /// Decodes a bounded `[startSec, startSec + durationSec]` audio slice directly to 16 kHz mono Float32 PCM

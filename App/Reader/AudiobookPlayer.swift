@@ -40,12 +40,14 @@ final class AudiobookSessionController {
     private var syncMap: AudiobookSyncMap?
     private var localCachePath: String?
 
-    /// Rolling window alignment state (bounded cardinality: at most 1 active + 1 lookahead task).
+    /// Rolling window alignment state (bounded cardinality: at most 1 active task).
     private var rollingTask: Task<Void, Never>?
-    private var alignedBuckets: Set<Int> = []
+    private var coveredRanges: [(start: Double, end: Double)] = []
+    private var rollingCooldownUntil: Date = .distantPast
     private var sessionGeneration: UInt64 = 0
     private static let windowDurationSec: Double = 30.0
-    private static let windowOverlapSec: Double = 3.0
+    private static let windowOverlapSec: Double = 4.0
+    private static let lookaheadTriggerSec: Double = 12.0
 
     init(volume: Float = 1) {
         self.volume = volume
@@ -69,7 +71,8 @@ final class AudiobookSessionController {
         self.media = media
         self.chapters = chapters
         self.totalDocWords = chapters.reduce(0) { $0 + $1.totalWordCount }
-        self.alignedBuckets = []
+        self.coveredRanges = []
+        self.rollingCooldownUntil = .distantPast
 
         let url = URL(fileURLWithPath: media.audioPath)
         let asset = AVURLAsset(url: url)
@@ -88,7 +91,7 @@ final class AudiobookSessionController {
         self.player = avPlayer
         self.duration = meta.duration
         self.audioChapters = meta.chapters
-        self.localCachePath = Self.cachePath(forAudioPath: media.audioPath)
+        self.localCachePath = AudiobookMediaReader.syncCachePath(forAudioPath: media.audioPath)
 
         itemStatusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] observed, _ in
             let status = observed.status
@@ -165,8 +168,8 @@ final class AudiobookSessionController {
             }.value
             guard sessionGeneration == gen else { return false }
             self.alignmentIndex = built
-            for w in cachedMap.words {
-                alignedBuckets.insert(Self.bucketIndex(for: w.startSec))
+            for w in built.words {
+                recordCoveredRange(start: w.startSec, end: w.endSec + 1.0)
             }
             self.syncSource = .rollingLive
             return true
@@ -257,7 +260,9 @@ final class AudiobookSessionController {
         let now = currentTime()
         let next = duration > 0 ? min(max(now + delta * rate, 0), duration) : max(0, now + delta * rate)
         seekPlayer(to: next, play: isPlaying)
-        if syncSource == .rollingLive, isPlaying {
+        if syncSource == .rollingLive, isPlaying, !isTimeCovered(next) {
+            rollingTask?.cancel()
+            rollingTask = nil
             scheduleLookaheadIfNeeded(currentAudioTime: next, nearChapter: nearChapter, nearSegment: nearSegment)
         }
         return next
@@ -274,7 +279,14 @@ final class AudiobookSessionController {
         let target = range.start + clamped * max(0, range.end - range.start)
         seekPlayer(to: target, play: isPlaying)
         if syncSource == .rollingLive, isPlaying {
-            scheduleLookaheadIfNeeded(currentAudioTime: target, nearChapter: chapterIndex, nearSegment: nearSegment)
+            let estSeg = chapters.indices.contains(chapterIndex)
+                ? Int(clamped * Double(max(0, chapters[chapterIndex].segments.count - 1)))
+                : nearSegment
+            if !isTimeCovered(target) {
+                rollingTask?.cancel()
+                rollingTask = nil
+            }
+            scheduleLookaheadIfNeeded(currentAudioTime: target, nearChapter: chapterIndex, nearSegment: estSeg)
         }
         return target
     }
@@ -328,28 +340,28 @@ final class AudiobookSessionController {
         return (elapsed, chapterDur)
     }
 
-    /// Triggers rolling lookahead alignment of the upcoming 30s bucket when playback approaches
-    /// an unaligned region (Path #3). Bounded to 1 active task at a time.
+    /// Triggers rolling alignment of the current or upcoming 30s window when playback enters or
+    /// approaches an unaligned region (Path #3). Bounded to 1 active task at a time.
     func scheduleLookaheadIfNeeded(currentAudioTime: TimeInterval, nearChapter: Int, nearSegment: Int) {
         guard syncSource == .rollingLive,
               AudiobookAsrService.isEnabledInCurrentEnvironment,
               rollingTask == nil,
+              Date() >= rollingCooldownUntil,
               duration > 0 else { return }
 
-        let curBucket = Self.bucketIndex(for: currentAudioTime)
-        let nextBucket = curBucket + 1
-        let targetBucket: Int?
-        if !alignedBuckets.contains(curBucket) {
-            targetBucket = curBucket
-        } else if !alignedBuckets.contains(nextBucket), Double(nextBucket) * Self.windowDurationSec < duration {
-            targetBucket = nextBucket
+        let targetStart: Double?
+        if !isTimeCovered(currentAudioTime) {
+            targetStart = max(0, currentAudioTime - Self.windowOverlapSec)
         } else {
-            targetBucket = nil
+            let ahead = currentAudioTime + Self.lookaheadTriggerSec
+            if ahead < duration, !isTimeCovered(ahead) {
+                targetStart = max(0, ahead - Self.windowOverlapSec)
+            } else {
+                targetStart = nil
+            }
         }
-        guard let bucket = targetBucket else { return }
-        let startSec = max(0, Double(bucket) * Self.windowDurationSec - Self.windowOverlapSec)
+        guard let startSec = targetStart else { return }
         scheduleRollingWindow(
-            bucket: bucket,
             startSec: startSec,
             nearChapter: nearChapter,
             nearSegment: nearSegment,
@@ -395,57 +407,86 @@ final class AudiobookSessionController {
         }
     }
 
+    private struct SnapTarget {
+        let chapter: Int
+        let segment: Int
+        let offset: Int
+        let attemptsLeft: Int
+    }
+
     private func scheduleRollingSnapAndLookahead(
         aroundAudioTime estimatedTime: TimeInterval,
         targetChapter: Int,
         targetSegment: Int,
         targetOffset: Int,
-        snapPlayer: Bool
+        snapPlayer: Bool,
+        attemptsLeft: Int = 2
     ) {
-        let bucket = Self.bucketIndex(for: estimatedTime)
         let startSec = max(0, estimatedTime - Self.windowDurationSec * 0.4)
         scheduleRollingWindow(
-            bucket: bucket,
             startSec: startSec,
             nearChapter: targetChapter,
             nearSegment: targetSegment,
-            snapTarget: snapPlayer ? (targetChapter, targetSegment, targetOffset) : nil
+            snapTarget: snapPlayer
+                ? SnapTarget(chapter: targetChapter, segment: targetSegment, offset: targetOffset, attemptsLeft: attemptsLeft)
+                : nil
         )
     }
 
     private func scheduleRollingWindow(
-        bucket: Int,
         startSec: Double,
         nearChapter: Int,
         nearSegment: Int,
-        snapTarget: (chapter: Int, segment: Int, offset: Int)?
+        snapTarget: SnapTarget?
     ) {
         guard let media else { return }
         let gen = sessionGeneration
         let audioURL = URL(fileURLWithPath: media.audioPath)
-        let sliceLen = min(Self.windowDurationSec + Self.windowOverlapSec, max(1, duration - startSec))
-        guard sliceLen >= 1 else { return }
+        let totalDur = duration
 
         rollingTask?.cancel()
         rollingTask = Task { [weak self] in
             guard let self else { return }
             do {
+                let loadStart = Date()
+                try await AudiobookAsrService.shared.ensureReady { [weak self] msg in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.sessionGeneration == gen else { return }
+                        self.onStatusDetailChange?(msg)
+                    }
+                }
+                guard !Task.isCancelled else { return }
+
+                // If model download/compilation took several seconds while audio kept playing,
+                // align around the live playback position instead of a stale past window.
+                let loadElapsed = Date().timeIntervalSince(loadStart)
+                let (effectiveStart, effectiveSnap): (Double, SnapTarget?) = await MainActor.run {
+                    if loadElapsed > 6.0 {
+                        return (max(0, self.currentTime() - Self.windowOverlapSec), nil)
+                    }
+                    return (startSec, snapTarget)
+                }
+                let sliceLen = min(Self.windowDurationSec + Self.windowOverlapSec, max(1, totalDur - effectiveStart))
+                guard sliceLen >= 1 else {
+                    await MainActor.run { [weak self] in
+                        guard let self, self.sessionGeneration == gen else { return }
+                        self.rollingTask = nil
+                        self.onStatusDetailChange?(nil)
+                    }
+                    return
+                }
+
                 let pcm = try await AudiobookMediaReader.extractMono16kPCM(
-                    url: audioURL, startSec: startSec, durationSec: sliceLen
+                    url: audioURL, startSec: effectiveStart, durationSec: sliceLen
                 )
                 guard !Task.isCancelled else { return }
                 let timedWords = try await AudiobookAsrService.shared.transcribeSlice(
                     samples16kHz: pcm,
-                    offsetSec: startSec,
-                    onStatus: { [weak self] msg in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.sessionGeneration == gen else { return }
-                            self.onStatusDetailChange?(msg)
-                        }
-                    }
+                    offsetSec: effectiveStart,
+                    onStatus: nil
                 )
                 guard !Task.isCancelled else { return }
-                let endSec = startSec + sliceLen
+                let endSec = effectiveStart + sliceLen
                 let chaptersSnapshot = await MainActor.run { self.chapters }
                 let windowResult = await Task.detached(priority: .utility) {
                     AudiobookTextAligner.alignWindow(
@@ -461,61 +502,83 @@ final class AudiobookSessionController {
                     guard let self, self.sessionGeneration == gen else { return }
                     self.rollingTask = nil
                     self.onStatusDetailChange?(nil)
-                    self.alignedBuckets.insert(bucket)
+                    self.recordCoveredRange(start: effectiveStart, end: endSec)
 
                     if windowResult.matchRatio >= 0.30, !windowResult.alignedWords.isEmpty {
                         self.alignmentIndex = self.alignmentIndex.merging(
                             windowAlignedWords: windowResult.alignedWords,
-                            windowStartSec: startSec,
+                            windowStartSec: effectiveStart,
                             windowEndSec: endSec,
                             documentWordCount: self.totalDocWords
                         )
                         if let currentMap = self.syncMap {
                             let updatedMap = currentMap.mergingWindow(
-                                words: timedWords, startSec: startSec, endSec: endSec
+                                words: timedWords, startSec: effectiveStart, endSec: endSec
                             )
                             self.syncMap = updatedMap
                             self.persistLocalCache(updatedMap)
                         }
-                        if let snap = snapTarget,
-                           let exact = self.alignmentIndex.audioTime(
-                               forChapter: snap.chapter, segment: snap.segment, utf16Offset: snap.offset
-                           ),
-                           exact.isExact,
-                           abs(exact.timeSec - self.currentTime()) > 1.2 {
-                            self.seekPlayer(to: exact.timeSec, play: self.isPlaying)
+                        if let snap = effectiveSnap {
+                            self.applySnapConvergence(snap: snap, windowWords: windowResult.alignedWords)
                         }
+                    } else {
+                        Self.log.info("Audiobook rolling window [\(Int(effectiveStart))s-\(Int(endSec))s] low match ratio \(windowResult.matchRatio, format: .fixed(precision: 2)) (\(timedWords.count) ASR words)")
                     }
                 }
             } catch {
+                Self.log.error("Audiobook rolling alignment failed: \(error.localizedDescription, privacy: .public)")
                 await MainActor.run { [weak self] in
                     guard let self, self.sessionGeneration == gen else { return }
                     self.rollingTask = nil
                     self.onStatusDetailChange?(nil)
-                    self.alignedBuckets.insert(bucket)
+                    self.rollingCooldownUntil = Date().addingTimeInterval(5.0)
                 }
             }
         }
     }
 
+    private func applySnapConvergence(snap: SnapTarget, windowWords: [AudiobookAlignedWord]) {
+        if let exact = alignmentIndex.audioTime(
+            forChapter: snap.chapter, segment: snap.segment, utf16Offset: snap.offset
+        ), exact.isExact {
+            if abs(exact.timeSec - currentTime()) > 1.2 { seekPlayer(to: exact.timeSec, play: isPlaying) }
+            return
+        }
+        guard snap.attemptsLeft > 0,
+              let projected = AudiobookAlignmentIndex.projectAudioTime(
+                  forChapter: snap.chapter, segment: snap.segment, utf16Offset: snap.offset,
+                  in: chapters, fromWindow: windowWords, totalDuration: duration
+              ),
+              abs(projected - currentTime()) > 3.0 else { return }
+        seekPlayer(to: projected, play: isPlaying)
+        scheduleRollingSnapAndLookahead(
+            aroundAudioTime: projected, targetChapter: snap.chapter, targetSegment: snap.segment,
+            targetOffset: snap.offset, snapPlayer: true, attemptsLeft: snap.attemptsLeft - 1
+        )
+    }
+
+    private func isTimeCovered(_ sec: Double) -> Bool {
+        coveredRanges.contains { sec >= $0.start && sec < $0.end - 1.5 }
+    }
+
+    private func recordCoveredRange(start: Double, end: Double) {
+        guard end > start else { return }
+        coveredRanges.append((start, end))
+        coveredRanges.sort { $0.start < $1.start }
+        var merged: [(start: Double, end: Double)] = []
+        for range in coveredRanges {
+            if let last = merged.last, range.start <= last.end + 0.5 {
+                merged[merged.count - 1].end = max(last.end, range.end)
+            } else {
+                merged.append(range)
+            }
+        }
+        coveredRanges = merged
+    }
+
     private func persistLocalCache(_ map: AudiobookSyncMap) {
         guard let cachePath = localCachePath else { return }
         let fs = AppEnvironment.current.fs
-        Task.detached(priority: .background) {
-            try? map.save(to: cachePath, fs: fs)
-        }
-    }
-
-    private static func bucketIndex(for seconds: Double) -> Int {
-        max(0, Int(floor(seconds / windowDurationSec)))
-    }
-
-    private static func cachePath(forAudioPath audioPath: String) -> String {
-        let support = AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.support)
-        let dir = Paths.join(support, "AudiobookSync")
-        let size = (try? FileManager.default.attributesOfItem(atPath: audioPath)[.size] as? NSNumber)?.int64Value ?? 0
-        let digest = SHA256.hash(data: Data("\(audioPath)|\(size)".utf8))
-        let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
-        return Paths.join(dir, "\(hex).sync.json")
+        Task.detached(priority: .background) { try? map.save(to: cachePath, fs: fs) }
     }
 }

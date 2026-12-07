@@ -168,7 +168,7 @@ public struct AudiobookAlignmentIndex: Equatable, Sendable {
     }
 
     /// Audio time range `(start, end)` for a document chapter, falling back to audio chapter markers
-    /// or proportional book timing when the chapter is not yet aligned.
+    /// or proportional book timing when the chapter is not yet substantially aligned.
     public func chapterTimeRange(
         forChapter chapterIndex: Int,
         in chapters: [TTSChapterPlan],
@@ -176,13 +176,21 @@ public struct AudiobookAlignmentIndex: Equatable, Sendable {
         totalDuration: TimeInterval
     ) -> (start: Double, end: Double) {
         let chapterWords = wordsByDoc.filter { $0.chapterIndex == chapterIndex }
-        if let first = chapterWords.first, let last = chapterWords.last, last.endSec > first.startSec {
+        let expectedWords = chapters.indices.contains(chapterIndex) ? chapters[chapterIndex].totalWordCount : 0
+        let hasSubstantialCoverage = expectedWords > 0
+            && Double(chapterWords.count) / Double(expectedWords) >= 0.50
+        if hasSubstantialCoverage,
+           let first = chapterWords.first, let last = chapterWords.last, last.endSec > first.startSec {
             return (first.startSec, last.endSec)
         }
         if let marker = AudiobookTextAligner.matchAudioChapter(
             forDocumentChapter: chapterIndex, in: chapters, audioChapters: audioChapters
         ) {
             return (marker.startSec, marker.endSec)
+        }
+        if expectedWords == 0,
+           let first = chapterWords.first, let last = chapterWords.last, last.endSec > first.startSec {
+            return (first.startSec, last.endSec)
         }
         guard totalDuration > 0, !chapters.isEmpty else { return (0, max(totalDuration, 0)) }
         let totalWords = max(1, chapters.reduce(0) { $0 + max($1.totalWordCount, 1) })
@@ -191,5 +199,66 @@ public struct AudiobookAlignmentIndex: Equatable, Sendable {
         let start = (Double(priorWords) / Double(totalWords)) * totalDuration
         let end = (Double(priorWords + thisWords) / Double(totalWords)) * totalDuration
         return (start, max(start, end))
+    }
+
+    /// Estimates the exact audio timestamp for `(chapterIndex, segmentIndex, utf16Offset)` by projecting
+    /// from an already-aligned rolling window using its measured local speaking rate (words/sec).
+    /// Returns `nil` if the window has no usable anchor or is too far away to project reliably.
+    public static func projectAudioTime(
+        forChapter chapterIndex: Int,
+        segment segmentIndex: Int,
+        utf16Offset: Int,
+        in chapters: [TTSChapterPlan],
+        fromWindow windowWords: [AudiobookAlignedWord],
+        totalDuration: TimeInterval
+    ) -> TimeInterval? {
+        guard !windowWords.isEmpty, chapters.indices.contains(chapterIndex) else { return nil }
+        let sorted = windowWords.sorted { $0.startSec < $1.startSec }
+        guard let first = sorted.first, let last = sorted.last else { return nil }
+        guard abs(first.chapterIndex - chapterIndex) <= 1 || abs(last.chapterIndex - chapterIndex) <= 1 else {
+            return nil
+        }
+
+        func documentWordOrdinal(chapter: Int, segment: Int, offset: Int) -> Int {
+            var count = 0
+            for ch in chapters {
+                if ch.chapterIndex < chapter {
+                    count += ch.totalWordCount
+                    continue
+                }
+                guard ch.chapterIndex == chapter else { break }
+                for seg in ch.segments {
+                    if seg.segmentIndex < segment {
+                        count += seg.wordRanges.count
+                        continue
+                    }
+                    guard seg.segmentIndex == segment else { break }
+                    count += seg.wordRanges.prefix(while: { $0.location < offset }).count
+                    break
+                }
+                break
+            }
+            return count
+        }
+
+        let targetOrd = documentWordOrdinal(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset)
+        let firstOrd = documentWordOrdinal(chapter: first.chapterIndex, segment: first.segmentIndex, offset: first.wordRange.location)
+        let lastOrd = documentWordOrdinal(chapter: last.chapterIndex, segment: last.segmentIndex, offset: last.wordRange.location)
+
+        let spanSec = last.endSec - first.startSec
+        let spanWords = max(0, lastOrd - firstOrd)
+        let rawRate = (spanSec >= 3.0 && spanWords >= 6) ? (Double(spanWords) / spanSec) : 2.6
+        let wordsPerSec = min(max(rawRate, 1.5), 4.5)
+
+        let projected: TimeInterval
+        if targetOrd < firstOrd {
+            projected = first.startSec - Double(firstOrd - targetOrd) / wordsPerSec
+        } else if targetOrd > lastOrd {
+            projected = last.endSec + Double(targetOrd - lastOrd) / wordsPerSec
+        } else {
+            let frac = spanWords > 0 ? Double(targetOrd - firstOrd) / Double(spanWords) : 0
+            projected = first.startSec + frac * max(0, spanSec)
+        }
+        return totalDuration > 0 ? min(max(projected, 0), totalDuration) : max(0, projected)
     }
 }
