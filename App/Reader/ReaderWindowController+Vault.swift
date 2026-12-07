@@ -8,7 +8,7 @@ extension ReaderWindowController {
     func revealObsidian(id: String?) {
         guard let session, session.usesVault, let vault = session.vaultName, let root = session.vaultRoot, let folder = session.bookFolder else { return }
         if session.vaultEnabled {
-            session.onVaultSave?()
+            session.vaultBridge?.saveVaultNotes(for: session)
         }
         let fs = AppEnvironment.current.fs
         let notesDir = Paths.join(folder, session.vaultNotesFolder.isEmpty ? "notes" : session.vaultNotesFolder)
@@ -99,7 +99,7 @@ extension ReaderWindowController {
     func revealVocabularyInObsidian() {
         guard let session, session.usesVault, let vault = session.vaultName, let root = session.vaultRoot, let folder = session.bookFolder else { return }
         if session.vaultEnabled {
-            session.onVaultSave?()
+            session.vaultBridge?.saveVaultNotes(for: session)
         }
         let fs = AppEnvironment.current.fs
         let settings = VaultBookSettings(
@@ -126,7 +126,7 @@ extension ReaderWindowController {
     @objc func pauseVault(_ sender: Any?) {
         guard let session else { return }
         session.vaultEnabled.toggle()
-        session.onSaveVaultState?()
+        session.vaultBridge?.saveVaultState(for: session)
     }
 
     @objc func linkVaultFolder(_ sender: Any?) {
@@ -172,12 +172,10 @@ extension ReaderWindowController {
 
     private func storeVaultLink(_ folder: String?) {
         guard let session else { return }
-        let env = AppEnvironment.current
-        let fs = env.fs
-        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
-        if let row = index.documents.firstIndex(where: { $0.bookPath == session.bookURL.path }) {
-            index.documents[row].vaultBookFolder = folder
-            try? index.save(to: env.paths.indexFile, fs: fs)
+        LibraryIndexRepository.shared.mutate { index, _ in
+            if let row = index.documents.firstIndex(where: { $0.bookPath == session.bookURL.path }) {
+                index.documents[row].vaultBookFolder = folder
+            }
         }
     }
 
@@ -216,7 +214,7 @@ extension ReaderWindowController {
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn, let session = self?.session else { return }
             session.vaultEnabled = true
-            session.onSaveVaultState?()
+            session.vaultBridge?.saveVaultState(for: session)
         }
     }
 }

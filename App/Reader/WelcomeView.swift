@@ -73,11 +73,9 @@ struct WelcomeView: View {
         let urls = Array(NSDocumentController.shared.recentDocumentURLs.prefix(12))
         recentURLs = urls
         let paths = urls.map(\.path)
-        let env = AppEnvironment.current
-        let indexFile = env.paths.indexFile
-        let fs = env.fs
+        let fs = AppEnvironment.current.fs
         let loaded = await Task.detached(priority: .userInitiated) {
-            return LibraryShelfSummary.summaries(for: paths, index: LibraryIndex.load(from: indexFile, fs: fs), fs: fs)
+            return LibraryShelfSummary.summaries(for: paths, index: LibraryIndexRepository.shared.load(), fs: fs)
         }.value
         if !Task.isCancelled { shelf = loaded }
     }

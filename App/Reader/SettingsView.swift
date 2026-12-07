@@ -208,9 +208,8 @@ struct VaultLibrarySettings: View {
             }
         }
         .onAppear {
-            let env = AppEnvironment.current
-            let fs = env.fs
-            books = LibraryIndex.load(from: env.paths.indexFile, fs: fs).documents.filter { entry in
+            let fs = AppEnvironment.current.fs
+            books = LibraryIndexRepository.shared.load().documents.filter { entry in
                 entry.vaultBookFolder != nil || fs.exists(Paths.join(entry.sidecarPath, ".reader-state.json"))
             }
         }
@@ -228,6 +227,13 @@ private struct VaultBookRow: View {
             Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Toggle("Save notes here", isOn: $enabled)
                 .onChange(of: enabled) { _, value in
+                    if let liveSession = Self.liveSession(for: entry.bookPath) {
+                        if liveSession.vaultEnabled != value {
+                            liveSession.vaultEnabled = value
+                            liveSession.vaultBridge?.saveVaultState(for: liveSession)
+                        }
+                        return
+                    }
                     let fs = AppEnvironment.current.fs
                     var settings = VaultBookSettings.load(bookFolder: folder, fs: fs)
                     settings.enabled = value
@@ -237,8 +243,22 @@ private struct VaultBookRow: View {
                 .buttonStyle(.borderless)
         }
         .onAppear {
-            enabled = VaultBookSettings.load(bookFolder: folder, fs: AppEnvironment.current.fs).enabled
+            enabled = Self.liveSession(for: entry.bookPath)?.vaultEnabled
+                ?? VaultBookSettings.load(bookFolder: folder, fs: AppEnvironment.current.fs).enabled
         }
+    }
+
+    private static func liveSession(for bookPath: String) -> ReaderSession? {
+        for case let doc as ReaderDocument in NSDocumentController.shared.documents {
+            if let s = doc.session, s.bookURL.path == bookPath { return s }
+            for wc in doc.windowControllers {
+                guard let readerWC = wc as? ReaderWindowController else { continue }
+                if let pane = readerWC.readingPanes.first(where: { $0.session.bookURL.path == bookPath }) {
+                    return pane.session
+                }
+            }
+        }
+        return nil
     }
 }
 

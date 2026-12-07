@@ -40,20 +40,11 @@ public struct SessionSyncBaseline: Sendable {
         store: SyncStore,
         bookIds: Set<String>
     ) {
-        self.highlightsById = Dictionary(highlights.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        self.notesById = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        var wMap: [String: WordEntry] = [:]
-        var lMap: [String: LookupSnapshot] = [:]
-        for word in words {
-            if word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-") { continue }
-            let normalizedId = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
-            wMap[normalizedId] = word
-            for lookup in word.lookups {
-                lMap[lookup.id] = LookupSnapshot(wordId: normalizedId, entry: lookup)
-            }
-        }
-        self.wordsById = wMap
-        self.lookupsById = lMap
+        let index = LiveSessionIndex(highlights: highlights, notes: notes, words: words)
+        self.highlightsById = index.highlightsById
+        self.notesById = index.notesById
+        self.wordsById = index.wordsById
+        self.lookupsById = index.lookupsById
 
         var versions: [RecordVersionKey: Int] = [:]
         for bookId in bookIds {
@@ -66,6 +57,35 @@ public struct SessionSyncBaseline: Sendable {
 
     public func preSyncServerVersion(bookId: String, kind: RecordKind, recordId: String) -> Int {
         preSyncServerVersions[RecordVersionKey(bookId: bookId, kind: kind, recordId: recordId)] ?? 0
+    }
+}
+
+private struct LiveSessionIndex {
+    let highlightsById: [String: HighlightEntry]
+    let notesById: [String: NoteEntry]
+    let highlightIdByNoteId: [String: String]
+    let wordsById: [String: WordEntry]
+    let lookupsById: [String: SessionSyncBaseline.LookupSnapshot]
+
+    init(highlights: [HighlightEntry], notes: [NoteEntry], words: [WordEntry]) {
+        self.highlightsById = Dictionary(highlights.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        self.notesById = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var hlByNote: [String: String] = [:]
+        for h in highlights {
+            if let noteId = h.noteID { hlByNote[noteId] = h.id }
+        }
+        self.highlightIdByNoteId = hlByNote
+        var wMap: [String: WordEntry] = [:]
+        var lMap: [String: SessionSyncBaseline.LookupSnapshot] = [:]
+        for word in words where !RecordAdapter.isHandWrittenVaultWord(word) {
+            let normalizedId = RecordAdapter.normalizedWordId(for: word)
+            wMap[normalizedId] = word
+            for lookup in word.lookups {
+                lMap[lookup.id] = SessionSyncBaseline.LookupSnapshot(wordId: normalizedId, entry: lookup)
+            }
+        }
+        self.wordsById = wMap
+        self.lookupsById = lMap
     }
 }
 
@@ -114,24 +134,12 @@ extension SyncEngine {
         let pending = peekPendingProjectionRecords(forBookIds: bookIds)
         guard !pending.isEmpty else { return SessionProjectionPlan() }
 
-        let liveHighlightsById = Dictionary(liveHighlights.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        let liveNotesById = Dictionary(liveNotes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        var highlightIdByNoteId: [String: String] = [:]
-        for h in liveHighlights {
-            if let noteId = h.noteID {
-                highlightIdByNoteId[noteId] = h.id
-            }
-        }
-        var liveWordsById: [String: WordEntry] = [:]
-        var liveLookupsById: [String: SessionSyncBaseline.LookupSnapshot] = [:]
-        for word in liveWords {
-            if word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-") { continue }
-            let normalizedId = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
-            liveWordsById[normalizedId] = word
-            for lookup in word.lookups {
-                liveLookupsById[lookup.id] = SessionSyncBaseline.LookupSnapshot(wordId: normalizedId, entry: lookup)
-            }
-        }
+        let live = LiveSessionIndex(highlights: liveHighlights, notes: liveNotes, words: liveWords)
+        let liveHighlightsById = live.highlightsById
+        let liveNotesById = live.notesById
+        let highlightIdByNoteId = live.highlightIdByNoteId
+        let liveWordsById = live.wordsById
+        let liveLookupsById = live.lookupsById
 
         var toProject: [RecordEnvelope] = []
         var toAcknowledge: [RecordEnvelope] = []
@@ -222,24 +230,12 @@ extension SyncEngine {
         let pending = peekPendingProjectionRecords(forBookIds: bookIds)
         guard !pending.isEmpty else { return [] }
 
-        let liveHighlightsById = Dictionary(liveHighlights.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        let liveNotesById = Dictionary(liveNotes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
-        var highlightIdByNoteId: [String: String] = [:]
-        for h in liveHighlights {
-            if let noteId = h.noteID {
-                highlightIdByNoteId[noteId] = h.id
-            }
-        }
-        var liveWordsById: [String: WordEntry] = [:]
-        var liveLookupsById: [String: SessionSyncBaseline.LookupSnapshot] = [:]
-        for word in liveWords {
-            if word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-") { continue }
-            let normalizedId = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
-            liveWordsById[normalizedId] = word
-            for lookup in word.lookups {
-                liveLookupsById[lookup.id] = SessionSyncBaseline.LookupSnapshot(wordId: normalizedId, entry: lookup)
-            }
-        }
+        let live = LiveSessionIndex(highlights: liveHighlights, notes: liveNotes, words: liveWords)
+        let liveHighlightsById = live.highlightsById
+        let liveNotesById = live.notesById
+        let highlightIdByNoteId = live.highlightIdByNoteId
+        let liveWordsById = live.wordsById
+        let liveLookupsById = live.lookupsById
 
         var staged: [String] = []
         var converged: [RecordEnvelope] = []

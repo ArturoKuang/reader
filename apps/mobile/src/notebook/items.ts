@@ -11,6 +11,8 @@ export interface NotebookItem {
   color?: number;
   quote: string;
   note?: string;
+  page?: number;
+  cfi?: string;
   locationLabel: string;
   conflict: OpenConflict | null;
 }
@@ -56,6 +58,8 @@ export function buildNotebookItems(source: NotebookSource): NotebookItem[] {
       color: highlight.color,
       quote: highlight.quote,
       note: note?.body.trim() || undefined,
+      page: highlight.page,
+      cfi: highlight.cfi,
       locationLabel: locationLabel(highlight),
       conflict:
         conflictFor(source.conflicts, source.bookId, "highlight", highlight.id) ??
@@ -72,6 +76,8 @@ export function buildNotebookItems(source: NotebookSource): NotebookItem[] {
       color: source.highlights.find((highlight) => highlight.id === note.id)?.color,
       quote: note.quote,
       note: note.body,
+      page: note.page,
+      cfi: note.cfi,
       locationLabel: locationLabel(note),
       conflict: conflictFor(source.conflicts, source.bookId, "note", note.id),
     });

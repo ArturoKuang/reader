@@ -46,22 +46,10 @@ final class ReaderSession: ObservableObject {
     var bookFolder: String?
     @Published var tutorAvailable = false
     @Published var claudeSessionID: String?
-    /// Schedules a vault write.
-    var onVaultFlush: (() -> Void)?
-    /// Writes vault notes immediately (⌘S). `onVaultFlush` only schedules a short debounce.
-    var onVaultSave: (() -> Void)?
-    /// Writes the vault before returning. Pass false to write only when a write is scheduled.
-    var onVaultFlushNow: ((_ force: Bool) throws -> Void)?
-    /// Rewrites the vault with the locations found again after the book's text changed.
-    var onVaultRelocate: (() -> Void)?
-    /// What the sidecar records while it stands in for the vault.
-    var vaultFallbackState: (() -> PausedVaultState)?
+    /// Typed bridge to `VaultCoordinator` (replaces scattered vault closures).
+    weak var vaultBridge: VaultSessionBridge?
     /// True while the sidecar is behind memory.
     var sidecarNeedsWrite = false
-    var onSaveVaultState: (() -> Void)?
-    /// Suppresses the vault folder watcher briefly around Reader's own non-note writes (e.g. tutor logs).
-    var onVaultHoldOwnWrite: (() -> Void)?
-    var onInsertConcept: ((Concept) -> Void)?
     @Published var vaultNotesFolder = "notes"
     @Published var vaultVocabularyFile = ""
     @Published var vaultEnabled = true
@@ -109,7 +97,6 @@ final class ReaderSession: ObservableObject {
     var deletingAnnotations = false
     @Published var annotationRevision = 0
     @Published var showMarginNotes = false
-    var onRelocateNotes: ((String, String, Bool) -> Void)?
     var noteSaveTimer: Timer?
     var noteEdits = NoteEditBuffer()
     /// Bumps when an editor loses its note, so views drop it.
@@ -180,6 +167,21 @@ final class ReaderSession: ObservableObject {
     var isWebDocument: Bool { !isPDF }
     /// False outside a vault, and while saving to the vault is paused. Edits then go to the sidecar.
     var writesToVault: Bool { usesVault && vaultEnabled }
+
+    func applySyncedAnnotations(highlights: [HighlightEntry], notes: [NoteEntry], words: [WordEntry]) {
+        package.highlights.highlights = highlights
+        package.notes.notes = notes
+        package.words.words = words
+        revokeStaleNoteEdits()
+        annotationRevision += 1
+        publishAnnotationsChanged()
+        objectWillChange.send()
+        if writesToVault {
+            vaultBridge?.scheduleVaultFlush(for: self)
+        } else {
+            markSidecarChanged()
+        }
+    }
 
     var notes: [NoteEntry] { package.notes.notes }
     var words: [WordEntry] { package.words.words }

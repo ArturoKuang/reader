@@ -6,8 +6,7 @@ import { buildNotebookItems, filterNotebook, notebookCounts, type NotebookItem, 
 import { readShelf } from "../reader/shelfWrites";
 import { ConflictCard } from "./sync/ConflictCard";
 import { useSync } from "./sync/SyncProvider";
-import { wordFromPayload } from "../sync/payload";
-import type { WordRecord } from "../contract/types";
+import { resolveBookAnnotations } from "../sync/bookAnnotations";
 import { tokens } from "./tokens";
 import type { JumpTo } from "./navigation";
 
@@ -16,17 +15,6 @@ const TABS: { id: NotebookTab; label: string }[] = [
   { id: "notes", label: "Notes" },
   { id: "words", label: "Words" },
 ];
-
-function wordsFromRecords(bookId: string, syncRecords: { kind: string; id: string; deleted: boolean; payload: import("../sync/wire").JsonObject }[]): WordRecord[] {
-  const words = new Map<string, WordRecord>();
-  for (const record of syncRecords) {
-    if (record.kind !== "word" || record.deleted) continue;
-    const word = wordFromPayload(record.id, record.payload);
-    if (word) words.set(word.id, word);
-  }
-  void bookId;
-  return [...words.values()];
-}
 
 export function NotebookScreen({
   book,
@@ -46,15 +34,19 @@ export function NotebookScreen({
     let cancelled = false;
     void (async () => {
       const loaded = await readShelf(book.fingerprint);
-      const shelf = sync ? sync.mergeShelf(loaded, book.fingerprint) : loaded;
       const records = sync?.recordsFor(book.fingerprint) ?? [];
+      const resolved = resolveBookAnnotations(
+        loaded,
+        records,
+        sync ? (s) => sync.mergeShelf(s, book.fingerprint) : undefined,
+      );
       const conflicts = (sync?.conflicts ?? []).filter((conflict) => conflict.bookId === book.fingerprint || conflict.bookId === book.id);
       const built = buildNotebookItems({
         bookId: book.fingerprint,
         bookTitle: book.title,
-        highlights: shelf.highlights,
-        notes: shelf.notes,
-        words: wordsFromRecords(book.fingerprint, records),
+        highlights: resolved.highlights,
+        notes: resolved.notes,
+        words: resolved.words,
         conflicts,
       });
       if (!cancelled) setItems(built);
@@ -104,9 +96,11 @@ export function NotebookScreen({
               testID={`notebook-item-${item.id}`}
               onPress={() => {
                 const locator =
-                  book.format === "pdf" && item.locationLabel.startsWith("p. ")
-                    ? ({ format: "pdf", page: Number(item.locationLabel.slice(3)) } as const)
-                    : undefined;
+                  book.format === "pdf" && typeof item.page === "number" && item.page > 0
+                    ? ({ format: "pdf", page: item.page } as const)
+                    : book.format === "epub" && item.cfi
+                      ? ({ format: "epub", cfi: item.cfi } as const)
+                      : undefined;
                 if (item.tab !== "words") {
                   onJump(locator ? { highlightId: item.id, locator } : { highlightId: item.id });
                 } else if (locator) {

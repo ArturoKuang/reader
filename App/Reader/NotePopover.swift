@@ -406,7 +406,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
     private func insertChoice() {
         guard choices.indices.contains(choiceIndex) else { return }
         let concept = choices[choiceIndex]
-        session?.onInsertConcept?(concept)
+        session?.vaultBridge?.insertConcept(concept)
         let cursor = textView.selectedRange().location
         let whole = textView.string as NSString
         let prefix = whole.substring(to: min(cursor, whole.length))

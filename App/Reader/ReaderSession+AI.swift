@@ -167,7 +167,7 @@ extension ReaderSession {
 
     func resetTutorSession() {
         claudeSessionID = nil
-        onSaveVaultState?()
+        vaultBridge?.saveVaultState(for: self)
         showToast("Started a fresh Tutor session")
     }
 

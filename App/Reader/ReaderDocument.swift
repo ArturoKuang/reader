@@ -76,8 +76,7 @@ final class ReaderDocument: NSDocument {
         let env = AppEnvironment.current
         let fs = env.fs
         let support = env.ensureDirectory(env.paths.support)
-        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
-        let linked = index.documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
+        let linked = LibraryIndexRepository.shared.load().documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
         let unlinked = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults")?.contains(opened.url.path) == true
         let openedVault: (coordinator: VaultCoordinator?, notice: String?) = unlinked ? (nil, nil) : VaultCoordinator.make(bookPath: opened.url.path, linkedFolder: linked)
         if let notice = openedVault.notice {
@@ -119,17 +118,18 @@ final class ReaderDocument: NSDocument {
             if let link = Self.takeQueuedLink(for: opened.url.path) {
                 session.pendingReaderLink = link
             }
-            SidecarStore.noteVaultBook(
-                bookPath: opened.url.path,
-                directory: coordinator.location.bookFolder,
-                title: opened.url.deletingPathExtension().lastPathComponent,
-                fingerprint: identity.fingerprint,
-                pdfID: pdfID,
-                epubID: epubID,
-                index: &index,
-                now: ISO8601Clock.string()
-            )
-            try? index.save(to: env.paths.indexFile, fs: fs)
+            LibraryIndexRepository.shared.mutate { index, _ in
+                SidecarStore.noteVaultBook(
+                    bookPath: opened.url.path,
+                    directory: coordinator.location.bookFolder,
+                    title: opened.url.deletingPathExtension().lastPathComponent,
+                    fingerprint: identity.fingerprint,
+                    pdfID: pdfID,
+                    epubID: epubID,
+                    index: &index,
+                    now: ISO8601Clock.string()
+                )
+            }
             self.vault = coordinator
             self.session = session
             ReaderSignals.emit(
@@ -145,15 +145,16 @@ final class ReaderDocument: NSDocument {
             DispatchQueue.main.async { [weak self] in self?.refreshSubtitle() }
             return
         }
-        let result = try SidecarStore.open(
-            bookPath: opened.url.path,
-            bookData: opened.data,
-            title: opened.url.deletingPathExtension().lastPathComponent,
-            index: &index,
-            applicationSupport: support,
-            fs: fs
-        )
-        try index.save(to: env.paths.indexFile, fs: fs)
+        let result = try LibraryIndexRepository.shared.mutate { index, fs in
+            try SidecarStore.open(
+                bookPath: opened.url.path,
+                bookData: opened.data,
+                title: opened.url.deletingPathExtension().lastPathComponent,
+                index: &index,
+                applicationSupport: support,
+                fs: fs
+            )
+        }
         let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
         if let pending = MarkOpenQueue.take(path: opened.url.path) {
             session.pendingMarkReveal = pending
@@ -389,8 +390,7 @@ final class ReaderDocument: NSDocument {
                     return (sibling, try Data(contentsOf: sibling), .markdown)
                 }
             }
-            let env = AppEnvironment.current
-            let index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
+            let index = LibraryIndexRepository.shared.load()
             if let entry = index.documents.first(where: { $0.sidecarPath == url.path }),
                FileManager.default.fileExists(atPath: entry.bookPath) {
                 let book = URL(fileURLWithPath: entry.bookPath)

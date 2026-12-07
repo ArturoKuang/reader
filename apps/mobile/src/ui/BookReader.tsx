@@ -34,6 +34,7 @@ import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
 import type { LibraryBook } from "../library/catalog";
 import { epubChapterKey, type LocalShelfPatch } from "../sync/engine";
+import { canonicalJson } from "../sync/canonical";
 import { useSync } from "./sync/SyncProvider";
 import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
@@ -182,11 +183,11 @@ export function BookReader({
     }
     const putHighlights = next.highlights.filter((highlight) => {
       const prev = prevHighlights.get(highlight.id);
-      return !prev || JSON.stringify(prev) !== JSON.stringify(highlight);
+      return !prev || canonicalJson(prev) !== canonicalJson(highlight);
     });
     const putNotes = next.notes.filter((note) => {
       const prev = prevNotes.get(note.id);
-      return !prev || JSON.stringify(prev) !== JSON.stringify(note);
+      return !prev || canonicalJson(prev) !== canonicalJson(note);
     });
     if (deleteHighlights.length + deleteNotes.length + putHighlights.length + putNotes.length === 0) return null;
     return {

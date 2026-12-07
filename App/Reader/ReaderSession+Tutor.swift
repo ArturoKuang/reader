@@ -118,7 +118,7 @@ extension ReaderSession {
                     }
                     if let resumed, !resumed.isEmpty {
                         self.claudeSessionID = resumed
-                        self.onSaveVaultState?()
+                        self.vaultBridge?.saveVaultState(for: self)
                     }
                     self.answer = parsedText
                     self.answerLabel = "Answered by Claude Code in this vault"
@@ -232,7 +232,7 @@ extension ReaderSession {
         guard let bookFolder else { return }
         let path = Paths.join(bookFolder, "learning/events.jsonl")
         let fs = AppEnvironment.current.fs
-        onVaultHoldOwnWrite?()
+        vaultBridge?.holdOwnVaultWrite()
         try? fs.createDirectory(Paths.parent(path))
         let existing = (try? fs.readString(path)) ?? ""
         let line = event.jsonLine()

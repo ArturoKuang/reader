@@ -104,8 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func resolveBookURL(for link: ReaderLink) -> URL? {
         let fm = FileManager.default
         if let fp = link.fingerprint, !fp.isEmpty {
-            let env = AppEnvironment.current
-            let index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
+            let index = LibraryIndexRepository.shared.load()
             if let entry = index.documents.first(where: { $0.fingerprint == fp }), fm.fileExists(atPath: entry.bookPath) {
                 return URL(fileURLWithPath: entry.bookPath).standardizedFileURL
             }
@@ -244,8 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showWords(_ sender: Any?) {
-        let env = AppEnvironment.current
-        let books = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs).documents
+        let books = LibraryIndexRepository.shared.load().documents
         let host = NSHostingController(rootView: WordsBrowser(books: books))
         let window = NSWindow(contentViewController: host)
         window.title = "Words"
@@ -507,7 +505,7 @@ enum WordLibrary {
     static func export(csv: Bool) -> (String, [String]) {
         let env = AppEnvironment.current
         let fs = env.fs
-        let index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
+        let index = LibraryIndexRepository.shared.load()
         var books: [ExportBook] = []
         var missing: [String] = []
         for entry in index.documents {

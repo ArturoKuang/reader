@@ -208,7 +208,7 @@ final class WindowLifecycleTests: XCTestCase {
         XCTAssertTrue(doc.windowControllers.isEmpty, "openForPane must not spawn a standalone window")
         let session = try XCTUnwrap(doc.session)
         XCTAssertEqual(session.package.notes.frontMatter.pdfID, expectedPDFID)
-        XCTAssertNotNil(session.onVaultHoldOwnWrite, "vault session must wire onVaultHoldOwnWrite for tutor logs")
+        XCTAssertNotNil(session.vaultBridge, "vault session must wire vaultBridge for persistence and tutor logs")
 
         let index = LibraryIndex.load(from: AppEnvironment.current.paths.indexFile, fs: AppEnvironment.current.fs)
         let entry = try XCTUnwrap(index.documents.first { $0.bookPath == staged.bookFileURL.path })

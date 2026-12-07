@@ -456,3 +456,38 @@ enum FindCommit {
     }
 }
 
+
+/// Serializes all read-modify-write access to `index.json` across windows, settings, and background tasks.
+final class LibraryIndexRepository: @unchecked Sendable {
+    static let shared = LibraryIndexRepository()
+    private let lock = NSRecursiveLock()
+
+    func load() -> LibraryIndex {
+        lock.lock(); defer { lock.unlock() }
+        let env = AppEnvironment.current
+        return LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
+    }
+
+    @discardableResult
+    func mutate<T>(_ body: (inout LibraryIndex, FileSystem) throws -> T) rethrows -> T {
+        lock.lock(); defer { lock.unlock() }
+        let env = AppEnvironment.current
+        var index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
+        let result = try body(&index, env.fs)
+        try? index.save(to: env.paths.indexFile, fs: env.fs)
+        return result
+    }
+}
+
+/// Replaces scattered vault closures on `ReaderSession` with one typed, weak-held bridge.
+protocol VaultSessionBridge: AnyObject {
+    func fallbackState() -> PausedVaultState
+    func scheduleVaultFlush(for session: ReaderSession)
+    func saveVaultNotes(for session: ReaderSession)
+    func flushVaultNow(for session: ReaderSession, force: Bool) throws
+    func relocateVaultNotes(for session: ReaderSession)
+    func saveVaultState(for session: ReaderSession)
+    func relocateNotesFolder(for session: ReaderSession, from: String, to: String, move: Bool)
+    func insertConcept(_ concept: Concept)
+    func holdOwnVaultWrite()
+}
