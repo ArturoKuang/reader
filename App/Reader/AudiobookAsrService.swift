@@ -32,6 +32,7 @@ actor AudiobookAsrService {
 
     private var manager: AsrManager?
     private var loadTask: Task<AsrManager, Error>?
+    private var loadStatusMessage: String?
     private var idleTask: Task<Void, Never>?
     private var inFlight = 0
 
@@ -41,6 +42,9 @@ actor AudiobookAsrService {
         idleTask?.cancel()
         idleTask = nil
         _ = try await ensureManager(onStatus: onStatus)
+        if inFlight == 0 {
+            scheduleIdleUnload()
+        }
     }
 
     func transcribeSlice(
@@ -96,12 +100,18 @@ actor AudiobookAsrService {
 
     private func ensureManager(onStatus: (@Sendable (String) -> Void)?) async throws -> AsrManager {
         if let manager { return manager }
-        if let loadTask { return try await loadTask.value }
+        if let loadTask {
+            if let loadStatusMessage { onStatus?(loadStatusMessage) }
+            return try await loadTask.value
+        }
+
+        let dir = Self.modelsDirectory
+        let cached = AsrModels.modelsExist(at: dir, version: .v3)
+        let msg = cached ? "Loading speech sync model…" : "Downloading speech sync model…"
+        loadStatusMessage = msg
+        onStatus?(msg)
 
         let task = Task<AsrManager, Error> {
-            let dir = Self.modelsDirectory
-            let cached = AsrModels.modelsExist(at: dir, version: .v3)
-            onStatus?(cached ? "Loading speech sync model…" : "Downloading speech sync model…")
             let models = try await AsrModels.downloadAndLoad(to: dir, version: .v3)
             return AsrManager(config: .default, models: models)
         }
@@ -110,9 +120,12 @@ actor AudiobookAsrService {
             let built = try await task.value
             manager = built
             loadTask = nil
+            loadStatusMessage = nil
             return built
         } catch {
             loadTask = nil
+            loadStatusMessage = nil
+            Self.log.error("Parakeet ASR model load failed: \(error.localizedDescription, privacy: .public)")
             throw error
         }
     }
@@ -170,7 +183,7 @@ enum AudiobookMediaReader {
     /// Decodes a bounded `[startSec, startSec + durationSec]` audio slice directly to 16 kHz mono Float32 PCM
     /// for Parakeet rolling-window alignment (~30-50 ms per 30s window).
     static func extractMono16kPCM(url: URL, startSec: Double, durationSec: Double) async throws -> [Float] {
-        try await Task.detached(priority: .utility) {
+        let worker = Task.detached(priority: .utility) { () throws -> [Float] in
             let asset = AVURLAsset(url: url)
             let tracks = try await asset.loadTracks(withMediaType: .audio)
             guard let track = tracks.first else { return [] }
@@ -192,28 +205,53 @@ enum AudiobookMediaReader {
             output.alwaysCopiesSampleData = false
             guard reader.canAdd(output) else { return [] }
             reader.add(output)
-            guard reader.startReading() else { return [] }
+            guard reader.startReading() else {
+                throw reader.error ?? NSError(
+                    domain: "AudiobookMediaReader", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to start reading audiobook audio slice"]
+                )
+            }
 
             var samples: [Float] = []
             samples.reserveCapacity(Int(durationSec * 16_000))
+            var scratch = Data()
             while reader.status == .reading, let sampleBuffer = output.copyNextSampleBuffer() {
                 if Task.isCancelled {
                     reader.cancelReading()
-                    return []
+                    throw CancellationError()
                 }
                 guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
-                var length = 0
-                var dataPointer: UnsafeMutablePointer<Int8>?
-                let status = CMBlockBufferGetDataPointer(
-                    blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPointer
-                )
-                guard status == kCMBlockBufferNoErr, let dataPointer, length > 0 else { continue }
-                let floatCount = length / MemoryLayout<Float>.size
-                dataPointer.withMemoryRebound(to: Float.self, capacity: floatCount) { ptr in
-                    samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: floatCount))
+                let totalBytes = CMBlockBufferGetDataLength(blockBuffer)
+                let floatCount = totalBytes / MemoryLayout<Float>.size
+                guard floatCount > 0 else { continue }
+                let copyBytes = floatCount * MemoryLayout<Float>.size
+                if scratch.count < copyBytes {
+                    scratch.count = copyBytes
+                }
+                let copyStatus = scratch.withUnsafeMutableBytes { rawBuf -> OSStatus in
+                    guard let base = rawBuf.baseAddress else { return kCMBlockBufferBadPointerParameterErr }
+                    return CMBlockBufferCopyDataBytes(
+                        blockBuffer, atOffset: 0, dataLength: copyBytes, destination: base
+                    )
+                }
+                guard copyStatus == kCMBlockBufferNoErr else { continue }
+                scratch.withUnsafeBytes { rawBuf in
+                    let typed = rawBuf.bindMemory(to: Float.self)
+                    samples.append(contentsOf: typed.prefix(floatCount))
                 }
             }
+            if reader.status == .failed {
+                throw reader.error ?? NSError(
+                    domain: "AudiobookMediaReader", code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "Failed decoding audiobook audio slice"]
+                )
+            }
             return samples
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 }

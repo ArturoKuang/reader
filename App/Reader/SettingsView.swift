@@ -78,6 +78,7 @@ struct SettingsView: View {
         }
         .accessibilityIdentifier(AccessibilityID.settingsTabView)
         .onChange(of: settings) { oldValue, newValue in
+            guard !suppressSelfNotification else { return }
             suppressSelfNotification = true
             SettingsStore.save(newValue)
             DispatchQueue.main.async { suppressSelfNotification = false }
@@ -95,16 +96,24 @@ struct SettingsView: View {
             guard !suppressSelfNotification else { return }
             let latest = SettingsStore.load()
             if latest != settings {
+                suppressSelfNotification = true
                 settings = latest
+                DispatchQueue.main.async { suppressSelfNotification = false }
             }
         }
         // Attached to the TabView so player speed/voice updates apply even while viewing another tab.
         .onReceive(NotificationCenter.default.publisher(for: .ttsSettingsDidChange)) { notification in
             if (notification.userInfo?["fromSettingsView"] as? Bool) == true { return }
             let saved = SettingsStore.load()
-            settings.ttsRateMultiplier = saved.ttsRateMultiplier
-            settings.ttsVoiceIdentifier = saved.ttsVoiceIdentifier
-            settings.ttsPreferAudiobook = saved.ttsPreferAudiobook
+            if abs(settings.ttsRateMultiplier - saved.ttsRateMultiplier) > 0.0001
+                || settings.ttsVoiceIdentifier != saved.ttsVoiceIdentifier
+                || settings.ttsPreferAudiobook != saved.ttsPreferAudiobook {
+                suppressSelfNotification = true
+                settings.ttsRateMultiplier = saved.ttsRateMultiplier
+                settings.ttsVoiceIdentifier = saved.ttsVoiceIdentifier
+                settings.ttsPreferAudiobook = saved.ttsPreferAudiobook
+                DispatchQueue.main.async { suppressSelfNotification = false }
+            }
         }
         .padding()
         .frame(width: 560, height: 620)

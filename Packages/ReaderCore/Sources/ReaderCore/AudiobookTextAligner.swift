@@ -21,20 +21,19 @@ public enum AudiobookTextAligner {
         public var anchorStartSec: Double? { alignedWords.first?.startSec }
     }
 
-    /// Lowercased alphanumeric token normalization for edition-resilient matching.
+    /// NFKC + diacritic- and case-folded alphanumeric token normalization for PDF ligatures and ASR matching.
     public static func normalizeWord(_ raw: String) -> String {
+        let folded = raw.precomposedStringWithCompatibilityMapping
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
         var out = ""
-        out.reserveCapacity(raw.count)
-        for scalar in raw.unicodeScalars {
-            if CharacterSet.alphanumerics.contains(scalar) {
-                out.append(contentsOf: String(scalar).lowercased())
-            }
+        out.reserveCapacity(folded.count)
+        for scalar in folded.unicodeScalars where CharacterSet.alphanumerics.contains(scalar) {
+            out.unicodeScalars.append(scalar)
         }
         return out
     }
 
-    /// Aligns a full `.sync.json` map onto `chapters` in `O(N log N)` time using
-    /// rare 3-gram anchors -> longest increasing subsequence -> local monotonic gap fill.
+    /// Aligns a full `.sync.json` map (or sparse multi-window rolling cache) onto `chapters`.
     public static func alignBook(
         syncMap: AudiobookSyncMap,
         chapters: [TTSChapterPlan]
@@ -44,7 +43,30 @@ public enum AudiobookTextAligner {
             return AudiobookAlignmentIndex(words: [], documentWordCount: docWords.count)
         }
 
-        let audioTokens = syncMap.words.enumerated().compactMap { (idx, w) -> (Int, String)? in
+        let sortedWords = syncMap.words.sorted { lhs, rhs in
+            if lhs.startSec != rhs.startSec { return lhs.startSec < rhs.startSec }
+            return lhs.endSec < rhs.endSec
+        }
+
+        // Split sparse rolling caches into contiguous time runs so disjoint windows never bridge
+        // across untouched intermediate chapters.
+        let runs = splitContiguousTimeRuns(sortedWords, maxGapSec: 12.0)
+        if runs.count > 1 || syncMap.aligner == "rolling-parakeet" {
+            let docTokens = docWords.map(\.normalized)
+            var aligned: [AudiobookAlignedWord] = []
+            for run in runs {
+                let res = alignWindowAgainstDocWords(
+                    windowWords: run, docWords: docWords, docTokens: docTokens,
+                    nearChapter: 0, nearSegment: 0, searchRadiusWords: docWords.count
+                )
+                if res.matchRatio >= 0.30 {
+                    aligned.append(contentsOf: res.alignedWords)
+                }
+            }
+            return AudiobookAlignmentIndex(words: aligned, documentWordCount: docWords.count)
+        }
+
+        let audioTokens = sortedWords.enumerated().compactMap { (idx, w) -> (Int, String)? in
             let norm = normalizeWord(w.word)
             return norm.isEmpty ? nil : (idx, norm)
         }
@@ -61,24 +83,17 @@ public enum AudiobookTextAligner {
         aligned.reserveCapacity(matchedPairs.count)
         for (docIdx, audioTokenIdx) in matchedPairs {
             let dw = docWords[docIdx]
-            let aw = syncMap.words[audioTokens[audioTokenIdx].0]
-            aligned.append(
-                AudiobookAlignedWord(
-                    chapterIndex: dw.chapterIndex,
-                    segmentIndex: dw.segmentIndex,
-                    wordRange: dw.wordRange,
-                    startSec: aw.startSec,
-                    endSec: aw.endSec,
-                    confidence: aw.confidence
-                )
-            )
+            let aw = sortedWords[audioTokens[audioTokenIdx].0]
+            aligned.append(AudiobookAlignedWord(
+                chapterIndex: dw.chapterIndex, segmentIndex: dw.segmentIndex,
+                wordRange: dw.wordRange, startSec: aw.startSec, endSec: aw.endSec, confidence: aw.confidence
+            ))
         }
-
         return AudiobookAlignmentIndex(words: aligned, documentWordCount: docWords.count)
     }
 
     /// Aligns a rolling 20-35s Parakeet window against the document around `(nearChapter, nearSegment)`
-    /// (Path #3 fallback when no `.sync.json` exists).
+    /// with automatic full-chapter and whole-book 3-gram fallback recovery (Path #3).
     public static func alignWindow(
         windowWords: [AudiobookTimedWord],
         chapters: [TTSChapterPlan],
@@ -90,106 +105,25 @@ public enum AudiobookTextAligner {
         guard !docWords.isEmpty, !windowWords.isEmpty else {
             return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
         }
-
-        let audioTokens = windowWords.enumerated().compactMap { (idx, w) -> (Int, String)? in
-            let norm = normalizeWord(w.word)
-            return norm.isEmpty ? nil : (idx, norm)
-        }
-        guard !audioTokens.isEmpty else {
-            return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
-        }
-
-        // Locate the center index in `docWords` corresponding to `(nearChapter, nearSegment)`.
-        let centerIdx = docWords.firstIndex {
-            $0.chapterIndex > nearChapter || ($0.chapterIndex == nearChapter && $0.segmentIndex >= nearSegment)
-        } ?? max(0, docWords.count - 1)
-
-        func runRange(_ range: Range<Int>) -> WindowAlignmentResult {
-            guard range.lowerBound < range.upperBound else {
-                return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
-            }
-            let subDoc = Array(docWords[range])
-            let pairs = alignWindowTokens(docTokens: subDoc.map(\.normalized), audioTokens: audioTokens.map(\.1))
-            var aligned: [AudiobookAlignedWord] = []
-            aligned.reserveCapacity(pairs.count)
-            for (localDocIdx, audioTokenIdx) in pairs {
-                let dw = subDoc[localDocIdx]
-                let aw = windowWords[audioTokens[audioTokenIdx].0]
-                aligned.append(AudiobookAlignedWord(
-                    chapterIndex: dw.chapterIndex, segmentIndex: dw.segmentIndex,
-                    wordRange: dw.wordRange, startSec: aw.startSec, endSec: aw.endSec, confidence: aw.confidence
-                ))
-            }
-            return WindowAlignmentResult(
-                alignedWords: aligned,
-                matchRatio: Double(pairs.count) / Double(max(1, audioTokens.count))
-            )
-        }
-
-        let localStart = max(0, centerIdx - searchRadiusWords)
-        let localEnd = min(docWords.count, centerIdx + searchRadiusWords)
-        var best = runRange(localStart..<localEnd)
-
-        // If local search missed (e.g. coarse chapter estimate drifted or user scrubbed across a long chapter),
-        // widen to the full chapter plus adjacent margins.
-        if best.matchRatio < 0.35 {
-            let chStart = docWords.firstIndex { $0.chapterIndex >= nearChapter } ?? localStart
-            let chEnd = docWords.lastIndex { $0.chapterIndex <= nearChapter }.map { $0 + 1 } ?? localEnd
-            let wideStart = max(0, min(localStart, chStart - 600))
-            let wideEnd = min(docWords.count, max(localEnd, chEnd + 600))
-            if wideStart < localStart || wideEnd > localEnd {
-                let widened = runRange(wideStart..<wideEnd)
-                if widened.matchRatio > best.matchRatio { best = widened }
-            }
-        }
-        return best
+        return alignWindowAgainstDocWords(
+            windowWords: windowWords,
+            docWords: docWords,
+            docTokens: docWords.map(\.normalized),
+            nearChapter: nearChapter,
+            nearSegment: nearSegment,
+            searchRadiusWords: searchRadiusWords
+        )
     }
 
-    /// Matches a document chapter to an embedded `.m4b` chapter marker by title or ordinal.
+    /// Matches a document chapter to an embedded `.m4b` chapter marker by title or designation.
     public static func matchAudioChapter(
         forDocumentChapter chapterIndex: Int,
         in chapters: [TTSChapterPlan],
         audioChapters: [AudiobookChapterMarker]
     ) -> AudiobookChapterMarker? {
-        guard !audioChapters.isEmpty, chapters.indices.contains(chapterIndex) else { return nil }
-        let docTitle = normalizeChapterTitle(chapters[chapterIndex].title)
-
-        // 1. Exact normalized title match (e.g. "chapter 3" == "chapter 3")
-        if !docTitle.isEmpty {
-            if let exact = audioChapters.first(where: { normalizeChapterTitle($0.title) == docTitle }) {
-                return exact
-            }
-            // 2. Chapter number match ("Chapter 4: Creation" or "4 Creation" -> 4)
-            if let docNum = extractChapterNumber(chapters[chapterIndex].title) {
-                if let byNum = audioChapters.first(where: { extractChapterNumber($0.title) == docNum }) {
-                    return byNum
-                }
-            }
-            // 3. Introduction/Prologue match (tolerating typos like "Introduciton/Chapter 1")
-            if docTitle.hasPrefix("intro") || docTitle.hasPrefix("prologue") {
-                if let intro = audioChapters.first(where: {
-                    let t = normalizeChapterTitle($0.title)
-                    return t.contains("intro") || t.contains("prologue")
-                }) {
-                    return intro
-                }
-            }
-            // 4. Containment match
-            if docTitle.count >= 5 {
-                if let contains = audioChapters.first(where: {
-                    let t = normalizeChapterTitle($0.title)
-                    return !t.isEmpty && (t.contains(docTitle) || docTitle.contains(t))
-                }) {
-                    return contains
-                }
-            }
-        }
-
-        // 4. Same chapter count fallback -> direct index match
-        if audioChapters.count == chapters.count, audioChapters.indices.contains(chapterIndex) {
-            return audioChapters[chapterIndex]
-        }
-        return nil
+        AudiobookChapterMatcher.matchAudioChapter(
+            forDocumentChapter: chapterIndex, in: chapters, audioChapters: audioChapters
+        )
     }
 
     /// Coarse audio timestamp estimate (used before rolling window alignment snaps to the exact word).
@@ -201,27 +135,166 @@ public enum AudiobookTextAligner {
         audioChapters: [AudiobookChapterMarker],
         totalAudioDuration: TimeInterval
     ) -> TimeInterval {
-        guard totalAudioDuration > 0, chapters.indices.contains(chapterIndex) else { return 0 }
-        let chapter = chapters[chapterIndex]
-        let chapterFraction = TTSTimeEstimator.fraction(
-            segmentIndex: segmentIndex,
-            charOffset: utf16Offset,
-            in: chapter
+        AudiobookChapterMatcher.coarseAudioTime(
+            forChapter: chapterIndex,
+            segment: segmentIndex,
+            utf16Offset: utf16Offset,
+            in: chapters,
+            audioChapters: audioChapters,
+            totalAudioDuration: totalAudioDuration
         )
-
-        if let marker = matchAudioChapter(forDocumentChapter: chapterIndex, in: chapters, audioChapters: audioChapters) {
-            return marker.startSec + chapterFraction * marker.durationSec
-        }
-
-        // Book-wide proportional fallback using cumulative word counts.
-        let totalWords = max(1, chapters.reduce(0) { $0 + max($1.totalWordCount, 1) })
-        let priorWords = chapters.prefix(chapterIndex).reduce(0) { $0 + max($1.totalWordCount, 1) }
-        let thisWords = max(chapter.totalWordCount, 1)
-        let bookFraction = (Double(priorWords) + chapterFraction * Double(thisWords)) / Double(totalWords)
-        return min(max(bookFraction * totalAudioDuration, 0), totalAudioDuration)
     }
 
     // MARK: - Internal Alignment Algorithms
+
+    private static func splitContiguousTimeRuns(
+        _ sortedWords: [AudiobookTimedWord],
+        maxGapSec: Double
+    ) -> [[AudiobookTimedWord]] {
+        guard !sortedWords.isEmpty else { return [] }
+        var runs: [[AudiobookTimedWord]] = []
+        var current: [AudiobookTimedWord] = [sortedWords[0]]
+        for i in 1..<sortedWords.count {
+            let prev = sortedWords[i - 1]
+            let next = sortedWords[i]
+            if next.startSec - prev.endSec > maxGapSec {
+                runs.append(current)
+                current = [next]
+            } else {
+                current.append(next)
+            }
+        }
+        if !current.isEmpty { runs.append(current) }
+        return runs
+    }
+
+    private static func alignWindowAgainstDocWords(
+        windowWords: [AudiobookTimedWord],
+        docWords: [DocWord],
+        docTokens: [String],
+        nearChapter: Int,
+        nearSegment: Int,
+        searchRadiusWords: Int
+    ) -> WindowAlignmentResult {
+        let audioTokens = windowWords.enumerated().compactMap { (idx, w) -> (Int, String)? in
+            let norm = normalizeWord(w.word)
+            return norm.isEmpty ? nil : (idx, norm)
+        }
+        guard !audioTokens.isEmpty else {
+            return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
+        }
+        let audioNorms = audioTokens.map(\.1)
+
+        func runRange(_ range: Range<Int>) -> WindowAlignmentResult {
+            guard range.lowerBound < range.upperBound else {
+                return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
+            }
+            let pairs = alignWindowTokens(docTokens: docTokens, docRange: range, audioTokens: audioNorms)
+            guard !pairs.isEmpty, hasLocalContiguity(pairs: pairs, audioCount: audioNorms.count) else {
+                return WindowAlignmentResult(alignedWords: [], matchRatio: 0)
+            }
+            var aligned: [AudiobookAlignedWord] = []
+            aligned.reserveCapacity(pairs.count)
+            for (docIdx, audioTokenIdx) in pairs {
+                let dw = docWords[docIdx]
+                let aw = windowWords[audioTokens[audioTokenIdx].0]
+                aligned.append(AudiobookAlignedWord(
+                    chapterIndex: dw.chapterIndex, segmentIndex: dw.segmentIndex,
+                    wordRange: dw.wordRange, startSec: aw.startSec, endSec: aw.endSec, confidence: aw.confidence
+                ))
+            }
+            return WindowAlignmentResult(
+                alignedWords: aligned,
+                matchRatio: Double(pairs.count) / Double(max(1, audioNorms.count))
+            )
+        }
+
+        let centerIdx = docWords.firstIndex {
+            $0.chapterIndex > nearChapter || ($0.chapterIndex == nearChapter && $0.segmentIndex >= nearSegment)
+        } ?? max(0, docWords.count - 1)
+
+        let localStart = max(0, centerIdx - searchRadiusWords)
+        let localEnd = min(docWords.count, centerIdx + searchRadiusWords)
+        var best = runRange(localStart..<localEnd)
+
+        // 1. Widen to full chapter + adjacent margins if local search missed.
+        if best.matchRatio < 0.35, (localStart > 0 || localEnd < docWords.count) {
+            let chStart = docWords.firstIndex { $0.chapterIndex >= nearChapter } ?? localStart
+            let chEnd = docWords.lastIndex { $0.chapterIndex <= nearChapter }.map { $0 + 1 } ?? localEnd
+            let wideStart = max(0, min(localStart, chStart - 600))
+            let wideEnd = min(docWords.count, max(localEnd, chEnd + 600))
+            if wideStart < localStart || wideEnd > localEnd {
+                let widened = runRange(wideStart..<wideEnd)
+                if widened.matchRatio > best.matchRatio { best = widened }
+            }
+        }
+
+        // 2. Whole-book 3-gram anchor fallback (recovers from chapter crossings, merged markers,
+        //    and repetitive passages where 2-grams exceed frequency caps).
+        if best.matchRatio < 0.35 {
+            for bookRange in locateWindowRangesInFullBook(docTokens: docTokens, audioTokens: audioNorms) {
+                let globalHit = runRange(bookRange)
+                if globalHit.matchRatio > best.matchRatio {
+                    best = globalHit
+                    if best.matchRatio >= 0.80 { break }
+                }
+            }
+        }
+        return best
+    }
+
+    /// Rejects scattered stopword subsequence false positives by requiring consecutive word runs
+    /// and a bounded document span relative to the spoken window length.
+    private static func hasLocalContiguity(pairs: [(Int, Int)], audioCount: Int) -> Bool {
+        guard !pairs.isEmpty else { return false }
+        if audioCount < 6 { return true }
+        var contiguousTransitions = 0
+        for k in 1..<pairs.count {
+            let dStep = pairs[k].0 - pairs[k - 1].0
+            let aStep = pairs[k].1 - pairs[k - 1].1
+            if dStep >= 1 && dStep <= 2 && aStep >= 1 && aStep <= 2 {
+                contiguousTransitions += 1
+            }
+        }
+        let docSpan = (pairs.last!.0 - pairs.first!.0) + 1
+        let maxReasonableSpan = max(audioCount * 2 + 12, 24)
+        let minTransitions = max(2, pairs.count / 3)
+        return contiguousTransitions >= minTransitions && docSpan <= maxReasonableSpan
+    }
+
+    private static func locateWindowRangesInFullBook(docTokens: [String], audioTokens: [String]) -> [Range<Int>] {
+        guard docTokens.count >= 3, audioTokens.count >= 3 else { return [] }
+        var needleTrigrams: [String: [Int]] = [:]
+        for j in 0...(audioTokens.count - 3) {
+            let key = "\(audioTokens[j]) \(audioTokens[j + 1]) \(audioTokens[j + 2])"
+            needleTrigrams[key, default: []].append(j)
+        }
+        var docHits: [String: [Int]] = [:]
+        for i in 0...(docTokens.count - 3) {
+            let key = "\(docTokens[i]) \(docTokens[i + 1]) \(docTokens[i + 2])"
+            guard needleTrigrams[key] != nil else { continue }
+            docHits[key, default: []].append(i)
+        }
+        var votes: [Int: Int] = [:]
+        for (key, docPositions) in docHits where docPositions.count <= 12 {
+            guard let audioPositions = needleTrigrams[key] else { continue }
+            let weight = docPositions.count == 1 ? 3 : 1
+            for i in docPositions {
+                for j in audioPositions {
+                    let bucket = floorDiv(i - j, 4)
+                    votes[bucket, default: 0] += weight
+                }
+            }
+        }
+        let minBucketGap = max(4, audioTokens.count / 4)
+        let margin = max(40, audioTokens.count)
+        return topCandidateBuckets(votes: votes, limit: 4, minBucketGap: minBucketGap).compactMap { bucket in
+            let approxStart = bucket * 4
+            let winStart = max(0, approxStart - margin)
+            let winEnd = min(docTokens.count, max(winStart, approxStart + audioTokens.count + margin))
+            return winEnd > winStart ? winStart..<winEnd : nil
+        }
+    }
 
     private static func flattenDocumentWords(_ chapters: [TTSChapterPlan]) -> [DocWord] {
         var result: [DocWord] = []
@@ -256,7 +329,7 @@ public enum AudiobookTextAligner {
 
         // Small sequences: direct greedy/DP alignment.
         if docTokens.count <= 200 && audioTokens.count <= 200 {
-            return localAlignGap(
+            return AudiobookSequenceAlgorithms.localAlignGap(
                 docTokens: docTokens, docRange: 0..<docTokens.count,
                 audioTokens: audioTokens, audioRange: 0..<audioTokens.count
             )
@@ -302,9 +375,9 @@ public enum AudiobookTextAligner {
 
         // 3. Longest Increasing Subsequence on `doc` (anchors are already ordered by `audio`)
         // to reject false repeated matches and keep strictly monotonic spine.
-        let spine = longestIncreasingAnchors(rawAnchors)
+        let spine = AudiobookSequenceAlgorithms.longestIncreasingAnchors(rawAnchors)
         if spine.isEmpty {
-            return alignWindowTokens(docTokens: docTokens, audioTokens: audioTokens)
+            return alignWindowTokens(docTokens: docTokens, docRange: 0..<docTokens.count, audioTokens: audioTokens)
         }
 
         // 4. Fill gaps between consecutive spine anchors using bounded local alignment.
@@ -318,7 +391,7 @@ public enum AudiobookTextAligner {
                 let gapDocStart = anchorIdx == 0
                     ? max(prevDoc, anchor.doc - max(anchor.audio * 3, 40))
                     : prevDoc
-                let gapPairs = localAlignGap(
+                let gapPairs = AudiobookSequenceAlgorithms.localAlignGap(
                     docTokens: docTokens, docRange: gapDocStart..<anchor.doc,
                     audioTokens: audioTokens, audioRange: prevAudio..<anchor.audio
                 )
@@ -340,7 +413,7 @@ public enum AudiobookTextAligner {
 
         if prevDoc < docTokens.count && prevAudio < audioTokens.count {
             let tailDocEnd = min(docTokens.count, prevDoc + max((audioTokens.count - prevAudio) * 3, 40))
-            let tailPairs = localAlignGap(
+            let tailPairs = AudiobookSequenceAlgorithms.localAlignGap(
                 docTokens: docTokens, docRange: prevDoc..<tailDocEnd,
                 audioTokens: audioTokens, audioRange: prevAudio..<audioTokens.count
             )
@@ -351,213 +424,84 @@ public enum AudiobookTextAligner {
     }
 
     /// Finds the best local substring match of a short `audioTokens` window (~30-120 words)
-    /// inside a wider `docTokens` neighborhood (~2400 words).
-    private static func alignWindowTokens(docTokens: [String], audioTokens: [String]) -> [(Int, Int)] {
-        guard !docTokens.isEmpty, !audioTokens.isEmpty else { return [] }
+    /// inside `docTokens[docRange]` using Euclidean floor-division bucketing and adjacent bucket scoring.
+    private static func alignWindowTokens(
+        docTokens: [String],
+        docRange: Range<Int>,
+        audioTokens: [String]
+    ) -> [(Int, Int)] {
+        let docCount = docRange.count
+        guard docCount > 0, !audioTokens.isEmpty else { return [] }
 
-        // Vote on `offset = docIndex - audioIndex` using 2-grams (falls back to 1-grams if tiny).
         var docBigrams: [String: [Int]] = [:]
-        let useBigrams = docTokens.count >= 2 && audioTokens.count >= 2
+        let useBigrams = docCount >= 2 && audioTokens.count >= 2
         if useBigrams {
-            for i in 0..<(docTokens.count - 1) {
+            for i in docRange.lowerBound..<(docRange.upperBound - 1) {
                 let key = "\(docTokens[i]) \(docTokens[i + 1])"
                 docBigrams[key, default: []].append(i)
             }
         } else {
-            for i in 0..<docTokens.count {
+            for i in docRange {
                 docBigrams[docTokens[i], default: []].append(i)
             }
         }
 
+        let maxHitsPerBigram = max(12, docCount / 250)
         var votes: [Int: Int] = [:]
         let stepEnd = useBigrams ? audioTokens.count - 1 : audioTokens.count
         for j in 0..<stepEnd {
             let key = useBigrams ? "\(audioTokens[j]) \(audioTokens[j + 1])" : audioTokens[j]
-            guard let hits = docBigrams[key], hits.count <= 12 else { continue }
+            guard let hits = docBigrams[key], hits.count <= maxHitsPerBigram else { continue }
             for i in hits {
-                // Bucket offsets by 4 words to tolerate insertions/deletions.
-                let bucket = (i - j) / 4
+                let bucket = floorDiv(i - j, 4)
                 votes[bucket, default: 0] += 1
             }
         }
 
-        guard let bestBucket = votes.max(by: { $0.value < $1.value })?.key else {
-            return []
-        }
+        let minBucketGap = max(4, audioTokens.count / 4)
+        let candidates = topCandidateBuckets(votes: votes, limit: 3, minBucketGap: minBucketGap)
+        guard !candidates.isEmpty else { return [] }
 
-        let approxStart = bestBucket * 4
         let margin = max(24, audioTokens.count / 2)
-        let winStart = max(0, approxStart - margin)
-        let winEnd = min(docTokens.count, max(winStart, approxStart + audioTokens.count + margin))
-        guard winEnd > winStart else { return [] }
-
-        return localAlignGap(
-            docTokens: docTokens,
-            docRange: winStart..<winEnd,
-            audioTokens: audioTokens,
-            audioRange: 0..<audioTokens.count
-        )
-    }
-
-    /// Longest strictly increasing subsequence of `(doc, audio)` anchors in `O(K log K)`.
-    private static func longestIncreasingAnchors(_ anchors: [(doc: Int, audio: Int)]) -> [(doc: Int, audio: Int)] {
-        guard !anchors.isEmpty else { return [] }
-        // Deduplicate same audio index keeping first; anchors are already non-decreasing in audio.
-        var tailsDoc: [Int] = []
-        var tailsIdx: [Int] = []
-        var prev = Array(repeating: -1, count: anchors.count)
-
-        for i in 0..<anchors.count {
-            let d = anchors[i].doc
-            var lo = 0
-            var hi = tailsDoc.count
-            while lo < hi {
-                let mid = (lo + hi) / 2
-                if tailsDoc[mid] < d {
-                    lo = mid + 1
-                } else {
-                    hi = mid
-                }
-            }
-            if lo > 0 {
-                let candidatePrev = tailsIdx[lo - 1]
-                // Ensure strict increase in audio as well.
-                if anchors[candidatePrev].audio >= anchors[i].audio {
-                    continue
-                }
-                prev[i] = candidatePrev
-            }
-            if lo == tailsDoc.count {
-                tailsDoc.append(d)
-                tailsIdx.append(i)
-            } else {
-                tailsDoc[lo] = d
-                tailsIdx[lo] = i
-            }
-        }
-
-        guard let lastTail = tailsIdx.last else { return [] }
-        var chain: [(doc: Int, audio: Int)] = []
-        var cur = lastTail
-        while cur != -1 {
-            chain.append(anchors[cur])
-            cur = prev[cur]
-        }
-        return chain.reversed()
-    }
-
-    /// Bounded LCS DP for gap filling (falls back to greedy matching for very large unanchored gaps
-    /// so worst-case runtime and memory remain tightly bounded).
-    private static func localAlignGap(
-        docTokens: [String],
-        docRange: Range<Int>,
-        audioTokens: [String],
-        audioRange: Range<Int>
-    ) -> [(Int, Int)] {
-        let m = docRange.count
-        let n = audioRange.count
-        guard m > 0, n > 0 else { return [] }
-
-        // Cap DP matrix at ~300k cells so pathological mismatches never spike RAM.
-        if m * n > 300_000 {
-            return greedyLinearAlign(
-                docTokens: docTokens, docRange: docRange,
-                audioTokens: audioTokens, audioRange: audioRange
+        var bestPairs: [(Int, Int)] = []
+        for bucket in candidates {
+            let approxStart = bucket * 4
+            let winStart = max(docRange.lowerBound, approxStart - margin)
+            let winEnd = min(docRange.upperBound, max(winStart, approxStart + audioTokens.count + margin))
+            guard winEnd > winStart else { continue }
+            let pairs = AudiobookSequenceAlgorithms.localAlignGap(
+                docTokens: docTokens,
+                docRange: winStart..<winEnd,
+                audioTokens: audioTokens,
+                audioRange: 0..<audioTokens.count
             )
-        }
-
-        let cols = n + 1
-        var dp = Array(repeating: 0, count: (m + 1) * cols)
-        for i in 1...m {
-            let dTok = docTokens[docRange.lowerBound + i - 1]
-            let row = i * cols
-            let prevRow = (i - 1) * cols
-            for j in 1...n {
-                if dTok == audioTokens[audioRange.lowerBound + j - 1] {
-                    dp[row + j] = dp[prevRow + j - 1] + 1
-                } else {
-                    dp[row + j] = max(dp[prevRow + j], dp[row + j - 1])
-                }
+            if pairs.count > bestPairs.count {
+                bestPairs = pairs
+                if bestPairs.count * 10 >= audioTokens.count * 8 { break }
             }
         }
-
-        var pairs: [(Int, Int)] = []
-        var i = m
-        var j = n
-        while i > 0 && j > 0 {
-            if docTokens[docRange.lowerBound + i - 1] == audioTokens[audioRange.lowerBound + j - 1] {
-                pairs.append((docRange.lowerBound + i - 1, audioRange.lowerBound + j - 1))
-                i -= 1
-                j -= 1
-            } else if dp[(i - 1) * cols + j] >= dp[i * cols + j - 1] {
-                i -= 1
-            } else {
-                j -= 1
-            }
-        }
-        return pairs.reversed()
+        return bestPairs
     }
 
-    private static func greedyLinearAlign(
-        docTokens: [String],
-        docRange: Range<Int>,
-        audioTokens: [String],
-        audioRange: Range<Int>
-    ) -> [(Int, Int)] {
-        var pairs: [(Int, Int)] = []
-        var d = docRange.lowerBound
-        var a = audioRange.lowerBound
-        let lookahead = 20
-        while d < docRange.upperBound && a < audioRange.upperBound {
-            if docTokens[d] == audioTokens[a] {
-                pairs.append((d, a))
-                d += 1
-                a += 1
-                continue
-            }
-            var found = false
-            for delta in 1...lookahead {
-                if d + delta < docRange.upperBound && docTokens[d + delta] == audioTokens[a] {
-                    d += delta
-                    found = true
-                    break
-                }
-                if a + delta < audioRange.upperBound && docTokens[d] == audioTokens[a + delta] {
-                    a += delta
-                    found = true
-                    break
-                }
-            }
-            if !found {
-                d += 1
-                a += 1
-            }
-        }
-        return pairs
+    private static func floorDiv(_ a: Int, _ b: Int) -> Int {
+        let q = a / b
+        let r = a % b
+        return (r != 0 && ((r < 0) != (b < 0))) ? q - 1 : q
     }
 
-    private static func normalizeChapterTitle(_ title: String) -> String {
-        title
-            .lowercased()
-            .replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-    }
-
-    private static func extractChapterNumber(_ title: String) -> Int? {
-        let low = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if let regex = try? NSRegularExpression(pattern: #"\b(?:chapter|part|book|ch\.?)\s+(\d+)\b"#),
-           let match = regex.firstMatch(in: low, range: NSRange(low.startIndex..., in: low)),
-           let range = Range(match.range(at: 1), in: low),
-           let num = Int(low[range]) {
-            return num
+    private static func topCandidateBuckets(votes: [Int: Int], limit: Int, minBucketGap: Int) -> [Int] {
+        let scored: [(bucket: Int, score: Int)] = votes.map { (b, v) in
+            (b, v + (votes[b + 1] ?? 0))
+        }.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.bucket < rhs.bucket
         }
-        // Match bare leading chapter numbers such as "1 The Reach of Explanations" or "18. The Beginning".
-        if let regex = try? NSRegularExpression(pattern: #"^(\d{1,3})(?:[\.\:\-\)]\s*|\s+)[a-z]"#),
-           let match = regex.firstMatch(in: low, range: NSRange(low.startIndex..., in: low)),
-           let range = Range(match.range(at: 1), in: low),
-           let num = Int(low[range]) {
-            return num
+        var chosen: [Int] = []
+        for entry in scored {
+            if chosen.contains(where: { abs($0 - entry.bucket) < minBucketGap }) { continue }
+            chosen.append(entry.bucket)
+            if chosen.count >= limit { break }
         }
-        return nil
+        return chosen
     }
 }

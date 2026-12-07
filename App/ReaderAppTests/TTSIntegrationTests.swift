@@ -840,6 +840,114 @@ extension TTSIntegrationTests {
             wc.tts.state.isPresented && !wc.tts.state.isUsingAudiobook
         }, "Unplayable audiobook must fall back automatically to synthesized TTS")
         XCTAssertTrue(wc.tts.state.isAudiobookAvailable)
+
+        // Changing speed externally after an unplayable fallback must not re-try the broken audiobook.
+        var saved = AppEnvironment.current.settings.load()
+        saved.ttsRateMultiplier = 1.25
+        AppEnvironment.current.settings.save(saved)
+        NotificationCenter.default.post(name: .ttsSettingsDidChange, object: nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1.5) { abs(wc.tts.state.rate - 1.25) < 0.01 })
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+
+        wc.tts.stop()
+        try opened.staged.hashGuard.verify()
+    }
+
+    @MainActor
+    func testAudiobookSkipScrubWhilePausedAndFinishAtEndAndVoiceSwitch() throws {
+        let opened = try openCorpusBook(id: "pdf-text-10p", caseName: "tts-audiobook-seek-end")
+        defer { opened.close() }
+        let wc = opened.wc
+
+        let bookDir = opened.staged.openURL.deletingLastPathComponent()
+        let audioDir = bookDir.appendingPathComponent("audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        let audioURL = audioDir.appendingPathComponent("book.m4a")
+        try writeSilentM4A(to: audioURL, durationSec: 20.0)
+
+        let pageText = wc.pdfController?.pdfView.document?.page(at: 0)?.string ?? "Page one text"
+        let words = pageText.split(whereSeparator: \.isWhitespace).prefix(20).enumerated().map { idx, tok in
+            AudiobookTimedWord(
+                word: String(tok),
+                startSec: Double(idx) * 0.9,
+                endSec: Double(idx) * 0.9 + 0.8,
+                confidence: 0.98
+            )
+        }
+        let syncMap = AudiobookSyncMap(
+            audioFile: audioURL.lastPathComponent,
+            audioDurationSec: 20.0,
+            aligner: "ctc-forced-aligner",
+            words: words
+        )
+        try syncMap.save(to: audioDir.appendingPathComponent("book.sync.json").path)
+
+        wc.tts.open(from: .viewport)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            wc.tts.state.isPresented && wc.tts.state.isUsingAudiobook && wc.tts.state.statusDetail == nil
+        })
+
+        // 1. Pause, then scrub to 60% while paused: elapsed must update immediately without lagging.
+        wc.tts.pause()
+        XCTAssertEqual(wc.tts.state.status, .paused)
+        let chapterDur = wc.tts.state.duration
+        XCTAssertGreaterThan(chapterDur, 5.0)
+        wc.tts.seek(toFraction: 0.6, chapterIndex: wc.tts.chapterIndex)
+        XCTAssertEqual(wc.tts.state.elapsed, chapterDur * 0.6, accuracy: 0.25, "Scrubbing while paused must immediately update elapsed")
+        XCTAssertTrue(wc.tts.state.autoScrollEnabled)
+
+        // 2. Skip past end -> finishAtEnd must keep elapsed == duration (not Kokoro's text estimate).
+        wc.tts.skip(bySeconds: 30)
+        XCTAssertTrue(wc.tts.reachedEnd)
+        XCTAssertEqual(wc.tts.state.status, .paused)
+        XCTAssertEqual(wc.tts.state.elapsed, wc.tts.state.duration, accuracy: 0.2)
+
+        // 3. Skip back from reachedEnd -> clears reachedEnd and resumes from the rewound time.
+        wc.tts.skip(bySeconds: -5)
+        XCTAssertFalse(wc.tts.reachedEnd, "Skipping backward from end must clear reachedEnd")
+        XCTAssertGreaterThan(wc.tts.state.elapsed, 1.0)
+        let rewoundElapsed = wc.tts.state.elapsed
+        wc.tts.resume()
+        XCTAssertEqual(wc.tts.state.status, .playing)
+        XCTAssertGreaterThanOrEqual(wc.tts.state.elapsed, rewoundElapsed - 0.5)
+
+        // 4. Picking a Kokoro voice updates preference so external settings changes do not hijack back to Audiobook.
+        wc.tts.setVoiceIdentifier(KokoroVoiceCatalog.defaultVoiceID)
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+        XCTAssertFalse(AppEnvironment.current.settings.load().ttsPreferAudiobook)
+        var saved = AppEnvironment.current.settings.load()
+        saved.ttsRateMultiplier = 1.5
+        AppEnvironment.current.settings.save(saved)
+        NotificationCenter.default.post(name: .ttsSettingsDidChange, object: nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1.5) { abs(wc.tts.state.rate - 1.5) < 0.01 })
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook, "External speed change must not bounce Kokoro back into Audiobook mode")
+
+        wc.tts.stop()
+        try opened.staged.hashGuard.verify()
+    }
+
+    @MainActor
+    func testAudiobookPauseWhilePreparingStaysPaused() throws {
+        let opened = try openCorpusBook(id: "pdf-text-10p", caseName: "tts-audiobook-pause-prep")
+        defer { opened.close() }
+        let wc = opened.wc
+
+        let bookDir = opened.staged.openURL.deletingLastPathComponent()
+        let audioDir = bookDir.appendingPathComponent("audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        try writeSilentM4A(to: audioDir.appendingPathComponent("book.m4a"), durationSec: 5.0)
+
+        wc.tts.open(from: .viewport)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { wc.tts.state.isPresented && wc.tts.state.isUsingAudiobook })
+        wc.tts.pause()
+        XCTAssertEqual(wc.tts.state.status, .paused)
+
+        // Wait for async prepare to finish; playback must stay paused, never start playing aloud.
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { wc.tts.state.statusDetail == nil })
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        XCTAssertEqual(wc.tts.state.status, .paused)
+        XCTAssertEqual(wc.tts.state.elapsed, 0, accuracy: 0.25)
+
         wc.tts.stop()
         try opened.staged.hashGuard.verify()
     }
