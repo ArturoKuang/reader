@@ -46,16 +46,6 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     let split = NSSplitViewController()
-    var searchItem: NSSearchToolbarItem?
-    let findCountLabel: NSTextField = {
-        let label = NSTextField(labelWithString: "")
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .secondaryLabelColor
-        label.alignment = .center
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return label
-    }()
     var inspectorObservation: NSKeyValueObservation?
     let sidebarHost: NSHostingController<SidebarView>
     let panelHost: NSHostingController<RightPanelView>

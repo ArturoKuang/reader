@@ -255,27 +255,6 @@ final class ReaderDocument: NSDocument {
         session?.markClosed()
     }
 
-    static func openMark(path: String, position: ReadingPosition) {
-        MarkOpenQueue.store(path: path, position: position)
-        NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { document, _, _ in
-            (document as? ReaderDocument)?.revealMark(position)
-        }
-    }
-
-    func revealMark(_ position: ReadingPosition) {
-        session?.pendingMarkReveal = position
-        if let page = position.page {
-            session?.page = max(page, 1)
-            session?.package.state.page = session?.page ?? 1
-        }
-        if let scroll = position.scrollY {
-            session?.package.state.scrollY = scroll
-        }
-        if let controller = windowControllers.first as? ReaderWindowController {
-            controller.reveal(position)
-        }
-    }
-
     override func save(_ sender: Any?) {
         if let docPath = session?.bookURL.path {
             AppMetrics.shared.begin(.save, key: docPath, document: docPath)

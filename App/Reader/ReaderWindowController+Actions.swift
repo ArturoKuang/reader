@@ -82,7 +82,6 @@ extension ReaderWindowController {
     @objc func togglePanel(_ sender: Any?) { session?.togglePanel(); applyChrome() }
     @objc func showNotesTab(_ sender: Any?) { session?.show(tab: .notes, forceOpen: true); applyChrome() }
     @objc func showWordsTab(_ sender: Any?) { session?.show(tab: .words, forceOpen: true); applyChrome() }
-    @objc func showHighlightsTab(_ sender: Any?) { session?.show(tab: .highlights, forceOpen: true); applyChrome() }
     @objc func showAskTab(_ sender: Any?) { session?.openAskAI(); applyChrome() }
 
     @objc func chooseLineSpacing(_ sender: NSMenuItem) {
@@ -101,27 +100,6 @@ extension ReaderWindowController {
         guard let session else { return }
         session.package.state.epubJustify.toggle()
         appearanceDidChange(from: sender)
-    }
-
-    @objc func showAppearance(_ sender: Any?) {
-        guard let session else { return }
-        let menu = NSMenu()
-        for theme in ["original", "paper", "quiet", "night"] {
-            let item = NSMenuItem(title: theme.capitalized, action: #selector(chooseTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = session.package.state.epubTheme == theme ? .on : .off
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        for font in ["Original", "New York", "San Francisco", "Georgia", "Charter", "Iowan"] {
-            let item = NSMenuItem(title: font, action: #selector(chooseFont(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = session.package.state.epubFont == font ? .on : .off
-            menu.addItem(item)
-        }
-        if let event = NSApp.currentEvent, let view = window?.contentView {
-            NSMenu.popUpContextMenu(menu, with: event, for: view)
-        }
     }
 
     @objc func chooseTheme(_ sender: NSMenuItem) {
@@ -296,19 +274,6 @@ extension ReaderWindowController {
     @objc func find(_ sender: Any?) {
         pdfController?.focusFind()
         webController?.focusFind()
-    }
-
-    @objc func submitSearch(_ sender: Any?) {
-        guard let session else { return }
-        let query = searchItem?.searchField.stringValue ?? ""
-        session.findQuery = query
-        for pane in readingPanes {
-            pane.pdf?.ownsFindSession = false
-            pane.web?.ownsFindSession = false
-        }
-        let advance = FindCommit.isExplicitAdvance()
-        pdfController?.search(query, explicitAdvance: advance)
-        webController?.search(query, explicitAdvance: advance)
     }
 
     func claimFindSession(from controller: NSViewController) {

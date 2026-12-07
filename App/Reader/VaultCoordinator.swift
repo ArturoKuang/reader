@@ -385,35 +385,12 @@ final class VaultCoordinator {
         needsRelocation = false
     }
 
-    func reveal(id: String, chapter: Int?) {
-        let file = ObsidianLink.noteFile(
-            vaultRoot: location.vaultRoot,
-            bookFolder: location.bookFolder,
-            notesFolder: settings.notesFolder,
-            chapter: chapter,
-            bookTitle: ""
-        )
-        let url = URL(string: ObsidianLink.open(vault: location.vaultName, file: file, blockID: id))
-        if let url { NSWorkspace.shared.open(url) }
-    }
-
     func ensureConceptStub(_ concept: Concept) {
         let directory = Paths.join(location.bookFolder, "concepts")
         let path = Paths.join(directory, concept.stubFileName)
         if fs.exists(path) { return }
         try? fs.createDirectory(directory)
         try? fs.writeString(path, ConceptsFile.stub(for: concept))
-    }
-
-    func setEnabled(_ enabled: Bool) {
-        settings.enabled = enabled
-        try? settings.save(bookFolder: location.bookFolder, fs: fs)
-    }
-
-    func updateMapping(notesFolder: String, vocabularyFile: String?) {
-        settings.notesFolder = notesFolder.isEmpty ? "notes" : notesFolder
-        settings.vocabularyFile = vocabularyFile?.isEmpty == true ? nil : vocabularyFile
-        try? settings.save(bookFolder: location.bookFolder, fs: fs)
     }
 
     private func writeNotes(_ session: ReaderSession) throws {

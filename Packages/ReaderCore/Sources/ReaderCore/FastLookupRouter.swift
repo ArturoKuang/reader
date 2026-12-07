@@ -260,7 +260,11 @@ public final class FastLookupRouter: @unchecked Sendable {
         timeout: TimeInterval = 45
     ) throws -> FastLookupOutcome {
         guard !candidates.isEmpty else {
-            throw AIError.missingCLI(name: "Agy, Claude Code, or Codex")
+            throw AIErrorDiagnostic(
+                kind: .missingCLI(provider: .agyCLI),
+                headline: "Agy, Claude Code, or Codex was not found.",
+                recoveryHint: "Install one of the CLIs or set its path in Settings → AI."
+            )
         }
         let prompt = WordLookupParser.prompt(word: word, sentence: sentence, bookTitle: bookTitle, section: section)
         var lastError: Error = ReaderFailure("No fast lookup model responded.")

@@ -1,9 +1,60 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { locateLookup } from "./locate";
-import { sampleHighlight, sampleNote, samplePages, reprintChapter } from "./sample";
+import type { HighlightRecord, NoteRecord } from "../contract/types";
+import { locateLookup, type TextSlice } from "./locate";
 import { captureAnchor } from "./selection";
 import { addHighlight, reanchorRecords, saveNote } from "./store";
+
+const sampleHighlight: HighlightRecord = {
+  id: "h1",
+  color: 1,
+  page: 62,
+  quote: "we do not see, or we forget",
+  prefix: "of food; ",
+  suffix: ", that the birds",
+  section: "Ch. 3",
+  rects: [[72, 188.3, 540.2, 230.9]],
+  extras: { source: "spike" },
+};
+
+const sampleNote: NoteRecord = {
+  id: "h1",
+  page: 62,
+  quote: "we do not see, or we forget",
+  prefix: "of food; ",
+  suffix: ", that the birds",
+  section: "Ch. 3",
+  created: "2026-11-14T20:51:00Z",
+  ai: false,
+  scope: "passage",
+  body: "Abundance hides constant destruction.",
+  extras: {},
+};
+
+const samplePages: TextSlice[] = [
+  {
+    page: 62,
+    section: "Ch. 3 · Struggle for Existence",
+    text: "We behold the face of nature bright with gladness, we often see superabundance of food; we do not see, or we forget, that the birds which are idly singing round us mostly live on insects or seeds.",
+  },
+  {
+    page: 9,
+    section: "Ch. 4",
+    text: "This process, called natural selection works slowly over time.",
+  },
+];
+
+function reprintChapter(pages: readonly TextSlice[]): TextSlice[] {
+  return pages.map((page) =>
+    page.page !== 9
+      ? page
+      : {
+          page: 14,
+          section: "Ch. 4 · Natural Selection",
+          text: "Later, this process, called natural selection works slowly over many generations.",
+        },
+  );
+}
 
 test("capturing a selection stores at most 80 characters of context", () => {
   const page = samplePages[0];

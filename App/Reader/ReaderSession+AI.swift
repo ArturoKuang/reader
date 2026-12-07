@@ -109,8 +109,6 @@ extension ReaderSession {
         if let pinSelection, !pinSelection.text.isEmpty {
             askThreadFocus = pinSelection
             askFocusPinned = true
-            chatAnchor = pinSelection
-            chatQuote = pinSelection.text
         }
         if let prefill {
             question = prefill
@@ -140,10 +138,7 @@ extension ReaderSession {
         stopAsk()
         askThreadFocus = live
         askFocusPinned = false
-        chatAnchor = live
-        chatQuote = live.text
         askTurns = []
-        chat = []
         answer = ""
         answerLabel = ""
         aiSetup = nil
@@ -152,8 +147,6 @@ extension ReaderSession {
     func clearAskFocus() {
         askThreadFocus = nil
         askFocusPinned = false
-        chatAnchor = nil
-        chatQuote = ""
         selection = nil
     }
 
@@ -164,14 +157,11 @@ extension ReaderSession {
         runner.cancel()
         asking = false
         askTurns = []
-        chat = []
         answer = ""
         answerLabel = ""
         aiSetup = nil
         if !askFocusPinned {
             askThreadFocus = nil
-            chatAnchor = nil
-            chatQuote = ""
         }
     }
 
@@ -213,8 +203,6 @@ extension ReaderSession {
             resolvedFocusSelection = threadFocus
         } else if let live = selection, !live.text.isEmpty {
             askThreadFocus = live
-            chatAnchor = live
-            chatQuote = live.text
             resolvedFocusSelection = live
         } else {
             resolvedFocusSelection = nil
@@ -239,8 +227,6 @@ extension ReaderSession {
             )
             turnID = turn.id
             askTurns.append(turn)
-            chat.append(ReaderChatLine(id: UUID(), mine: true, text: label))
-            chat.append(ReaderChatLine(id: UUID(), mine: false, text: ""))
             show(tab: .askAI, forceOpen: true)
         } else {
             turnID = nil
@@ -274,7 +260,6 @@ extension ReaderSession {
                     if let turnID {
                         self.updateTurn(turnID) { $0.status = .failed(diagnostic: diagnostic, partialText: "") }
                     }
-                    if let last = self.chat.indices.last { self.chat[last].text = diagnostic.headline }
                     self.asking = false
                 }
                 return
@@ -331,7 +316,6 @@ extension ReaderSession {
                                         partialText: next
                                     )
                                     self.answer = next
-                                    if let last = self.chat.indices.last { self.chat[last].text = next }
                                 }
                             }
                         }
@@ -398,7 +382,6 @@ extension ReaderSession {
                                 )
                             }
                         }
-                        if let last = self.chat.indices.last { self.chat[last].text = result.text }
                     }
                     self.asking = false
                 }
@@ -429,7 +412,6 @@ extension ReaderSession {
                                 }
                             }
                         }
-                        if let last = self.chat.indices.last { self.chat[last].text = diagnostic.headline }
                     }
                     self.asking = false
                 }
@@ -464,11 +446,7 @@ extension ReaderSession {
     }
 
     func withSelection(_ body: @escaping () -> Void) {
-        guard let onCaptureSelection else {
-            body()
-            return
-        }
-        onCaptureSelection(body)
+        captureSelection(body)
     }
 
     func askCurrentQuestion() {
@@ -544,7 +522,7 @@ extension ReaderSession {
                 providerRaw = effectiveAskProvider.rawValue
             }
         }
-        if let anchor = askThreadFocus ?? chatAnchor ?? selection {
+        if let anchor = askThreadFocus ?? selection {
             addNote(to: anchor, body: bodyText, ai: true, provider: providerRaw)
             showToast("Saved answer as note")
             return
@@ -562,7 +540,8 @@ extension ReaderSession {
             if let id = created.note?.id {
                 AnnotationEdit.updateNoteBody(id: id, body: bodyText, now: now, package: &package)
                 if let idx = package.notes.notes.firstIndex(where: { $0.id == id }) {
-                    package.notes.notes[idx].origin = .ai(provider: providerRaw)
+                    package.notes.notes[idx].ai = true
+                    package.notes.notes[idx].provider = providerRaw
                 }
             }
         }

@@ -309,7 +309,7 @@ extension ReaderSession {
         package.state.panelVisible = true
         package.state.panelTab = tab
         saveViewQuietly()
-        onApplyChrome?()
+        applyChrome()
     }
 
     func updatePage(_ page: Int, count: Int, section: String?) {
@@ -411,11 +411,11 @@ extension ReaderSession {
     func showToast(_ text: String) {
         let present = {
             self.toast = text
-            self.onToast?(text)
+            self.presentToast(text)
             self.toastTimer?.invalidate()
             let timer = Timer(timeInterval: 1.2, repeats: false) { [weak self] _ in
                 self?.toast = nil
-                self?.onToast?(nil)
+                self?.presentToast(nil)
             }
             RunLoop.main.add(timer, forMode: .common)
             self.toastTimer = timer

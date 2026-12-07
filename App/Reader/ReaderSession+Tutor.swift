@@ -21,8 +21,6 @@ extension ReaderSession {
         )
         if askThreadFocus == nil, let live = selection, !live.text.isEmpty {
             askThreadFocus = live
-            chatAnchor = live
-            chatQuote = live.text
         }
         let spoken: String
         if let command {
@@ -48,8 +46,6 @@ extension ReaderSession {
         )
         let turnID = turn.id
         askTurns.append(turn)
-        chat.append(ReaderChatLine(id: UUID(), mine: true, text: spoken))
-        chat.append(ReaderChatLine(id: UUID(), mine: false, text: ""))
         asking = true
         show(tab: .askAI, forceOpen: true)
 
@@ -96,7 +92,6 @@ extension ReaderSession {
                                         let next = partial + delta
                                         t.status = .inFlight(phase: .streaming(providerLabel: "Vault Tutor", startedAt: startedAt), partialText: next)
                                         self.answer = next
-                                        if let last = self.chat.indices.last { self.chat[last].text = next }
                                     }
                                 }
                             }
@@ -135,7 +130,6 @@ extension ReaderSession {
                             elapsedSeconds: elapsed
                         )
                     }
-                    if let last = self.chat.indices.last { self.chat[last].text = parsedText }
                     self.asking = false
                 }
             } catch {
@@ -152,7 +146,6 @@ extension ReaderSession {
                             t.status = .failed(diagnostic: diagnostic, partialText: partial)
                         }
                     }
-                    if let last = self.chat.indices.last { self.chat[last].text = diagnostic.headline }
                     self.asking = false
                 }
             }

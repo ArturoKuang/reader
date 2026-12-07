@@ -147,18 +147,6 @@ final class AuditRegressionTests: XCTestCase {
         XCTAssertEqual(Annotation(highlight: h, note: n).content, .annotated(h, n))
         XCTAssertEqual(Annotation(orphanNote: n).content, .orphanNote(n))
 
-        // Open sidecar/note boundary enums preserve unknown future values losslessly.
-        XCTAssertEqual(SidecarKind(rawValue: "bookmarks"), .other("bookmarks"))
-        XCTAssertEqual(SidecarKind.other("bookmarks").rawValue, "bookmarks")
-        XCTAssertEqual(NoteScope(rawValue: "margin"), .other("margin"))
-        var note = n
-        note.origin = .ai(provider: "claude")
-        XCTAssertTrue(note.ai)
-        XCTAssertEqual(note.provider, "claude")
-        note.origin = .reader
-        XCTAssertFalse(note.ai)
-        XCTAssertNil(note.provider)
-
         // JSONObject literal expressibility and canonical sorted-key RFC 8259 encoding.
         let obj: JSONObject = ["b": 2, "a": "x--y", "c": .number(.nan)]
         XCTAssertEqual(String(data: obj.canonicalJSONData(), encoding: .utf8), #"{"a":"x--y","b":2,"c":null}"#)

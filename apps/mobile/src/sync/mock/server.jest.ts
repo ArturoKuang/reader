@@ -1,9 +1,17 @@
-import { describe, expect, it } from "@jest/globals";
+import { afterAll, describe, expect, it } from "@jest/globals";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { SpecSchemaValidator } from "./schemaValidator";
 import { MockSyncServer } from "./server";
 
-const SCHEMAS_DIR = path.resolve(__dirname, "../../../../../docs/sync-design/spec/schemas");
+const MAKE_SCHEMAS = path.resolve(__dirname, "../../../../../docs/sync-design/tools/make_schemas.py");
+const SCHEMAS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "reader-server-schemas-"));
+execFileSync("python3", ["-I", MAKE_SCHEMAS, SCHEMAS_DIR], { stdio: "ignore" });
+afterAll(() => {
+  fs.rmSync(SCHEMAS_DIR, { recursive: true, force: true });
+});
 const FP = `sha256:${"ab".repeat(32)}`;
 const HEX = "cd".repeat(32);
 

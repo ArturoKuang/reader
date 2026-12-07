@@ -1,7 +1,15 @@
 import { isHighlightColor, type HighlightRecord, type JsonValue, type LookupRecord, type NoteRecord, type WordRecord } from "../contract/types";
 import { asJsonObject } from "./canonical";
 import { wordId } from "./ids";
-import type { JsonObject, Locator, PositionPayload } from "./wire";
+import type {
+  HighlightPayload,
+  JsonObject,
+  Locator,
+  LookupPayload,
+  NotePayload,
+  PositionPayload,
+  WordPayload,
+} from "./wire";
 
 function copyExtras(extras: { [key: string]: JsonValue } | undefined): { [key: string]: JsonValue } {
   return { ...(extras ?? {}) };
@@ -14,14 +22,14 @@ function withOptionals(target: Record<string, unknown>, source: object): void {
 }
 
 export function highlightToPayload(highlight: HighlightRecord): JsonObject {
-  const payload: Record<string, unknown> = {
+  const payload: HighlightPayload = {
     color: highlight.color,
     quote: highlight.quote,
     prefix: highlight.prefix,
     suffix: highlight.suffix,
     extras: copyExtras(highlight.extras),
   };
-  withOptionals(payload, {
+  withOptionals(payload as unknown as Record<string, unknown>, {
     page: highlight.page,
     cfi: highlight.cfi,
     section: highlight.section,
@@ -32,7 +40,7 @@ export function highlightToPayload(highlight: HighlightRecord): JsonObject {
 }
 
 export function noteToPayload(note: NoteRecord): JsonObject {
-  const payload: Record<string, unknown> = {
+  const payload: NotePayload = {
     quote: note.quote,
     prefix: note.prefix,
     suffix: note.suffix,
@@ -41,7 +49,7 @@ export function noteToPayload(note: NoteRecord): JsonObject {
     body: note.body,
     extras: copyExtras(note.extras),
   };
-  withOptionals(payload, {
+  withOptionals(payload as unknown as Record<string, unknown>, {
     page: note.page,
     cfi: note.cfi,
     section: note.section,
@@ -55,13 +63,13 @@ export function noteToPayload(note: NoteRecord): JsonObject {
 
 /** Lookups stay separate records. They are not nested in the word payload. */
 export function wordToPayload(word: WordRecord): JsonObject {
-  const payload: Record<string, unknown> = {
+  const payload: WordPayload = {
     word: word.word,
     definition: word.definition,
     learned: word.learned,
     extras: copyExtras(word.extras),
   };
-  withOptionals(payload, {
+  withOptionals(payload as unknown as Record<string, unknown>, {
     explanation: word.explanation,
     explanationProvider: word.explanationProvider,
     pronunciation: word.pronunciation,
@@ -75,7 +83,7 @@ export function wordToPayload(word: WordRecord): JsonObject {
 }
 
 export function lookupToPayload(wordIdValue: string, lookup: LookupRecord): JsonObject {
-  const payload: Record<string, unknown> = {
+  const payload: LookupPayload = {
     wordId: wordIdValue,
     quote: lookup.quote,
     prefix: lookup.prefix,
@@ -84,7 +92,7 @@ export function lookupToPayload(wordIdValue: string, lookup: LookupRecord): Json
     date: lookup.date,
     extras: copyExtras(lookup.extras),
   };
-  withOptionals(payload, {
+  withOptionals(payload as unknown as Record<string, unknown>, {
     page: lookup.page,
     cfi: lookup.cfi,
     section: lookup.section,

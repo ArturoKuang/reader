@@ -144,10 +144,6 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(ConceptsFile.autocomplete(prefix: "c1.7b", concepts: concepts).map(\.id), ["C1.7b"])
         let stub = ConceptsFile.stub(for: concepts[0])
         XCTAssertTrue(stub.contains("**Claim:**"))
-        let mastery = MasteryFile.parse("{\"C1.7\":{\"status\":\"learning\",\"box\":2,\"next_review\":\"2026-12-01\"},\"B4\":\"known\"}")
-        XCTAssertEqual(MasteryFile.badge(mastery["C1.7"]), .due)
-        XCTAssertEqual(MasteryFile.badge(mastery["B4"]), .known)
-        XCTAssertEqual(MasteryFile.badge(nil), .notStarted)
         let event = TutorExchange(bookID: "beginning-of-infinity", chapter: 4, conceptIDs: ["C1.7"], passageCharacterCount: 42, date: "2026-10-13", eventID: "reader-abc")
         let line = event.jsonLine()
         XCTAssertFalse(line.contains("passage\""))
@@ -174,19 +170,37 @@ final class VaultTests: XCTestCase {
 
     func testExternalEditMergesByBlockAndKeepsConflicts() {
         let original = "mine\n"
-        let first = OwnedBlocks.upsert(original, id: "n1", body: "v1")
-        var state = VaultSyncState(disk: first, pending: ["n1": "v1"], written: ["n1": "v1"])
-        let outside = OwnedBlocks.upsert(original, id: "n1", body: "from obsidian")
-        let adopted = VaultSync.applyExternal(state, disk: outside)
+        let h1 = HighlightEntry(id: "h1", color: 1, page: 1, quote: "alpha")
+        let n1Base = NoteEntry(id: "h1", page: 1, quote: "alpha", body: "v1")
+        let baseline = VaultAnnotationSync.render(
+            existing: original,
+            bookPath: "/book.pdf",
+            annotations: [Annotation(highlight: h1, note: n1Base)]
+        )
+        let outside = OwnedBlocks.upsert(
+            baseline,
+            id: "h1",
+            body: (OwnedBlocks.body(id: "h1", in: baseline) ?? "").replacingOccurrences(of: "v1", with: "from obsidian")
+        )
+        let adopted = VaultAnnotationSync.merge(
+            baseline: baseline,
+            disk: outside,
+            bookPath: "/book.pdf",
+            annotations: [Annotation(highlight: h1, note: n1Base)]
+        )
         XCTAssertTrue(adopted.conflicts.isEmpty)
-        XCTAssertEqual(OwnedBlocks.body(id: "n1", in: adopted.state.disk), "from obsidian")
-        state.pending["n1"] = "typing in reader"
-        let clash = VaultSync.applyExternal(state, disk: outside)
-        XCTAssertEqual(clash.conflicts, ["n1"])
-        XCTAssertTrue(clash.state.disk.contains("typing in reader"))
-        XCTAssertTrue(clash.state.disk.contains("from obsidian"))
-        XCTAssertTrue(clash.state.disk.hasPrefix("mine\n"))
-        XCTAssertTrue(VaultSync.isOwnWrite(newDisk: first, lastWritten: first))
+        XCTAssertEqual(VaultNoteFile.blocks(adopted.text).first { $0.id == "h1" }?.body, "from obsidian")
+        let n1Reader = NoteEntry(id: "h1", page: 1, quote: "alpha", body: "typing in reader")
+        let clash = VaultAnnotationSync.merge(
+            baseline: baseline,
+            disk: outside,
+            bookPath: "/book.pdf",
+            annotations: [Annotation(highlight: h1, note: n1Reader)]
+        )
+        XCTAssertEqual(clash.conflicts, ["h1"])
+        XCTAssertTrue(clash.text.contains("typing in reader"))
+        XCTAssertTrue(clash.text.contains("from obsidian"))
+        XCTAssertTrue(clash.text.hasPrefix("mine\n"))
     }
 
     func testTutorSendsTheQuestionAndStartsAFreshSession() {
@@ -326,8 +340,8 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(merged.contains("^h1"))
         let again = VaultAnnotationSync.mergeSidecarOnce(existing: merged, bookPath: "/Downloads/book.pdf", annotations: AnnotationIndex.items(highlights: package.highlights.highlights, notes: package.notes.notes))
         XCTAssertEqual(again, merged)
-        XCTAssertEqual(AIError.missingKey(provider: "ChatGPT").userMessage, "Add a ChatGPT API key in Settings.")
-        XCTAssertEqual(AIError.missingCLI(name: "Claude Code").userMessage, "Claude Code was not found. Set its path in Settings.")
+        XCTAssertTrue(AIErrorDiagnostic.missingKey(provider: .openai).headline.contains("ChatGPT"))
+        XCTAssertTrue(AIErrorDiagnostic.missingCLI(provider: .claudeCLI).headline.contains("Claude Code"))
     }
 
     func testPDFLookupHeadingAndVocabularyFileName() throws {

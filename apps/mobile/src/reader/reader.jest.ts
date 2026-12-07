@@ -1,29 +1,19 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseHostMessage, parseViewerMessage } from "../reader/bridge";
-import { viewportRectToPdfRect } from "../reader/pdfRects";
-import { applyLocated } from "../reader/applyLocated";
+import { parseViewerMessage } from "../reader/bridge";
 import { epubViewerHtml, pdfViewerHtml } from "../reader/viewerHtml";
 import { emptyShelf, parseShelf, serializeShelf } from "../reader/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
 import type { HighlightRecord } from "../contract/types";
 
 describe("viewer bridge", () => {
-  test("accepts host and viewer messages and rejects anything else", () => {
-    const open = parseHostMessage(JSON.stringify({ type: "open-pdf", base64: "YQ==" }));
-    expect(open?.type).toBe("open-pdf");
+  test("accepts viewer messages and rejects anything else", () => {
     const selection = parseViewerMessage(
       JSON.stringify({ type: "selection", quote: "Ishmael", before: "Call me ", after: ".", rects: [] }),
     );
     expect(selection?.type).toBe("selection");
-    expect(parseHostMessage("{")).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "open-pdf" }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "nope" }))).toBeNull();
-    // Discriminated union runtime validation rejects illegal field mixes
-    expect(parseHostMessage(JSON.stringify({ type: "goto" }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "goto", page: 2, cfi: "epubcfi(/6/2!)" }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "goto", page: 2 }))).toEqual({ type: "goto", page: 2 });
     expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf" }))).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf", page: 4, pageCount: 10 }))).toEqual({
       type: "location",
@@ -37,17 +27,6 @@ describe("viewer bridge", () => {
     expect(
       parseViewerMessage(JSON.stringify({ type: "located", id: "h1", found: false, prefix: "", suffix: "", rects: [] })),
     ).toMatchObject({ type: "located", id: "h1", found: false });
-  });
-});
-
-describe("PDF rect conversion", () => {
-  test("maps a top-left viewport rect into unrotated bottom-left page space", () => {
-    const viewBox: [number, number, number, number] = [0, 0, 612, 792];
-    const rect = viewportRectToPdfRect({ left: 144, top: 100, right: 244, bottom: 140 }, 2, viewBox);
-    expect(rect[0]).toBeCloseTo(72);
-    expect(rect[1]).toBeCloseTo(722);
-    expect(rect[2]).toBeCloseTo(122);
-    expect(rect[3]).toBeCloseTo(742);
   });
 });
 
@@ -131,20 +110,6 @@ describe("local shelf", () => {
     expect("noteId" in (loaded.highlights[0] ?? {})).toBe(false);
     expect(loaded.notes[0]?.body).toBe("The narrator.");
     expect("body" in (loaded.highlights[0] ?? {})).toBe(false);
-  });
-
-  test("applyLocated keeps a highlight when the viewer cannot find the quote", () => {
-    const highlight: HighlightRecord = {
-      id: "h1",
-      color: 1,
-      quote: "Ishmael",
-      prefix: "",
-      suffix: "",
-      page: 3,
-      rects: [[1, 2, 3, 4]],
-      extras: {},
-    };
-    expect(applyLocated(highlight, { found: false, prefix: "", suffix: "", rects: [] }).page).toBe(3);
   });
 });
 

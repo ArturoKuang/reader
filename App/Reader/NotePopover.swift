@@ -360,7 +360,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         NSPasteboard.general.setString(link.url, forType: .string)
     }
 
-    @objc private func reveal() { session?.onRevealInObsidian?(annotationID) }
+    @objc private func reveal() { session?.revealInObsidian(id: annotationID) }
     @objc private func removeNote() {
         if let id = annotationID { session?.removeNoteOnly(id: id) }
         closeIfShown()

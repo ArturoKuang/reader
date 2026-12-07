@@ -46,13 +46,15 @@ if [ "${READER_SYNCE2E_SKIP_TYPECHECK:-0}" != "1" ]; then
   npm --prefix "$MOBILE" run typecheck
 fi
 
-echo "==> [synce2e] starting fake-sync-server.ts (FAKE_VALIDATE=1)"
+echo "==> [synce2e] generating JSON schemas and starting fake-sync-server.ts (FAKE_VALIDATE=1)"
+SCHEMAS_DIR="$SCRATCH/schemas"
+python3 -I "$ROOT/docs/sync-design/tools/make_schemas.py" "$SCHEMAS_DIR" >/dev/null
 PORT_FIFO="$SCRATCH/server-stdout.fifo"
 SERVER_ERR="$SCRATCH/server-stderr.log"
 mkfifo "$PORT_FIFO"
 exec 3<>"$PORT_FIFO"
 
-FAKE_VALIDATE=1 "$TSX" "$MOBILE/scripts/fake-sync-server.ts" >&3 2>"$SERVER_ERR" &
+FAKE_VALIDATE=1 FAKE_SCHEMAS_DIR="$SCHEMAS_DIR" "$TSX" "$MOBILE/scripts/fake-sync-server.ts" >&3 2>"$SERVER_ERR" &
 SERVER_PID=$!
 
 # Read the first stdout line `{"port": N}` and extract port in one Python call (no fixed sleep).

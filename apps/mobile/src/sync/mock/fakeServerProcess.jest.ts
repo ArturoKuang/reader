@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@jest/globals";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { afterAll, describe, expect, it } from "@jest/globals";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +9,12 @@ import readline from "node:readline";
 const MOBILE_ROOT = path.resolve(__dirname, "../../..");
 const TSX_BIN = path.join(MOBILE_ROOT, "node_modules/.bin/tsx");
 const SERVER_SCRIPT = path.join(MOBILE_ROOT, "scripts/fake-sync-server.ts");
-const REAL_SCHEMAS_DIR = path.resolve(MOBILE_ROOT, "../../docs/sync-design/spec/schemas");
+const MAKE_SCHEMAS = path.resolve(MOBILE_ROOT, "../../docs/sync-design/tools/make_schemas.py");
+const REAL_SCHEMAS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "reader-fake-proc-schemas-"));
+execFileSync("python3", ["-I", MAKE_SCHEMAS, REAL_SCHEMAS_DIR], { stdio: "ignore" });
+afterAll(() => {
+  fs.rmSync(REAL_SCHEMAS_DIR, { recursive: true, force: true });
+});
 
 interface RunningFake {
   port: number;

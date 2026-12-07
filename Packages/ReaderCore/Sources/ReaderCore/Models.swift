@@ -77,67 +77,6 @@ public enum HighlightPalette {
     }
 }
 
-/// Extensible sidecar document kind. Known cases are typed; unknown future kinds round-trip via `.other`.
-public enum SidecarKind: Equatable, Hashable, Sendable {
-    case notes
-    case words
-    case highlights
-    case marks
-    case other(String)
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "notes": self = .notes
-        case "words": self = .words
-        case "highlights": self = .highlights
-        case "marks": self = .marks
-        default: self = .other(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .notes: return "notes"
-        case .words: return "words"
-        case .highlights: return "highlights"
-        case .marks: return "marks"
-        case .other(let raw): return raw
-        }
-    }
-}
-
-/// Authorship of a note. Eliminates the illegal `ai == false && provider != nil` combination.
-public enum NoteOrigin: Equatable, Sendable {
-    case reader
-    case ai(provider: String?)
-}
-
-/// Extensible note scope. Known scopes are typed; unknown future scopes round-trip via `.other`.
-public enum NoteScope: Equatable, Hashable, Sendable {
-    case passage
-    case chapter
-    case book
-    case other(String)
-
-    public init(rawValue: String) {
-        switch rawValue {
-        case "passage": self = .passage
-        case "chapter": self = .chapter
-        case "book": self = .book
-        default: self = .other(rawValue)
-        }
-    }
-
-    public var rawValue: String {
-        switch self {
-        case .passage: return "passage"
-        case .chapter: return "chapter"
-        case .book: return "book"
-        case .other(let raw): return raw
-        }
-    }
-}
-
 public enum SidebarMode: String, Codable, Equatable, Sendable, CaseIterable {
     case hidden
     case thumbnails
@@ -383,19 +322,10 @@ public struct FrontMatter: Equatable, Sendable {
         self.epubID = epubID
     }
 
-    public var sidecarKind: SidecarKind {
-        get { SidecarKind(rawValue: kind) }
-        set { kind = newValue.rawValue }
-    }
-
     public func withKind(_ kind: String) -> FrontMatter {
         var copy = self
         copy.kind = kind
         return copy
-    }
-
-    public func withKind(_ kind: SidecarKind) -> FrontMatter {
-        withKind(kind.rawValue)
     }
 
     public var displayTitle: String {
@@ -419,25 +349,6 @@ public struct NoteEntry: Equatable, Sendable, Identifiable {
     public var scope: String
     public var body: String
     public var extras: [String: JSONValue]
-
-    public var origin: NoteOrigin {
-        get { ai ? .ai(provider: provider) : .reader }
-        set {
-            switch newValue {
-            case .reader:
-                ai = false
-                provider = nil
-            case .ai(let name):
-                ai = true
-                provider = name
-            }
-        }
-    }
-
-    public var noteScope: NoteScope {
-        get { NoteScope(rawValue: scope) }
-        set { scope = newValue.rawValue }
-    }
 
     public init(
         id: String,

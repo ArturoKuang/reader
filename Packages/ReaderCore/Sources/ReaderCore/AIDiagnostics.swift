@@ -186,20 +186,6 @@ public struct AIErrorDiagnostic: Error, Equatable, Sendable {
     public static func from(_ error: Error, provider: ProviderID) -> AIErrorDiagnostic {
         if let diagnostic = error as? AIErrorDiagnostic { return diagnostic }
         if error is CancellationError { return .cancelled() }
-        if let ai = error as? AIError {
-            switch ai {
-            case .missingKey:
-                return .missingKey(provider: provider)
-            case .missingCLI:
-                return .missingCLI(provider: provider)
-            case .failed(_, let detail):
-                return AIErrorDiagnostic(
-                    kind: .processFailed(provider: provider, exitCode: -1),
-                    headline: ai.userMessage,
-                    technicalDetail: detail
-                )
-            }
-        }
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain {
             return AIErrorDiagnostic(
@@ -209,13 +195,22 @@ public struct AIErrorDiagnostic: Error, Equatable, Sendable {
                 technicalDetail: error.localizedDescription
             )
         }
-        let message = AIError.displayMessage(for: error)
+        let message = AIErrorDiagnostic.displayMessage(for: error)
         if message == "Stopped." { return .cancelled() }
         return AIErrorDiagnostic(
             kind: .processFailed(provider: provider, exitCode: -1),
             headline: message,
             technicalDetail: error.localizedDescription
         )
+    }
+
+    public static func needsSettings(for error: Error) -> Bool {
+        (error as? AIErrorDiagnostic)?.needsSettings ?? false
+    }
+
+    public static func displayMessage(for error: Error) -> String {
+        if let diagnostic = error as? AIErrorDiagnostic { return diagnostic.headline }
+        return (error as? ReaderFailure)?.message ?? error.localizedDescription
     }
 
     private static func defaultLoginCommand(for provider: ProviderID) -> String? {
@@ -248,43 +243,6 @@ public struct AIErrorDiagnostic: Error, Equatable, Sendable {
 public enum AIStreamEvent: Equatable, Sendable {
     case phase(String)
     case textDelta(String)
-}
-
-public enum AIError: Error, Equatable, Sendable {
-    case missingKey(provider: String)
-    case missingCLI(name: String)
-    case failed(provider: String, detail: String)
-
-    public var userMessage: String {
-        switch self {
-        case .missingKey(let provider):
-            return "Add a \(provider) API key in Settings."
-        case .missingCLI(let name):
-            return "\(name) was not found. Set its path in Settings."
-        case .failed(let provider, let detail):
-            return detail.isEmpty ? "\(provider) didn't answer." : "\(provider): \(detail)"
-        }
-    }
-
-    public var needsSettings: Bool {
-        switch self {
-        case .missingKey, .missingCLI: return true
-        case .failed: return false
-        }
-    }
-
-    public static func needsSettings(for error: Error) -> Bool {
-        if let diagnostic = error as? AIErrorDiagnostic { return diagnostic.needsSettings }
-        if let ai = error as? AIError { return ai.needsSettings }
-        return false
-    }
-
-    public static func displayMessage(for error: Error) -> String {
-        if let diagnostic = error as? AIErrorDiagnostic { return diagnostic.headline }
-        return (error as? AIError)?.userMessage
-            ?? (error as? ReaderFailure)?.message
-            ?? error.localizedDescription
-    }
 }
 
 

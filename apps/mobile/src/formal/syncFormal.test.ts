@@ -95,12 +95,12 @@ interface WordFixtureCase {
   name: string;
   inputCodepoints: string[];
   expectedCodepoints: string[];
-  hasWordId: boolean;
+  wordId: string | null;
 }
 
 function loadWordIdFixture(): WordFixtureCase[] {
   const here = dirname(fileURLToPath(import.meta.url));
-  const fixturePath = join(here, "..", "contract", "fixtures", "word-id-normalize.json");
+  const fixturePath = join(here, "..", "..", "..", "..", "docs", "sync-design", "spec", "fixtures", "word-id", "normalize.json");
   const raw = JSON.parse(readFileSync(fixturePath, "utf8")) as { cases: WordFixtureCase[] };
   return raw.cases;
 }
@@ -392,8 +392,8 @@ test("wordId matches all 30 Swift golden fixture cases by exact codepoint arrays
     assert.deepEqual(codePointsOf(actual), expected, `fixture case '${item.name}' codepoints mismatch`);
 
     const id = wordId(input);
-    if (item.hasWordId) {
-      assert.notEqual(id, null, `fixture case '${item.name}' expected non-null wordId`);
+    if (item.wordId !== null) {
+      assert.equal(id, item.wordId, `fixture case '${item.name}' wordId mismatch`);
       assert.equal(id!.startsWith("w_"), true, `fixture case '${item.name}' wordId missing w_ prefix`);
       assert.deepEqual(codePointsOf(id!.slice(2)), expected, `fixture case '${item.name}' wordId body mismatch`);
     } else {

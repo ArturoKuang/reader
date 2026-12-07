@@ -253,55 +253,54 @@ final class CorpusBenchFixtures {
     static func makeVaultSyncFixture(
         blockCount: Int,
         pendingEditCount: Int
-    ) -> (state: VaultSyncState, newDisk: String) {
+    ) -> (baseline: String, newDisk: String, annotations: [Annotation]) {
         var initialParts: [String] = []
         var newDiskParts: [String] = []
+        var annotations: [Annotation] = []
         initialParts.reserveCapacity(blockCount * 2 + 1)
         newDiskParts.reserveCapacity(blockCount * 2 + 1)
+        annotations.reserveCapacity(blockCount)
         initialParts.append("# Vault Benchmark Notes\n\nHand-written opening reflection.\n")
         newDiskParts.append("# Vault Benchmark Notes\n\nHand-written opening reflection (edited externally).\n")
-
-        var written: [String: String] = [:]
-        var pending: [String: String] = [:]
-        written.reserveCapacity(blockCount)
 
         let editStride = max(1, blockCount / max(1, pendingEditCount))
         var pendingAdded = 0
 
         for i in 1...blockCount {
             let id = String(format: "b_%04d", i)
-            let baseBody = "> Highlighted passage \(i) from survey log.\n\nReader note \(i)."
-            written[id] = baseBody
-
-            let renderedBase = OwnedBlocks.render(id: id, body: baseBody)
+            let quote = "Highlighted passage \(i) from survey log."
+            let baseBody = "Reader note \(i)."
+            let h = HighlightEntry(id: id, color: (i % 6) + 1, page: i, quote: quote)
+            let baseBlock = VaultNoteBlock(id: id, quote: quote, body: baseBody, color: h.color, link: ReaderLink(path: "/book.pdf", location: "page=\(i)", id: id))
+            let renderedBase = OwnedBlocks.render(id: id, body: baseBlock.markdown())
             initialParts.append(renderedBase)
 
             let userNote = "Hand-written margin thought after block \(i)."
             initialParts.append(userNote)
 
+            var readerBody = baseBody
             if pendingAdded < pendingEditCount && ((i - 1) % editStride == 0) {
                 pendingAdded += 1
-                let readerBody = baseBody + " Updated in Reader."
-                pending[id] = readerBody
+                readerBody = baseBody + " Updated in Reader."
                 if pendingAdded % 4 == 0 {
-                    let diskBody = baseBody + " Edited externally in Obsidian."
-                    newDiskParts.append(OwnedBlocks.render(id: id, body: diskBody))
+                    let diskBlock = VaultNoteBlock(id: id, quote: quote, body: baseBody + " Edited externally in Obsidian.", color: h.color, link: baseBlock.link)
+                    newDiskParts.append(OwnedBlocks.render(id: id, body: diskBlock.markdown()))
                 } else {
                     newDiskParts.append(renderedBase)
                 }
             } else if i % 10 == 0 {
-                let diskBody = baseBody + " Refined in Obsidian."
-                newDiskParts.append(OwnedBlocks.render(id: id, body: diskBody))
+                let diskBlock = VaultNoteBlock(id: id, quote: quote, body: baseBody + " Refined in Obsidian.", color: h.color, link: baseBlock.link)
+                newDiskParts.append(OwnedBlocks.render(id: id, body: diskBlock.markdown()))
             } else {
                 newDiskParts.append(renderedBase)
             }
+            annotations.append(Annotation(highlight: h, note: NoteEntry(id: id, page: i, quote: quote, body: readerBody)))
             newDiskParts.append(userNote)
         }
 
         let initialDisk = initialParts.joined(separator: "\n\n") + "\n"
         let newDisk = newDiskParts.joined(separator: "\n\n") + "\n"
-        let state = VaultSyncState(disk: initialDisk, pending: pending, written: written)
-        return (state, newDisk)
+        return (initialDisk, newDisk, annotations)
     }
 
     static func makeOutboxItems(count: Int) -> [OutboxItem] {

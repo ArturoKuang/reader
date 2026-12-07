@@ -302,13 +302,13 @@ enum CoreBenchmarks {
             input: "2,000 owned blocks + user prose (25 pending edits)",
             config: .heavy
         ) { _ in
-            let (state, newDisk) = CorpusBenchFixtures.makeVaultSyncFixture(
+            let (baseline, newDisk, annotations) = CorpusBenchFixtures.makeVaultSyncFixture(
                 blockCount: 2_000,
                 pendingEditCount: 25
             )
             return {
-                let (next, conflicts) = VaultSync.applyExternal(state, disk: newDisk)
-                blackHole(next.disk.utf8.count &+ conflicts.count)
+                let (merged, conflicts) = VaultAnnotationSync.merge(baseline: baseline, disk: newDisk, bookPath: "/book.pdf", annotations: annotations)
+                blackHole(merged.utf8.count &+ conflicts.count)
             }
         })
 
@@ -556,10 +556,10 @@ enum CoreBenchmarks {
             input: "50 owned blocks + user prose (20 pending edits)",
             config: .standard
         ) { _ in
-            let (state, newDisk) = CorpusBenchFixtures.makeVaultSyncFixture(blockCount: 50, pendingEditCount: 20)
+            let (baseline, newDisk, annotations) = CorpusBenchFixtures.makeVaultSyncFixture(blockCount: 50, pendingEditCount: 20)
             return {
-                let (next, conflicts) = VaultSync.applyExternal(state, disk: newDisk)
-                blackHole(next.disk.utf8.count &+ conflicts.count)
+                let (merged, conflicts) = VaultAnnotationSync.merge(baseline: baseline, disk: newDisk, bookPath: "/book.pdf", annotations: annotations)
+                blackHole(merged.utf8.count &+ conflicts.count)
             }
         })
 

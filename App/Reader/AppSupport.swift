@@ -3,19 +3,6 @@ import PDFKit
 import ReaderCore
 import ReaderSync
 
-enum AppPaths {
-    static var support: String {
-        AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.support)
-    }
-
-    static var caches: String {
-        AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.caches)
-    }
-
-    static var settingsFile: String { AppEnvironment.current.paths.settingsFile }
-    static var indexFile: String { AppEnvironment.current.paths.indexFile }
-}
-
 enum SettingsStore {
     static let didChangeNotification = Notification.Name("ReaderSettingsDidChange")
 
@@ -405,12 +392,6 @@ struct SearchHit: Identifiable, Equatable {
     var page: Int
     var snippet: String
     var section: String
-}
-
-struct ReaderChatLine: Identifiable, Equatable {
-    var id: UUID
-    var mine: Bool
-    var text: String
 }
 
 struct ShortcutRow: Identifiable {

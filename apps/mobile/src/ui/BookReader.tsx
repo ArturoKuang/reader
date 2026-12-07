@@ -23,7 +23,7 @@ import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHig
 import { parseViewerMessage } from "../reader/bridge";
 import { recordViewerPerfMark } from "../reader/perfMarks";
 import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
-import { isTestSelectEnabled, SHOW_HIGHLIGHT_HARNESS } from "./devFlags";
+import { isTestSelectEnabled } from "./devFlags";
 import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
@@ -682,34 +682,6 @@ export function BookReader({
     send({ type: "paint", highlight: toViewer(snapshot.highlight) });
   }
 
-  function scramble() {
-    const targetId = active?.id;
-    if (!targetId) return;
-    const current = shelfRef.current;
-    const highlights = current.highlights.map((highlight) =>
-      highlight.id === targetId
-        ? {
-            ...highlight,
-            page: book.format === "pdf" ? 99 : highlight.page,
-            cfi: book.format === "epub" ? "epubcfi(/6/98!/4,/1:0,/1:1)" : highlight.cfi,
-          }
-        : highlight,
-    );
-    void commit({ ...current, highlights });
-    setNotice("Hint scrambled. Re-anchor by quote to find the passage again.");
-  }
-
-  function reanchor() {
-    if (!active) return;
-    send({
-      type: "locate",
-      id: active.id,
-      quote: active.quote,
-      prefix: active.prefix,
-      suffix: active.suffix,
-    });
-  }
-
   const pageLabel =
     book.format === "pdf" && location.page
       ? location.pageCount
@@ -860,16 +832,6 @@ export function BookReader({
                 >
                   <Text style={styles.buttonLabelDark}>Remove highlight</Text>
                 </Pressable>
-                {SHOW_HIGHLIGHT_HARNESS ? (
-                  <>
-                    <Pressable onPress={scramble} style={styles.buttonSecondary}>
-                      <Text style={styles.buttonLabelDark}>Scramble hint</Text>
-                    </Pressable>
-                    <Pressable onPress={reanchor} style={styles.buttonSecondary}>
-                      <Text style={styles.buttonLabelDark}>Re-anchor by quote</Text>
-                    </Pressable>
-                  </>
-                ) : null}
               </View>
             </View>
           </KeyboardAvoidingView>

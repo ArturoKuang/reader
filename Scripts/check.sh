@@ -455,16 +455,8 @@ check_mobile() {
 }
 
 check_spec() {
-  local tools="$ROOT/docs/sync-design/tools" regen
+  local tools="$ROOT/docs/sync-design/tools"
   "$SPEC_PY" -I "$tools/validate.py" "$ROOT/docs/sync-design/spec" || return 1
-  regen="$(mktemp -d "$TMP_ROOT/reader-schemas.XXXXXX")"
-  "$SPEC_PY" -I "$tools/make_schemas.py" "$regen" >/dev/null || return 1
-  if ! diff -r "$regen" "$ROOT/docs/sync-design/spec/schemas"; then
-    echo "error: spec/schemas differ from make_schemas.py output. Edit make_schemas.py, then run it."
-    rm -rf "$regen"; return 1
-  fi
-  rm -rf "$regen"
-  echo "schemas match make_schemas.py"
 }
 
 check_corpus() {
@@ -576,8 +568,8 @@ check_prereqs() {
       command -v npm >/dev/null || { echo "npm not found"; return 1; }
       [ -d "$ROOT/apps/mobile/node_modules" ] || { echo "run: npm ci --prefix apps/mobile"; return 1; } ;;
     spec)
-      "$SPEC_PY" -c 'import jsonschema, referencing, openapi_spec_validator, yaml' 2>/dev/null || {
-        echo "needs jsonschema referencing openapi-spec-validator pyyaml (pip install, or set READER_SPEC_PYTHON)"; return 1; } ;;
+      "$SPEC_PY" -c 'import jsonschema, referencing' 2>/dev/null || {
+        echo "needs jsonschema referencing (pip install, or set READER_SPEC_PYTHON)"; return 1; } ;;
     synce2e)
       command -v swift >/dev/null || { echo "swift not found"; return 1; }
       command -v npm >/dev/null || { echo "npm not found"; return 1; }

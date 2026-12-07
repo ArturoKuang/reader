@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "@jest/globals";
-import { parseHostMessage, parseViewerMessage } from "./bridge";
+import { parseViewerMessage } from "./bridge";
 import {
   clearViewerPerfMarks,
   formatViewerPerfLogLine,
@@ -74,32 +74,7 @@ describe("debug-only by-quote selection deep link (spec §7.7)", () => {
   });
 });
 
-describe("viewer bridge strict typing for select-quote and perf marks", () => {
-  test("validates select-quote host messages and rejects illegal payloads", () => {
-    expect(
-      parseHostMessage(
-        JSON.stringify({
-          type: "select-quote",
-          quote: "brown fox",
-          occurrence: 2,
-          prefix: "The quick ",
-          suffix: " jumps",
-        }),
-      ),
-    ).toEqual({
-      type: "select-quote",
-      quote: "brown fox",
-      occurrence: 2,
-      prefix: "The quick ",
-      suffix: " jumps",
-    });
-
-    expect(parseHostMessage(JSON.stringify({ type: "select-quote", quote: "   " }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "select-quote", quote: "fox", occurrence: 0 }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "select-quote", quote: "fox", occurrence: 1.5 }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "select-quote", quote: "fox", prefix: 42 }))).toBeNull();
-  });
-
+describe("viewer bridge strict typing for perf marks", () => {
   test("validates open-to-first-render perf viewer messages and rejects malformed marks", () => {
     expect(
       parseViewerMessage(

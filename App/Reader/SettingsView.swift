@@ -1,6 +1,5 @@
 import AppKit
 import ReaderCore
-import ReaderSync
 import SwiftUI
 
 struct SettingsView: View {
