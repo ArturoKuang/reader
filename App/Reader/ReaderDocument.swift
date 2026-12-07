@@ -64,7 +64,6 @@ final class ReaderDocument: NSDocument {
     override class var preservesVersions: Bool { false }
 
     override func read(from url: URL, ofType typeName: String) throws {
-        let openStartNs = ReaderSignalClock.continuousNanoseconds()
         let opened = try Self.resolveBook(url)
         try Self.validateBook(data: opened.data, kind: opened.kind)
         bookData = opened.data
@@ -87,14 +86,6 @@ final class ReaderDocument: NSDocument {
         }
         let digest = SHA256.hex(opened.data)
         let fingerprint = "sha256:" + digest
-        let bookTextCachePath = BookTextCache.path(caches: env.paths.caches, fingerprint: fingerprint)
-        let hasBookTextCache = fs.exists(bookTextCachePath)
-        var sessionCreated = false
-        defer {
-            if !sessionCreated {
-                AppMetrics.shared.cancelOpen(document: opened.url.path)
-            }
-        }
         if let coordinator = openedVault.coordinator {
             Self.pendingVaultNotice = nil
             let hasState = fs.exists(Paths.join(coordinator.location.bookFolder, ".reader-state.json"))
@@ -104,15 +95,7 @@ final class ReaderDocument: NSDocument {
             // Where notes go while saving to the vault is off. Nothing is created until then.
             let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: support, fs: fs, digest: digest)
             let result = OpenResult(package: SidecarPackage.empty(identity: identity), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
-            AppMetrics.shared.beginOpen(
-                document: opened.url.path,
-                fingerprint: fingerprint,
-                kind: opened.kind.rawValue,
-                cacheExists: hasBookTextCache,
-                startNs: openStartNs
-            )
             let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
-            sessionCreated = true
             if hasState {
                 session.package.state = VaultBookSettings.load(bookFolder: coordinator.location.bookFolder, fs: fs).view
                 session.fitMode = session.package.state.fitMode
@@ -171,15 +154,7 @@ final class ReaderDocument: NSDocument {
             fs: fs
         )
         try index.save(to: env.paths.indexFile, fs: fs)
-        AppMetrics.shared.beginOpen(
-            document: opened.url.path,
-            fingerprint: fingerprint,
-            kind: opened.kind.rawValue,
-            cacheExists: hasBookTextCache,
-            startNs: openStartNs
-        )
         let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
-        sessionCreated = true
         if let pending = MarkOpenQueue.take(path: opened.url.path) {
             session.pendingMarkReveal = pending
             if let page = pending.page {
@@ -256,9 +231,6 @@ final class ReaderDocument: NSDocument {
     }
 
     override func save(_ sender: Any?) {
-        if let docPath = session?.bookURL.path {
-            AppMetrics.shared.begin(.save, key: docPath, document: docPath)
-        }
         // Avoid NSDocument's performActivityWithSynchronousWaiting path.
         // If an earlier activity is stuck (historically a modal "Save to Vault"
         // alert during windowDidBecomeKey), that wait freezes the main thread

@@ -480,18 +480,6 @@ enum E2EMetricsAndSnapshot {
     }
 
     private static func readRecordedTimings() -> [E2ETimingMetric] {
-        let inMemory = AppMetrics.shared.recordedMetrics()
-        if !inMemory.isEmpty {
-            return inMemory.map {
-                E2ETimingMetric(
-                    name: $0.name,
-                    durationMs: $0.durationMs,
-                    timestamp: $0.timestamp,
-                    document: $0.document,
-                    info: $0.info
-                )
-            }
-        }
         guard let metricsPath = ProcessInfo.processInfo.environment["READER_TEST_METRICS"],
               !metricsPath.isEmpty,
               let content = try? String(contentsOfFile: metricsPath, encoding: .utf8) else {

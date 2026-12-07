@@ -17,8 +17,6 @@ PHASE_ORDER = [
     ("app", "macOS Build & Guard"),
     ("apptest", "macOS App Integration"),
     ("e2e", "Mac E2E & Leaks"),
-    ("bench", "Performance (exclusive)"),
-    ("perf", "Performance (exclusive)"),
 ]
 
 

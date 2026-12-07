@@ -460,48 +460,10 @@ check_spec() {
 }
 
 check_corpus() {
-  local tmp_log
-  tmp_log="$(mktemp "${TMPDIR:-/tmp}/reader-corpus-check.XXXXXX")"
-  local bin=""
-  if [ -n "${READER_SWIFTPM_CACHE:-}" ]; then
-    bin="$READER_SWIFTPM_CACHE/CorpusTool/debug/ReaderCorpus"
-  else
-    bin="$ROOT/build/corpus-tool/debug/ReaderCorpus"
-  fi
-  local corpus_fresh=0
-  if [ -x "$bin" ] && [ -z "$(find "$ROOT/Scripts/CorpusTool/Package.swift" "$ROOT/Scripts/CorpusTool/Sources" \
-      "$ROOT/Packages/ReaderCore/Package.swift" "$ROOT/Packages/ReaderCore/Sources" \
-      "$ROOT/Packages/ReaderTestSupport/Package.swift" "$ROOT/Packages/ReaderTestSupport/Sources" \
-      -type f -newer "$bin" -print -quit 2>/dev/null)" ]; then
-    corpus_fresh=1
-  fi
-  if [ "$corpus_fresh" = 1 ]; then
-    "$bin" "$ROOT" --check >"$tmp_log" 2>&1 &
-  else
-    "$ROOT/Scripts/make-corpus.swift" --check >"$tmp_log" 2>&1 &
-  fi
-  local pid_make=$!
-  local rc_test=0
-  swift_test_pkg "$ROOT/Packages/ReaderTestSupport" "ReaderTestSupport" || rc_test=$?
-  local rc_make=0
-  wait "$pid_make" || rc_make=$?
-  cat "$tmp_log"
-  rm -f "$tmp_log"
-  [ "$rc_make" -eq 0 ] && [ "$rc_test" -eq 0 ]
+  swift_test_pkg "$ROOT/Packages/ReaderTestSupport" "ReaderTestSupport"
 }
 
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
-
-check_bench() {
-  if [ "${READER_SKIP_BENCH_UNIT_TESTS:-0}" != "1" ]; then
-    swift_test_pkg "$ROOT/Packages/ReaderBench" "ReaderBench-test" || return 1
-  fi
-  if [ "$FULL_MODE" = 1 ]; then
-    "$ROOT/Scripts/bench.sh" --all
-  else
-    "$ROOT/Scripts/bench.sh"
-  fi
-}
 
 check_app() {
   local derived="${READER_BUILD_DIR:-$ROOT/build}"

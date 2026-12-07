@@ -137,22 +137,13 @@ extension ReaderSession {
     /// ⌘S and autosave. Open note editors stay open.
     func saveNow() throws {
         let docPath = bookURL.path
-        if !AppMetrics.shared.hasActive(.save, key: docPath) {
-            AppMetrics.shared.begin(.save, key: docPath, document: docPath)
-        }
-        do {
-            flushNoteBodies()
-            if writesToVault {
-                try onVaultFlushNow?(true)
-            } else {
-                try persistSidecar()
-            }
-        } catch {
-            AppMetrics.shared.cancel(.save, key: docPath)
-            throw error
+        flushNoteBodies()
+        if writesToVault {
+            try onVaultFlushNow?(true)
+        } else {
+            try persistSidecar()
         }
         let storageMode = writesToVault ? "vault" : placement.rawValue
-        let entryCount = highlights.count + notes.count + words.count + marks.count
         ReaderSignals.emit(
             ReaderSignals.sidecarSaved,
             object: self,
@@ -160,14 +151,6 @@ extension ReaderSession {
             info: [
                 "storage": storageMode,
                 "directory": writesToVault ? (bookFolder ?? directory) : directory,
-            ]
-        )
-        AppMetrics.shared.end(
-            .save,
-            key: docPath,
-            extraInfo: [
-                "storage": storageMode,
-                "entries": "\(entryCount)",
             ]
         )
     }

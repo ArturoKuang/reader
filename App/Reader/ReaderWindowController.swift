@@ -371,14 +371,10 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
-        if let session {
-            AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
-        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let session else { return }
-        AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
         if !reappliedSavedFrame {
             reappliedSavedFrame = true
             if let window { restoreWindowFrame(window) }

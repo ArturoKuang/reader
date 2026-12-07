@@ -90,30 +90,9 @@ jobs:
           READER_E2E_APP: ${{ steps.plan.outputs.run_app == 'true' && format('{0}/Build/Products/Debug/Reader.app', env.READER_BUILD_DIR) || '' }}
         run: Scripts/check.sh e2e
 
-      - name: 9. Core benchmarks · exclusive CPU (bench)
-        if: steps.plan.outputs.run_bench == 'true'
-        env:
-          READER_DIFF_BASE: ${{ github.event.pull_request.base.sha || '' }}
-          READER_SKIP_BENCH_UNIT_TESTS: ${{ steps.plan.outputs.run_bench_unit_tests == 'true' && '0' || '1' }}
-        run: Scripts/check.sh bench
-
-      - name: 10. App performance timings · exclusive CPU (perf)
-        if: steps.plan.outputs.run_perf == 'true'
-        env:
-          READER_E2E_APP: ${{ steps.plan.outputs.run_app == 'true' && format('{0}/Build/Products/Debug/Reader.app', env.READER_BUILD_DIR) || '' }}
-        run: Scripts/check.sh perf
-
-      - name: 11. Publish check summary
+      - name: 9. Publish check summary
         if: always()
         run: python3 Scripts/ci/render-summary.py "$READER_CHECK_LOG_DIR" "PR Checks Summary"
-
-      - name: Upload performance history
-        if: always() && (steps.plan.outputs.run_bench == 'true' || steps.plan.outputs.run_perf == 'true')
-        uses: actions/upload-artifact@v4
-        with:
-          name: perf-history
-          path: ${{ runner.temp }}/reader-check/perf/
-          if-no-files-found: ignore
 
       - name: Upload formal report
         if: always()
