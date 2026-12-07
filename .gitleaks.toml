@@ -3,6 +3,12 @@
 useDefault = true
 
 [allowlist]
-description = "Pinned third-party bundles (see Scripts/update-mermaid.sh)"
+description = "Pinned third-party bundles and local build/dependency outputs"
 # The source copy and every copy a build puts in Reader.app/Contents/Resources/Mermaid/.
-paths = ['''(^|/)Mermaid/mermaid\.min\.js$''']
+paths = [
+  '''(^|/)Mermaid/mermaid\.min\.js(\.gz)?$''',
+  '''(^|/)build/''',
+  '''(^|/)\.build/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)assets/vendor/''',
+]

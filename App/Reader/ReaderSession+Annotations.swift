@@ -49,7 +49,7 @@ extension ReaderSession {
         show(tab: .notes)
         if let opened {
             lastAnnotationHit = opened
-            onPresentNote?(opened)
+            presentNote(opened)
         }
     }
 
@@ -68,13 +68,6 @@ extension ReaderSession {
             }
         }
     }
-
-    func toggleNote(_ id: String) {
-        if expandedNotes.contains(id) { expandedNotes.remove(id) } else { expandedNotes.insert(id) }
-    }
-
-    func expandAllNotes() { expandedNotes = Set(package.notes.notes.map(\.id)) }
-    func collapseAllNotes() { expandedNotes.removeAll() }
 
     var annotations: [Annotation] {
         AnnotationIndex.items(highlights: highlights, notes: notes)
@@ -117,7 +110,7 @@ extension ReaderSession {
     }
 
     func openAnnotation(_ id: String) {
-        onPresentNote?(id)
+        presentNote(id)
     }
 
     // MARK: - Note Editing
@@ -194,7 +187,7 @@ extension ReaderSession {
     private func dismissNoteEditors(_ tokens: [NoteEditToken]) {
         guard !tokens.isEmpty else { return }
         noteEditGeneration += 1
-        onDismissNoteEditors?(tokens)
+        dismissNoteEditorsInPresenters(tokens)
     }
 
     // MARK: - Recolor and Removal

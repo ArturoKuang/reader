@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ReaderCore
+import ReaderSync
 import ReaderTestSupport
 import XCTest
 @testable import Reader
@@ -181,6 +182,395 @@ final class WindowLifecycleTests: XCTestCase {
             doc.close()
         }
 
+        try staged.hashGuard.verify()
+    }
+
+    func testOpenForPaneSkipsStandaloneWindowAndPreservesVaultDocID() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(
+            manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first
+        )
+        let staged = try AppTestHarness.stageBook(book, mode: .vault, paths: paths, caseName: "lifecycle-pane-vault-docid")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let expectedPDFID = PDFIdentity.scan(try Data(contentsOf: staged.bookFileURL))
+        let openedExpectation = expectation(description: "openForPane completes")
+        var paneDocument: ReaderDocument?
+        ReaderDocument.openForPane(url: staged.openURL) { doc in
+            paneDocument = doc
+            openedExpectation.fulfill()
+        }
+        wait(for: [openedExpectation], timeout: 20)
+
+        let doc = try XCTUnwrap(paneDocument)
+        XCTAssertTrue(doc.windowControllers.isEmpty, "openForPane must not spawn a standalone window")
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertEqual(session.package.notes.frontMatter.pdfID, expectedPDFID)
+        XCTAssertNotNil(session.vaultBridge, "vault session must wire vaultBridge for persistence and tutor logs")
+
+        let index = LibraryIndex.load(from: AppEnvironment.current.paths.indexFile, fs: AppEnvironment.current.fs)
+        let entry = try XCTUnwrap(index.documents.first { $0.bookPath == staged.bookFileURL.path })
+        XCTAssertEqual(entry.pdfID, expectedPDFID)
+
+        doc.close()
+        try staged.hashGuard.verify()
+    }
+
+    // MARK: - Ported E2E Lifecycle & Persistence Scenarios
+
+    func testOpenSameBookTwiceFocusesExistingDocumentAndWindow() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "e2e-open-twice")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc1, wc1) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        XCTAssertEqual(NSDocumentController.shared.documents.count, 1)
+        XCTAssertEqual(doc1.windowControllers.count, 1)
+
+        let (doc2, wc2) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertTrue(doc2 === doc1, "Opening the same book twice must reuse the existing document")
+        XCTAssertTrue(wc2 === wc1, "Opening the same book twice must focus the existing window")
+        XCTAssertEqual(NSDocumentController.shared.documents.count, 1)
+        XCTAssertEqual(doc1.windowControllers.count, 1)
+
+        doc1.close()
+        try staged.hashGuard.verify()
+    }
+
+    func testReaderDeepLinkNavigatesWhenOpenAndReopensWhenClosed() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "e2e-reader-url")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let delegate = try XCTUnwrap(NSApp.delegate as? AppDelegate)
+        let seq1 = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session = try XCTUnwrap(doc.session)
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        session.selection = SelectionContext(
+            text: quote.quote,
+            page: 3,
+            cfi: nil,
+            section: nil,
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: []
+        )
+        session.highlight(color: 3)
+        let highlightID = try XCTUnwrap(session.highlights.first?.id)
+        doc.save(nil)
+        XCTAssertEqual(session.highlights.count, 1)
+
+        wc.reveal(ReadingPosition(page: 1))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.page == 1 })
+
+        var components = URLComponents()
+        components.scheme = "reader"
+        components.host = "open"
+        components.queryItems = [
+            URLQueryItem(name: "path", value: staged.bookFileURL.path),
+            URLQueryItem(name: "loc", value: "page=3"),
+            URLQueryItem(name: "id", value: highlightID),
+        ]
+        let deepLink = try XCTUnwrap(components.url)
+
+        // 1. Deep link while open jumps to page 3.
+        delegate.application(NSApp, open: [deepLink])
+        XCTAssertTrue(
+            AppTestHarness.waitUntil(timeout: 10) { session.page == 3 },
+            "reader:// deep link must jump an already-open book to page 3"
+        )
+
+        // 2. Close the book, then open via deep link.
+        wc.window?.close()
+        doc.close()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { NSDocumentController.shared.documents.isEmpty })
+
+        let seq2 = AppEnvironment.current.signals.latestSeq
+        delegate.application(NSApp, open: [deepLink])
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let reopenedDoc = try XCTUnwrap(NSDocumentController.shared.documents.first as? ReaderDocument)
+        let reopenedSession = try XCTUnwrap(reopenedDoc.session)
+        XCTAssertEqual(NSDocumentController.shared.documents.count, 1)
+        XCTAssertTrue(
+            AppTestHarness.waitUntil(timeout: 10) { reopenedSession.page == 3 },
+            "reader:// deep link must reopen closed book at page 3"
+        )
+        XCTAssertEqual(reopenedSession.highlights.count, 1)
+        XCTAssertEqual(reopenedSession.highlights.first?.id, highlightID)
+
+        reopenedDoc.close()
+        try staged.hashGuard.verify()
+    }
+
+    func testTerminationFlushPersistsUnsavedHighlightAcrossReopen() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "e2e-quit-unsaved")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq1 = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session = try XCTUnwrap(doc.session)
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        session.selection = SelectionContext(
+            text: quote.quote,
+            page: 3,
+            cfi: nil,
+            section: nil,
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: []
+        )
+        session.highlight(color: 2)
+        XCTAssertEqual(session.highlights.count, 1)
+        XCTAssertTrue(doc.isDocumentEdited, "Highlight without explicit save should mark document dirty")
+
+        // Simulate app termination flushing unsaved edits without calling save(nil).
+        doc.flushForTermination()
+        wc.window?.close()
+        doc.close()
+
+        let seq2 = AppEnvironment.current.signals.latestSeq
+        let (reopenedDoc, _) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let reopenedSession = try XCTUnwrap(reopenedDoc.session)
+        XCTAssertEqual(reopenedSession.highlights.count, 1)
+        XCTAssertEqual(reopenedSession.highlights.first?.color, 2)
+
+        reopenedDoc.close()
+        try staged.hashGuard.verify()
+    }
+
+    func testVaultLinkEditAndUnlinkPreservesBookAndSwitchesStorageMode() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "e2e-vault-link-unlink")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let fm = FileManager.default
+        let vaultRoot = staged.caseDir.appendingPathComponent("LinkedVault", isDirectory: true)
+        let vaultBookFolder = vaultRoot.appendingPathComponent("Books/\(book.id)", isDirectory: true)
+        try fm.createDirectory(at: vaultRoot.appendingPathComponent(".obsidian", isDirectory: true), withIntermediateDirectories: true)
+        try fm.createDirectory(at: vaultBookFolder.appendingPathComponent("notes", isDirectory: true), withIntermediateDirectories: true)
+
+        // 1. Open in sidecar mode, highlight, save, link vault.
+        let seq1 = AppEnvironment.current.signals.latestSeq
+        let (doc1, wc1) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session1 = try XCTUnwrap(doc1.session)
+        XCTAssertFalse(session1.usesVault)
+        let quote1 = try XCTUnwrap(book.expect.quotes?.first)
+        session1.selection = SelectionContext(
+            text: quote1.quote,
+            page: 3,
+            cfi: nil,
+            section: nil,
+            prefix: quote1.prefix,
+            suffix: quote1.suffix,
+            sentence: quote1.sentence,
+            rects: []
+        )
+        session1.highlight(color: 1)
+        doc1.save(nil)
+        XCTAssertEqual(session1.highlights.count, 1)
+
+        XCTAssertTrue(wc1.applyVaultLink(folderPath: vaultBookFolder.path))
+        XCTAssertTrue(session1.notice?.contains("Linked") == true)
+        wc1.window?.close()
+        doc1.close()
+
+        // 2. Reopen in vault mode, add second highlight, save, then unlink.
+        let seq2 = AppEnvironment.current.signals.latestSeq
+        let (doc2, wc2) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session2 = try XCTUnwrap(doc2.session)
+        XCTAssertTrue(session2.usesVault, "Reopening after applyVaultLink must switch to vault mode")
+        XCTAssertEqual(session2.highlights.count, 1)
+
+        let quote2 = book.expect.quotes?.dropFirst().first?.quote ?? "Second quote for vault verification"
+        session2.selection = SelectionContext(
+            text: quote2,
+            page: 4,
+            cfi: nil,
+            section: nil,
+            prefix: "",
+            suffix: "",
+            sentence: quote2,
+            rects: []
+        )
+        session2.highlight(color: 4)
+        doc2.save(nil)
+        XCTAssertEqual(session2.highlights.count, 2)
+
+        wc2.linkVaultFolder(nil)
+        XCTAssertTrue(session2.notice?.contains("Unlinked") == true)
+        wc2.window?.close()
+        doc2.close()
+
+        // 3. Reopen back in sidecar mode.
+        let seq3 = AppEnvironment.current.signals.latestSeq
+        let (doc3, wc3) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq3, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session3 = try XCTUnwrap(doc3.session)
+        XCTAssertFalse(session3.usesVault, "Reopening after unlink must return to sidecar mode")
+
+        wc3.window?.close()
+        doc3.close()
+        try staged.hashGuard.verify()
+    }
+
+    #if READER_E2E
+    func testE2EAppStateReportsIdleSettledForVerifyDriver() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "qa-e2e-idle-state")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+
+        let state = E2EMetricsAndSnapshot.state()
+        XCTAssertTrue(state.idle.settled, "E2EAppState.idle.settled must be true once the PDF has drawn (required by reader-verify)")
+        XCTAssertFalse(state.idle.webLoading)
+        XCTAssertEqual(state.documents.count, 1)
+
+        wc.window?.close()
+        doc.close()
+        try staged.hashGuard.verify()
+    }
+    #endif
+
+    func testPolymorphicPaneActionsAndSyncedAnnotationProjection() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "qa-pane-and-sync-projection")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session = try XCTUnwrap(doc.session)
+
+        // 1. Polymorphic ReadingPaneContent actions (zoom & page navigation).
+        let baseZoom = session.zoom
+        wc.zoomIn(nil)
+        XCTAssertGreaterThan(session.zoom, baseZoom, "Polymorphic zoomIn must increase zoom on PDF pane")
+        wc.actualSize(nil)
+        XCTAssertEqual(session.zoom, 1.0, accuracy: 0.05)
+        wc.nextPage(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.page >= 2 }, "Polymorphic nextPage must advance PDF page")
+        wc.previousPage(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.page == 1 }, "Polymorphic previousPage must return to page 1")
+
+        // 2. VaultRecordProjector -> ReaderSession.applySyncedAnnotations (insert + tombstone).
+        let syncedHighlight = HighlightEntry(id: "h_sync_1", color: 2, page: 3, quote: "brown fox", noteID: "n_sync_1")
+        let syncedNote = NoteEntry(id: "n_sync_1", page: 3, quote: "brown fox", body: "Synced from phone")
+        let records = [
+            RecordEnvelope(
+                bookId: "sha256:test",
+                kind: .highlight,
+                recordId: "h_sync_1",
+                version: 1,
+                baseVersion: 0,
+                deleted: false,
+                deviceId: "dev_phone",
+                changeId: "chg_1",
+                clientTime: "2026-01-01T00:00:00Z",
+                seq: 1,
+                payload: RecordAdapter.highlightPayload(syncedHighlight),
+                conflict: nil
+            ),
+            RecordEnvelope(
+                bookId: "sha256:test",
+                kind: .note,
+                recordId: "n_sync_1",
+                version: 1,
+                baseVersion: 0,
+                deleted: false,
+                deviceId: "dev_phone",
+                changeId: "chg_2",
+                clientTime: "2026-01-01T00:00:00Z",
+                seq: 2,
+                payload: RecordAdapter.notePayload(syncedNote, highlightId: "h_sync_1"),
+                conflict: nil
+            ),
+        ]
+        VaultRecordProjector.shared.apply(records: records, to: session)
+        XCTAssertEqual(session.highlights.first(where: { $0.id == "h_sync_1" })?.noteID, "n_sync_1")
+        XCTAssertEqual(session.notes.first(where: { $0.id == "n_sync_1" })?.body, "Synced from phone")
+        XCTAssertTrue(doc.isDocumentEdited, "applySyncedAnnotations must mark document dirty")
+
+        let deleteRecord = RecordEnvelope(
+            bookId: "sha256:test",
+            kind: .highlight,
+            recordId: "h_sync_1",
+            version: 2,
+            baseVersion: 1,
+            deleted: true,
+            deviceId: "dev_phone",
+            changeId: "chg_3",
+            clientTime: "2026-01-01T00:01:00Z",
+            seq: 3,
+            payload: nil,
+            conflict: nil
+        )
+        VaultRecordProjector.shared.apply(records: [deleteRecord], to: session)
+        XCTAssertNil(session.highlights.first(where: { $0.id == "h_sync_1" }))
+        XCTAssertTrue(session.deletedAnnotationIDs.contains("h_sync_1"))
+
+        wc.window?.close()
+        doc.close()
         try staged.hashGuard.verify()
     }
 }

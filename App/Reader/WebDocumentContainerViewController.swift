@@ -162,7 +162,6 @@ final class WebDocumentContainerViewController: NSViewController {
                         "notes": "\(self.session.notes.count)",
                     ]
                 )
-                AppMetrics.shared.end(.annotationsPaint, key: self.session.bookURL.path, extraInfo: ["kind": self.session.bookKind.rawValue, "highlights": "\(self.session.highlights.count)", "notes": "\(self.session.notes.count)"])
             }
         }
         setPaneActive(publishesPosition)
@@ -262,16 +261,12 @@ final class WebDocumentContainerViewController: NSViewController {
 
     private func scrollPage(forward: Bool) {
         userNavigatedDuringTTS()
-        beginPageTurnMetric(direction: forward ? "next" : "previous")
         let direction = forward ? 1 : -1
         let check = forward ? "window.scrollY + window.innerHeight >= document.body.scrollHeight - 8" : "window.scrollY <= 8"
         webView?.evaluateJavaScript("window.scrollBy(0, window.innerHeight * 0.9 * \(direction)); \(check)") { [weak self] result, _ in
             guard let self else { return }
             if (result as? Bool) == true, !self.session.isMarkdown {
                 if forward { self.nextPage() } else if self.session.page > 1 { self.previousPage() }
-                else { self.completePageTurnAfterPaint() }
-            } else {
-                self.completePageTurnAfterPaint()
             }
         }
     }
@@ -387,14 +382,12 @@ final class WebDocumentContainerViewController: NSViewController {
     func nextPage() {
         userNavigatedDuringTTS()
         let target = min(session.page, max(session.pageCount - 1, 0))
-        if target != displayedSpineIndex { beginPageTurnMetric(direction: "next") }
         showSection(index: target)
     }
 
     func previousPage() {
         userNavigatedDuringTTS()
         let target = max(session.page - 2, 0)
-        if target != displayedSpineIndex { beginPageTurnMetric(direction: "previous") }
         showSection(index: target)
     }
 
@@ -494,11 +487,7 @@ final class WebDocumentContainerViewController: NSViewController {
             .replacingOccurrences(of: "'", with: "\\'")
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
-        let docPath = session.bookURL.path
-        AppMetrics.shared.begin(.find, key: docPath, document: docPath, info: ["kind": session.bookKind.rawValue])
-        webView?.evaluateJavaScript("window.readerFind && window.readerFind('\(escaped)', \(forward), \(fresh))") { _, _ in
-            AppMetrics.shared.end(.find, key: docPath)
-        }
+        webView?.evaluateJavaScript("window.readerFind && window.readerFind('\(escaped)', \(forward), \(fresh))", completionHandler: nil)
     }
 
     func hasActiveSelection(completion: @escaping (Bool) -> Void) {

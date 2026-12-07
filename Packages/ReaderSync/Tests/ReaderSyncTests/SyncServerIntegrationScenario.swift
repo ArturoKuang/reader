@@ -3,6 +3,35 @@ import Foundation
 import ReaderCore
 import ReaderSync
 
+/// Test-only parser for server-issued `readersync://pair?v=2&...` QR strings.
+struct PairingQR: Equatable {
+    let version: Int
+    let url: URL
+    let token: String
+    let serverId: String
+
+    static func parse(_ raw: String) throws -> PairingQR {
+        guard let comps = URLComponents(string: raw),
+              comps.scheme == "readersync",
+              comps.host == "pair" else {
+            throw SyncAPIError(status: 0, code: .badRequest, message: "invalid pairing QR")
+        }
+        var params: [String: String] = [:]
+        for item in comps.queryItems ?? [] {
+            if let value = item.value, params[item.name] == nil { params[item.name] = value }
+        }
+        guard let v = params["v"].flatMap(Int.init),
+              let urlStr = params["url"],
+              let url = URL(string: urlStr),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let token = params["token"], !token.isEmpty,
+              let serverId = params["server"], !serverId.isEmpty else {
+            throw SyncAPIError(status: 0, code: .badRequest, message: "incomplete pairing QR")
+        }
+        return PairingQR(version: v, url: url, token: token, serverId: serverId)
+    }
+}
+
 /// Shared integration scenario exercised against both the local HTTP fake server
 /// (`FakeServerIntegrationTests`, `READER_SYNC_FAKE_URL`) and the live TailDrive server
 /// (`LiveIntegrationTests`, `READER_SYNC_LIVE=1`).

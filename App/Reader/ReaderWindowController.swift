@@ -46,16 +46,6 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     let split = NSSplitViewController()
-    var searchItem: NSSearchToolbarItem?
-    let findCountLabel: NSTextField = {
-        let label = NSTextField(labelWithString: "")
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .secondaryLabelColor
-        label.alignment = .center
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return label
-    }()
     var inspectorObservation: NSKeyValueObservation?
     let sidebarHost: NSHostingController<SidebarView>
     let panelHost: NSHostingController<RightPanelView>
@@ -381,14 +371,10 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
-        if let session {
-            AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
-        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         guard let session else { return }
-        AppMetrics.shared.completeLaunchIfNeeded(document: session.bookURL.path, windowTitle: window?.title)
         if !reappliedSavedFrame {
             reappliedSavedFrame = true
             if let window { restoreWindowFrame(window) }

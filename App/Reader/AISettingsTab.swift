@@ -1,6 +1,6 @@
 import AppKit
 import ReaderCore
-import ReaderSync
+import ReaderSecrets
 import SwiftUI
 
 /// Settings → AI tab: Default provider, 5-row Provider Health Matrix with lightweight
@@ -316,31 +316,16 @@ struct AISettingsTab: View {
         }
         detectingCLIs = true
         Task.detached(priority: .userInitiated) {
-            let agy = CLILocator.locate("agy")
-            let claude = CLILocator.locate("claude")
-            let codex = CLILocator.locate("codex")
+            let detected = CLIDiscoveryService.detectInstalled()
             await MainActor.run {
-                let fm = FileManager.default
-                if manual || (settings.agyCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
-                    settings.agyCLIPath = agy
-                }
-                if manual || (settings.claudeCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
-                    settings.claudeCLIPath = claude
-                }
-                if manual || (settings.codexCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
-                    settings.codexCLIPath = codex
-                }
-                if !aiReady {
-                    if let p = settings.agyCLIPath, fm.isExecutableFile(atPath: p) {
-                        settings.defaultProvider = .agyCLI
-                    } else if let p = settings.claudeCLIPath, fm.isExecutableFile(atPath: p) {
-                        settings.defaultProvider = .claudeCLI
-                    } else if let p = settings.codexCLIPath, fm.isExecutableFile(atPath: p) {
-                        settings.defaultProvider = .codexCLI
-                    }
-                }
+                CLIDiscoveryService.apply(
+                    detected: detected,
+                    to: &settings,
+                    overwriteExisting: manual,
+                    promoteDefault: !aiReady
+                )
                 if manual {
-                    let found = [agy != nil ? "agy" : nil, claude != nil ? "claude" : nil, codex != nil ? "codex" : nil].compactMap { $0 }
+                    let found = detected.foundNames
                     keyStatus = found.isEmpty ? "No CLI found on PATH." : "Detected: \(found.joined(separator: ", "))"
                 }
                 detectingCLIs = false

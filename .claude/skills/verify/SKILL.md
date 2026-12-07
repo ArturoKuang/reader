@@ -20,7 +20,7 @@ RV=.claude/skills/verify/scripts/reader-verify
 ## Isolation
 
 - The user's own Reader is often running. **Never drive, focus, or kill it** (`pkill Reader` and `open -a Reader` / `open 'reader://…'` are off-limits).
-- `$RV launch` copies Debug `Reader.app` into a short scratch directory under `${READER_QA_TMP_ROOT:-/private/tmp}/rv-<stamp>-<hex>` and starts its binary directly with `-ApplePersistenceIgnoreState YES`, `HOME`, `CFFIXED_USER_HOME`, `READER_QA_ROOT`, `READER_QA_SUPPORT`, `READER_QA_CACHES`, `TMPDIR`, `READER_TEST_MODE=1`, `READER_E2E_SOCKET`, `READER_TEST_SIGNALS`, and `READER_TEST_METRICS`.
+- `$RV launch` copies Debug `Reader.app` into a short scratch directory under `${READER_QA_TMP_ROOT:-/private/tmp}/rv-<stamp>-<hex>` and starts its binary directly with `-ApplePersistenceIgnoreState YES`, `HOME`, `CFFIXED_USER_HOME`, `READER_QA_ROOT`, `READER_QA_SUPPORT`, `READER_QA_CACHES`, `TMPDIR`, `READER_TEST_MODE=1`, `READER_E2E_SOCKET`, and `READER_TEST_SIGNALS`.
 - In `READER_TEST_MODE=1`, `AppEnvironment` fails closed on any path escape, uses an in-memory secret store (zero login Keychain access), disables the self-updater, disables live sync unless `--sync-url` is passed, uses system-voice TTS unless `--kokoro-models` is passed, routes AI providers through `FakeAITransport` / `FakeCommandRunner` (`--ai-script`), and suppresses the welcome window and first-run tips.
 - Every book opened in a run is copied into scratch and SHA-256 hashed. Reader must never modify book bytes.
 
@@ -76,7 +76,6 @@ Every drive subcommand talks to our run's `e2e.sock` only. Prefer stable handles
 | `$RV state` | Live `AppState` JSON: windows, documents (kind, page/pageCount, annotation counts, storageMode, sidecarFolder, isDirty, error), appearance, idle |
 | `$RV tree --compact` | Accessibility tree with element `ref`, `role`, `id`, `title`/`label`, `value`, `enabled`, `focused` |
 | `$RV signals --since <N>` | Readiness signals (`reader.document.opened`, `reader.page.firstDrawn`, `reader.annotations.painted`, `reader.bookText.ready`, `reader.sidecar.saved`, `reader.tts.firstAudio`) |
-| `$RV metrics` | Main app + WebKit child memory footprints, timings, DOM and highlight element counts |
 | `$RV open-book <id\|path>` | Copy a corpus book or path into scratch, track its SHA-256, open it, and wait to settle |
 | `$RV select-quote "<q>" [--prefix <p>] [--suffix <s>]` | Select text by quote in PDF or WebKit and trigger Reader's real selection path |
 | `$RV press <id\|ref\|title>` | Press a button/control by `AccessibilityID` (e.g. `highlight-color-1`, `toolbar-inspector`), `ref` (`e12`), or exact title |
@@ -88,12 +87,11 @@ Every drive subcommand talks to our run's `e2e.sock` only. Prefer stable handles
 | `$RV appearance light\|dark` | Switch macOS window appearance |
 | `$RV wait-settled` | Wait until `idle.settled == true` |
 | `$RV wait-signal <name> --since <N>` | Wait for a specific readiness signal |
-| `$RV flow <file.yaml>` | Execute a declarative YAML flow via `Packages/ReaderE2E` (`reader-flow test`) |
 
 Secondary surfaces:
 - **Two-client sync (Mac Swift + Phone TS against HTTP fake server):** `Scripts/synce2e.sh` (runs `FAKE_VALIDATE=1`, `FakeServerIntegrationTests`, and the 7-step two-client scenario).
 - **Phone companion (Maestro on Android AVDs / iOS Simulators):** `Scripts/phone-e2e.sh --dry-run` validates the fake server, corpus seeding, and Maestro flows without booting devices; drop `--dry-run` with `--platform android|ios|both` to drive emulators/simulators.
-- **Formal verification (sync, vault owned blocks, updater):** `./Scripts/formal-verify.sh` (see `.cursor/skills/formal-verify-reader/SKILL.md`).
+- **Static lint & boundaries:** `Scripts/lint.sh`.
 
 Feature recipes and exact user journeys live in [`features/README.md`](features/README.md).
 
@@ -123,5 +121,5 @@ Sends `quit` over the E2E socket, falls back to `SIGTERM`/`SIGKILL` only after c
 
 ## Helpers
 
-- `.claude/skills/verify/scripts/reader-verify`: self-contained Python 3 CLI wrapping `READER_TEST_MODE=1`, `READER_E2E_SOCKET`, `testdata/corpus/manifest.json`, and `reader-flow`. Run `$RV --help` or `$RV <subcommand> --help` for full options.
+- `.claude/skills/verify/scripts/reader-verify`: self-contained Python 3 CLI wrapping `READER_TEST_MODE=1`, `READER_E2E_SOCKET`, and `testdata/corpus/manifest.json`. Run `$RV --help` or `$RV <subcommand> --help` for full options.
 - `$RV paths` prints the active run's scratch, socket, books, support, vault, and evidence paths.

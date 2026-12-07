@@ -31,6 +31,7 @@ export function sameRecord(
   left: { deleted: boolean; payload: unknown },
   right: { deleted: boolean; payload: unknown },
 ): boolean {
+  if (left.deleted && right.deleted) return true;
   return left.deleted === right.deleted && payloadsEqual(left.payload, right.payload);
 }
 

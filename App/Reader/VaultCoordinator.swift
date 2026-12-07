@@ -4,7 +4,7 @@ import ReaderCore
 
 /// Reads and writes a book's notes inside an Obsidian vault. Sidecar packages stay in use
 /// for books that are not in a vault, or when the per-book toggle is off.
-final class VaultCoordinator {
+final class VaultCoordinator: VaultSessionBridge {
     let location: VaultLocation
     private(set) var settings: VaultBookSettings
     private let fs: FileSystem
@@ -66,74 +66,87 @@ final class VaultCoordinator {
         }
         session.claudeSessionID = settings.claudeSessionID
         reload(into: session, mergePending: false)
-        session.vaultFallbackState = { [weak self] in
-            PausedVaultState(authoritative: true, baseline: self?.known ?? [:], blockIDs: self?.loadedBlockIDs.sorted() ?? [])
-        }
-        session.onVaultFlushNow = { [weak self, weak session] force in
-            guard let self, let session, force || self.needsFlush else { return }
-            try self.flush(session)
-        }
-        session.onVaultRelocate = { [weak self, weak session] in
-            guard let self, let session else { return }
-            self.needsRelocation = true
-            self.flushReportingErrors(session)
-        }
-        session.onVaultFlush = { [weak self, weak session] in
-            guard let self, let session, self.settings.enabled else { return }
-            self.scheduleFlush(session)
-        }
-        session.onVaultSave = { [weak self, weak session] in
-            guard let self, let session, self.settings.enabled else { return }
-            self.flushReportingErrors(session)
-        }
-        session.onSaveVaultState = { [weak self, weak session] in
-            guard let self, let session else { return }
-            let wasWriting = self.settings.enabled
-            let isWriting = session.vaultEnabled
-            // Anything changed before pausing still belongs in the vault.
-            if wasWriting, !isWriting, self.needsFlush { self.flushReportingErrors(session) }
-            self.settings.view = session.package.state
-            self.settings.claudeSessionID = session.claudeSessionID
-            self.settings.enabled = isWriting
-            if Paths.isSafeRelative(session.vaultNotesFolder) {
-                self.settings.notesFolder = session.vaultNotesFolder
-            }
-            if session.vaultVocabularyFile.isEmpty || Paths.isSafeRelative(session.vaultVocabularyFile) {
-                self.settings.vocabularyFile = session.vaultVocabularyFile.isEmpty ? nil : session.vaultVocabularyFile
-            }
-            self.holdOwnWrite()
-            try? self.settings.save(bookFolder: self.location.bookFolder, fs: self.fs)
-            if wasWriting, !isWriting {
-                self.pauseSaving(session)
-            } else if !wasWriting, isWriting {
-                self.resumeSaving(session)
-            } else if isWriting, self.watcher == nil {
-                self.installWatcher(session)
-            }
-        }
-        session.onRelocateNotes = { [weak self, weak session] from, to, move in
-            guard let self, let session, Paths.isSafeRelative(to) else { return }
-            let oldDir = Paths.join(self.location.bookFolder, from)
-            let newDir = Paths.join(self.location.bookFolder, to)
-            if move, FileManager.default.fileExists(atPath: oldDir), !FileManager.default.fileExists(atPath: newDir) {
-                try? FileManager.default.createDirectory(atPath: Paths.parent(newDir), withIntermediateDirectories: true)
-                if (try? FileManager.default.moveItem(atPath: oldDir, toPath: newDir)) != nil {
-                    for (path, text) in self.known where Paths.parent(path) == oldDir {
-                        self.known[Paths.join(newDir, Paths.name(path))] = text
-                    }
-                }
-            }
-            session.vaultNotesFolder = to
-            self.settings.notesFolder = to
-            self.holdOwnWrite()
-            try? self.settings.save(bookFolder: self.location.bookFolder, fs: self.fs)
-            self.installWatcher(session)
-        }
-        session.onInsertConcept = { [weak self] concept in
-            self?.ensureConceptStub(concept)
-        }
+        session.vaultBridge = self
         restoreFallback(into: session)
         installWatcher(session)
+    }
+
+    // MARK: - VaultSessionBridge
+
+    func fallbackState() -> PausedVaultState {
+        PausedVaultState(authoritative: true, baseline: known, blockIDs: loadedBlockIDs.sorted())
+    }
+
+    func scheduleVaultFlush(for session: ReaderSession) {
+        guard settings.enabled else { return }
+        scheduleFlush(session)
+    }
+
+    func saveVaultNotes(for session: ReaderSession) {
+        guard settings.enabled else { return }
+        flushReportingErrors(session)
+    }
+
+    func flushVaultNow(for session: ReaderSession, force: Bool) throws {
+        guard force || needsFlush else { return }
+        try flush(session)
+    }
+
+    func relocateVaultNotes(for session: ReaderSession) {
+        needsRelocation = true
+        flushReportingErrors(session)
+    }
+
+    func saveVaultState(for session: ReaderSession) {
+        let wasWriting = settings.enabled
+        let isWriting = session.vaultEnabled
+        // Anything changed before pausing still belongs in the vault.
+        if wasWriting, !isWriting, needsFlush { flushReportingErrors(session) }
+        settings.view = session.package.state
+        settings.claudeSessionID = session.claudeSessionID
+        settings.enabled = isWriting
+        if Paths.isSafeRelative(session.vaultNotesFolder) {
+            settings.notesFolder = session.vaultNotesFolder
+        }
+        if session.vaultVocabularyFile.isEmpty || Paths.isSafeRelative(session.vaultVocabularyFile) {
+            settings.vocabularyFile = session.vaultVocabularyFile.isEmpty ? nil : session.vaultVocabularyFile
+        }
+        holdOwnWrite()
+        try? settings.save(bookFolder: location.bookFolder, fs: fs)
+        if wasWriting, !isWriting {
+            pauseSaving(session)
+        } else if !wasWriting, isWriting {
+            resumeSaving(session)
+        } else if isWriting, watcher == nil {
+            installWatcher(session)
+        }
+    }
+
+    func relocateNotesFolder(for session: ReaderSession, from: String, to: String, move: Bool) {
+        guard Paths.isSafeRelative(to) else { return }
+        let oldDir = Paths.join(location.bookFolder, from)
+        let newDir = Paths.join(location.bookFolder, to)
+        if move, FileManager.default.fileExists(atPath: oldDir), !FileManager.default.fileExists(atPath: newDir) {
+            try? FileManager.default.createDirectory(atPath: Paths.parent(newDir), withIntermediateDirectories: true)
+            if (try? FileManager.default.moveItem(atPath: oldDir, toPath: newDir)) != nil {
+                for (path, text) in known where Paths.parent(path) == oldDir {
+                    known[Paths.join(newDir, Paths.name(path))] = text
+                }
+            }
+        }
+        session.vaultNotesFolder = to
+        settings.notesFolder = to
+        holdOwnWrite()
+        try? settings.save(bookFolder: location.bookFolder, fs: fs)
+        installWatcher(session)
+    }
+
+    func insertConcept(_ concept: Concept) {
+        ensureConceptStub(concept)
+    }
+
+    func holdOwnVaultWrite() {
+        holdOwnWrite()
     }
 
     /// Brings back notes that were saved beside the book while the vault was not being written.
@@ -382,35 +395,12 @@ final class VaultCoordinator {
         needsRelocation = false
     }
 
-    func reveal(id: String, chapter: Int?) {
-        let file = ObsidianLink.noteFile(
-            vaultRoot: location.vaultRoot,
-            bookFolder: location.bookFolder,
-            notesFolder: settings.notesFolder,
-            chapter: chapter,
-            bookTitle: ""
-        )
-        let url = URL(string: ObsidianLink.open(vault: location.vaultName, file: file, blockID: id))
-        if let url { NSWorkspace.shared.open(url) }
-    }
-
     func ensureConceptStub(_ concept: Concept) {
         let directory = Paths.join(location.bookFolder, "concepts")
         let path = Paths.join(directory, concept.stubFileName)
         if fs.exists(path) { return }
         try? fs.createDirectory(directory)
         try? fs.writeString(path, ConceptsFile.stub(for: concept))
-    }
-
-    func setEnabled(_ enabled: Bool) {
-        settings.enabled = enabled
-        try? settings.save(bookFolder: location.bookFolder, fs: fs)
-    }
-
-    func updateMapping(notesFolder: String, vocabularyFile: String?) {
-        settings.notesFolder = notesFolder.isEmpty ? "notes" : notesFolder
-        settings.vocabularyFile = vocabularyFile?.isEmpty == true ? nil : vocabularyFile
-        try? settings.save(bookFolder: location.bookFolder, fs: fs)
     }
 
     private func writeNotes(_ session: ReaderSession) throws {

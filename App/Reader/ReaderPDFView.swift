@@ -19,7 +19,6 @@ final class ReaderPDFView: PDFView {
     var onReadAloud: ((NSPoint) -> Void)?
     var beginFind: (() -> Void)?
     var onPageDrawn: (() -> Void)?
-    var onPageTurnKey: (() -> Void)?
     /// While Read Aloud is open on this pane, a plain click seeks instead of selecting.
     var isTTSActive: (() -> Bool)?
     var onTTSMouseDown: (() -> Void)?
@@ -191,13 +190,5 @@ final class ReaderPDFView: PDFView {
         if document != nil, !visiblePages.isEmpty {
             onPageDrawn?()
         }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        // Page Down (121), Page Up (116), Right (124), Left (123), Space (49)
-        if [121, 116, 124, 123, 49].contains(Int(event.keyCode)) {
-            onPageTurnKey?()
-        }
-        super.keyDown(with: event)
     }
 }

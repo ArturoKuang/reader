@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import { render, screen } from "@testing-library/react-native";
-import { ConflictCard } from "./ConflictCard";
-import { SyncStatusChip } from "./SyncStatusChip";
+import { ConflictCard } from "../ui/sync/ConflictCard";
+import { SyncStatusChip } from "../ui/sync/SyncStatusChip";
 import type { OpenConflict } from "./wire";
 
 describe("sync status chip", () => {

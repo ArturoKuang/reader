@@ -20,6 +20,6 @@ if [[ "$ACTUAL" != "$INTEGRITY" ]]; then
 fi
 mkdir -p "$WORK/x"
 tar -xzf "$TARBALL" -C "$WORK/x" package/dist/mermaid.min.js package/LICENSE
-cp "$WORK/x/package/dist/mermaid.min.js" "$DEST/mermaid.min.js"
+gzip -n -9 -c "$WORK/x/package/dist/mermaid.min.js" > "$DEST/mermaid.min.js.gz"
 cp "$WORK/x/package/LICENSE" "$DEST/LICENSE.txt"
-echo "mermaid $VERSION vendored; SHA-256 $(shasum -a 256 "$DEST/mermaid.min.js" | cut -d' ' -f1)"
+echo "mermaid $VERSION vendored (gzipped); SHA-256 $(shasum -a 256 "$WORK/x/package/dist/mermaid.min.js" | cut -d' ' -f1)"

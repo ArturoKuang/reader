@@ -20,23 +20,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
                     "page": page,
                 ]
             )
-            AppMetrics.shared.endOpen(document: session.bookURL.path, extraInfo: ["page": page])
         }
-        AppMetrics.shared.end(.pageTurn, key: session.bookURL.path, extraInfo: ["page": "\(session.page)"])
         ReaderSignals.emit(
             ReaderSignals.annotationsPainted,
             object: self,
             document: session.bookURL.path,
             info: [
-                "kind": session.bookKind.rawValue,
-                "highlights": "\(session.highlights.count)",
-                "notes": "\(session.notes.count)",
-            ]
-        )
-        AppMetrics.shared.end(
-            .annotationsPaint,
-            key: session.bookURL.path,
-            extraInfo: [
                 "kind": session.bookKind.rawValue,
                 "highlights": "\(session.highlights.count)",
                 "notes": "\(session.notes.count)",
@@ -420,40 +409,11 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         if let markdown = session.markdown {
             guard markdown.sections.indices.contains(index) else { return }
             scrollToAnchor(markdown.sections[index].anchorID)
-            completePageTurnAfterPaint()
         } else if let epub = session.epub, epub.spine.indices.contains(index) {
             if session.continuous && spineLoaded {
                 scrollToSpine(epub.spine[index].id)
-                completePageTurnAfterPaint()
             } else {
                 loadDocument()
-            }
-        }
-    }
-
-    func beginPageTurnMetric(direction: String) {
-        let docPath = session.bookURL.path
-        guard !AppMetrics.shared.hasActive(.pageTurn, key: docPath) else { return }
-        AppMetrics.shared.begin(
-            .pageTurn,
-            key: docPath,
-            document: docPath,
-            info: ["kind": session.bookKind.rawValue, "direction": direction]
-        )
-    }
-
-    func completePageTurnAfterPaint() {
-        let docPath = session.bookURL.path
-        guard AppMetrics.shared.hasActive(.pageTurn, key: docPath) else { return }
-        guard let webView else {
-            AppMetrics.shared.end(.pageTurn, key: docPath, extraInfo: ["page": "\(session.page)"])
-            return
-        }
-        let raf = "return await new Promise(resolve => requestAnimationFrame(() => resolve(true)));"
-        webView.callAsyncJavaScript(raf, arguments: [:], in: nil, in: .page) { [weak self] _ in
-            DispatchQueue.main.async {
-                let page = self.map { "\($0.session.page)" } ?? ""
-                AppMetrics.shared.end(.pageTurn, key: docPath, extraInfo: page.isEmpty ? [:] : ["page": page])
             }
         }
     }

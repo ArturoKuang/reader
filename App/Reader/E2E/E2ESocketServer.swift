@@ -72,7 +72,6 @@ final class E2ESocketServer {
 
     func stop() {
         stateLock.lock()
-        let wasRunning = running
         running = false
         let fd = listenFD
         listenFD = -1
@@ -90,11 +89,6 @@ final class E2ESocketServer {
            path != root,
            ProcessEnvironmentResolver.isSameOrDescendant(path, of: root) {
             _ = Darwin.unlink(path)
-        }
-        if wasRunning {
-            DispatchQueue.main.async {
-                E2EIdleTracker.shared.stop()
-            }
         }
     }
 
@@ -174,10 +168,6 @@ final class E2ESocketServer {
         allowedRootPath = rootPath
         running = true
         stateLock.unlock()
-
-        DispatchQueue.main.async {
-            E2EIdleTracker.shared.start()
-        }
 
         acceptQueue.async { [weak self] in
             self?.acceptLoop(listenFD: fd)

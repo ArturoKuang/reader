@@ -46,26 +46,10 @@ final class ReaderSession: ObservableObject {
     var bookFolder: String?
     @Published var tutorAvailable = false
     @Published var claudeSessionID: String?
-    /// Schedules a vault write.
-    var onVaultFlush: (() -> Void)?
-    /// Writes vault notes immediately (⌘S). `onVaultFlush` only schedules a short debounce.
-    var onVaultSave: (() -> Void)?
-    /// Writes the vault before returning. Pass false to write only when a write is scheduled.
-    var onVaultFlushNow: ((_ force: Bool) throws -> Void)?
-    /// Rewrites the vault with the locations found again after the book's text changed.
-    var onVaultRelocate: (() -> Void)?
-    /// What the sidecar records while it stands in for the vault.
-    var vaultFallbackState: (() -> PausedVaultState)?
-    /// Closes editors whose note was removed or replaced.
-    var onDismissNoteEditors: (([NoteEditToken]) -> Void)?
+    /// Typed bridge to `VaultCoordinator` (replaces scattered vault closures).
+    weak var vaultBridge: VaultSessionBridge?
     /// True while the sidecar is behind memory.
     var sidecarNeedsWrite = false
-    /// AppKit/WebKit refresh the current passage, then run the action. PDF is synchronous.
-    var onCaptureSelection: ((@escaping () -> Void) -> Void)?
-    var onSaveVaultState: (() -> Void)?
-    /// Starts Read Aloud at `selection`.
-    var onReadFromSelection: (() -> Void)?
-    var onInsertConcept: ((Concept) -> Void)?
     @Published var vaultNotesFolder = "notes"
     @Published var vaultVocabularyFile = ""
     @Published var vaultEnabled = true
@@ -79,7 +63,6 @@ final class ReaderSession: ObservableObject {
     }
     @Published var focusQuestion = 0
     @Published var aiSetup: String?
-    var onApplyChrome: (() -> Void)?
     var pendingReaderLink: ReaderLink?
     @Published var sidebar: SidebarMode
     @Published var panelVisible: Bool
@@ -96,16 +79,12 @@ final class ReaderSession: ObservableObject {
     @Published var lookup: LookupPresentation?
     @Published var question: String = ""
     @Published var answer: String = ""
-    @Published var chat: [ReaderChatLine] = []
-    var chatQuote = ""
     @Published var answerLabel: String = ""
     @Published var asking: Bool = false
     @Published var findQuery: String = ""
     @Published var searchHits: [SearchHit] = []
     @Published var searchIndex = 0
     var sidebarBeforeSearch: SidebarMode?
-    @Published var findMatches: [String] = []
-    @Published var expandedNotes: Set<String> = []
     @Published var annotationQuery = ""
     @Published var annotationFilter: AnnotationKind = .all
     @Published var annotationSortRecent = false
@@ -118,15 +97,10 @@ final class ReaderSession: ObservableObject {
     var deletingAnnotations = false
     @Published var annotationRevision = 0
     @Published var showMarginNotes = false
-    var onPresentNote: ((String) -> Void)?
-    var onPresentLookup: (() -> Void)?
-    var onRevealInObsidian: ((String?) -> Void)?
-    var onRelocateNotes: ((String, String, Bool) -> Void)?
     var noteSaveTimer: Timer?
     var noteEdits = NoteEditBuffer()
     /// Bumps when an editor loses its note, so views drop it.
     @Published var noteEditGeneration = 0
-    var chatAnchor: SelectionContext?
     @Published var provider: ProviderID
     @Published var settings: AISettings
 
@@ -155,7 +129,6 @@ final class ReaderSession: ObservableObject {
     var pdfPassword: String?
     var onDirty: (() -> Void)?
     var onPageChange: (() -> Void)?
-    var onAnnotationsChanged: (() -> Void)?
     var onSyncNeeded: (() -> Void)?
     var onNoteEditEnded: (() -> Void)?
     var annotationObservers: [ObjectIdentifier: () -> Void] = [:]
@@ -163,7 +136,6 @@ final class ReaderSession: ObservableObject {
         weak var value: ReaderSessionPresenting?
     }
     private var presenters: [ObjectIdentifier: WeakPresenter] = [:]
-    var onToast: ((String?) -> Void)?
     var pendingMarkReveal: ReadingPosition?
     weak var undoManager: UndoManager?
     /// True when `state.json` already existed. A first open fits the page width.
@@ -195,6 +167,21 @@ final class ReaderSession: ObservableObject {
     var isWebDocument: Bool { !isPDF }
     /// False outside a vault, and while saving to the vault is paused. Edits then go to the sidecar.
     var writesToVault: Bool { usesVault && vaultEnabled }
+
+    func applySyncedAnnotations(highlights: [HighlightEntry], notes: [NoteEntry], words: [WordEntry]) {
+        package.highlights.highlights = highlights
+        package.notes.notes = notes
+        package.words.words = words
+        revokeStaleNoteEdits()
+        annotationRevision += 1
+        publishAnnotationsChanged()
+        objectWillChange.send()
+        if writesToVault {
+            vaultBridge?.scheduleVaultFlush(for: self)
+        } else {
+            markSidecarChanged()
+        }
+    }
 
     var notes: [NoteEntry] { package.notes.notes }
     var words: [WordEntry] { package.words.words }
@@ -292,15 +279,6 @@ final class ReaderSession: ObservableObject {
     }
 
     func publishAnnotationsChanged() {
-        if !annotationObservers.isEmpty {
-            AppMetrics.shared.begin(
-                .annotationsPaint,
-                key: bookURL.path,
-                document: bookURL.path,
-                info: ["kind": bookKind.rawValue, "highlights": "\(highlights.count)", "notes": "\(notes.count)"]
-            )
-        }
-        onAnnotationsChanged?()
         for update in annotationObservers.values {
             update()
         }
@@ -308,7 +286,6 @@ final class ReaderSession: ObservableObject {
 
     func attachPresenter(_ presenter: ReaderSessionPresenting) {
         presenters[ObjectIdentifier(presenter)] = WeakPresenter(value: presenter)
-        wirePresenterCallbacks()
     }
 
     func detachPresenter(_ presenter: ReaderSessionPresenting) {
@@ -334,44 +311,24 @@ final class ReaderSession: ObservableObject {
         return live
     }
 
-    private func wirePresenterCallbacks() {
-        onToast = { [weak self] text in
-            guard let self else { return }
-            self.activePresenter()?.presenterPresentToast(text, for: self)
+    func presentToast(_ text: String?) { activePresenter()?.presenterPresentToast(text, for: self) }
+    func presentNote(_ id: String) { activePresenter()?.presenterPresentNote(id, for: self) }
+    func presentLookup() { activePresenter()?.presenterPresentLookup(for: self) }
+    func revealInObsidian(id: String?) { activePresenter()?.presenterRevealInObsidian(id: id, for: self) }
+    func readFromSelection() { activePresenter()?.presenterReadFromSelection(for: self) }
+    func applyChrome() { activePresenter()?.presenterApplyChrome(for: self) }
+
+    func dismissNoteEditorsInPresenters(_ tokens: [NoteEditToken]) {
+        for presenter in allPresenters() {
+            presenter.presenterDismissNoteEditors(tokens, for: self)
         }
-        onPresentNote = { [weak self] id in
-            guard let self else { return }
-            self.activePresenter()?.presenterPresentNote(id, for: self)
-        }
-        onPresentLookup = { [weak self] in
-            guard let self else { return }
-            self.activePresenter()?.presenterPresentLookup(for: self)
-        }
-        onRevealInObsidian = { [weak self] id in
-            guard let self else { return }
-            self.activePresenter()?.presenterRevealInObsidian(id: id, for: self)
-        }
-        onDismissNoteEditors = { [weak self] tokens in
-            guard let self else { return }
-            for presenter in self.allPresenters() {
-                presenter.presenterDismissNoteEditors(tokens, for: self)
-            }
-        }
-        onReadFromSelection = { [weak self] in
-            guard let self else { return }
-            self.activePresenter()?.presenterReadFromSelection(for: self)
-        }
-        onCaptureSelection = { [weak self] done in
-            guard let self else { done(); return }
-            if let presenter = self.activePresenter() {
-                presenter.presenterCaptureSelection(for: self, done: done)
-            } else {
-                done()
-            }
-        }
-        onApplyChrome = { [weak self] in
-            guard let self else { return }
-            self.activePresenter()?.presenterApplyChrome(for: self)
+    }
+
+    func captureSelection(_ done: @escaping () -> Void) {
+        if let presenter = activePresenter() {
+            presenter.presenterCaptureSelection(for: self, done: done)
+        } else {
+            done()
         }
     }
 
@@ -479,7 +436,6 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(bookText?.pages.count ?? 0)",
                 ]
             )
-            AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "parsed"])
             return
         }
         if isPDF, pdfDocument?.isLocked == true {
@@ -498,7 +454,6 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(cached.pages.count)",
                 ]
             )
-            AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "cache"])
             return
         }
         let title = bookURL.deletingPathExtension().lastPathComponent
@@ -537,7 +492,6 @@ final class ReaderSession: ObservableObject {
                             "pages": "\(text.pages.count)",
                         ]
                     )
-                    AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "extracted"])
                 }
                 return text
             }
@@ -555,7 +509,6 @@ final class ReaderSession: ObservableObject {
                     "pages": "\(text.pages.count)",
                 ]
             )
-            AppMetrics.shared.endBookText(document: documentPath, extraInfo: ["source": "extracted"])
         }
     }
 

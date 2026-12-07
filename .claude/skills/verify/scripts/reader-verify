@@ -332,11 +332,6 @@ def cmd_build(args: argparse.Namespace) -> None:
     app = derived / "Build" / "Products" / "Debug" / "Reader.app"
     if not (app / "Contents" / "MacOS" / "Reader").is_file():
         fail(f"Build finished but Reader.app is missing at {app}")
-    if args.with_flow:
-        subprocess.run(
-            ["swift", "build", "--package-path", str(REPO_ROOT / "Packages" / "ReaderE2E"), "--product", "reader-flow"],
-            check=True,
-        )
     print(f"BUILT {app}")
 
 
@@ -383,7 +378,6 @@ def cmd_launch(args: argparse.Namespace) -> None:
             fail(f"Failed to ad-hoc re-sign scratch Reader.app with unique bundle ID: {sign_proc.stderr.strip()}")
     log_path = scratch_dir / "app.log"
     signals_path = scratch_dir / "signals.jsonl"
-    metrics_path = scratch_dir / "metrics.jsonl"
 
     tracked_books: dict[str, str] = {}
     book_dest: pathlib.Path | None = None
@@ -432,7 +426,6 @@ def cmd_launch(args: argparse.Namespace) -> None:
         "READER_TEST_MODE": "1",
         "READER_E2E_SOCKET": socket_path,
         "READER_TEST_SIGNALS": str(signals_path),
-        "READER_TEST_METRICS": str(metrics_path),
     })
     if args.sync_url:
         env["READER_TEST_SYNC_URL"] = args.sync_url
@@ -522,7 +515,6 @@ def cmd_launch(args: argparse.Namespace) -> None:
         "vault_dir": str(vault_dir) if vault_dir else None,
         "log_path": str(log_path),
         "signals_path": str(signals_path),
-        "metrics_path": str(metrics_path),
         "evidence_dir": str(ev_dir),
         "primary_book": str(book_dest) if book_dest else None,
         "storage": args.storage,
@@ -635,12 +627,6 @@ def cmd_tree(args: argparse.Namespace) -> None:
 def cmd_signals(args: argparse.Namespace) -> None:
     meta = load_run(args.run_id)
     res = send_e2e(meta["socket_path"], "signals", {"since": args.since})
-    print(json.dumps(res, indent=2, sort_keys=True))
-
-
-def cmd_metrics(args: argparse.Namespace) -> None:
-    meta = load_run(args.run_id)
-    res = send_e2e(meta["socket_path"], "metrics")
     print(json.dumps(res, indent=2, sort_keys=True))
 
 
@@ -835,19 +821,6 @@ def cmd_verify_books(args: argparse.Namespace) -> None:
     print(f"OK: {len(meta.get('tracked_books') or {})} tracked book(s) unchanged")
 
 
-def cmd_flow(args: argparse.Namespace) -> None:
-    app = resolve_app_bundle(args.app)
-    cmd = [
-        "swift", "run",
-        "--package-path", str(REPO_ROOT / "Packages" / "ReaderE2E"),
-        "reader-flow", "test", args.path,
-        "--app", str(app),
-        "--manifest", str(MANIFEST_PATH),
-    ] + args.extra
-    proc = subprocess.run(cmd)
-    sys.exit(proc.returncode)
-
-
 def cmd_cleanup(args: argparse.Namespace) -> None:
     meta = load_run(args.run_id)
     pid = int(meta["pid"])
@@ -880,7 +853,7 @@ def cmd_cleanup(args: argparse.Namespace) -> None:
 
     books_ok, book_errs = verify_tracked_books(meta)
 
-    for src_key, name in (("log_path", "app.log"), ("signals_path", "signals.jsonl"), ("metrics_path", "metrics.jsonl")):
+    for src_key, name in (("log_path", "app.log"), ("signals_path", "signals.jsonl")):
         src = pathlib.Path(meta.get(src_key) or "")
         if src.is_file():
             shutil.copy2(src, ev_dir / name)
@@ -908,7 +881,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("build", help="Generate Xcode project and build Debug Reader.app (with READER_E2E)")
     sp.add_argument("--derived", default=str(DEFAULT_DERIVED), help="DerivedData output path")
-    sp.add_argument("--with-flow", action="store_true", help="Also build Packages/ReaderE2E reader-flow CLI")
     sp.set_defaults(func=cmd_build)
 
     sp = sub.add_parser("launch", help="Launch an isolated READER_TEST_MODE=1 Reader.app with E2E socket")
@@ -939,9 +911,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("signals", help="Print readiness signals since sequence number")
     sp.add_argument("--since", type=int, default=0)
     sp.set_defaults(func=cmd_signals)
-
-    sp = sub.add_parser("metrics", help="Print process footprints, timings, and DOM counts")
-    sp.set_defaults(func=cmd_metrics)
 
     sp = sub.add_parser("open-book", help="Copy a corpus book or path into scratch and open it")
     sp.add_argument("book", help="Corpus ID or file path")
@@ -1012,12 +981,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("verify-books", help="Verify tracked book SHA-256 hashes are unchanged")
     sp.set_defaults(func=cmd_verify_books)
-
-    sp = sub.add_parser("flow", help="Run a YAML flow file via Packages/ReaderE2E reader-flow")
-    sp.add_argument("path")
-    sp.add_argument("--app", default=None, help="Explicit path to Debug Reader.app")
-    sp.add_argument("extra", nargs=argparse.REMAINDER)
-    sp.set_defaults(func=cmd_flow)
 
     sp = sub.add_parser("cleanup", help="Quit isolated Reader, verify book hashes, remove scratch, preserve evidence")
     sp.set_defaults(func=cmd_cleanup)

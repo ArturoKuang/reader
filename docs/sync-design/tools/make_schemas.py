@@ -116,6 +116,7 @@ conflict = schema("conflict", "Conflict", "Open conflict on one record key. Side
    "openedSeq": {"type": "integer", "minimum": 1}},
   ["conflictId", "bookId", "kind", "id", "baseVersion", "base", "sides", "openedSeq"])
 
+os.makedirs(OUT, exist_ok=True)
 for name, s in [("common", common), ("highlight", highlight), ("note", note), ("word", word), ("lookup", lookup),
                 ("book", book), ("position", position), ("envelope", envelope), ("conflict", conflict)]:
     with open(os.path.join(OUT, f"{name}.schema.json"), "w") as f:

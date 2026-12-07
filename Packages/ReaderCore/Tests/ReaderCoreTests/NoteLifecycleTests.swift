@@ -386,32 +386,14 @@ final class NoteLifecycleTests: XCTestCase {
 
         // Disk edits h1 while Reader has no pending change: disk wins, nothing new is injected.
         let outside = OwnedBlocks.upsert(written, id: "h1", body: baseline["h1"]!.replacingOccurrences(of: "first", with: "edited in Obsidian"))
-        let adopted = VaultSync.applyExternal(VaultSyncState(disk: written, pending: pending, written: baseline), disk: outside)
+        let adopted = VaultAnnotationSync.merge(baseline: written, disk: outside, bookPath: "/book.epub", annotations: items())
         XCTAssertTrue(adopted.conflicts.isEmpty)
-        XCTAssertTrue(adopted.state.disk.contains("edited in Obsidian"))
-        XCTAssertFalse(adopted.state.disk.contains("^n1"))
-        XCTAssertFalse(adopted.state.disk.contains("^n2"))
-        XCTAssertTrue(adopted.state.disk.hasPrefix(prose))
+        XCTAssertTrue(adopted.text.contains("edited in Obsidian"))
+        XCTAssertFalse(adopted.text.contains("^n1"))
+        XCTAssertFalse(adopted.text.contains("^n2"))
+        XCTAssertTrue(adopted.text.hasPrefix(prose))
 
-        // Reader has typed into h2 while disk edited h1: both survive.
-        var typing = pending
-        typing["h2"] = baseline["h2"]!.replacingOccurrences(of: "second", with: "typed in Reader")
-        let both = VaultSync.applyExternal(VaultSyncState(disk: written, pending: typing, written: baseline), disk: outside)
-        XCTAssertTrue(both.conflicts.isEmpty)
-        XCTAssertTrue(both.state.disk.contains("edited in Obsidian"))
-        XCTAssertTrue(OwnedBlocks.body(id: "h2", in: both.state.disk)?.contains("typed in Reader") == true)
-
-        // Both sides change h1: both versions are kept and the id is flagged, still without n1.
-        typing = pending
-        typing["h1"] = baseline["h1"]!.replacingOccurrences(of: "first", with: "typed in Reader")
-        let clash = VaultSync.applyExternal(VaultSyncState(disk: written, pending: typing, written: baseline), disk: outside)
-        XCTAssertEqual(clash.conflicts, ["h1"])
-        XCTAssertTrue(clash.state.disk.contains("typed in Reader"))
-        XCTAssertTrue(clash.state.disk.contains("edited in Obsidian"))
-        XCTAssertFalse(clash.state.disk.contains("^n1"))
-        XCTAssertEqual(VaultNoteFile.blocks(clash.state.disk).map(\.id), ["h1", "h2"])
-
-        // The three-way merge keys blocks the same way, so a linked note never gets a block of its own.
+        // Reader edits h2 while disk edited h1: both survive with zero conflicts.
         AnnotationEdit.updateNoteBody(id: "n2", body: "second, revised", now: "t2", package: &package)
         let merged = VaultAnnotationSync.merge(baseline: written, disk: outside, bookPath: "/book.epub", annotations: items())
         XCTAssertTrue(merged.conflicts.isEmpty)
@@ -420,6 +402,15 @@ final class NoteLifecycleTests: XCTestCase {
         XCTAssertTrue(merged.text.contains("edited in Obsidian"))
         XCTAssertEqual(VaultNoteFile.blocks(merged.text).first { $0.id == "h2" }?.body, "second, revised")
         XCTAssertTrue(merged.text.hasPrefix(prose))
+
+        // Both sides change h1: both versions are kept and the id is flagged, still without n1.
+        AnnotationEdit.updateNoteBody(id: "n1", body: "typed in Reader", now: "t3", package: &package)
+        let clash = VaultAnnotationSync.merge(baseline: written, disk: outside, bookPath: "/book.epub", annotations: items())
+        XCTAssertEqual(clash.conflicts, ["h1"])
+        XCTAssertTrue(clash.text.contains("typed in Reader"))
+        XCTAssertTrue(clash.text.contains("edited in Obsidian"))
+        XCTAssertFalse(clash.text.contains("^n1"))
+        XCTAssertEqual(VaultNoteFile.blocks(clash.text).map(\.id), ["h1", "h2"])
     }
 
     func testPassageIdentityAcrossPDFEPUBAndMarkdown() {

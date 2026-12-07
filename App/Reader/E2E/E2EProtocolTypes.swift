@@ -228,9 +228,7 @@ struct E2ESignalsResult: Codable, Sendable {
 
 struct E2EIdleState: Codable, Sendable {
     var settled: Bool
-    var mainRunLoopIdleMs: Double
     var webLoading: Bool
-    var animating: Bool
 }
 
 struct E2EWindowInfo: Codable, Sendable {
@@ -280,29 +278,6 @@ struct E2EWindowSnapshot: Codable, Sendable {
 
 struct E2ESnapshotResult: Codable, Sendable {
     var snapshots: [E2EWindowSnapshot]
-}
-
-struct E2ETimingMetric: Codable, Sendable {
-    var name: String
-    var durationMs: Double
-    var timestamp: Double
-    var document: String?
-    var info: [String: String]?
-}
-
-struct E2EProcessFootprint: Codable, Sendable {
-    var pid: Int32
-    var name: String
-    var role: String
-    var footprintBytes: UInt64
-    var residentBytes: UInt64?
-}
-
-struct E2EMetricsSnapshot: Codable, Sendable {
-    var timings: [E2ETimingMetric]
-    var processes: [E2EProcessFootprint]
-    var domNodeCount: Int?
-    var highlightElementCount: Int?
 }
 
 struct E2EAppearanceResult: Codable, Sendable {

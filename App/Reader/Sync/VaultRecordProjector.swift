@@ -4,15 +4,8 @@ import ReaderSync
 
 /// Projects accepted sync records into an open Reader session (and thereby into
 /// the Mac vault via the existing VaultCoordinator). Never writes conflict-copy files.
-final class VaultRecordProjector: SyncVaultWriting {
+final class VaultRecordProjector {
     static let shared = VaultRecordProjector()
-
-    func applyAcceptedRecords(_ records: [RecordEnvelope], vaultRoot: URL?) throws {
-        // Conflict copies are never written, including when a throwaway vault is provided.
-        guard let vaultRoot else { return }
-        _ = records
-        _ = vaultRoot
-    }
 
     func apply(records: [RecordEnvelope], to session: ReaderSession) {
         guard !records.isEmpty else { return }
@@ -171,17 +164,6 @@ final class VaultRecordProjector: SyncVaultWriting {
             words.removeAll { removedWordIds.contains($0.id) }
         }
 
-        session.package.highlights.highlights = highlights
-        session.package.notes.notes = notes
-        session.package.words.words = words
-        session.revokeStaleNoteEdits()
-        session.annotationRevision += 1
-        session.publishAnnotationsChanged()
-        session.objectWillChange.send()
-        if session.writesToVault {
-            session.onVaultFlush?()
-        } else {
-            session.markSidecarChanged()
-        }
+        session.applySyncedAnnotations(highlights: highlights, notes: notes, words: words)
     }
 }

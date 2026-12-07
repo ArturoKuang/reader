@@ -7,10 +7,10 @@ import type { LibraryBook } from "../library/catalog";
 import { FakeClock, type Clock, type TimerHandle } from "../sync/clock";
 import { MemoryCredentialStore } from "../sync/credentials";
 import { SyncEngine } from "../sync/engine";
-import { MockSyncServer } from "../sync/mock/server";
+import { MockSyncServer } from "../../test-support/sync-mock/server";
 import { MemorySyncStorage } from "../sync/storage";
-import { SyncProvider } from "../sync/SyncProvider";
-import { SyncChrome } from "../sync/SyncStatusChip";
+import { SyncProvider } from "./sync/SyncProvider";
+import { SyncChrome } from "./sync/SyncStatusChip";
 import { HttpTransport } from "../sync/transport";
 import { unpairedStatus } from "../sync/controller";
 import { AppShell } from "./AppShell";
@@ -41,6 +41,7 @@ jest.mock("../reader/samples", () => ({
   pdfBook: { fingerprint: "sha256:" + "aa".repeat(32), docId: "sample-pdf" },
   epubBook: { fingerprint: "sha256:" + "bb".repeat(32), docId: "sample-epub" },
   sampleTitles: { pdf: "Moby-Dick (Sample)", epub: "Moby-Dick EPUB (Sample)" },
+  sampleFilenames: { pdf: "ishmael-pdf.pdf", epub: "ishmael-epub.epub" },
 }));
 
 jest.mock("expo-file-system", () => ({

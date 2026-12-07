@@ -3,26 +3,13 @@ import ReaderCore
 @testable import ReaderSync
 
 final class SyncAuditRegressionTests: XCTestCase {
-    func testJSONSupportSortedKeysBooleanSafetyAndNonFiniteSanitization() throws {
-        let a = try JSONSupport.data(["b": 1, "a": 2, "c": Double.nan] as [String: Any])
-        let b = try JSONSupport.data(["a": 2, "c": Double.infinity, "b": 1] as [String: Any])
+    func testJSONSupportSortedKeysAndNonFiniteSanitization() throws {
+        let a = JSONSupport.data(["b": 1, "a": 2, "c": .number(.nan)] as JSONObject)
+        let b = JSONSupport.data(["a": 2, "c": .number(.infinity), "b": 1] as JSONObject)
         XCTAssertEqual(a, b, "canonical sorted keys must produce identical bytes")
-
-        let obj: [String: Any] = ["flag": NSNumber(value: true), "count": 5, "huge": Double(Int.max)]
-        XCTAssertNil(JSONSupport.int(obj, "flag"), "CFBoolean must not be decoded as Int")
-        XCTAssertNil(JSONSupport.double(obj, "flag"), "CFBoolean must not be decoded as Double")
-        XCTAssertEqual(JSONSupport.bool(obj, "flag"), true)
-        XCTAssertEqual(JSONSupport.int(obj, "count"), 5)
-        XCTAssertNoThrow(try JSONSupport.data(obj))
-    }
-
-    func testPairingQRHandlesDuplicateParamsAndRejectsNonHTTP() throws {
-        let valid = "readersync://pair?v=2&v=2&url=https://example.ts.net/v1/reader&token=TOK&server=srv1"
-        let parsed = try PairingQR.parse(valid)
-        XCTAssertEqual(parsed.serverId, "srv1")
-
-        let evil = "readersync://pair?v=2&url=file:///etc/passwd&token=TOK&server=srv1"
-        XCTAssertThrowsError(try PairingQR.parse(evil))
+        let decoded = try JSONSupport.jsonObject(from: a)
+        XCTAssertEqual(decoded.int("a"), 2)
+        XCTAssertEqual(decoded.int("b"), 1)
     }
 
     func testResetForNewServerPreservesLiveLocalRecordsAsDirtyBaseZero() throws {

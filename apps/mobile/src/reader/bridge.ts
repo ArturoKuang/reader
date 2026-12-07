@@ -109,10 +109,6 @@ function isOptionalNumber(value: unknown): value is number | undefined {
   return value === undefined || (typeof value === "number" && Number.isFinite(value));
 }
 
-function isOptionalPositiveInt(value: unknown): value is number | undefined {
-  return value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= 1);
-}
-
 function isRects(value: unknown): value is number[][] {
   return (
     Array.isArray(value) &&
@@ -122,70 +118,6 @@ function isRects(value: unknown): value is number[][] {
 
 function isReason(value: unknown): value is "restore" | "request" | undefined {
   return value === undefined || value === "restore" || value === "request";
-}
-
-export function parseHostMessage(raw: string): HostToViewer | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!isRecord(value) || typeof value.type !== "string") return null;
-  switch (value.type) {
-    case "open-pdf":
-      if (typeof value.base64 !== "string" || !isOptionalString(value.workerSource) || !isOptionalNumber(value.page)) {
-        return null;
-      }
-      return value as HostToViewer;
-    case "open-epub":
-      if (typeof value.base64 !== "string" || !isOptionalString(value.cfi)) return null;
-      return value as HostToViewer;
-    case "restore":
-      if (!Array.isArray(value.highlights)) return null;
-      return value as HostToViewer;
-    case "paint":
-      if (!isRecord(value.highlight) || typeof value.highlight.id !== "string") return null;
-      return value as HostToViewer;
-    case "remove":
-      if (typeof value.id !== "string") return null;
-      return value as HostToViewer;
-    case "locate":
-      if (
-        typeof value.id !== "string" ||
-        typeof value.quote !== "string" ||
-        typeof value.prefix !== "string" ||
-        typeof value.suffix !== "string"
-      ) {
-        return null;
-      }
-      return value as HostToViewer;
-    case "select-quote":
-      if (
-        typeof value.quote !== "string" ||
-        value.quote.trim().length === 0 ||
-        !isOptionalPositiveInt(value.occurrence) ||
-        !isOptionalString(value.prefix) ||
-        !isOptionalString(value.suffix)
-      ) {
-        return null;
-      }
-      return {
-        type: "select-quote",
-        quote: value.quote,
-        occurrence: value.occurrence,
-        prefix: value.prefix,
-        suffix: value.suffix,
-      };
-    case "goto": {
-      const hasPage = typeof value.page === "number" && Number.isFinite(value.page);
-      const hasCfi = typeof value.cfi === "string" && value.cfi.length > 0;
-      if (hasPage === hasCfi) return null;
-      return hasPage ? { type: "goto", page: value.page as number } : { type: "goto", cfi: value.cfi as string };
-    }
-    default:
-      return null;
-  }
 }
 
 export function parseViewerMessage(raw: string): ViewerToHost | null {

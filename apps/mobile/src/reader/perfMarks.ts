@@ -1,4 +1,4 @@
-import { isDevBuild } from "../ui/devFlags";
+import { isDevBuild } from "../shared/devFlags";
 
 export type ViewerPerfMarkName = "open-to-first-render";
 

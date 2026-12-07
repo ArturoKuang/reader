@@ -1,4 +1,4 @@
-import type { BookShelf } from "../reader/shelf";
+import type { BookShelf } from "../shared/shelf";
 import { highlightFromPayload, noteFromPayload } from "./payload";
 import type { LocalRecord } from "./storage";
 

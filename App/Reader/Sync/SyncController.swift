@@ -91,7 +91,6 @@ final class SyncController: ObservableObject {
                 configuration: configuration,
                 credentials: env.secrets
             )
-            engine?.vaultWriter = VaultRecordProjector.shared
         } catch {
             engine = nil
             lastMessage = error.localizedDescription

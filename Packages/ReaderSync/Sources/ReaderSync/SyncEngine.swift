@@ -80,11 +80,6 @@ public struct BookSyncSnapshot: Sendable {
     }
 }
 
-public protocol SyncVaultWriting: AnyObject {
-    /// Project accepted records into the Mac vault. Must never write conflict-copy files.
-    func applyAcceptedRecords(_ records: [RecordEnvelope], vaultRoot: URL?) throws
-}
-
 public final class SyncEngine: @unchecked Sendable {
     /// SYNC_SPEC §5.3: at most 500 changes and 8 MiB per batch (use 7.5 MiB headroom for envelope framing).
     private static let maxBatchChanges = 500
@@ -95,7 +90,6 @@ public final class SyncEngine: @unchecked Sendable {
     public let credentials: CredentialStoring
     public let http: SyncHTTPClient
     public let api: TailDriveAPI
-    public weak var vaultWriter: SyncVaultWriting?
     public var vaultRoot: URL?
 
     private let lock = NSLock()
@@ -454,7 +448,6 @@ public final class SyncEngine: @unchecked Sendable {
                 let shouldProject = envelope.kind != .position && envelope.kind != .book
                 self.store.recordPulled(envelope, payloadJSON: payloadData, pendingProjection: shouldProject)
                 self.recordApplied([envelope])
-                try self.vaultWriter?.applyAcceptedRecords([envelope], vaultRoot: self.vaultRoot)
             } catch let error as SyncAPIError where error.status == 409 && error.errorCode == .alreadyResolved {
                 self.store.removeConflict(conflict.conflictId)
                 try? await self.performPullAll()
@@ -504,12 +497,20 @@ public final class SyncEngine: @unchecked Sendable {
     }
 
     private func performRetryWaitingUploads() async throws {
-        for book in store.waitingBooks() {
+        for book in store.waitingBooksWithPaths() {
             do {
                 let head = try await api.headBlob(sha256: book.sha256)
                 if head.complete {
                     store.clearWaiting(sha256: book.sha256)
+                    continue
                 }
+                guard let path = book.filePath,
+                      let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+                      SHA256.hex(data) == book.sha256 else {
+                    continue
+                }
+                try await api.uploadBlob(sha256: book.sha256, data: data, existingOffset: head.offset)
+                store.clearWaiting(sha256: book.sha256)
             } catch let error as SyncAPIError where error.isDiskFull {
                 store.storageFull = true
                 return
@@ -843,7 +844,7 @@ public final class SyncEngine: @unchecked Sendable {
             }
             for word in snapshot.words {
                 // SYNC_SPEC §10 D12: hand-entered vocabulary is never synced.
-                if word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-") { continue }
+                if RecordAdapter.isHandWrittenVaultWord(word) { continue }
                 let id = word.id.hasPrefix("w_") ? word.id : RecordAdapter.wordId(for: word.word)
                 enqueue(kind: .word, recordId: id, payload: RecordAdapter.wordPayload(word))
                 for lookup in word.lookups {
@@ -1056,9 +1057,6 @@ public final class SyncEngine: @unchecked Sendable {
         }
         setUnreachable(false, error: nil)
         recordApplied(accepted)
-        if !accepted.isEmpty {
-            try vaultWriter?.applyAcceptedRecords(accepted, vaultRoot: vaultRoot)
-        }
         if let listed = try? await api.conflicts() {
             let encoded = listed.map { (conflict: $0, json: JSONSupport.data($0.jsonObject())) }
             store.replaceConflicts(encoded)

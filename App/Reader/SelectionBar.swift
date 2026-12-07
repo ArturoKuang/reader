@@ -154,7 +154,7 @@ final class SelectionBarController: NSObject {
         dismiss()
     }
     @objc func listenClicked(_ sender: Any?) {
-        session?.onReadFromSelection?()
+        session?.readFromSelection()
         dismiss()
     }
     @objc func copyClicked(_ sender: Any?) {

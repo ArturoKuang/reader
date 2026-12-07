@@ -1,3 +1,4 @@
+#if DEBUG
 import AVFoundation
 import Foundation
 
@@ -96,3 +97,4 @@ final class SystemVoiceTTS: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 }
+#endif

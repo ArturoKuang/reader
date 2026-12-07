@@ -145,8 +145,6 @@ public struct IssuedPairingToken: Equatable, Sendable {
     public var expiresAt: Date
     public var qr: String
 
-    public var pairingQR: PairingQR? { try? PairingQR.parse(qr) }
-
     public static func parse(_ data: Data) throws -> IssuedPairingToken {
         let object = try JSONSupport.jsonObject(from: data)
         guard let token = object.string("token"), let qr = object.string("qr") else {

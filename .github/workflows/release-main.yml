@@ -3,25 +3,16 @@ name: Release main
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "spec/**"
-      - "apps/mobile/**"
-      # Test-only and agent-skill paths. None of them is compiled into Reader.app.
-      - ".claude/**"
-      - ".agents/**"
-      - ".cursor/**"
-      - "testdata/**"
-      - "Tests/**"
-      - "perf/**"
-      - "App/ReaderAppTests/**"
-      - "Packages/ReaderTestSupport/**"
-      - "Packages/ReaderE2E/**"
-      - "Packages/ReaderBench/**"
-      - "Scripts/ci/**"
-      - ".github/workflows/checks.yml"
-      - ".github/workflows/formal-verify.yml"
-      - ".github/workflows/full.yml"
+    paths:
+      - "App/Reader/**"
+      - "Packages/ReaderCore/Sources/**"
+      - "Packages/ReaderSync/Sources/ReaderSync/**"
+      - "Packages/ReaderKokoro/**"
+      - "project.yml"
+      - "Scripts/package-macos.sh"
+      - "Scripts/sign-manifest.swift"
+      - "Scripts/check-release-driver.sh"
+      - ".github/workflows/release-main.yml"
   workflow_dispatch:
 
 permissions:

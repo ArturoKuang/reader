@@ -1,5 +1,11 @@
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class TTSFollowTests: XCTestCase {
     // 800pt viewport with no insets -> eye level is 0.38 * 800 = 304pt from viewport top.

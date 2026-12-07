@@ -1,7 +1,0 @@
-# Shared subflow: save the active book (⌘S) and wait for the sidecar/vault write signal.
-- pressKey:
-    key: s
-    modifiers: [cmd]
-- waitForSignal:
-    signal: reader.sidecar.saved
-    timeout: 10

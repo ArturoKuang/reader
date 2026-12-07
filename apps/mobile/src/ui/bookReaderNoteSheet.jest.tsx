@@ -5,7 +5,7 @@ import { AppState, BackHandler } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
-import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../reader/shelf";
+import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../shared/shelf";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import type { LocalShelfPatch } from "../sync/engine";
 import type { RegisterBookRequest } from "../sync/wire";
@@ -163,7 +163,7 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
 
 // null models an unpaired phone.
 let mockSyncValue: typeof mockSync | null = mockSync;
-jest.mock("../sync/SyncProvider", () => ({
+jest.mock("./sync/SyncProvider", () => ({
   useSync: () => mockSyncValue,
 }));
 

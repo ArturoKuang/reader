@@ -578,7 +578,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(try CLIOutput.parseAgy(agyStream), "Short meaning.")
         XCTAssertEqual(try CLIOutput.parseAgy("{\"status\":\"SUCCESS\",\"response\":\"Direct JSON.\"}"), "Direct JSON.")
         XCTAssertThrowsError(try CLIOutput.parseAgy("{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"response\":\"\",\"error\":\"authentication required\"}}")) { error in
-            XCTAssertTrue(AIError.displayMessage(for: error).contains("authentication required"))
+            XCTAssertTrue(AIErrorDiagnostic.displayMessage(for: error).contains("authentication required"))
         }
 
         let parsedDef = WordLookupParser.parse("```json\n{\"partOfSpeech\":\"adjective\",\"definition\":\"Narrowly focused on local concerns.\",\"inContext\":\"Describes rules that fail outside familiar settings.\"}\n```")

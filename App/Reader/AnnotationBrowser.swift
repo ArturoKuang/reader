@@ -234,7 +234,7 @@ struct AnnotationBrowser: View {
                 paste(link.url)
             }
             if session.usesVault {
-                Button("Reveal in Obsidian") { session.onRevealInObsidian?(item.id) }
+                Button("Reveal in Obsidian") { session.revealInObsidian(id: item.id) }
             }
             Button("Remove Highlight & Note") { session.deleteAnnotations(ids: [id]) }
         }
