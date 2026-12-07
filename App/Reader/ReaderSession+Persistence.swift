@@ -172,11 +172,26 @@ extension ReaderSession {
         }
     }
 
+    func setOpeningPosition(_ position: ReadingPosition) {
+        openingPosition = position
+        viewRestorePending = true
+        if let page = position.page {
+            let clamped = max(page, 1)
+            self.page = clamped
+            package.state.page = clamped
+        }
+        package.state.scrollY = position.scrollY
+    }
+
     func finishViewRestore() {
         guard viewRestorePending else { return }
         DispatchQueue.main.async { [weak self] in
             self?.viewRestorePending = false
         }
+    }
+
+    func finishViewRestoreNow() {
+        viewRestorePending = false
     }
 
     func saveViewQuietly() {
@@ -302,6 +317,7 @@ extension ReaderSession {
     }
 
     func rememberZoom(_ scale: Double, fit: FitMode) {
+        guard !viewRestorePending else { return }
         guard scale.isFinite, scale > 0.05 else { return }
         zoom = scale
         fitMode = fit
@@ -311,6 +327,7 @@ extension ReaderSession {
     }
 
     func rememberScroll(_ position: ReadingPosition) {
+        guard !viewRestorePending else { return }
         package.state.scrollY = position.scrollY
         if let page = position.page {
             package.state.page = page

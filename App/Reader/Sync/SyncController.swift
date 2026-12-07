@@ -475,8 +475,7 @@ final class SyncController: ObservableObject {
         case .pdf(let page, _) where session.isPDF:
             if page >= 1, page <= session.pageCount, abs(page - session.package.state.page) > 0 {
                 let previous = session.package.state.page
-                session.package.state.page = page
-                session.page = page
+                session.setOpeningPosition(ReadingPosition(page: page, scrollY: nil, zoom: nil))
                 session.showToast("Opened where you left off on \(deviceLabel) · Back to p. \(previous)")
             }
         case .epub(let cfi, _) where session.isEPUB:
@@ -484,8 +483,7 @@ final class SyncController: ObservableObject {
                let parsed = EPUBCFI(value: cfi),
                let spine = parsed.spineIndex {
                 let targetPage = min(max(spine + 1, 1), session.pageCount)
-                session.package.state.page = targetPage
-                session.page = targetPage
+                session.setOpeningPosition(ReadingPosition(page: targetPage, scrollY: nil, zoom: nil))
                 session.showToast("Opened where you left off on \(deviceLabel)")
             }
         case .pdf, .epub, .other:

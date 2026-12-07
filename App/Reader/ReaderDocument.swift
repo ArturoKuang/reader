@@ -93,14 +93,9 @@ final class ReaderDocument: NSDocument {
             let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint, pdfID: pdfID, epubID: epubID)
             // Where notes go while saving to the vault is off. Nothing is created until then.
             let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: support, fs: fs, digest: digest)
-            let result = OpenResult(package: SidecarPackage.empty(identity: identity), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
+            let savedView = hasState ? VaultBookSettings.load(bookFolder: coordinator.location.bookFolder, fs: fs).view : .fresh
+            let result = OpenResult(package: SidecarPackage.empty(identity: identity, state: savedView), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
             let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
-            if hasState {
-                session.package.state = VaultBookSettings.load(bookFolder: coordinator.location.bookFolder, fs: fs).view
-                session.fitMode = session.package.state.fitMode
-                session.zoom = session.package.state.zoom
-                session.page = max(session.package.state.page, 1)
-            }
             wire(session)
             coordinator.attach(session)
             let storedMarks = BookMarks.load(applicationSupport: support, fingerprint: identity.fingerprint, fs: fs)
@@ -202,9 +197,16 @@ final class ReaderDocument: NSDocument {
         guard !registeredWithSync, let session else { return }
         registeredWithSync = true
         if AppEnvironment.current.sync != .disabled {
-            Task { @MainActor in
-                SyncController.shared.register(session)
-                SyncController.shared.applyOpeningPosition(to: session)
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    SyncController.shared.register(session)
+                    SyncController.shared.applyOpeningPosition(to: session)
+                }
+            } else {
+                Task { @MainActor in
+                    SyncController.shared.register(session)
+                    SyncController.shared.applyOpeningPosition(to: session)
+                }
             }
         }
     }

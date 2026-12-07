@@ -161,7 +161,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
     }
 
     private func show(_ position: ReadingPosition?, in pane: ReadingPane) {
-        let fallback = ReadingPosition(page: pane.session.page, zoom: pane.session.zoom)
+        let fallback = ReadingPosition(page: pane.session.page, scrollY: pane.session.package.state.scrollY, zoom: pane.session.zoom)
         let target = position ?? fallback
         DispatchQueue.main.async {
             pane.controller.showInPane(target)

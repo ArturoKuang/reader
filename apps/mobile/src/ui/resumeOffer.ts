@@ -17,18 +17,36 @@ export interface ResumePlan {
 }
 
 /**
- * Local locator from before the remote resume jump.
- * An unopened PDF defaults to page 1. EPUB progress has no stored CFI, so this is null.
+ * Local locator from before a remote resume jump.
+ * An unopened PDF defaults to page 1. EPUB returns its saved CFI when available.
  */
 export function priorLocator(
   format: "pdf" | "epub",
-  saved?: { page?: number } | null,
+  saved?: { page?: number; cfi?: string; progression?: number } | null,
 ): Locator | null {
   if (format === "pdf") {
     const page = typeof saved?.page === "number" && saved.page >= 1 ? saved.page : 1;
     return { format: "pdf", page };
   }
+  if (typeof saved?.cfi === "string" && saved.cfi.length > 0) {
+    return { format: "epub", cfi: saved.cfi, progression: saved.progression };
+  }
   return null;
+}
+
+/** Local locator to restore when reopening without a remote sync jump, or null if at start. */
+export function localResumeLocator(
+  format: "pdf" | "epub",
+  saved?: { page?: number; cfi?: string; progression?: number } | null,
+): Locator | null {
+  if (format === "pdf") {
+    return typeof saved?.page === "number" && saved.page > 1
+      ? { format: "pdf", page: saved.page }
+      : null;
+  }
+  return typeof saved?.cfi === "string" && saved.cfi.length > 0
+    ? { format: "epub", cfi: saved.cfi, progression: saved.progression }
+    : null;
 }
 
 /** Button copy for undoing the auto-jump. EPUB has no page, so the label is just "Back". */
@@ -61,12 +79,23 @@ export function resumeLocator(offer: ResumeOffer | null | undefined): Locator | 
 }
 
 /**
- * Auto-jump to the remote locator, but point the toast action at the prior
- * local locator so "Back to p. N" can undo the jump.
+ * Auto-jump to the remote locator (pointing the toast action at the prior local locator),
+ * or restore the local saved locator when no remote jump is offered.
  */
 export function applyResume(offer: ResumeOffer | null | undefined, prior: Locator | null): ResumePlan {
+  const remote = resumeLocator(offer);
+  if (remote) {
+    return {
+      jump: remote,
+      toast: toastFromOffer(offer, prior),
+    };
+  }
+  const local =
+    prior && (prior.format === "epub" || (prior.format === "pdf" && prior.page > 1))
+      ? prior
+      : null;
   return {
-    jump: resumeLocator(offer),
-    toast: toastFromOffer(offer, prior),
+    jump: local,
+    toast: null,
   };
 }

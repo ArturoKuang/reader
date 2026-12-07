@@ -140,6 +140,8 @@ final class ReaderSession: ObservableObject {
     weak var undoManager: UndoManager?
     /// True when `state.json` already existed. A first open fits the page width.
     let hasSavedViewState: Bool
+    /// Saved (or synced) opening reading position to restore before normal scroll saves begin.
+    var openingPosition: ReadingPosition?
     /// Stays true until the saved page and window frame have been applied, so layout cannot overwrite them.
     var viewRestorePending: Bool
     var navigation = NavigationHistory()
@@ -205,8 +207,11 @@ final class ReaderSession: ObservableObject {
         self.offerMoveTo = open.offerMoveTo
         self.needsReanchor = open.needsReanchor
         self.hasSavedViewState = open.hasSavedViewState
-        self.viewRestorePending = open.hasSavedViewState
         let state = open.package.state
+        self.openingPosition = open.hasSavedViewState
+            ? ReadingPosition(page: max(state.page, 1), scrollY: state.scrollY, zoom: nil)
+            : nil
+        self.viewRestorePending = open.hasSavedViewState
         self.sidebar = state.sidebar
         self.panelVisible = state.panelVisible
         self.panelTab = state.panelTab

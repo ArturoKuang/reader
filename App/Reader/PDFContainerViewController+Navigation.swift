@@ -112,37 +112,51 @@ extension PDFContainerViewController {
 
     // MARK: - Reveal, Deep Links, and Position
 
-    func restorePositionOnce() {
+    func cancelPendingOpeningRestore() {
+        pendingOpeningRestore = nil
+        didRestorePosition = true
+        session.finishViewRestoreNow()
+    }
+
+    func applyOpeningPositionIfNeeded() {
         if let pending = session.pendingMarkReveal {
             guard pdfView.bounds.width > 160, pdfView.document != nil else { return }
             session.pendingMarkReveal = nil
+            pendingOpeningRestore = nil
             didRestorePosition = true
-            reveal(pending)
+            applyReveal(pending, userInitiated: false)
             pinPageFromMark(pending)
-            session.finishViewRestore()
             return
         }
         guard publishesPosition else {
             didRestorePosition = true
             return
         }
-        guard !didRestorePosition else { return }
         guard pdfView.bounds.width > 160, pdfView.document != nil else { return }
-        didRestorePosition = true
         if session.pendingReaderLink != nil {
+            pendingOpeningRestore = nil
+            didRestorePosition = true
             applyPendingLinkNow()
-            session.finishViewRestore()
             return
         }
-        if session.hasSavedViewState {
-            let state = session.package.state
-            reveal(ReadingPosition(page: state.page, scrollY: state.scrollY, zoom: nil))
+        if let stickJump {
+            pendingOpeningRestore = nil
+            didRestorePosition = true
+            showJump(stickJump, flash: false)
+            return
         }
-        session.finishViewRestore()
+        if let opening = pendingOpeningRestore {
+            didRestorePosition = true
+            applyReveal(opening, userInitiated: false)
+            return
+        }
+        if !didRestorePosition {
+            didRestorePosition = true
+        }
     }
 
     func capturePositionForSave() {
-        guard publishesPosition else { return }
+        guard publishesPosition, didFinishOpeningLayout || !session.viewRestorePending else { return }
         session.rememberScroll(currentPosition())
     }
 
@@ -157,17 +171,20 @@ extension PDFContainerViewController {
     }
 
     func nextPage() {
+        cancelPendingOpeningRestore()
         noteUserNavigation()
         pdfView.goToNextPage(nil)
     }
 
     func previousPage() {
+        cancelPendingOpeningRestore()
         noteUserNavigation()
         pdfView.goToPreviousPage(nil)
     }
 
     func goBack() -> Bool {
         guard pdfView.canGoBack else { return false }
+        cancelPendingOpeningRestore()
         noteUserNavigation()
         pdfView.goBack(pdfView)
         return true
@@ -175,6 +192,7 @@ extension PDFContainerViewController {
 
     func goForward() -> Bool {
         guard pdfView.canGoForward else { return false }
+        cancelPendingOpeningRestore()
         noteUserNavigation()
         pdfView.goForward(pdfView)
         return true
@@ -224,9 +242,10 @@ extension PDFContainerViewController {
         guard let page = position.page else { return }
         let number = max(page, 1)
         pinnedRevealPage = number
+        let section = position.section ?? session.outline.outlineTitle(atPage: number) ?? session.sectionTitle
         if publishesPosition {
             let count = pdfView.document?.pageCount ?? session.pageCount
-            session.updatePage(number, count: max(count, 1), section: position.section ?? session.sectionTitle)
+            session.updatePage(number, count: max(count, 1), section: section)
         }
         refreshPaneTitle()
         // Hold through PDFKit's follow-up pageChanged, then allow normal updates.
@@ -235,7 +254,7 @@ extension PDFContainerViewController {
             if self.pinnedRevealPage == number {
                 if self.publishesPosition {
                     let count = self.pdfView.document?.pageCount ?? self.session.pageCount
-                    self.session.updatePage(number, count: max(count, 1), section: position.section ?? self.session.sectionTitle)
+                    self.session.updatePage(number, count: max(count, 1), section: section)
                     self.refreshPaneTitle()
                 }
                 self.pinnedRevealPage = nil
@@ -244,10 +263,17 @@ extension PDFContainerViewController {
     }
 
     func reveal(_ position: ReadingPosition) {
+        cancelPendingOpeningRestore()
+        applyReveal(position, userInitiated: true)
+    }
+
+    func applyReveal(_ position: ReadingPosition, userInitiated: Bool) {
         guard let document = pdfView.document else { return }
         let index = min(max((position.page ?? 1) - 1, 0), max(document.pageCount - 1, 0))
         guard let page = document.page(at: index) else { return }
-        noteUserNavigation()
+        if userInitiated {
+            noteUserNavigation()
+        }
         if let zoom = position.zoom {
             pdfView.autoScales = false
             pdfView.scaleFactor = zoom
@@ -307,6 +333,7 @@ extension PDFContainerViewController {
 
     func applyPendingLinkNow() {
         guard !applyingJump, let link = session.pendingReaderLink else { return }
+        pendingOpeningRestore = nil
         guard let jump = PDFJumpResolver.resolve(link: link, highlights: session.highlights, notes: session.notes) else {
             session.pendingReaderLink = nil
             return
@@ -333,7 +360,7 @@ extension PDFContainerViewController {
             pdfView.setCurrentSelection(selection, animate: false)
             if flash { flashRect(selection.bounds(for: page), on: page) }
         } else {
-            reveal(ReadingPosition(page: document.index(for: page) + 1, scrollY: jump.scrollY, pdfY: jump.pdfY))
+            applyReveal(ReadingPosition(page: document.index(for: page) + 1, scrollY: jump.scrollY, pdfY: jump.pdfY), userInitiated: false)
         }
         let number = document.index(for: page) + 1
         session.updatePage(number, count: document.pageCount, section: session.outline.outlineTitle(atPage: number))

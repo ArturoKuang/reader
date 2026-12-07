@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
+import { parseProgress, serializeProgress } from "../library/progress";
 import { POSITION_TOAST_MS } from "../sync/status";
-import { applyResume, priorLocator, resumeLocator, toastFromOffer } from "./resumeOffer";
+import { applyResume, localResumeLocator, priorLocator, resumeLocator, toastFromOffer } from "./resumeOffer";
 import type { ResumeOffer } from "../sync/engine";
 
 function offer(partial: Partial<ResumeOffer> & Pick<ResumeOffer, "locator" | "toast" | "toastLead" | "toastAction">): ResumeOffer {
@@ -74,5 +75,27 @@ describe("cross-device position toast", () => {
     expect(applyResume(hidden, { format: "pdf", page: 1 }).toast).toBeNull();
     expect(applyResume(hidden, { format: "pdf", page: 1 }).jump).toEqual({ format: "pdf", page: 40 });
     expect(resumeLocator(hidden)).toEqual({ format: "pdf", page: 40 });
+  });
+
+  it("restores saved local PDF page when reopening without a remote offer", () => {
+    const prior = priorLocator("pdf", { page: 7 });
+    const planned = applyResume(null, prior);
+    expect(planned.jump).toEqual({ format: "pdf", page: 7 });
+    expect(planned.toast).toBeNull();
+    expect(localResumeLocator("pdf", { page: 7 })).toEqual({ format: "pdf", page: 7 });
+    expect(applyResume(null, priorLocator("pdf", { page: 1 }))).toEqual({ jump: null, toast: null });
+    expect(applyResume(null, priorLocator("pdf", null))).toEqual({ jump: null, toast: null });
+  });
+
+  it("restores saved local EPUB CFI when reopening without a remote offer", () => {
+    const cfi = "epubcfi(/6/8!/4/2/1:0)";
+    const raw = serializeProgress({ chapterKey: "/6/8", cfi, progression: 0.42, updatedAt: 100 });
+    const parsed = parseProgress(raw);
+    expect(parsed?.cfi).toBe(cfi);
+    const prior = priorLocator("epub", parsed);
+    expect(prior).toEqual({ format: "epub", cfi, progression: 0.42 });
+    const planned = applyResume(null, prior);
+    expect(planned.jump).toEqual({ format: "epub", cfi, progression: 0.42 });
+    expect(planned.toast).toBeNull();
   });
 });

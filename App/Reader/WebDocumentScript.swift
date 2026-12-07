@@ -15,6 +15,8 @@ enum WebDocumentScript {
         let themeLiteral = WebHTMLBuilder.javaScriptString(theme)
         return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + WebMermaidScript.source + "\n" + """
         window.__readerTTSComputedVisibility = \(computedVisibility);
+        const allSections = () => [...document.querySelectorAll("section[id^='spine-'], section[data-tts-section]")];
+        const sectionIndexOf = el => Number(el.dataset.index ?? el.dataset.ttsSection ?? 0);
         const sections = [...document.querySelectorAll("section[id^='spine-']")];
         if (sections.length) {
           const observer = new IntersectionObserver(entries => {
@@ -26,22 +28,45 @@ enum WebDocumentScript {
           sections.forEach(section => observer.observe(section));
         }
         let reportScroll = () => {
-          const sections = [...document.querySelectorAll("section[id^='spine-']")];
+          const items = allSections();
           const y = window.scrollY || 0;
-          let index = 0;
+          let index = items.length ? sectionIndexOf(items[0]) : 0;
           let scrollY = 0;
-          for (const section of sections) {
-            const top = section.offsetTop;
-            const height = section.offsetHeight || 1;
-            if (y + 8 >= top && y < top + height) {
-              index = Number(section.dataset.index || 0);
-              scrollY = Math.min(1, Math.max(0, (y - top) / height));
-              break;
+          if (items.length) {
+            let current = items[0];
+            for (const section of items) {
+              if (section.offsetTop <= y + 8) current = section;
+              else break;
             }
+            index = sectionIndexOf(current);
+            const height = Math.max(current.offsetHeight || 0, 1);
+            scrollY = Math.min(1, Math.max(0, (y - current.offsetTop) / height));
+          } else {
+            const maxScroll = Math.max(document.documentElement.scrollHeight - window.innerHeight, 1);
+            scrollY = Math.min(1, Math.max(0, y / maxScroll));
           }
           if (window.webkit && window.webkit.messageHandlers.reader) {
             window.webkit.messageHandlers.reader.postMessage({kind: "scroll", index, scrollY});
           }
+        };
+        window.readerRestoreScroll = function(index, fraction) {
+          const frac = (typeof fraction === "number" && Number.isFinite(fraction)) ? Math.min(1, Math.max(0, fraction)) : 0;
+          const apply = () => {
+            const el = document.querySelector('section[data-index="' + index + '"], section[data-tts-section="' + index + '"]');
+            if (el) {
+              const top = (index === 0 && frac <= 0.0005 && document.getElementById("reader-md-article"))
+                ? 0
+                : Math.max(0, el.offsetTop + (el.offsetHeight || 0) * frac);
+              window.scrollTo({ top, left: 0, behavior: "auto" });
+              return true;
+            }
+            const total = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight, 1);
+            window.scrollTo({ top: Math.max(0, total * frac), left: 0, behavior: "auto" });
+            return false;
+          };
+          const ok = apply();
+          requestAnimationFrame(apply);
+          return ok;
         };
         let sectionTick = false;
         window.addEventListener("scroll", () => {

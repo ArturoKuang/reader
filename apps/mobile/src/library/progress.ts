@@ -5,6 +5,7 @@ export interface BookProgress {
   pageCount?: number;
   progression?: number;
   chapterKey?: string;
+  cfi?: string;
   updatedAt: number;
 }
 
@@ -22,6 +23,7 @@ export function parseProgress(raw: string | null): BookProgress | null {
     if (typeof value.pageCount === "number") progress.pageCount = value.pageCount;
     if (typeof value.progression === "number") progress.progression = value.progression;
     if (typeof value.chapterKey === "string") progress.chapterKey = value.chapterKey;
+    if (typeof value.cfi === "string") progress.cfi = value.cfi;
     return progress;
   } catch {
     return null;
