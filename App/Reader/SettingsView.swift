@@ -71,7 +71,7 @@ struct SettingsView: View {
             PhoneSettingsView()
                 .tabItem { Text("Phone") }
                 .accessibilityIdentifier(AccessibilityID.settingsPhoneTab)
-            ShortcutList()
+            ShortcutsView(embedded: true)
                 .tabItem { Text("Shortcuts") }
                 .accessibilityIdentifier(AccessibilityID.settingsShortcutsTab)
         }
@@ -268,22 +268,5 @@ private struct VaultBookRow: View {
             }
         }
         return nil
-    }
-}
-
-struct ShortcutList: View {
-    @State private var rows: [ShortcutRow] = []
-
-    var body: some View {
-        List(rows) { row in
-            HStack {
-                Text(row.title)
-                Spacer()
-                Text(row.keys).foregroundStyle(.secondary)
-            }
-        }
-        .onAppear {
-            if rows.isEmpty { rows = ShortcutCatalog.current() }
-        }
     }
 }

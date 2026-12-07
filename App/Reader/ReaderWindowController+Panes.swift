@@ -35,7 +35,8 @@ extension ReaderWindowController: ReaderSessionPresenting {
     }
 
     @objc func splitSideBySide(_ sender: Any?) { splitPane(sideBySide: true) }
-    @objc func splitStacked(_ sender: Any?) { splitPane(sideBySide: false) }
+    @objc func splitHorizontally(_ sender: Any?) { splitPane(sideBySide: false) }
+    @objc func splitStacked(_ sender: Any?) { splitHorizontally(sender) }
     @objc func focusNextPane(_ sender: Any?) { focusRelativePane(backward: false) }
     @objc func focusPreviousPane(_ sender: Any?) { focusRelativePane(backward: true) }
 
@@ -77,11 +78,10 @@ extension ReaderWindowController: ReaderSessionPresenting {
     func splitPane(sideBySide: Bool) {
         guard readingPanes.indices.contains(paneHost.activeIndex) else { return }
         let current = readingPanes[paneHost.activeIndex]
-        let wide = (window?.frame.width ?? 1000) >= 900
         let pane = Self.makePane(session: current.session, document: current.document, publishes: false)
         readingPanes.append(pane)
         watchReadAloudContent(of: pane)
-        paneHost.addPane(pane.viewController, sideBySide: sideBySide && wide)
+        paneHost.addPane(pane.viewController, sideBySide: sideBySide, windowWidth: window?.frame.width)
         if let pdf = pane.pdf, let active = current.pdf {
             let position = active.currentPosition()
             DispatchQueue.main.async { [weak pdf] in
@@ -156,8 +156,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
         let pane = Self.makePane(session: book, document: document, publishes: false)
         readingPanes.append(pane)
         watchReadAloudContent(of: pane)
-        let wide = (window?.frame.width ?? 1000) >= 900
-        paneHost.addPane(pane.viewController, sideBySide: wide)
+        paneHost.addPane(pane.viewController, sideBySide: true, windowWidth: window?.frame.width)
         show(position, in: pane)
     }
 
@@ -242,12 +241,17 @@ extension ReaderWindowController: ReaderSessionPresenting {
     }
 
     func handlePaneChord(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if event.keyCode == 48, flags.contains(.control), !flags.contains(.command) {
-            focusRelativePane(backward: flags.contains(.shift))
+        if AppShortcuts.matches(.focusNextPane, event: event) {
+            focusRelativePane(backward: false)
             paneChord = false
             return true
         }
+        if AppShortcuts.matches(.focusPreviousPane, event: event) {
+            focusRelativePane(backward: true)
+            paneChord = false
+            return true
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let key = event.charactersIgnoringModifiers ?? ""
         if flags.contains(.control), !flags.contains(.command), key.lowercased() == "w" {
             paneChord = true

@@ -293,11 +293,11 @@ private final class SelectionChrome: NSView {
         }
         views.append(DividerLine(frame: NSRect(x: 0, y: 0, width: size.divider, height: 24)))
         let actions: [(String, String, String, String, Selector)] = [
-            ("note.text", "Note", "Add Note (⇧⌘N)", AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
-            ("character.book.closed", "Look Up", "Look Up Word (⌃⌘D)", AccessibilityID.selectionLookupButton, #selector(SelectionBarController.lookUpClicked(_:))),
-            ("text.bubble", "Ask AI", "Ask AI about Selection (⌘K)", AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
-            ("speaker.wave.2", "Listen", "Read from Here (⌥⌘R)", AccessibilityID.selectionListenButton, #selector(SelectionBarController.listenClicked(_:))),
-            ("doc.on.doc", "Copy", "Copy Selection (⌘C)", AccessibilityID.selectionCopyButton, #selector(SelectionBarController.copyClicked(_:))),
+            ("note.text", "Note", AppShortcuts.tooltip("Add Note", for: .addNote), AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
+            ("character.book.closed", "Look Up", AppShortcuts.tooltip("Look Up Word", for: .lookUp), AccessibilityID.selectionLookupButton, #selector(SelectionBarController.lookUpClicked(_:))),
+            ("text.bubble", "Ask AI", AppShortcuts.tooltip("Ask AI about Selection", for: .askAI), AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
+            ("speaker.wave.2", "Listen", AppShortcuts.tooltip("Read from Here", for: .readAloud), AccessibilityID.selectionListenButton, #selector(SelectionBarController.listenClicked(_:))),
+            ("doc.on.doc", "Copy", AppShortcuts.tooltip("Copy Selection", for: .copy), AccessibilityID.selectionCopyButton, #selector(SelectionBarController.copyClicked(_:))),
         ]
         for action in actions {
             let button = BarButton(symbol: action.0, title: action.1, showsTitle: size.showsTitles, iconWidth: size.iconButton)

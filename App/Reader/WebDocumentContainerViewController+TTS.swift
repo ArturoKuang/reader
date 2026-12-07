@@ -26,8 +26,8 @@ final class ReaderWebView: WKWebView {
         let point = convert(event.locationInWindow, from: nil)
         contextPoint = CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y)
         menu.items.filter { $0.title == Self.readAloudTitle }.forEach { menu.removeItem($0) }
-        let item = NSMenuItem(title: Self.readAloudTitle, action: #selector(readAloudFromHere(_:)), keyEquivalent: "r")
-        item.keyEquivalentModifierMask = [.command, .option]
+        let item = NSMenuItem(title: Self.readAloudTitle, action: #selector(readAloudFromHere(_:)), keyEquivalent: "")
+        AppShortcuts.apply(.readAloud, to: item)
         item.target = self
         if let id = contextHighlightID, session?.annotation(matching: id) != nil {
             // The same menu as a PDF highlight, with reading aloud below it.

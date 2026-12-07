@@ -101,7 +101,7 @@ struct WordList: View {
 
             if rows.isEmpty {
                 if query.isEmpty && filter == .all {
-                    ContentUnavailableView("No words yet", systemImage: "character.book.closed", description: Text("Select a word and click Look Up or press ⌃⌘D. Its definition and context appear here."))
+                    ContentUnavailableView("No words yet", systemImage: "character.book.closed", description: Text("Select a word and click Look Up or press \(AppShortcuts.display(.lookUp)). Its definition and context appear here."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ContentUnavailableView.search(text: query)

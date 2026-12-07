@@ -301,127 +301,133 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("About Reader", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             checkUpdatesItem,
             separator(),
-            item("Settings…", #selector(showSettings(_:)), ",", .command),
+            shortcut(.settings, #selector(showSettings(_:))),
             separator(),
-            item("Hide Reader", #selector(NSApplication.hide(_:)), "h", .command),
-            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            shortcut(.hideReader, #selector(NSApplication.hide(_:))),
+            shortcut(.hideOthers, #selector(NSApplication.hideOtherApplications(_:))),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
             separator(),
-            item("Quit Reader", #selector(NSApplication.terminate(_:)), "q", .command),
+            shortcut(.quitReader, #selector(NSApplication.terminate(_:))),
         ]))
         main.addItem(menu("File", items: [
-            item("Open…", #selector(openDocument(_:)), "o", .command),
+            shortcut(.openDocument, #selector(openDocument(_:))),
             item("Open in Other Pane…", #selector(ReaderWindowController.openInOtherPane(_:))),
             item("Link to Vault Book Folder…", #selector(ReaderWindowController.linkVaultFolder(_:))),
             separator(),
-            item("Export All Words…", #selector(exportAllWords(_:)), "e", [.command, .shift]),
-            item("Export Notes as Markdown…", #selector(ReaderWindowController.exportNotes(_:)), "e", [.command, .shift, .option]),
+            shortcut(.exportAllWords, #selector(exportAllWords(_:))),
+            shortcut(.exportNotes, #selector(ReaderWindowController.exportNotes(_:))),
             separator(),
-            item("Close", #selector(ReaderWindowController.closePaneOrWindow(_:)), "w", .command),
-            item("Save", #selector(NSDocument.save(_:)), "s", .command),
+            shortcut(.closePaneOrWindow, title: "Close", #selector(ReaderWindowController.closePaneOrWindow(_:))),
+            shortcut(.saveDocument, #selector(NSDocument.save(_:))),
         ]))
-        // Recent menu: the line above is awkward if submenu returns nil. Fix below after construction.
         main.addItem(menu("Edit", items: [
-            item("Undo", Selector(("undo:")), "z", .command),
-            item("Redo", Selector(("redo:")), "Z", .command),
+            shortcut(.undo, Selector(("undo:"))),
+            shortcut(.redo, Selector(("redo:"))),
             separator(),
-            item("Cut", #selector(NSText.cut(_:)), "x", .command),
-            item("Copy", #selector(NSText.copy(_:)), "c", .command),
-            item("Copy with Citation", #selector(ReaderWindowController.copyCitation(_:)), "c", [.command, .shift]),
+            shortcut(.cut, #selector(NSText.cut(_:))),
+            shortcut(.copy, #selector(NSText.copy(_:))),
+            shortcut(.copyCitation, #selector(ReaderWindowController.copyCitation(_:))),
             item("Copy All Notes as Markdown", #selector(ReaderWindowController.copyAllNotes(_:))),
-            item("Paste", #selector(NSText.paste(_:)), "v", .command),
-            item("Select All", #selector(ReaderWindowController.selectAll(_:)), "a", .command),
-            item("Delete", #selector(ReaderWindowController.delete(_:)), "\u{8}", .command),
+            shortcut(.paste, #selector(NSText.paste(_:))),
+            shortcut(.selectAll, #selector(ReaderWindowController.selectAll(_:))),
+            shortcut(.delete, #selector(ReaderWindowController.delete(_:))),
             separator(),
-            item("Find…", #selector(ReaderWindowController.find(_:)), "f", .command),
-            item("Find Next", #selector(ReaderWindowController.findNext(_:)), "g", .command),
-            item("Find Previous", #selector(ReaderWindowController.findPrevious(_:)), "g", [.command, .shift]),
+            shortcut(.find, #selector(ReaderWindowController.find(_:))),
+            shortcut(.findNext, #selector(ReaderWindowController.findNext(_:))),
+            shortcut(.findPrevious, #selector(ReaderWindowController.findPrevious(_:))),
         ]))
-        main.addItem(menu("View", items: [
-            item("Hide Sidebar", #selector(ReaderWindowController.hideSidebar(_:)), "1", [.command, .option]),
-            item("Thumbnails", #selector(ReaderWindowController.showThumbnails(_:)), "2", [.command, .option]),
-            item("Table of Contents", #selector(ReaderWindowController.showContents(_:)), "3", [.command, .option]),
-            item("Highlights and Notes", #selector(ReaderWindowController.showHighlightsAndNotes(_:)), "4", [.command, .option]),
-            item("Bookmarks", #selector(ReaderWindowController.showBookmarks(_:)), "5", [.command, .option]),
-            item("Marks", #selector(ReaderWindowController.showMarks(_:)), "7", [.command, .option]),
-            item("Contact Sheet", #selector(ReaderWindowController.showContactSheet(_:)), "6", [.command, .option]),
+        var viewItems: [NSMenuItem] = [
+            shortcut(.hideSidebar, #selector(ReaderWindowController.hideSidebar(_:))),
+            shortcut(.showThumbnails, #selector(ReaderWindowController.showThumbnails(_:))),
+            shortcut(.showContents, #selector(ReaderWindowController.showContents(_:))),
+            shortcut(.showHighlightsAndNotes, #selector(ReaderWindowController.showHighlightsAndNotes(_:))),
+            shortcut(.showBookmarks, #selector(ReaderWindowController.showBookmarks(_:))),
+            shortcut(.showContactSheet, #selector(ReaderWindowController.showContactSheet(_:))),
+            shortcut(.showMarks, #selector(ReaderWindowController.showMarks(_:))),
             separator(),
-            item("Continuous Scroll", #selector(ReaderWindowController.toggleContinuous(_:)), "1", .command),
-            item("Single Page", #selector(ReaderWindowController.singlePage(_:)), "2", .command),
-            item("Two Pages", #selector(ReaderWindowController.twoPages(_:)), "3", .command),
+            shortcut(.continuousScroll, #selector(ReaderWindowController.toggleContinuous(_:))),
+            shortcut(.singlePage, #selector(ReaderWindowController.singlePage(_:))),
+            shortcut(.twoPages, #selector(ReaderWindowController.twoPages(_:))),
             separator(),
-            item("Actual Size", #selector(ReaderWindowController.actualSize(_:)), "0", .command),
-            item("Zoom to Fit", #selector(ReaderWindowController.zoomToFit(_:)), "9", .command),
-            item("Fit Width", #selector(ReaderWindowController.fitWidth(_:)), "8", .command),
-            item("Zoom In", #selector(ReaderWindowController.zoomIn(_:)), "+", .command),
-            item("Zoom Out", #selector(ReaderWindowController.zoomOut(_:)), "-", .command),
-            item("Zoom to Selection", #selector(ReaderWindowController.zoomToSelection(_:)), "*", .command),
+            shortcut(.actualSize, #selector(ReaderWindowController.actualSize(_:))),
+            shortcut(.zoomToFit, #selector(ReaderWindowController.zoomToFit(_:))),
+            shortcut(.fitWidth, #selector(ReaderWindowController.fitWidth(_:))),
+            shortcut(.zoomIn, #selector(ReaderWindowController.zoomIn(_:))),
+        ]
+        viewItems.append(contentsOf: AppShortcuts.aliasMenuItems(for: .zoomIn, action: #selector(ReaderWindowController.zoomIn(_:))))
+        viewItems.append(contentsOf: [
+            shortcut(.zoomOut, #selector(ReaderWindowController.zoomOut(_:))),
+            shortcut(.zoomToSelection, #selector(ReaderWindowController.zoomToSelection(_:))),
             separator(),
-            item("Split Side by Side", #selector(ReaderWindowController.splitSideBySide(_:)), "\\", .command),
-            item("Split Stacked", #selector(ReaderWindowController.splitStacked(_:))),
-            item("Focus Next Pane", #selector(ReaderWindowController.focusNextPane(_:)), "\t", .control),
-            item("Focus Previous Pane", #selector(ReaderWindowController.focusPreviousPane(_:)), "\t", [.control, .shift]),
+            shortcut(.splitSideBySide, #selector(ReaderWindowController.splitSideBySide(_:))),
+            shortcut(.splitHorizontally, #selector(ReaderWindowController.splitHorizontally(_:))),
+            shortcut(.focusNextPane, #selector(ReaderWindowController.focusNextPane(_:))),
+            shortcut(.focusPreviousPane, #selector(ReaderWindowController.focusPreviousPane(_:))),
             separator(),
-            item("Rotate Left", #selector(ReaderWindowController.rotateLeft(_:)), "l", .command),
-            item("Rotate Right", #selector(ReaderWindowController.rotateRight(_:)), "r", .command),
+            shortcut(.rotateLeft, #selector(ReaderWindowController.rotateLeft(_:))),
+            shortcut(.rotateRight, #selector(ReaderWindowController.rotateRight(_:))),
             separator(),
-            item("Show Inspector", #selector(ReaderWindowController.togglePanel(_:)), "i", .command),
-            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
-            item("Slideshow", #selector(ReaderWindowController.slideshow(_:)), "f", [.command, .shift]),
+            shortcut(.toggleInspector, #selector(ReaderWindowController.togglePanel(_:))),
+            shortcut(.toggleFullScreen, #selector(NSWindow.toggleFullScreen(_:))),
+            shortcut(.slideshow, #selector(ReaderWindowController.slideshow(_:))),
             separator(),
-            item("Notes", #selector(ReaderWindowController.showNotesTab(_:)), "1", .control),
-            item("Words", #selector(ReaderWindowController.showWordsTab(_:)), "2", .control),
-            item("Ask AI", #selector(ReaderWindowController.showAskTab(_:)), "3", .control),
-            item("Ask AI", #selector(ReaderWindowController.showAskTab(_:)), "4", .control),
-            item("Show Notes in Margin", #selector(ReaderWindowController.showMarginNotes(_:)), "e", [.command, .option]),
-        ]))
+            shortcut(.showNotesTab, title: "Notes", #selector(ReaderWindowController.showNotesTab(_:))),
+            shortcut(.showWordsTab, title: "Words", #selector(ReaderWindowController.showWordsTab(_:))),
+            shortcut(.showAskTab, title: "Ask AI", #selector(ReaderWindowController.showAskTab(_:))),
+        ])
+        viewItems.append(contentsOf: AppShortcuts.aliasMenuItems(for: .showAskTab, title: "Ask AI", action: #selector(ReaderWindowController.showAskTab(_:))))
+        viewItems.append(shortcut(.showMarginNotes, #selector(ReaderWindowController.showMarginNotes(_:))))
+        main.addItem(menu("View", items: viewItems))
         main.addItem(menu("Go", items: [
-            item("Back", #selector(ReaderWindowController.goBack(_:)), "[", .command),
-            item("Forward", #selector(ReaderWindowController.goForward(_:)), "]", .command),
+            shortcut(.goBack, #selector(ReaderWindowController.goBack(_:))),
+            shortcut(.goForward, #selector(ReaderWindowController.goForward(_:))),
             separator(),
-            item("Go to Page…", #selector(ReaderWindowController.goToPage(_:)), "g", [.command, .option]),
-            item("Next Page", #selector(ReaderWindowController.nextPage(_:)), Self.arrow(Int(NSDownArrowFunctionKey)), [.command, .option]),
-            item("Previous Page", #selector(ReaderWindowController.previousPage(_:)), Self.arrow(Int(NSUpArrowFunctionKey)), [.command, .option]),
-            item("Next Chapter", #selector(ReaderWindowController.nextChapter(_:)), Self.arrow(Int(NSRightArrowFunctionKey)), [.command, .option]),
-            item("Previous Chapter", #selector(ReaderWindowController.previousChapter(_:)), Self.arrow(Int(NSLeftArrowFunctionKey)), [.command, .option]),
+            shortcut(.goToPage, #selector(ReaderWindowController.goToPage(_:))),
+            shortcut(.nextPage, #selector(ReaderWindowController.nextPage(_:))),
+            shortcut(.previousPage, #selector(ReaderWindowController.previousPage(_:))),
+            shortcut(.nextChapter, #selector(ReaderWindowController.nextChapter(_:))),
+            shortcut(.previousChapter, #selector(ReaderWindowController.previousChapter(_:))),
         ]))
-        main.addItem(menu("Tools", items: [
-            item("Highlight Yellow", #selector(ReaderWindowController.highlight1(_:)), "1", [.command, .control]),
-            item("Highlight Green", #selector(ReaderWindowController.highlight2(_:)), "2", [.command, .control]),
-            item("Highlight Blue", #selector(ReaderWindowController.highlight3(_:)), "3", [.command, .control]),
-            item("Highlight Pink", #selector(ReaderWindowController.highlight4(_:)), "4", [.command, .control]),
-            item("Highlight Purple", #selector(ReaderWindowController.highlight5(_:)), "5", [.command, .control]),
-            item("Highlight Orange", #selector(ReaderWindowController.highlight6(_:)), "6", [.command, .control]),
-            item("Highlight with Last Color", #selector(ReaderWindowController.highlightLast(_:)), "h", [.command, .control]),
+        var toolItems: [NSMenuItem] = [
+            shortcut(.highlight1, #selector(ReaderWindowController.highlight1(_:))),
+            shortcut(.highlight2, #selector(ReaderWindowController.highlight2(_:))),
+            shortcut(.highlight3, #selector(ReaderWindowController.highlight3(_:))),
+            shortcut(.highlight4, #selector(ReaderWindowController.highlight4(_:))),
+            shortcut(.highlight5, #selector(ReaderWindowController.highlight5(_:))),
+            shortcut(.highlight6, #selector(ReaderWindowController.highlight6(_:))),
+            shortcut(.highlightLast, #selector(ReaderWindowController.highlightLast(_:))),
             separator(),
-            item("Add Note", #selector(ReaderWindowController.addNote(_:)), "n", [.command, .shift]),
-            item("Add Note", #selector(ReaderWindowController.addNote(_:)), "n", [.command, .control]),
-            item("Look Up", #selector(ReaderWindowController.lookUp(_:)), "d", [.command, .control]),
-            item("Ask AI…", #selector(ReaderWindowController.askAI(_:)), "k", .command),
+            shortcut(.addNote, #selector(ReaderWindowController.addNote(_:))),
+        ]
+        toolItems.append(contentsOf: AppShortcuts.aliasMenuItems(for: .addNote, action: #selector(ReaderWindowController.addNote(_:))))
+        toolItems.append(contentsOf: [
+            shortcut(.lookUp, #selector(ReaderWindowController.lookUp(_:))),
+            shortcut(.askAI, #selector(ReaderWindowController.askAI(_:))),
             item("Explain Simply", #selector(ReaderWindowController.explainSimply(_:))),
             item("Summarize Section", #selector(ReaderWindowController.summarizeSection(_:))),
             separator(),
-            item("Read Aloud", #selector(ReaderWindowController.toggleReadAloud(_:)), "r", [.command, .option]),
+            shortcut(.readAloud, #selector(ReaderWindowController.toggleReadAloud(_:))),
             item("Read Aloud from Selection", #selector(ReaderWindowController.readAloudFromSelection(_:))),
             item("Use Audiobook When Available", #selector(ReaderWindowController.togglePreferAudiobook(_:))),
             separator(),
-            item("Bookmark This Page", #selector(ReaderWindowController.bookmarkPage(_:)), "d", .command),
+            shortcut(.bookmarkPage, #selector(ReaderWindowController.bookmarkPage(_:))),
             item("Reveal in Obsidian", #selector(ReaderWindowController.revealInObsidian(_:))),
             item("Reveal Vocabulary in Obsidian", #selector(ReaderWindowController.revealVocabulary(_:))),
             item("Open Vault Folder", #selector(ReaderWindowController.openVaultFolder(_:))),
             item("Pause Saving to Vault", #selector(ReaderWindowController.pauseVault(_:))),
             item("Vault Settings…", #selector(ReaderWindowController.showVaultSettings(_:))),
-            item("Words", #selector(showWords(_:)), "w", [.command, .shift]),
-        ]))
+            shortcut(.showWordsWindow, title: "Words", #selector(showWords(_:))),
+        ])
+        main.addItem(menu("Tools", items: toolItems))
         main.addItem(menu("Window", items: [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", .command),
+            shortcut(.minimizeWindow, #selector(NSWindow.performMiniaturize(_:))),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
             separator(),
-            item("Welcome to Reader", #selector(showWelcome(_:)), "1", [.command, .shift]),
+            shortcut(.showWelcome, #selector(showWelcome(_:))),
         ]))
         main.addItem(menu("Help", items: [
-            item("Keyboard Shortcuts", #selector(showShortcuts(_:)), "?", .command),
+            shortcut(.showShortcuts, #selector(showShortcuts(_:))),
         ]))
         if let view = main.item(withTitle: "View")?.submenu {
             let appearance = NSMenu(title: "Appearance")
@@ -446,8 +452,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             appearanceItem.submenu = appearance
             view.addItem(appearanceItem)
         }
-        hideShortcutAlias(in: main.item(withTitle: "View")?.submenu, title: "Ask AI", key: "4")
-        hideShortcutAlias(in: main.item(withTitle: "Tools")?.submenu, title: "Add Note", key: "n", modifiers: [.command, .control])
         if let file = main.item(withTitle: "File")?.submenu {
             let recent = NSMenu(title: "Open Recent")
             recent.addItem(item("Clear Menu", #selector(NSDocumentController.clearRecentDocuments(_:))))
@@ -458,17 +462,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = main
         NSApp.windowsMenu = main.item(withTitle: "Window")?.submenu
         NSApp.helpMenu = main.item(withTitle: "Help")?.submenu
-    }
-
-    private static func arrow(_ key: Int) -> String {
-        String(UnicodeScalar(UInt32(key))!)
-    }
-
-    private func hideShortcutAlias(in menu: NSMenu?, title: String, key: String, modifiers: NSEvent.ModifierFlags = .control) {
-        guard let menu else { return }
-        guard let alias = menu.items.first(where: { $0.title == title && $0.keyEquivalent == key && $0.keyEquivalentModifierMask == modifiers }) else { return }
-        alias.isHidden = true
-        alias.allowsKeyEquivalentWhenHidden = true
     }
 
     private func menu(_ title: String, items: [NSMenuItem]) -> NSMenuItem {
@@ -485,10 +478,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return entry
     }
 
-    private func item(_ title: String, _ action: Selector?, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = []) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        item.keyEquivalentModifierMask = modifiers
-        return item
+    private func shortcut(_ id: ShortcutID, title: String? = nil, _ action: Selector?) -> NSMenuItem {
+        AppShortcuts.menuItem(id, title: title, action: action)
+    }
+
+    private func item(_ title: String, _ action: Selector?) -> NSMenuItem {
+        NSMenuItem(title: title, action: action, keyEquivalent: "")
     }
 
     private func separator() -> NSMenuItem { .separator() }

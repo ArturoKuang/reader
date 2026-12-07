@@ -10,14 +10,14 @@ extension ReaderWindowController {
         toolbar.displayMode = .iconOnly
         window?.toolbar = toolbar
         for item in toolbar.items where item.itemIdentifier == .toggleInspector {
-            item.toolTip = "Toggle Inspector (⌘I)"
+            item.toolTip = AppShortcuts.tooltip("Toggle Inspector", for: .toggleInspector)
         }
     }
 
     func toolbarWillAddItem(_ notification: Notification) {
         guard let item = notification.userInfo?["item"] as? NSToolbarItem else { return }
         if item.itemIdentifier == .toggleInspector {
-            item.toolTip = "Toggle Inspector (⌘I)"
+            item.toolTip = AppShortcuts.tooltip("Toggle Inspector", for: .toggleInspector)
         }
     }
 
@@ -60,7 +60,7 @@ extension ReaderWindowController {
             item.action = #selector(toggleReadAloud(_:))
             item.target = self
             item.label = "Read Aloud"
-            item.toolTip = "Read Aloud (⌥⌘R)"
+            item.toolTip = AppShortcuts.tooltip("Read Aloud", for: .readAloud)
             return item
         case .zoomIn:
             let zoom = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -68,7 +68,7 @@ extension ReaderWindowController {
             zoom.action = #selector(zoomIn(_:))
             zoom.target = self
             zoom.label = "Zoom In"
-            zoom.toolTip = "Zoom In (⌘+)"
+            zoom.toolTip = AppShortcuts.tooltip("Zoom In", for: .zoomIn)
             return zoom
         case .zoomOut:
             let zoom = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -76,13 +76,13 @@ extension ReaderWindowController {
             zoom.action = #selector(zoomOut(_:))
             zoom.target = self
             zoom.label = "Zoom Out"
-            zoom.toolTip = "Zoom Out (⌘-)"
+            zoom.toolTip = AppShortcuts.tooltip("Zoom Out", for: .zoomOut)
             return zoom
         case .highlight:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.view = highlightControl()
             item.label = "Highlight"
-            item.toolTip = "Highlight Selected Text (⌃⌘H)"
+            item.toolTip = AppShortcuts.tooltip("Highlight Selected Text", for: .highlightLast)
             return item
         case .syncStatus:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -132,7 +132,7 @@ extension ReaderWindowController {
         control.setImage(chevron, forSegment: 1)
         control.setWidth(32, forSegment: 0)
         control.setWidth(22, forSegment: 1)
-        control.setToolTip("Toggle Sidebar (⌥⌘1)", forSegment: 0)
+        control.setToolTip("Toggle Sidebar (\(AppShortcuts.display(.hideSidebar)) hides)", forSegment: 0)
         control.setToolTip("Sidebar & Page Layout Options", forSegment: 1)
         control.setAccessibilityIdentifier(AccessibilityID.toolbarSidebar)
         control.setAccessibilityLabel("Sidebar")
@@ -150,7 +150,7 @@ extension ReaderWindowController {
         control.setImage(NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Highlight color"), forSegment: 1)
         control.setWidth(32, forSegment: 0)
         control.setWidth(18, forSegment: 1)
-        control.setToolTip("Highlight Selection with Last Color (⌃⌘H)", forSegment: 0)
+        control.setToolTip(AppShortcuts.tooltip("Highlight Selection with Last Color", for: .highlightLast), forSegment: 0)
         control.setToolTip("Choose Highlight Color or Remove Highlight", forSegment: 1)
         control.setAccessibilityIdentifier(AccessibilityID.toolbarHighlight)
         control.setAccessibilityLabel("Highlight")
@@ -197,8 +197,8 @@ extension ReaderWindowController {
         control.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward"), forSegment: 1)
         control.setWidth(36, forSegment: 0)
         control.setWidth(36, forSegment: 1)
-        control.setToolTip("Go Back (⌘[)", forSegment: 0)
-        control.setToolTip("Go Forward (⌘])", forSegment: 1)
+        control.setToolTip(AppShortcuts.tooltip("Go Back", for: .goBack), forSegment: 0)
+        control.setToolTip(AppShortcuts.tooltip("Go Forward", for: .goForward), forSegment: 1)
         control.setAccessibilityIdentifier(AccessibilityID.toolbarBackForward)
         control.setAccessibilityLabel("History")
         control.target = self

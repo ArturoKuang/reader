@@ -1,4 +1,5 @@
 import AppKit
+import ReaderCore
 
 /// Draws the active-pane outline below the toolbar, so it does not climb into the toolbar.
 final class PaneFocusRing: NSView {
@@ -65,9 +66,9 @@ final class PaneTitleStrip: NSView {
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        configureButton(previousButton, symbol: "chevron.up", label: "Previous Match", tip: "Previous Match (⇧⌘G)", id: AccessibilityID.findPreviousButton, action: #selector(previousClicked))
-        configureButton(nextButton, symbol: "chevron.down", label: "Next Match", tip: "Next Match (⌘G)", id: AccessibilityID.findNextButton, action: #selector(nextClicked))
-        configureButton(closeButton, symbol: "xmark", label: "Close Find Bar", tip: "Close Find Bar (Esc)", id: AccessibilityID.findCloseButton, action: #selector(closeClicked))
+        configureButton(previousButton, symbol: "chevron.up", label: "Previous Match", tip: AppShortcuts.tooltip("Previous Match", for: .findPrevious), id: AccessibilityID.findPreviousButton, action: #selector(previousClicked))
+        configureButton(nextButton, symbol: "chevron.down", label: "Next Match", tip: AppShortcuts.tooltip("Next Match", for: .findNext), id: AccessibilityID.findNextButton, action: #selector(nextClicked))
+        configureButton(closeButton, symbol: "xmark", label: "Close Find Bar", tip: AppShortcuts.tooltip("Close Find Bar", for: .dismissOverlay), id: AccessibilityID.findCloseButton, action: #selector(closeClicked))
 
         let line = NSBox()
         line.boxType = .separator

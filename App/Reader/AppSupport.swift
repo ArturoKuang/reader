@@ -448,54 +448,6 @@ struct SearchHit: Identifiable, Equatable {
     var section: String
 }
 
-struct ShortcutRow: Identifiable {
-    var id: String { title }
-    var title: String
-    var keys: String
-}
-
-enum ShortcutCatalog {
-    static func current() -> [ShortcutRow] {
-        var rows: [ShortcutRow] = []
-        if let menu = NSApp.mainMenu { walk(menu, into: &rows) }
-        rows.append(ShortcutRow(title: "Set a vim mark", keys: "m, then a key"))
-        rows.append(ShortcutRow(title: "Jump to a mark", keys: "` or ', then the key"))
-        rows.append(ShortcutRow(title: "Show marks", keys: "`, then ?"))
-        rows.append(ShortcutRow(title: "Split the page", keys: "Ctrl-W, then v"))
-        rows.append(ShortcutRow(title: "Close the pane", keys: "Ctrl-W, then q"))
-        rows.append(ShortcutRow(title: "Jump back", keys: "`, then `"))
-        rows.append(ShortcutRow(title: "Next search hit", keys: "n"))
-        rows.append(ShortcutRow(title: "Previous search hit", keys: "N"))
-        return rows
-    }
-
-    private static func walk(_ menu: NSMenu, into rows: inout [ShortcutRow]) {
-        for item in menu.items {
-            if let submenu = item.submenu {
-                walk(submenu, into: &rows)
-                continue
-            }
-            if item.isSeparatorItem || item.isHidden || item.isAlternate || item.keyEquivalent.isEmpty { continue }
-            rows.append(ShortcutRow(title: item.title, keys: format(item)))
-        }
-    }
-
-    private static func format(_ item: NSMenuItem) -> String {
-        var prefix = ""
-        let mask = item.keyEquivalentModifierMask
-        if mask.contains(.control) { prefix += "⌃" }
-        if mask.contains(.option) { prefix += "⌥" }
-        if mask.contains(.shift) { prefix += "⇧" }
-        if mask.contains(.command) { prefix += "⌘" }
-        let key = item.keyEquivalent
-        if key == String(UnicodeScalar(UInt32(NSDownArrowFunctionKey))!) { return prefix + "↓" }
-        if key == String(UnicodeScalar(UInt32(NSUpArrowFunctionKey))!) { return prefix + "↑" }
-        if key == String(UnicodeScalar(UInt32(NSLeftArrowFunctionKey))!) { return prefix + "←" }
-        if key == String(UnicodeScalar(UInt32(NSRightArrowFunctionKey))!) { return prefix + "→" }
-        return prefix + key.uppercased()
-    }
-}
-
 /// Find's search field action also fires when the field resigns first responder.
 /// Only Return/Enter should advance to the next match.
 enum FindCommit {

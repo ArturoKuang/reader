@@ -63,7 +63,7 @@ final class PDFContainerViewController: NSViewController {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        let container = MarginContainerView()
+        let container = MarginContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         container.scrollTarget = pdfView
         view = container
         lastMarginNotesEnabled = session.showMarginNotes

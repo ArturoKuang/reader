@@ -144,8 +144,8 @@ final class ReaderPDFView: PDFView {
     }
 
     private func readAloudItem(at point: NSPoint) -> NSMenuItem {
-        let item = NSMenuItem(title: "Read Aloud from Here", action: #selector(readAloudFromPoint(_:)), keyEquivalent: "r")
-        item.keyEquivalentModifierMask = [.command, .option]
+        let item = NSMenuItem(title: "Read Aloud from Here", action: #selector(readAloudFromPoint(_:)), keyEquivalent: "")
+        AppShortcuts.apply(.readAloud, to: item)
         item.representedObject = NSValue(point: point)
         item.target = self
         return item
