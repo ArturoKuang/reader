@@ -22,6 +22,12 @@ struct TTSEngineState: Equatable {
     var rate = 1.0
     var voiceIdentifier: String?
     var autoScrollEnabled = true
+    /// True when a sibling audiobook file was discovered next to the open book.
+    var isAudiobookAvailable = false
+    /// True when Read Aloud is currently playing the sibling audiobook instead of Kokoro TTS.
+    var isUsingAudiobook = false
+    /// Display label for the sibling audiobook in the voice menu.
+    var audiobookLabel: String?
 
     var progress: Double { duration > 0 ? min(max(elapsed / duration, 0), 1) : 0 }
 }
@@ -55,12 +61,17 @@ final class TTSEngine {
     private let volume: Float
     private let service: KokoroEngineService
     private let audioPlayer: TTSAudioPlayer
+    private let audiobook: AudiobookSessionController
     private let prefetch = TTSPrefetchController()
 
     private var statusObserver: NSObjectProtocol?
     private var settingsObserver: NSObjectProtocol?
     private var willStartObserver: NSObjectProtocol?
     private var activeSynthesisTask: Task<Void, Never>?
+    private var audiobookPrepareTask: Task<Void, Never>?
+    private var discoveredAudiobook: AudiobookMedia?
+    private var audiobookPreparedPath: String?
+    private var lastAudiobookWord: AudiobookAlignedWord?
 
     /// The page being synthesized or played.
     private var currentPage: TTSSynthesisPage?
@@ -97,9 +108,18 @@ final class TTSEngine {
         self.volume = volume
         self.service = service
         self.audioPlayer = TTSAudioPlayer(volume: volume)
+        self.audiobook = AudiobookSessionController(volume: volume)
 
         audioPlayer.onConfigurationChange = { [weak self] in
             self?.handleAudioConfigurationChange()
+        }
+        audiobook.onReachedEnd = { [weak self] in
+            self?.finishAtEnd()
+        }
+        audiobook.onStatusDetailChange = { [weak self] detail in
+            guard let self, self.state.isPresented, self.state.isUsingAudiobook else { return }
+            self.state.statusDetail = detail
+            self.publish()
         }
 
         statusObserver = NotificationCenter.default.addObserver(
@@ -138,6 +158,7 @@ final class TTSEngine {
     deinit {
         syncTimer?.invalidate()
         activeSynthesisTask?.cancel()
+        audiobookPrepareTask?.cancel()
         if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
         if let willStartObserver { NotificationCenter.default.removeObserver(willStartObserver) }
@@ -192,11 +213,21 @@ final class TTSEngine {
         chapters = plans
         isolatedSegments = [:]
         prefetch.clearCache()
+        let foundAudiobook = documentPath.flatMap {
+            AudiobookDiscovery.discover(forBookPath: $0, fs: AppEnvironment.current.fs)
+        }
+        discoveredAudiobook = foundAudiobook
+        audiobookPreparedPath = nil
+        lastAudiobookWord = nil
+        let useAudiobook = foundAudiobook != nil && settings.ttsPreferAudiobook
         let resolvedVoice = KokoroVoiceCatalog.resolve(settings.ttsVoiceIdentifier).id
         state = TTSEngineState(
             isPresented: true,
             rate: TTSRateMapper.clampedMultiplier(settings.ttsRateMultiplier),
-            voiceIdentifier: resolvedVoice
+            voiceIdentifier: resolvedVoice,
+            isAudiobookAvailable: foundAudiobook != nil,
+            isUsingAudiobook: useAudiobook,
+            audiobookLabel: foundAudiobook?.menuLabel
         )
         bridge?.onManualScrollDuringTTS = { [weak self] in self?.userDidManuallyScroll() }
         bridge?.setTTSBottomInset(Self.bottomInset)
@@ -239,6 +270,10 @@ final class TTSEngine {
         prefetch.clearCache()
         isolatedSegments = [:]
         audioPlayer.stopEngine()
+        audiobook.stop()
+        audiobookPreparedPath = nil
+        discoveredAudiobook = nil
+        lastAudiobookWord = nil
         hasEmittedFirstAudio = false
         AppMetrics.shared.cancel(.ttsFirstAudio, key: documentPath ?? "tts")
         isLoading = false
@@ -279,6 +314,11 @@ final class TTSEngine {
         state.status = .paused
         state.statusDetail = nil
         stopSyncTimer()
+        if state.isUsingAudiobook {
+            audiobook.pause()
+            publish()
+            return
+        }
         if AppEnvironment.current.tts == .systemOnly {
             systemVoiceTTS?.pause()
             publish()
@@ -305,6 +345,17 @@ final class TTSEngine {
         }
         if reachedEnd {
             speakFrom(chapterIndex: chapterIndex, segmentIndex: 0, utf16Offset: 0)
+            return
+        }
+        if state.isUsingAudiobook {
+            if let media = discoveredAudiobook, audiobookPreparedPath == media.audioPath {
+                state.status = .playing
+                audiobook.play(rate: state.rate)
+                startSyncTimer()
+                publish()
+                return
+            }
+            speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset, cause: .advance)
             return
         }
         if finishedWhilePaused {
@@ -334,7 +385,17 @@ final class TTSEngine {
 
     /// Skips wall-clock seconds at the current speed.
     func skip(bySeconds delta: TimeInterval) {
-        guard state.isPresented, let target = TTSTimeEstimator.skip(
+        guard state.isPresented else { return }
+        if state.isUsingAudiobook, let media = discoveredAudiobook, audiobookPreparedPath == media.audioPath {
+            let newTime = audiobook.skip(bySeconds: delta, nearChapter: chapterIndex, nearSegment: segmentIndex)
+            if delta > 0, audiobook.duration > 0, newTime >= audiobook.duration - 0.1 {
+                finishAtEnd()
+                return
+            }
+            syncPositionFromAudiobook(cause: .jump, forceHighlight: true)
+            return
+        }
+        guard let target = TTSTimeEstimator.skip(
             bySeconds: delta, chapterIndex: chapterIndex, segmentIndex: segmentIndex,
             charOffset: utf16Offset, rate: state.rate, in: chapters
         ) else { return }
@@ -347,8 +408,13 @@ final class TTSEngine {
 
     /// Scrubber position `0...1` within the chapter the drag began in.
     func seek(toFraction fraction: Double, chapterIndex chapter: Int) {
-        guard state.isPresented,
-              let target = TTSTimeEstimator.seek(toFraction: fraction, chapterIndex: chapter, in: chapters) else { return }
+        guard state.isPresented else { return }
+        if state.isUsingAudiobook, let media = discoveredAudiobook, audiobookPreparedPath == media.audioPath {
+            _ = audiobook.seek(toFraction: fraction, chapterIndex: chapter, nearSegment: segmentIndex)
+            syncPositionFromAudiobook(cause: .jump, forceHighlight: true)
+            return
+        }
+        guard let target = TTSTimeEstimator.seek(toFraction: fraction, chapterIndex: chapter, in: chapters) else { return }
         move(to: target)
     }
 
@@ -370,14 +436,28 @@ final class TTSEngine {
         guard rate != state.rate else { return }
         refreshFromPlaybackClock(forceHighlight: false)
         state.rate = rate
-        prefetch.clearCache()
         persist { $0.ttsRateMultiplier = rate }
+        if state.isUsingAudiobook {
+            audiobook.setRate(rate)
+            publish()
+            return
+        }
+        prefetch.clearCache()
         restartAtCurrentWord()
     }
 
     func setVoiceIdentifier(_ identifier: String?) {
+        if AudiobookVoiceSelection.isAudiobook(identifier) {
+            setPreferAudiobook(true)
+            return
+        }
         let resolved = KokoroVoiceCatalog.resolve(identifier).id
-        guard resolved != state.voiceIdentifier else { return }
+        let switchingFromAudiobook = state.isUsingAudiobook
+        guard resolved != state.voiceIdentifier || switchingFromAudiobook else { return }
+        if switchingFromAudiobook {
+            audiobook.pause()
+            state.isUsingAudiobook = false
+        }
         state.voiceIdentifier = resolved
         frameBudget = KokoroFrameBudget()
         prefetch.clearCache()
@@ -385,22 +465,69 @@ final class TTSEngine {
         restartAtCurrentWord()
     }
 
+    /// Toggles using a sibling audiobook instead of Kokoro TTS when available.
+    func setPreferAudiobook(_ prefer: Bool) {
+        persist { $0.ttsPreferAudiobook = prefer }
+        guard state.isPresented else { return }
+        if prefer {
+            if discoveredAudiobook == nil, let documentPath {
+                discoveredAudiobook = AudiobookDiscovery.discover(forBookPath: documentPath, fs: AppEnvironment.current.fs)
+                state.isAudiobookAvailable = discoveredAudiobook != nil
+                state.audiobookLabel = discoveredAudiobook?.menuLabel
+            }
+            guard discoveredAudiobook != nil else {
+                onToast?("No audiobook found next to this book")
+                publish()
+                return
+            }
+            guard !state.isUsingAudiobook else {
+                publish()
+                return
+            }
+            state.isUsingAudiobook = true
+            restartAtCurrentWord()
+        } else {
+            guard state.isUsingAudiobook else {
+                publish()
+                return
+            }
+            audiobook.pause()
+            state.isUsingAudiobook = false
+            restartAtCurrentWord()
+        }
+    }
+
     private func applyExternalSettingsChange() {
         let saved = loadSettings()
         let rate = TTSRateMapper.clampedMultiplier(saved.ttsRateMultiplier)
         let voice = KokoroVoiceCatalog.resolve(saved.ttsVoiceIdentifier).id
+        let wantAudiobook = saved.ttsPreferAudiobook && discoveredAudiobook != nil
         var changed = false
+        var rateOnlyChange = false
         if abs(rate - state.rate) > 0.0001 {
             refreshFromPlaybackClock(forceHighlight: false)
             state.rate = rate
             changed = true
+            rateOnlyChange = true
         }
         if voice != state.voiceIdentifier {
             state.voiceIdentifier = voice
             frameBudget = KokoroFrameBudget()
             changed = true
+            rateOnlyChange = false
+        }
+        if state.isPresented, wantAudiobook != state.isUsingAudiobook {
+            if !wantAudiobook { audiobook.pause() }
+            state.isUsingAudiobook = wantAudiobook
+            changed = true
+            rateOnlyChange = false
         }
         guard changed else { return }
+        if rateOnlyChange, state.isUsingAudiobook {
+            audiobook.setRate(rate)
+            publish()
+            return
+        }
         prefetch.clearCache()
         restartAtCurrentWord()
     }
@@ -482,11 +609,14 @@ final class TTSEngine {
         generation &+= 1
         activeSynthesisTask?.cancel()
         activeSynthesisTask = nil
+        audiobookPrepareTask?.cancel()
+        audiobookPrepareTask = nil
         if cancelPrefetch {
             prefetch.cancelTasks()
         }
         systemVoiceTTS?.stop()
         audioPlayer.stopBuffer()
+        audiobook.pause()
         currentPage = nil
         currentClip = nil
         timeline = nil
@@ -526,6 +656,11 @@ final class TTSEngine {
             bridge?.clearTTSSelection()
         }
         highlight(cause)
+        if state.isUsingAudiobook, let media = discoveredAudiobook {
+            startAudiobook(media: media, play: play)
+            publish()
+            return
+        }
         if play {
             beginSynthesizingCurrentPage(budget: continuation ? .steady : openingBudget)
         } else {
@@ -822,9 +957,17 @@ final class TTSEngine {
 
     /// A nil `cause` paints without ever scrolling, for the last refresh before a pause.
     private func refreshFromPlaybackClock(forceHighlight: Bool, cause: TTSRepaintCause? = .advance) {
-        guard state.status == .playing,
-              let timeline,
-              chapters.indices.contains(chapterIndex),
+        guard state.status == .playing, chapters.indices.contains(chapterIndex) else { return }
+        if state.isUsingAudiobook {
+            syncPositionFromAudiobook(cause: cause, forceHighlight: forceHighlight)
+            audiobook.scheduleLookaheadIfNeeded(
+                currentAudioTime: audiobook.currentTime(),
+                nearChapter: chapterIndex,
+                nearSegment: segmentIndex
+            )
+            return
+        }
+        guard let timeline,
               let playbackSec = audioPlayer.currentPlaybackTime() else { return }
 
         var shouldPublish = false
@@ -842,6 +985,91 @@ final class TTSEngine {
             shouldPublish = true
         }
         if shouldPublish { publish() }
+    }
+
+    private func startAudiobook(media: AudiobookMedia, play: Bool) {
+        let gen = generation
+        let targetChapter = chapterIndex
+        let targetSegment = segmentIndex
+        let targetOffset = utf16Offset
+
+        if audiobookPreparedPath == media.audioPath {
+            audiobook.seekAndPlay(
+                chapter: targetChapter,
+                segment: targetSegment,
+                utf16Offset: targetOffset,
+                play: play,
+                rate: state.rate
+            )
+            if play {
+                emitFirstAudioIfNeeded(engine: "audiobook")
+                startSyncTimer()
+            } else {
+                stopSyncTimer()
+            }
+            updateAudiobookElapsed()
+            return
+        }
+
+        state.statusDetail = "Loading audiobook…"
+        let plansSnapshot = chapters
+        audiobookPrepareTask = Task { [weak self] in
+            guard let self else { return }
+            await self.audiobook.prepare(media: media, chapters: plansSnapshot)
+            guard !Task.isCancelled, self.generation == gen, self.state.isPresented, self.state.isUsingAudiobook else {
+                return
+            }
+            self.audiobookPrepareTask = nil
+            self.audiobookPreparedPath = media.audioPath
+            self.state.statusDetail = nil
+            if self.audiobook.syncSource == .precomputed, self.audiobook.alignmentIndex.documentCoverage < 0.25 {
+                self.onToast?("Audiobook text differs from this edition · Playing audio without word sync")
+            }
+            self.audiobook.seekAndPlay(
+                chapter: targetChapter,
+                segment: targetSegment,
+                utf16Offset: targetOffset,
+                play: play,
+                rate: self.state.rate
+            )
+            if play {
+                self.emitFirstAudioIfNeeded(engine: "audiobook")
+                self.startSyncTimer()
+            } else {
+                self.stopSyncTimer()
+            }
+            self.updateAudiobookElapsed()
+            self.publish()
+        }
+    }
+
+    private func syncPositionFromAudiobook(cause: TTSRepaintCause?, forceHighlight: Bool) {
+        var shouldPublish = false
+        if let aligned = audiobook.currentAlignedWord(),
+           chapters.indices.contains(aligned.chapterIndex),
+           chapters[aligned.chapterIndex].segments.indices.contains(aligned.segmentIndex),
+           forceHighlight || aligned != lastAudiobookWord {
+            lastAudiobookWord = aligned
+            chapterIndex = aligned.chapterIndex
+            segmentIndex = aligned.segmentIndex
+            utf16Offset = aligned.wordRange.location
+            wordRange = aligned.wordRange.nsRange
+            highlight(cause)
+            shouldPublish = true
+        }
+        let prevElapsed = state.elapsed
+        let prevDuration = state.duration
+        updateAudiobookElapsed()
+        if abs(state.elapsed - prevElapsed) >= 0.05 || abs(state.duration - prevDuration) >= 0.5 || shouldPublish {
+            publish()
+        }
+    }
+
+    private func updateAudiobookElapsed() {
+        guard chapters.indices.contains(chapterIndex) else { return }
+        let timing = audiobook.chapterElapsedAndDuration(forChapter: chapterIndex)
+        state.elapsed = timing.elapsed
+        state.duration = timing.duration > 0 ? timing.duration : chapters[chapterIndex].estimatedDurationSec
     }
 
     private func select(_ word: TTSPageWordTiming) {
@@ -886,7 +1114,11 @@ final class TTSEngine {
         if state.isPresented, chapters.indices.contains(chapterIndex) {
             state.chapterIndex = chapterIndex
             state.chapterTitle = chapters[chapterIndex].title
-            state.duration = chapters[chapterIndex].estimatedDurationSec
+            if !state.isUsingAudiobook {
+                state.duration = chapters[chapterIndex].estimatedDurationSec
+            } else if state.duration <= 0 {
+                state.duration = chapters[chapterIndex].estimatedDurationSec
+            }
         }
         onStateChange?(state)
     }

@@ -402,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             separator(),
             item("Read Aloud", #selector(ReaderWindowController.toggleReadAloud(_:)), "r", [.command, .option]),
             item("Read Aloud from Selection", #selector(ReaderWindowController.readAloudFromSelection(_:))),
+            item("Use Audiobook When Available", #selector(ReaderWindowController.togglePreferAudiobook(_:))),
             separator(),
             item("Bookmark This Page", #selector(ReaderWindowController.bookmarkPage(_:)), "d", .command),
             item("Reveal in Obsidian", #selector(ReaderWindowController.revealInObsidian(_:))),

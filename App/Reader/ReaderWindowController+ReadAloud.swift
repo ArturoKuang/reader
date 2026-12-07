@@ -159,4 +159,9 @@ extension ReaderWindowController {
             self.startReading(from: selection)
         }
     }
+
+    @objc func togglePreferAudiobook(_ sender: Any?) {
+        let current = AppEnvironment.current.settings.load().ttsPreferAudiobook
+        tts.setPreferAudiobook(!current)
+    }
 }

@@ -676,8 +676,10 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var showSelectionBar: Bool
     /// Read-aloud speed; 1.0 is the normal speaking rate.
     public var ttsRateMultiplier: Double
-    /// nil uses the system voice.
+    /// nil uses the default Kokoro voice.
     public var ttsVoiceIdentifier: String?
+    /// Prefer a sibling audiobook file over synthesized TTS when one is available.
+    public var ttsPreferAudiobook: Bool
 
     public init(
         defaultProvider: ProviderID = .agyCLI,
@@ -695,7 +697,8 @@ public struct AISettings: Codable, Equatable, Sendable {
         suggestedNotes: Bool = false,
         showSelectionBar: Bool = true,
         ttsRateMultiplier: Double = 1.0,
-        ttsVoiceIdentifier: String? = nil
+        ttsVoiceIdentifier: String? = nil,
+        ttsPreferAudiobook: Bool = true
     ) {
         self.defaultProvider = defaultProvider
         self.openAIModel = openAIModel
@@ -713,13 +716,14 @@ public struct AISettings: Codable, Equatable, Sendable {
         self.showSelectionBar = showSelectionBar
         self.ttsRateMultiplier = ttsRateMultiplier
         self.ttsVoiceIdentifier = ttsVoiceIdentifier
+        self.ttsPreferAudiobook = ttsPreferAudiobook
     }
 
     private enum CodingKeys: String, CodingKey {
         case defaultProvider, openAIModel, anthropicModel, agyModel, openAIContextTokens, anthropicContextTokens
         case agyCLIPath, claudeCLIPath, codexCLIPath, fastLookupEnabled
         case lookupUsesDefault, lookupProvider, suggestedNotes, showSelectionBar
-        case ttsRateMultiplier, ttsVoiceIdentifier
+        case ttsRateMultiplier, ttsVoiceIdentifier, ttsPreferAudiobook
     }
 
     public init(from decoder: Decoder) throws {
@@ -748,6 +752,7 @@ public struct AISettings: Codable, Equatable, Sendable {
         showSelectionBar = try container.decodeIfPresent(Bool.self, forKey: .showSelectionBar) ?? true
         ttsRateMultiplier = try container.decodeIfPresent(Double.self, forKey: .ttsRateMultiplier) ?? 1.0
         ttsVoiceIdentifier = try container.decodeIfPresent(String.self, forKey: .ttsVoiceIdentifier)
+        ttsPreferAudiobook = try container.decodeIfPresent(Bool.self, forKey: .ttsPreferAudiobook) ?? true
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -768,6 +773,7 @@ public struct AISettings: Codable, Equatable, Sendable {
         try container.encode(showSelectionBar, forKey: .showSelectionBar)
         try container.encode(ttsRateMultiplier, forKey: .ttsRateMultiplier)
         try container.encodeIfPresent(ttsVoiceIdentifier, forKey: .ttsVoiceIdentifier)
+        try container.encode(ttsPreferAudiobook, forKey: .ttsPreferAudiobook)
     }
 
     public static let `default` = AISettings()

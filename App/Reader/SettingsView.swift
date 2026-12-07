@@ -82,7 +82,8 @@ struct SettingsView: View {
             SettingsStore.save(newValue)
             DispatchQueue.main.async { suppressSelfNotification = false }
             if abs(oldValue.ttsRateMultiplier - newValue.ttsRateMultiplier) > 0.0001
-                || oldValue.ttsVoiceIdentifier != newValue.ttsVoiceIdentifier {
+                || oldValue.ttsVoiceIdentifier != newValue.ttsVoiceIdentifier
+                || oldValue.ttsPreferAudiobook != newValue.ttsPreferAudiobook {
                 NotificationCenter.default.post(
                     name: .ttsSettingsDidChange,
                     object: nil,
@@ -103,6 +104,7 @@ struct SettingsView: View {
             let saved = SettingsStore.load()
             settings.ttsRateMultiplier = saved.ttsRateMultiplier
             settings.ttsVoiceIdentifier = saved.ttsVoiceIdentifier
+            settings.ttsPreferAudiobook = saved.ttsPreferAudiobook
         }
         .padding()
         .frame(width: 560, height: 620)
@@ -147,11 +149,15 @@ struct SettingsView: View {
     }
 
     private var readAloudSection: some View {
-        Section("Read Aloud (Kokoro-82M)") {
+        Section("Read Aloud") {
+            Toggle("Use audiobook when available", isOn: $settings.ttsPreferAudiobook)
+            Text("Plays a sibling audio/*.m4b file with word sync (.sync.json or live Parakeet alignment), falling back to Kokoro-82M.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Picker("Speed", selection: $settings.ttsRateMultiplier) {
                 ForEach(TTSSpeedPreset.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
             }
-            Picker("Voice", selection: selectedKokoroVoiceID) {
+            Picker("Kokoro Voice", selection: selectedKokoroVoiceID) {
                 ForEach(KokoroVoiceCatalog.groups(), id: \.title) { group in
                     Section(group.title) {
                         ForEach(group.voices) { Text($0.label).tag($0.id) }

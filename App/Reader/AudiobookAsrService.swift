@@ -1,0 +1,192 @@
+import AVFoundation
+import CryptoKit
+import Foundation
+import os
+import ReaderCore
+import ReaderKokoro
+
+/// Shared actor managing on-device Parakeet TDT ASR (via the already-linked `FluidAudio` package)
+/// for rolling-window fallback alignment (#3) when a book has an audiobook without `.sync.json`.
+actor AudiobookAsrService {
+    static let shared = AudiobookAsrService()
+    private static let log = Logger(subsystem: "com.reader.Reader", category: "audiobook-asr")
+    private static let idleUnloadDelaySec: TimeInterval = 180
+
+    nonisolated static var modelsDirectory: URL {
+        let support = AppEnvironment.current.ensureDirectory(AppEnvironment.current.paths.support)
+        let url = URL(fileURLWithPath: support, isDirectory: true)
+            .appendingPathComponent("ParakeetModels", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    nonisolated static var isEnabledInCurrentEnvironment: Bool {
+        // Never hit the network or download CoreML weights during automated test runs.
+        AppEnvironment.current.tts != .systemOnly
+    }
+
+    nonisolated static func isModelCachedOnDisk() -> Bool {
+        guard isEnabledInCurrentEnvironment else { return false }
+        return AsrModels.modelsExist(at: modelsDirectory, version: .v3)
+    }
+
+    private var manager: AsrManager?
+    private var loadTask: Task<AsrManager, Error>?
+    private var idleTask: Task<Void, Never>?
+    private var inFlight = 0
+
+    func transcribeSlice(
+        samples16kHz: [Float],
+        offsetSec: Double,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws -> [AudiobookTimedWord] {
+        guard Self.isEnabledInCurrentEnvironment else { return [] }
+        guard !samples16kHz.isEmpty else { return [] }
+
+        idleTask?.cancel()
+        idleTask = nil
+        inFlight += 1
+        defer {
+            inFlight -= 1
+            if inFlight == 0 {
+                scheduleIdleUnload()
+            }
+        }
+
+        let asr = try await ensureManager(onStatus: onStatus)
+        var decoderState = try TdtDecoderState(decoderLayers: await asr.decoderLayerCount)
+        let result = try await asr.transcribe(samples16kHz, decoderState: &decoderState)
+        guard let tokenTimings = result.tokenTimings, !tokenTimings.isEmpty else {
+            return []
+        }
+
+        let wordTimings = buildWordTimings(from: tokenTimings)
+        return wordTimings.map { wt in
+            AudiobookTimedWord(
+                word: wt.word,
+                startSec: offsetSec + wt.startTime,
+                endSec: offsetSec + wt.endTime,
+                confidence: result.confidence
+            )
+        }
+    }
+
+    func scheduleIdleUnload() {
+        idleTask?.cancel()
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.idleUnloadDelaySec))
+            guard !Task.isCancelled else { return }
+            await self?.unloadIfIdle()
+        }
+    }
+
+    private func unloadIfIdle() {
+        guard inFlight == 0 else { return }
+        manager = nil
+        Self.log.info("Unloaded idle Parakeet ASR model")
+    }
+
+    private func ensureManager(onStatus: (@Sendable (String) -> Void)?) async throws -> AsrManager {
+        if let manager { return manager }
+        if let loadTask { return try await loadTask.value }
+
+        let task = Task<AsrManager, Error> {
+            let dir = Self.modelsDirectory
+            let cached = AsrModels.modelsExist(at: dir, version: .v3)
+            onStatus?(cached ? "Loading speech sync model…" : "Downloading speech sync model…")
+            let models = try await AsrModels.downloadAndLoad(to: dir, version: .v3)
+            return AsrManager(config: .default, models: models)
+        }
+        loadTask = task
+        do {
+            let built = try await task.value
+            manager = built
+            loadTask = nil
+            return built
+        } catch {
+            loadTask = nil
+            throw error
+        }
+    }
+}
+
+/// AVFoundation helpers for reading `.m4b`/`.mp3` duration, embedded chapters, and 16 kHz PCM slices.
+enum AudiobookMediaReader {
+    static func loadMetadata(url: URL) async -> (duration: TimeInterval, chapters: [AudiobookChapterMarker]) {
+        let asset = AVURLAsset(url: url)
+        let durationCM = (try? await asset.load(.duration)) ?? .zero
+        let duration = durationCM.isNumeric ? max(0, CMTimeGetSeconds(durationCM)) : 0
+
+        var markers: [AudiobookChapterMarker] = []
+        if let locales = try? await asset.load(.availableChapterLocales), let firstLocale = locales.first {
+            if let groups = try? await asset.loadChapterMetadataGroups(withTitleLocale: firstLocale, containingItemsWithCommonKeys: [.commonKeyTitle]) {
+                for (idx, group) in groups.enumerated() {
+                    let start = CMTimeGetSeconds(group.timeRange.start)
+                    let dur = CMTimeGetSeconds(group.timeRange.duration)
+                    guard start.isFinite, dur.isFinite, dur > 0 else { continue }
+                    let titleItem = AVMetadataItem.metadataItems(from: group.items, withKey: AVMetadataKey.commonKeyTitle, keySpace: .common).first
+                    let title = (try? await titleItem?.load(.stringValue))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Chapter \(idx + 1)"
+                    markers.append(
+                        AudiobookChapterMarker(
+                            index: idx,
+                            title: title.isEmpty ? "Chapter \(idx + 1)" : title,
+                            startSec: max(0, start),
+                            endSec: max(0, start + dur)
+                        )
+                    )
+                }
+            }
+        }
+        return (duration, markers)
+    }
+
+    /// Decodes a bounded `[startSec, startSec + durationSec]` audio slice directly to 16 kHz mono Float32 PCM
+    /// for Parakeet rolling-window alignment (~30-50 ms per 30s window).
+    static func extractMono16kPCM(url: URL, startSec: Double, durationSec: Double) async throws -> [Float] {
+        try await Task.detached(priority: .utility) {
+            let asset = AVURLAsset(url: url)
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            guard let track = tracks.first else { return [] }
+
+            let reader = try AVAssetReader(asset: asset)
+            let start = CMTime(seconds: max(0, startSec), preferredTimescale: 16_000)
+            let span = CMTime(seconds: max(1, durationSec), preferredTimescale: 16_000)
+            reader.timeRange = CMTimeRange(start: start, duration: span)
+
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: 16_000,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsNonInterleaved: false,
+            ]
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return [] }
+            reader.add(output)
+            guard reader.startReading() else { return [] }
+
+            var samples: [Float] = []
+            samples.reserveCapacity(Int(durationSec * 16_000))
+            while reader.status == .reading, let sampleBuffer = output.copyNextSampleBuffer() {
+                if Task.isCancelled {
+                    reader.cancelReading()
+                    return []
+                }
+                guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+                var length = 0
+                var dataPointer: UnsafeMutablePointer<Int8>?
+                let status = CMBlockBufferGetDataPointer(
+                    blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPointer
+                )
+                guard status == kCMBlockBufferNoErr, let dataPointer, length > 0 else { continue }
+                let floatCount = length / MemoryLayout<Float>.size
+                dataPointer.withMemoryRebound(to: Float.self, capacity: floatCount) { ptr in
+                    samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: floatCount))
+                }
+            }
+            return samples
+        }.value
+    }
+}
