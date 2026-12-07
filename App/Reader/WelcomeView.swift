@@ -20,7 +20,7 @@ struct WelcomeView: View {
             Text("Open a PDF, EPUB, or Markdown file. Drop one here, or press Return on a recent one.")
                 .foregroundStyle(.secondary)
             Button("Open…") { NSDocumentController.shared.openDocument(nil) }
-                .help("Open a PDF or EPUB book (⌘O)")
+                .help(AppShortcuts.tooltip("Open a PDF, EPUB, or Markdown book", for: .openDocument))
             if recentURLs.isEmpty {
                 ContentUnavailableView("No recent books", systemImage: "books.vertical", description: Text("Open a PDF, EPUB, or Markdown file to start reading."))
             } else {

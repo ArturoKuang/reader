@@ -115,7 +115,7 @@ Lookups are saved automatically (word, dictionary definition, sentence, section,
 
 ## Reading
 
-The center of the window is a `PDFView`. Pinch zoom, ⌘+ / ⌘−, continuous scroll, and single- or two-page layout are PDFKit’s. Reader does not reimplement scrolling.
+The center of the window is a `PDFView`. Pinch zoom, ⌘+ / ⌥⌘−, continuous scroll, and single- or two-page layout are PDFKit’s. Reader does not reimplement scrolling.
 
 The sidebar button’s chevron matches Preview:
 
@@ -141,7 +141,7 @@ A toast says `Mark a set` or `Jumped to a`. The position stored is the PDF page,
 
 ### Keyboard
 
-Preview’s viewing shortcuts win where the design draft overlapped them. ⌘1, ⌘2, and ⌘3 are Continuous Scroll, Single Page, and Two Pages. The inspector tabs are ⌃1–⌃4. Fit Width (⌘8) is extra; Zoom to Fit is ⌘9, as in Preview. Help → Keyboard Shortcuts lists the full set.
+Preview’s viewing shortcuts win where the design draft overlapped them. ⌘1, ⌘2, and ⌘3 are Continuous Scroll, Single Page, and Two Pages. The inspector tabs are ⌃1–⌃3 (with ⌃4 kept as a compatibility alias for Ask AI). Fit Width (⌘8) is extra; Zoom to Fit is ⌘9, as in Preview. Split panes use ⌘\ (side by side) and ⌘− (horizontally); Zoom In is ⌘+ (or ⌘=) and Zoom Out is ⌥⌘−. Help → Keyboard Shortcuts (and Settings → Shortcuts) list the unified set.
 
 ## Vault mode
 

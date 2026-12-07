@@ -80,9 +80,9 @@ struct LookupCard: View {
                     .foregroundStyle(AITheme.inkSecondary)
             }
             .buttonStyle(.borderless)
-            .keyboardShortcut("r", modifiers: .command)
+            .readerKeyboardShortcut(.refreshLookup)
             .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
-            .help("Refresh definition for this passage (⌘R)")
+            .help(AppShortcuts.tooltip("Refresh definition for this passage", for: .refreshLookup))
 
             Button(action: dismiss) {
                 Image(systemName: "xmark")
@@ -90,7 +90,7 @@ struct LookupCard: View {
                     .foregroundStyle(AITheme.inkSecondary)
             }
             .buttonStyle(.borderless)
-            .help("Close (Esc)")
+            .help(AppShortcuts.tooltip("Close", for: .dismissOverlay))
         }
     }
 

@@ -427,7 +427,7 @@ extension ReaderWindowController {
         guard AppEnvironment.current.showsFirstRunTips else { return }
         guard !UserDefaults.standard.bool(forKey: "reader.didShowTips"), let content = window?.contentView else { return }
         UserDefaults.standard.set(true, forKey: "reader.didShowTips")
-        let label = NSTextField(labelWithString: "Select text to highlight · ⇧⌘N adds a note · ⌥⌘4 shows them all")
+        let label = NSTextField(labelWithString: "Select text to highlight · \(AppShortcuts.display(.addNote)) adds a note · \(AppShortcuts.display(.showHighlightsAndNotes)) shows them all")
         label.font = .systemFont(ofSize: 12)
         label.textColor = .secondaryLabelColor
         label.backgroundColor = .windowBackgroundColor

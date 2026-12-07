@@ -275,7 +275,7 @@ struct AskAIView: View {
                         .font(AITheme.proseFont.weight(.medium))
                         .foregroundStyle(AITheme.inkPrimary)
 
-                    Text("Sent to \(activeTargetLabel) only when you ask · ⌘K to focus.")
+                    Text("Sent to \(activeTargetLabel) only when you ask · \(AppShortcuts.display(.askAI)) to focus.")
                         .font(AITheme.metaFont)
                         .foregroundStyle(AITheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -368,7 +368,7 @@ struct AskAIView: View {
                     .foregroundStyle(AITheme.statusError)
                     .accessibilityIdentifier(AccessibilityID.askAISendButton)
                     .accessibilityLabel("Stop AI request")
-                    .help("Stop request (Esc)")
+                    .help(AppShortcuts.tooltip("Stop request", for: .dismissOverlay))
                 } else {
                     let canSend = !session.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button {
@@ -383,7 +383,7 @@ struct AskAIView: View {
                     .disabled(!canSend)
                     .accessibilityIdentifier(AccessibilityID.askAISendButton)
                     .accessibilityLabel("Send question")
-                    .help("Send question (Return)")
+                    .help(AppShortcuts.tooltip("Send question", for: .sendAskAI))
                 }
             }
         }

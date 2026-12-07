@@ -131,28 +131,3 @@ private struct WordRow: Identifiable {
     var location: String
     var page: Int
 }
-
-struct ShortcutsView: View {
-    @State private var query = ""
-    @State private var catalog: [ShortcutRow] = []
-
-    var body: some View {
-        let rows = catalog.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.keys.localizedCaseInsensitiveContains(query) }
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Viewing shortcuts match Preview. Notes, words, and Ask AI use the Reader shortcuts. ⌘1–⌘3 stay with Continuous Scroll, Single Page, and Two Pages, so the side panel uses ⌃1–⌃4.").font(.callout).foregroundStyle(.secondary)
-            TextField("Search shortcuts", text: $query).textFieldStyle(.roundedBorder)
-            List(rows) { row in
-                HStack {
-                    Text(row.title)
-                    Spacer()
-                    Text(row.keys).foregroundStyle(.secondary).monospaced()
-                }
-            }
-        }
-        .padding()
-        .frame(minWidth: 480, minHeight: 560)
-        .onAppear {
-            if catalog.isEmpty { catalog = ShortcutCatalog.current() }
-        }
-    }
-}

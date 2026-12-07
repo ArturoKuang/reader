@@ -16,11 +16,11 @@ Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rot
 ## How to get to it (user POV)
 
 - Choose sidebar modes from `View` (`Hide Sidebar` `⌥⌘1`, `Thumbnails` `⌥⌘2`, `Table of Contents` `⌥⌘3`, `Highlights and Notes` `⌥⌘4`, `Bookmarks` `⌥⌘5`, `Contact Sheet` `⌥⌘6`, `Marks` `⌥⌘7`), the toolbar sidebar button/dropdown, or the sidebar segmented control (`Pages`, `Contents`, `Marks`).
-- Choose page layouts from `View` (`Continuous Scroll` `⌘1`, `Single Page` `⌘2`, `Two Pages` `⌘3`) and zoom/rotation from `View` (`Actual Size` `⌘0`, `Zoom to Fit` `⌘9`, `Fit Width` `⌘8`, `Zoom In` `⌘+`, `Zoom Out` `⌘-`, `Zoom to Selection` `⌘*`, `Rotate Left` `⌘L`, `Rotate Right` `⌘R`) or the toolbar zoom buttons.
+- Choose page layouts from `View` (`Continuous Scroll` `⌘1`, `Single Page` `⌘2`, `Two Pages` `⌘3`) and zoom/rotation from `View` (`Actual Size` `⌘0`, `Zoom to Fit` `⌘9`, `Fit Width` `⌘8`, `Zoom In` `⌘+`/`⌘=`, `Zoom Out` `⌥⌘-`, `Zoom to Selection` `⌘*`, `Rotate Left` `⌘L`, `Rotate Right` `⌘R`) or the toolbar zoom buttons.
 - Navigate using `Go` (`Back` `⌘[`, `Forward` `⌘]`, `Go to Page…` `⌥⌘G`, `Next Page` `⌥⌘↓`, `Previous Page` `⌥⌘↑`, `Next Chapter` `⌥⌘→`, `Previous Chapter` `⌥⌘←`) or the toolbar Back/Forward control.
 - Search with `Edit` → `Find…` (`⌘F`), `Find Next` (`⌘G`), `Find Previous` (`⇧⌘G`), or the Find bar controls.
 - Adjust EPUB/Markdown typography from `View` → `Appearance` or the toolbar Appearance menu (themes: `Original`, `Paper`, `Quiet`, `Night`; fonts: `Original`, `New York`, `San Francisco`, `Georgia`, `Charter`, `Iowan`; line spacing: `Tight`, `Comfortable`, `Loose`; margins: `Narrow Margins`, `Normal Margins`, `Wide Margins`; `Justify`).
-- Manage split panes from `View` (`Split Side by Side` `⌘\`, `Split Stacked`, `Focus Next Pane` `⌃⇥`, `Focus Previous Pane` `⌃⇧⇥`), `File` → `Open in Other Pane…`, `File` → `Close` (`⌘W`), or `⌃W` chords (`v`, `s`, `w`, `W`, `q`).
+- Manage split panes from `View` (`Split Side by Side` `⌘\`, `Split Horizontally` `⌘-`, `Focus Next Pane` `⌃⇥`, `Focus Previous Pane` `⌃⇧⇥`), `File` → `Open in Other Pane…`, `File` → `Close` (`⌘W`), or `⌃W` chords (`v`, `s`, `w`, `W`, `q`).
 
 ## Driving it with reader-verify
 

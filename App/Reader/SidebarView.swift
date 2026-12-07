@@ -192,7 +192,7 @@ struct SidebarView: View {
                         Button("Clear") { session.markSelection.removeAll() }
                             .buttonStyle(.borderless)
                             .font(.caption)
-                            .help("Clear mark selection (Esc)")
+                            .help(AppShortcuts.tooltip("Clear mark selection", for: .dismissOverlay))
                     } else {
                         Text("\(allIDs.count) \(allIDs.count == 1 ? "mark" : "marks")")
                             .font(.caption)
@@ -312,7 +312,7 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Bookmarks").font(.headline)
                 if session.bookmarks.isEmpty {
-                    ContentUnavailableView("No bookmarks", systemImage: "bookmark", description: Text("Press ⌘D to bookmark this page."))
+                    ContentUnavailableView("No bookmarks", systemImage: "bookmark", description: Text("Press \(AppShortcuts.display(.bookmarkPage)) to bookmark this page."))
                 }
                 ForEach(session.bookmarks) { bookmark in
                     VStack(alignment: .leading) {

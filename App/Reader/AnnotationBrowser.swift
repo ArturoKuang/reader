@@ -53,7 +53,7 @@ struct AnnotationBrowser: View {
                                 .foregroundStyle(.secondary)
                             Text("No highlights or notes yet")
                                 .font(.system(size: 17, weight: .semibold))
-                            Text("Select text, then press ⌃⌘1–6 to highlight or ⇧⌘N to add a note.")
+                            Text("Select text, then press \(AppShortcuts.display(.highlight1))–6 to highlight or \(AppShortcuts.display(.addNote)) to add a note.")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
