@@ -181,6 +181,10 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
     }
 
     private func paint(_ highlight: TTSWebHighlight, intent: TTSScrollIntent) {
+        if session.epub != nil, !session.continuous, !loadedSpineIndices.contains(highlight.section) {
+            if intent != .none { loadSectionForTTS(highlight.section, intent: intent) }
+            return
+        }
         guard let webView, spineLoaded else { return }
         let word = highlight.word
         webView.callAsyncJavaScript(
@@ -191,15 +195,16 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
             ],
             in: nil, in: .page
         ) { [weak self] result in
-            // A newer highlight owns the page by now.
-            guard let self, self.ttsActiveHighlight == highlight, case .success(let status) = result else { return }
+            guard let self, case .success(let status) = result else { return }
             switch status as? String {
             case "missing":
-                // The next chapter of a single-page EPUB is a different document. Only a scroll
-                // request moves the page; a reader who scrolled away is left where they are.
-                if intent != .none { self.loadSectionForTTS(highlight.section, intent: intent) }
+                // Gate section loads on section equality so rapid word advances inside the
+                // target section never drop the pending section turn.
+                if intent != .none, self.ttsActiveHighlight?.section == highlight.section {
+                    self.loadSectionForTTS(highlight.section, intent: intent)
+                }
             case "stale":
-                self.onTTSContentInvalidated?()
+                if self.ttsActiveHighlight == highlight { self.onTTSContentInvalidated?() }
             default:
                 break
             }
@@ -269,11 +274,15 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
 
     func scrollToActiveTTSHighlight(animated: Bool) {
         guard let highlight = ttsActiveHighlight, let webView else { return }
+        if session.epub != nil, !session.continuous, !loadedSpineIndices.contains(highlight.section) {
+            loadSectionForTTS(highlight.section, intent: .recenter)
+            return
+        }
         webView.callAsyncJavaScript("return window.readerTTSScrollToActive ? window.readerTTSScrollToActive(animated) : false;", arguments: ["animated": animated], in: nil, in: .page) { [weak self] result in
-            guard let self, self.ttsActiveHighlight == highlight,
+            guard let self, self.ttsActiveHighlight?.section == highlight.section,
                   case .success(let value) = result, (value as? Bool) != true else { return }
             // Nothing painted on this page yet; paint and center.
-            self.paint(highlight, intent: .recenter)
+            self.paint(self.ttsActiveHighlight ?? highlight, intent: .recenter)
         }
     }
 

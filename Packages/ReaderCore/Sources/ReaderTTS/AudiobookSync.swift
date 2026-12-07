@@ -22,10 +22,9 @@ public struct AudiobookMedia: Equatable, Hashable, Sendable {
     public var hasPrecomputedSync: Bool { syncMapPath != nil }
 
     public var menuLabel: String {
-        if let narrator, !narrator.isEmpty {
-            return "Audiobook — \(narrator)"
-        }
-        return "Audiobook — \(displayTitle)"
+        let raw = (narrator?.isEmpty == false ? narrator! : displayTitle)
+        let clipped = raw.count > 44 ? String(raw.prefix(43)) + "…" : raw
+        return "Audiobook — \(clipped)"
     }
 
     public init(
@@ -102,9 +101,9 @@ public enum AudiobookDiscovery {
         let url = URL(fileURLWithPath: audioPath)
         let base = url.deletingPathExtension().path
         let primary = base + ".sync.json"
-        if fs.exists(primary) { return primary }
+        if fs.exists(primary), !fs.isDirectory(primary) { return primary }
         let full = audioPath + ".sync.json"
-        if fs.exists(full) { return full }
+        if fs.exists(full), !fs.isDirectory(full) { return full }
         return nil
     }
 
@@ -129,11 +128,12 @@ public enum AudiobookDiscovery {
 
     private static func parseAudiobookNoteMetadata(bookDir: String, fs: FileSystem) -> (title: String?, narrator: String?) {
         let notePath = Paths.join(bookDir, "audiobook.md")
-        guard fs.exists(notePath),
+        guard fs.exists(notePath), !fs.isDirectory(notePath),
               let data = try? fs.read(notePath),
-              let raw = String(data: data, encoding: .utf8) else {
+              var raw = String(data: data, encoding: .utf8) else {
             return (nil, nil)
         }
+        if raw.hasPrefix("\u{FEFF}") { raw.removeFirst() }
         let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
         guard text.hasPrefix("---\n") else { return (nil, nil) }
         let afterOpening = text.index(text.startIndex, offsetBy: 4)
@@ -143,7 +143,9 @@ public enum AudiobookDiscovery {
         var title: String?
         var narrator: String?
         for line in frontmatter.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            // Skip nested/indented YAML keys so sub-maps never overwrite top-level title/narrator.
+            guard let first = line.first, !first.isWhitespace else { continue }
+            let trimmed = String(line)
             if let value = parseFrontmatterValue(trimmed, key: "title") {
                 title = value
             } else if let value = parseFrontmatterValue(trimmed, key: "narrator") {
@@ -161,8 +163,12 @@ public enum AudiobookDiscovery {
             val = String(val.dropFirst().dropLast())
                 .replacingOccurrences(of: "\\\"", with: "\"")
                 .replacingOccurrences(of: "\\\\", with: "\\")
+        } else if val.count >= 2, val.hasPrefix("'"), val.hasSuffix("'") {
+            val = String(val.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
         }
-        return val.isEmpty ? nil : val
+        let lower = val.lowercased()
+        if val.isEmpty || lower == "null" || lower == "~" { return nil }
+        return val
     }
 }
 
@@ -197,9 +203,12 @@ public struct AudiobookTimedWord: Equatable, Hashable, Sendable, Codable {
 
     public init(word: String, startSec: Double, endSec: Double, confidence: Float = 1.0) {
         self.word = word
-        self.startSec = max(0, startSec)
-        self.endSec = max(self.startSec, endSec)
-        self.confidence = min(max(confidence, 0), 1)
+        let safeStart = startSec.isFinite ? max(0, startSec) : 0
+        let safeEnd = endSec.isFinite ? max(safeStart, endSec) : safeStart
+        let safeConf = confidence.isFinite ? min(max(confidence, 0), 1) : 1.0
+        self.startSec = safeStart
+        self.endSec = safeEnd
+        self.confidence = safeConf
     }
 
     private enum ObjectKeys: String, CodingKey {
@@ -286,16 +295,29 @@ public struct AudiobookSyncMap: Codable, Equatable, Sendable {
         try fs.write(path, data)
     }
 
-    /// Replaces timed words overlapping `[startSec, endSec]` with freshly aligned window words,
-    /// keeping the full array sorted by `startSec`. Used by rolling Parakeet fallback (#3).
+    /// Replaces timed words overlapping the effective span of `newWords` (bounded within
+    /// `[startSec, endSec]`), preserving cleanly aligned interior seam words outside `newWords`.
     public func mergingWindow(
         words newWords: [AudiobookTimedWord],
         startSec: Double,
         endSec: Double
     ) -> AudiobookSyncMap {
+        guard !newWords.isEmpty else { return self }
+        let sortedNew = newWords.sorted { lhs, rhs in
+            if lhs.startSec != rhs.startSec { return lhs.startSec < rhs.startSec }
+            return lhs.endSec < rhs.endSec
+        }
+        let effStart = max(min(startSec, endSec), sortedNew.first!.startSec)
+        let effEnd = min(max(startSec, endSec), sortedNew.last!.endSec)
+        guard effEnd >= effStart else { return self }
         var copy = self
-        let kept = copy.words.filter { $0.endSec <= startSec || $0.startSec >= endSec }
-        var merged = kept + newWords
+        let kept = copy.words.filter { w in
+            if w.startSec == w.endSec {
+                return w.startSec < effStart || w.startSec > effEnd
+            }
+            return w.endSec <= effStart || w.startSec >= effEnd
+        }
+        var merged = kept + sortedNew
         merged.sort { lhs, rhs in
             if lhs.startSec != rhs.startSec { return lhs.startSec < rhs.startSec }
             return lhs.endSec < rhs.endSec
