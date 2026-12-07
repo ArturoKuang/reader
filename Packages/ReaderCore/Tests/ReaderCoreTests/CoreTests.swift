@@ -867,4 +867,39 @@ final class CoreTests: XCTestCase {
             ZipEntry(name: "OEBPS/c1.xhtml", data: Data(chapter.utf8)),
         ], compressed: true)
     }
+
+    func testAnnotationReadingPositionPreservesIDAndContext() {
+        let highlight = HighlightEntry(
+            id: "h_md1",
+            color: 2,
+            cfi: "mdloc(s=1,a=fungibility,o=42,e=65)",
+            quote: "diversity within fungibility",
+            prefix: "trips over this ",
+            suffix: ": every dollar",
+            section: "Fungibility"
+        )
+        let annotated = Annotation(highlight: highlight)
+        let pos = annotated.readingPosition
+        XCTAssertEqual(pos.annotationID, "h_md1")
+        XCTAssertEqual(pos.cfi, highlight.cfi)
+        XCTAssertEqual(pos.quote, highlight.quote)
+        XCTAssertEqual(pos.prefix, "trips over this ")
+        XCTAssertEqual(pos.suffix, ": every dollar")
+        XCTAssertEqual(pos.section, "Fungibility")
+
+        let note = NoteEntry(
+            id: "n_only",
+            cfi: "mdloc(s=0,a=intro,o=10,e=20)",
+            quote: "exact copies",
+            prefix: "mere ",
+            suffix: " obeying",
+            created: "2026-12-06T00:00:00Z",
+            updated: "2026-12-06T00:00:00Z",
+            body: "Key distinction"
+        )
+        let orphan = Annotation(orphanNote: note)
+        XCTAssertEqual(orphan.readingPosition.annotationID, "n_only")
+        XCTAssertEqual(orphan.readingPosition.prefix, "mere ")
+        XCTAssertEqual(orphan.readingPosition.suffix, " obeying")
+    }
 }

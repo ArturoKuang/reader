@@ -34,14 +34,17 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         // Picks up anything chosen while the page was loading, before scrolling measures it.
         applyLiveStyle()
         // A jump the reader asked for outranks following the voice.
-        if session.pendingMarkReveal != nil || session.pendingReaderLink != nil || session.pendingAnchor != nil {
+        if session.pendingMarkReveal != nil || session.pendingReaderLink != nil || session.pendingAnchor != nil || pendingReveal != nil {
             userNavigatedDuringTTS()
         }
         let voiceOwnsView = resumeTTSAfterLoad()
         guardTTSProgrammaticScroll()
         let opening = !didRestoreOpeningPosition && publishesPosition ? session.openingPosition : nil
         didRestoreOpeningPosition = true
-        if let pending = session.pendingMarkReveal {
+        if let queuedReveal = pendingReveal {
+            pendingReveal = nil
+            reveal(queuedReveal)
+        } else if let pending = session.pendingMarkReveal {
             session.pendingMarkReveal = nil
             let fraction = pending.scrollY ?? 0
             pendingChapterScroll = nil
@@ -243,7 +246,9 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             webView?.contextHighlightID = id
         case .spine(let index):
             guard acceptSpineReports else { return }
-            applySection(index)
+            if index != displayedSpineIndex {
+                applySection(index)
+            }
         case .selection(let payload):
             if let index = payload.index { applySection(index) }
             session.selection = selectionContext(from: payload)
@@ -363,18 +368,40 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     func reveal(_ position: ReadingPosition) {
         session.finishViewRestoreNow()
         userNavigatedDuringTTS()
-        if session.isMarkdown, let anchor = position.cfi.flatMap({ MarkdownAnchor(value: $0) }) {
-            chapterScroll = position.scrollY ?? 0
-            applySection(anchor.sectionIndex)
-            if let scrollY = position.scrollY {
-                restoreWebScroll(sectionIndex: anchor.sectionIndex, fraction: scrollY)
-            } else {
+        if session.isMarkdown {
+            guard spineLoaded else {
+                pendingReveal = position
+                return
+            }
+            let anchor = position.cfi.flatMap { MarkdownAnchor(value: $0) }
+            let sectionIndex = anchor?.sectionIndex ?? position.page.map { max($0 - 1, 0) }
+            let hasTarget = (position.annotationID?.isEmpty == false)
+                || !(position.quote?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if let scrollY = position.scrollY, let index = sectionIndex {
+                chapterScroll = scrollY
+                applySection(index)
+                restoreWebScroll(sectionIndex: index, fraction: scrollY)
+                if publishesPosition {
+                    session.rememberScroll(ReadingPosition(page: index + 1, scrollY: chapterScroll))
+                }
+                if hasTarget {
+                    revealWebTarget(position, sectionIndex: index, anchorID: anchor?.anchorID)
+                }
+                return
+            }
+            if hasTarget {
+                if let index = sectionIndex { applySection(index) }
+                revealWebTarget(position, sectionIndex: sectionIndex, anchorID: anchor?.anchorID)
+                return
+            }
+            if let anchor {
+                applySection(anchor.sectionIndex)
                 scrollToAnchor(anchor.anchorID)
+                return
             }
-            if publishesPosition {
-                session.rememberScroll(ReadingPosition(page: anchor.sectionIndex + 1, scrollY: chapterScroll))
+            if let page = position.page {
+                showSection(index: page - 1)
             }
-            if let quote = position.quote, !quote.isEmpty { flash(quote) }
             return
         }
         let index: Int
@@ -385,9 +412,62 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         } else {
             return
         }
+        let hasTarget = (position.annotationID?.isEmpty == false)
+            || !(position.quote?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if spineLoaded, loadedSpineIndices.contains(index) {
+            if let scrollY = position.scrollY {
+                chapterScroll = scrollY
+                applySection(index)
+                restoreWebScroll(sectionIndex: index, fraction: scrollY)
+                if publishesPosition {
+                    session.rememberScroll(ReadingPosition(page: index + 1, scrollY: chapterScroll))
+                }
+                if hasTarget {
+                    revealWebTarget(position, sectionIndex: index, anchorID: nil)
+                }
+                return
+            }
+            if hasTarget {
+                applySection(index)
+                revealWebTarget(position, sectionIndex: index, anchorID: nil)
+                return
+            }
+        }
         pendingChapterScroll = position.scrollY
+        if hasTarget {
+            var next = position
+            next.page = index + 1
+            pendingReveal = next
+        }
         showSection(index: index)
-        if let quote = position.quote, !quote.isEmpty { flash(quote) }
+    }
+
+    private func revealWebTarget(_ position: ReadingPosition, sectionIndex: Int?, anchorID: String?) {
+        var opts: [String: Any] = [:]
+        if let id = position.annotationID, !id.isEmpty { opts["id"] = id }
+        if let quote = position.quote, !quote.isEmpty { opts["quote"] = quote }
+        if let prefix = position.prefix, !prefix.isEmpty { opts["prefix"] = prefix }
+        if let suffix = position.suffix, !suffix.isEmpty { opts["suffix"] = suffix }
+        if let sectionIndex { opts["sectionIndex"] = sectionIndex }
+        if let anchorID, !anchorID.isEmpty { opts["anchor"] = anchorID }
+        guard let webView else { return }
+        webView.callAsyncJavaScript(
+            "return window.readerRevealTarget ? window.readerRevealTarget(opts) : null;",
+            arguments: ["opts": opts], in: nil, in: .page
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, case .success(let value) = result, let info = value as? [String: Any] else { return }
+                if let idx = WebBridgeMessage.parseInt(info["index"]) {
+                    self.applySection(idx)
+                }
+                if let scrollY = (info["scrollY"] as? NSNumber)?.doubleValue {
+                    self.chapterScroll = scrollY
+                    if self.publishesPosition, !self.session.viewRestorePending {
+                        self.session.rememberScroll(ReadingPosition(page: self.chapterIndex + 1, scrollY: scrollY))
+                    }
+                }
+            }
+        }
     }
 
     func showInPane(_ position: ReadingPosition) {
@@ -416,19 +496,52 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         }
         guard let link = session.pendingReaderLink else { return }
         session.pendingReaderLink = nil
-        let quote = session.highlights.first { $0.id == link.id }?.quote ?? session.notes.first { $0.id == link.id }?.quote ?? ""
+        let matched = link.id.flatMap { session.annotation(matching: $0) }
+        let quote = matched?.quote ?? ""
+        let prefix = matched?.highlight?.prefix ?? matched?.note?.prefix
+        let suffix = matched?.highlight?.suffix ?? matched?.note?.suffix
         if let location = link.location, let anchor = MarkdownAnchor(value: location) {
-            reveal(ReadingPosition(cfi: anchor.rawValue))
+            reveal(ReadingPosition(
+                cfi: anchor.rawValue,
+                quote: quote.isEmpty ? nil : quote,
+                prefix: prefix,
+                suffix: suffix,
+                annotationID: matched?.id ?? link.id
+            ))
         } else if let location = link.location, let cfi = EPUBCFI(value: location), let index = cfi.spineIndex {
-            showSection(index: index)
+            reveal(ReadingPosition(
+                page: index + 1,
+                cfi: cfi.value,
+                quote: quote.isEmpty ? nil : quote,
+                prefix: prefix,
+                suffix: suffix,
+                annotationID: matched?.id ?? link.id
+            ))
         } else {
             scrollToCurrentSection()
+            if !quote.isEmpty { flash(quote) }
         }
-        if !quote.isEmpty { flash(quote) }
     }
 
     func scrollToAnchor(_ anchor: String) {
-        call("window.readerScrollToAnchor(anchor)", ["anchor": anchor])
+        guard let webView else { return }
+        webView.callAsyncJavaScript(
+            "return window.readerScrollToAnchor ? window.readerScrollToAnchor(anchor) : null;",
+            arguments: ["anchor": anchor], in: nil, in: .page
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, case .success(let value) = result, let info = value as? [String: Any] else { return }
+                if let idx = WebBridgeMessage.parseInt(info["index"]) {
+                    self.applySection(idx)
+                }
+                if let scrollY = (info["scrollY"] as? NSNumber)?.doubleValue {
+                    self.chapterScroll = scrollY
+                    if self.publishesPosition, !self.session.viewRestorePending {
+                        self.session.rememberScroll(ReadingPosition(page: self.chapterIndex + 1, scrollY: scrollY))
+                    }
+                }
+            }
+        }
     }
 
     func call(_ body: String, _ arguments: [String: Any]) {
@@ -532,8 +645,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         } else {
             return
         }
+        let changed = displayedSpineIndex != index
+            || chapterIndex != index
+            || (publishesPosition && (session.page != index + 1 || session.pageCount != count || session.sectionTitle != title))
         displayedSpineIndex = index
         chapterIndex = index
+        guard changed else { return }
         refreshPaneTitle()
         guard publishesPosition else { return }
         session.updatePage(index + 1, count: count, section: title)

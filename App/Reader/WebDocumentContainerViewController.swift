@@ -28,6 +28,8 @@ final class WebDocumentContainerViewController: NSViewController {
     var chapterIndex = 0
     var chapterScroll: Double = 0
     var pendingChapterScroll: Double?
+    /// A target reveal queued before `didFinish` completes (for example, opening an annotation in a split pane).
+    var pendingReveal: ReadingPosition?
     /// A `#fragment` to scroll to once the spine item it links into has loaded.
     var pendingFragment: (index: Int, id: String)?
     private var lastFindQuery = ""

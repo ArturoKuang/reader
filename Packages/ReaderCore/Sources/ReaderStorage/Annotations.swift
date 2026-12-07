@@ -104,6 +104,19 @@ public struct Annotation: Equatable, Sendable, Identifiable {
     public var ai: Bool { note?.ai ?? false }
     public var editedAt: String { note?.updated ?? note?.created ?? "" }
     public var hasNote: Bool { note != nil }
+
+    /// Reading position for jumping directly to this annotation without losing its identity or context.
+    public var readingPosition: ReadingPosition {
+        ReadingPosition(
+            page: page,
+            cfi: cfi,
+            section: section,
+            quote: quote,
+            prefix: highlight?.prefix ?? note?.prefix,
+            suffix: highlight?.suffix ?? note?.suffix,
+            annotationID: id
+        )
+    }
 }
 
 public enum AnnotationKind: Hashable, Equatable, Sendable {

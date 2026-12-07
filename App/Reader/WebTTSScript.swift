@@ -426,8 +426,10 @@ enum WebTTSScript {
       };
 
       window.readerTTSSetBottomInset = function (px) {
-        window.__readerTTSActive = px > 0;
-        if (px <= 0) stopSpring();
+        const isActive = px > 0;
+        window.__readerTTSActive = isActive;
+        syncTTSGestureListeners(isActive);
+        if (!isActive) stopSpring();
         bottomInset = Math.max(0, px);
         const style = document.body.style;
         const computed = getComputedStyle(document.body);
@@ -580,7 +582,6 @@ enum WebTTSScript {
       if (window.ResizeObserver) new ResizeObserver(scheduleRepaint).observe(document.body);
       if (document.fonts) document.fonts.addEventListener("loadingdone", scheduleRepaint);
       document.addEventListener("load", scheduleRepaint, true);
-      document.addEventListener("scroll", event => { if (event.target !== document) scheduleRepaint(); }, { capture: true, passive: true });
     })();
     """#
 }

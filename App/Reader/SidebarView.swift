@@ -167,7 +167,7 @@ struct SidebarView: View {
 
     private func jumpAnnotation(_ item: Annotation) {
         guard let controller = ReaderWindowController.controller(for: session) else { return }
-        controller.reveal(ReadingPosition(page: item.page, cfi: item.cfi, section: item.section, quote: item.quote))
+        controller.reveal(item.readingPosition)
     }
 
     private var marksList: some View {

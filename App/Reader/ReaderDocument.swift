@@ -356,13 +356,13 @@ final class ReaderDocument: NSDocument {
             return controller.window
         }
         let windows = active.isEmpty ? windowControllers.compactMap(\.window) : active
+        let title = session.bookURL.deletingPathExtension().lastPathComponent
+        let subtitle = session.isPDF
+            ? "Page \(session.page) of \(max(session.pageCount, 1))"
+            : (session.sectionTitle.isEmpty ? (session.isMarkdown ? "Markdown" : "EPUB") : session.sectionTitle)
         for window in windows {
-            if session.isPDF {
-                window.subtitle = "Page \(session.page) of \(max(session.pageCount, 1))"
-            } else {
-                window.subtitle = session.sectionTitle.isEmpty ? (session.isMarkdown ? "Markdown" : "EPUB") : session.sectionTitle
-            }
-            window.title = session.bookURL.deletingPathExtension().lastPathComponent
+            if window.subtitle != subtitle { window.subtitle = subtitle }
+            if window.title != title { window.title = title }
         }
     }
 

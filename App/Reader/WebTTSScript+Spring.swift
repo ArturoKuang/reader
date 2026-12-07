@@ -131,13 +131,11 @@ extension WebTTSScript {
         userScrolled();
       }
       const SCROLL_KEYS = new Set(["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"]);
-      window.addEventListener("wheel", userGestureScroll, { passive: true });
-      window.addEventListener("touchmove", userGestureScroll, { passive: true });
-      window.addEventListener("keydown", event => {
+      const onTTSKeyDown = event => {
         if (!window.__readerTTSActive || event.metaKey || event.ctrlKey || event.altKey) return;
         if (SCROLL_KEYS.has(event.key)) userGestureScroll();
-      }, { passive: true });
-      window.addEventListener("scroll", () => {
+      };
+      const onTTSWindowScroll = () => {
         if (scrollSpring) return;
         const now = performance.now();
         // A native smooth scroll the app started keeps its window open until it ends.
@@ -146,7 +144,28 @@ extension WebTTSScript {
           return;
         }
         userScrolled();
-      }, { passive: true });
+      };
+      const onTTSSubScroll = event => {
+        if (event.target !== document) scheduleRepaint();
+      };
+      let ttsGestureListenersAttached = false;
+      function syncTTSGestureListeners(active) {
+        if (active === ttsGestureListenersAttached) return;
+        ttsGestureListenersAttached = active;
+        if (active) {
+          window.addEventListener("wheel", userGestureScroll, { passive: true });
+          window.addEventListener("touchmove", userGestureScroll, { passive: true });
+          window.addEventListener("keydown", onTTSKeyDown, { passive: true });
+          window.addEventListener("scroll", onTTSWindowScroll, { passive: true });
+          document.addEventListener("scroll", onTTSSubScroll, { capture: true, passive: true });
+        } else {
+          window.removeEventListener("wheel", userGestureScroll, { passive: true });
+          window.removeEventListener("touchmove", userGestureScroll, { passive: true });
+          window.removeEventListener("keydown", onTTSKeyDown, { passive: true });
+          window.removeEventListener("scroll", onTTSWindowScroll, { passive: true });
+          document.removeEventListener("scroll", onTTSSubScroll, { capture: true, passive: true });
+        }
+      }
 
 """#
 }
