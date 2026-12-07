@@ -316,6 +316,7 @@ enum WebAnnotationScript {
         layer.innerHTML = "";
         root.style.setProperty("--reader-mn-fg", getComputedStyle(body).color);
 
+        const nonEmptyCount = lastMarginNotes.filter(n => String(n.body || "").trim().length > 0).length;
         const items = [];
         lastMarginNotes.forEach((note, order) => {
           const text = String(note.body || "").trim();
@@ -332,18 +333,100 @@ enum WebAnnotationScript {
           card.style.setProperty("--hl-color", note.color || "#888");
           card.style.left = cardLeft + "px";
           card.style.width = cardWidth + "px";
-          card.textContent = text;
+
+          const bodySpan = document.createElement("span");
+          bodySpan.className = "reader-margin-body";
+          bodySpan.textContent = text;
+
+          let cueEl = null;
+          if (note.ai) {
+            cueEl = document.createElement("span");
+            cueEl.className = "reader-margin-cue";
+            cueEl.textContent = "AI";
+            card.appendChild(cueEl);
+          }
+          card.appendChild(bodySpan);
+          card.addEventListener("mouseenter", () => setLinkedHighlight(note.id, true));
+          card.addEventListener("mouseleave", () => setLinkedHighlight(note.id, false));
+          card.addEventListener("focus", () => setLinkedHighlight(note.id, true));
+          card.addEventListener("blur", () => setLinkedHighlight(note.id, false));
           layer.appendChild(card);
-          items.push({ el: card, desiredTop: rect.top + window.scrollY, order });
+          items.push({ el: card, note, cueEl, bodySpan, desiredTop: rect.top + window.scrollY, order });
         });
 
-        items.sort((a, b) => a.desiredTop - b.desiredTop || a.order - b.order);
-        let nextTop = 8;
-        for (const entry of items) {
-          const top = Math.max(entry.desiredTop, nextTop);
-          entry.el.style.top = Math.round(top) + "px";
-          nextTop = top + entry.el.offsetHeight + 6;
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "reader-margin-empty";
+          empty.dataset.ttsExclude = "true";
+          empty.style.left = cardLeft + "px";
+          empty.style.width = cardWidth + "px";
+          empty.style.top = "28px";
+          const title = document.createElement("div");
+          title.className = "reader-margin-empty-title";
+          const detail = document.createElement("div");
+          detail.className = "reader-margin-empty-detail";
+          if (nonEmptyCount === 0) {
+            title.textContent = "No notes yet";
+            detail.textContent = "Select text, then press ⇧⌘N.";
+          } else {
+            title.textContent = "No notes in this section";
+            detail.textContent = nonEmptyCount + (nonEmptyCount === 1 ? " note" : " notes") + " elsewhere in this book.";
+          }
+          empty.appendChild(title);
+          empty.appendChild(detail);
+          layer.appendChild(empty);
+          return;
         }
+
+        items.sort((a, b) => a.desiredTop - b.desiredTop || a.order - b.order);
+        const stackPass = () => {
+          let nextTop = 8;
+          let addedCue = false;
+          for (const entry of items) {
+            const top = Math.max(entry.desiredTop, nextTop);
+            if (!entry.cueEl && (top - entry.desiredTop) >= 18) {
+              const q = String(entry.note.quote || "").trim();
+              if (q) {
+                const cue = document.createElement("span");
+                cue.className = "reader-margin-cue";
+                cue.textContent = "“" + q + "”";
+                entry.el.insertBefore(cue, entry.bodySpan);
+                entry.cueEl = cue;
+                addedCue = true;
+              }
+            }
+            entry.el.style.top = Math.round(top) + "px";
+            nextTop = top + entry.el.offsetHeight + 10;
+          }
+          return addedCue;
+        };
+        if (stackPass()) stackPass();
+      }
+
+      function setLinkedHighlight(id, active) {
+        const key = CSS.escape(id);
+        document.querySelectorAll("span[data-annotation-id=\"" + key + "\"]").forEach(el => {
+          el.classList.toggle("reader-hl-linked", active);
+        });
+      }
+
+      if (!window.__readerMarginHoverInstalled) {
+        window.__readerMarginHoverInstalled = true;
+        let activeHighlightID = null;
+        document.addEventListener("mouseover", event => {
+          const span = event.target && event.target.closest ? event.target.closest("span[data-annotation-id]") : null;
+          const nextID = span ? span.dataset.annotationId : null;
+          if (nextID === activeHighlightID) return;
+          if (activeHighlightID) {
+            const prev = document.querySelector(".reader-margin-note[data-id=\"" + CSS.escape(activeHighlightID) + "\"]");
+            if (prev) prev.classList.remove("is-linked");
+          }
+          activeHighlightID = nextID;
+          if (activeHighlightID) {
+            const next = document.querySelector(".reader-margin-note[data-id=\"" + CSS.escape(activeHighlightID) + "\"]");
+            if (next) next.classList.add("is-linked");
+          }
+        }, true);
       }
 
       window.readerLayoutMarginNotes = layoutMarginCards;
@@ -573,8 +656,8 @@ enum WebAnnotationScript {
     /// Highlight hover and the inline note pill. Shared by the EPUB page and the Markdown page.
     static let css = #"""
     span[class^="reader-hl-"] { cursor: pointer; border-radius: 2px; transition: filter 0.12s ease; }
-    span[class^="reader-hl-"]:hover { filter: brightness(0.94); }
-    @media (prefers-color-scheme: dark) { span[class^="reader-hl-"]:hover { filter: brightness(1.12); } }
+    span[class^="reader-hl-"]:hover, span[class^="reader-hl-"].reader-hl-linked { filter: brightness(0.90); }
+    @media (prefers-color-scheme: dark) { span[class^="reader-hl-"]:hover, span[class^="reader-hl-"].reader-hl-linked { filter: brightness(1.18); } }
     .reader-glyph {
       display: inline-flex; align-items: center; justify-content: center; float: none;
       width: 15px; height: 15px; margin: 0 0 0 3px; padding: 0; box-sizing: border-box;
@@ -601,21 +684,43 @@ enum WebAnnotationScript {
     }
     .reader-margin-note {
       position: absolute; pointer-events: auto; box-sizing: border-box;
-      margin: 0; padding: 6px 8px 6px 10px; text-align: left;
-      font: 11.5px/1.38 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      display: flex; flex-direction: column; gap: 3px;
+      margin: 0; padding: 4px 6px 4px 10px; text-align: left;
+      font: 12px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       color: var(--reader-mn-fg, inherit);
-      background: color-mix(in srgb, var(--hl-color, #888) 14%, transparent);
-      border: 1px solid color-mix(in srgb, var(--hl-color, #888) 32%, transparent);
-      border-left: 3px solid var(--hl-color, #888);
-      border-radius: 6px; cursor: pointer;
-      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
-      overflow: hidden; word-break: break-word; white-space: pre-wrap;
+      background: transparent;
+      border: 0;
+      border-left: 2px solid color-mix(in srgb, var(--hl-color, #888) 85%, transparent);
+      border-radius: 0 4px 4px 0; cursor: pointer;
       transition: background 0.12s ease, border-color 0.12s ease;
     }
-    .reader-margin-note:hover {
-      background: color-mix(in srgb, var(--hl-color, #888) 24%, transparent);
-      border-color: color-mix(in srgb, var(--hl-color, #888) 52%, transparent);
+    .reader-margin-note:hover, .reader-margin-note.is-linked {
+      background: color-mix(in srgb, var(--hl-color, #888) 10%, transparent);
       border-left-color: var(--hl-color, #888);
+    }
+    .reader-margin-note:focus-visible {
+      outline: 1.5px solid var(--hl-color, #888);
+      outline-offset: 2px;
+      background: color-mix(in srgb, var(--hl-color, #888) 12%, transparent);
+    }
+    .reader-margin-cue {
+      display: block; font-size: 10.5px; line-height: 1.3; opacity: 0.6;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .reader-margin-body {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5;
+      overflow: hidden; overflow-wrap: anywhere; word-break: normal; white-space: pre-wrap;
+    }
+    .reader-margin-empty {
+      position: absolute; pointer-events: none; box-sizing: border-box;
+      padding: 4px 6px 4px 10px;
+      font: 11px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      color: var(--reader-mn-fg, inherit); opacity: 0.48;
+    }
+    .reader-margin-empty-title { font-size: 11.5px; font-weight: 500; margin-bottom: 3px; }
+    .reader-margin-empty-detail { font-size: 11px; }
+    @media (prefers-reduced-motion: reduce) {
+      span[class^="reader-hl-"], .reader-glyph, .reader-margin-note { transition: none; }
     }
     """#
 }
@@ -630,7 +735,7 @@ extension WebDocumentContainerViewController {
             let suffix = item.highlight?.suffix ?? item.note?.suffix ?? ""
             var object: [String: Any] = [
                 "id": item.id, "quote": item.quote, "body": item.body, "color": color,
-                "prefix": prefix, "suffix": suffix,
+                "prefix": prefix, "suffix": suffix, "ai": item.ai,
             ]
             if let cfi = item.cfi, let parsed = EPUBCFI(value: cfi), let spine = parsed.spineIndex {
                 object["spine"] = spine

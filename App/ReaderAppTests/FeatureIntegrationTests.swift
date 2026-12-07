@@ -672,14 +672,30 @@ final class FeatureIntegrationTests: XCTestCase {
             return pdf.overlay.visibleCardCount == 1 && pdf.overlay.visibleGlyphCount == 0
         }, "Expected 1 margin card and 0 glyphs while Show Notes in Margin is on")
         XCTAssertLessThan(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX - 100, "Expected dedicated PDF margin gutter")
+        XCTAssertEqual(pdf.overlay.currentRailState, .populated(visibleNoteCount: 1))
 
-        // Scroll away to a distant page with no notes; stale cards and glyphs must be removed.
+        // Regression test for scroll-wheel responder-chain recursion crash:
+        // dispatching scrollWheel to PDFView, MarginContainerView, and MarginRailView must never recurse.
+        if let cgScroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 8, wheel3: 0),
+           let scrollEvent = NSEvent(cgEvent: cgScroll) {
+            pdf.pdfView.scrollWheel(with: scrollEvent)
+            pdf.view.scrollWheel(with: scrollEvent)
+            pdf.marginRail.scrollWheel(with: scrollEvent)
+        }
+
+        // Scroll away to a distant page with no notes; stale cards and glyphs must be removed
+        // and the rail must transition to the explicit `.emptyPage` state.
         let distantPage = notePage >= 5 ? 1 : min(session.pageCount, notePage + 5)
         wc.reveal(ReadingPosition(page: distantPage))
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             pdf.overlay.layoutSubtreeIfNeeded()
             return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 0
         }, "Expected stale PDF margin cards and glyphs to disappear when scrolling away")
+        if case .emptyPage(let bookNoteCount, _) = pdf.overlay.currentRailState {
+            XCTAssertEqual(bookNoteCount, 1)
+        } else {
+            XCTFail("Expected .emptyPage rail state on unannotated page, got \(pdf.overlay.currentRailState)")
+        }
 
         // Return to the annotated page; card reappears.
         wc.reveal(ReadingPosition(page: notePage))
@@ -696,6 +712,7 @@ final class FeatureIntegrationTests: XCTestCase {
             pdf.overlay.layoutSubtreeIfNeeded()
             return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 1
         }, "Expected margin card to clear and glyph to return when toggled off")
+        XCTAssertEqual(pdf.overlay.currentRailState, .off)
         XCTAssertEqual(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX, accuracy: 2.0)
 
         try staged.hashGuard.verify()
@@ -720,7 +737,14 @@ final class FeatureIntegrationTests: XCTestCase {
         let epubWeb = try XCTUnwrap(epubWC.webController)
         XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: epubSeq, documentPath: stagedEPUB.bookFileURL.path, timeout: 20))
 
-        let epubNoteBody = "EPUB margin card body 7742"
+        // Empty state: toggling Show Notes in Margin on before any notes exist renders quiet empty cue.
+        epubWC.showMarginNotes(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-empty').length") == 1
+        }, "Expected quiet empty state in EPUB margin rail when no notes exist")
+        epubWC.showMarginNotes(nil)
+
+        let epubNoteBody = "EPUB margin card body 7742 https://example.org/unbroken-long-reference-token-for-wrap-check-0123456789"
         epubSession.addNote(
             to: SelectionContext(
                 text: epubQuote.quote,
@@ -746,7 +770,12 @@ final class FeatureIntegrationTests: XCTestCase {
         epubWC.showMarginNotes(nil)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1
-        }, "Expected 1 margin card in EPUB when Show Notes in Margin is toggled on")
+                && Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-empty').length") == 0
+        }, "Expected 1 margin card and no empty cue in EPUB when Show Notes in Margin is toggled on")
+
+        // Hostile unbroken URL must wrap without causing horizontal overflow.
+        let noHorizontalOverflow = Self.evalBool(epubWeb.webView, "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        XCTAssertEqual(noHorizontalOverflow, true, "Unbroken URL in margin note must not cause horizontal overflow")
 
         // Margin cards live outside document.body so body text, Find, and TTS stay untouched.
         let epubBodyHasNote = Self.evalBool(epubWeb.webView, "(document.body ? document.body.innerText : '').includes('\(epubNoteBody)')")

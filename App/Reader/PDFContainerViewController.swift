@@ -14,6 +14,7 @@ final class PDFContainerViewController: NSViewController {
     var lockedFit: FitMode?
     var lockedZoom: Double?
     let pdfView = ReaderPDFView()
+    let marginRail = MarginRailView()
     let overlay = NoteOverlay()
     private let titleStrip = PaneTitleStrip()
     private var findBar: NSSearchField { titleStrip.findField }
@@ -65,9 +66,7 @@ final class PDFContainerViewController: NSViewController {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        let container = MarginContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        container.scrollTarget = pdfView
-        view = container
+        view = MarginContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         lastMarginNotesEnabled = session.showMarginNotes
         pdfView.translatesAutoresizingMaskIntoConstraints = false
         pdfView.autoScales = false
@@ -91,8 +90,12 @@ final class PDFContainerViewController: NSViewController {
         ttsOverlay.pdfView = pdfView
         ttsOverlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(ttsOverlay)
+        marginRail.pdfView = pdfView
+        marginRail.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(marginRail)
         overlay.pdfView = pdfView
         overlay.session = session
+        overlay.railView = marginRail
         overlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(overlay)
         findBar.target = self
@@ -118,6 +121,10 @@ final class PDFContainerViewController: NSViewController {
             ttsOverlay.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor),
             ttsOverlay.topAnchor.constraint(equalTo: pdfView.topAnchor),
             ttsOverlay.bottomAnchor.constraint(equalTo: pdfView.bottomAnchor),
+            marginRail.leadingAnchor.constraint(equalTo: pdfView.trailingAnchor),
+            marginRail.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            marginRail.topAnchor.constraint(equalTo: pdfView.topAnchor),
+            marginRail.bottomAnchor.constraint(equalTo: pdfView.bottomAnchor),
             overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             overlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             overlay.topAnchor.constraint(equalTo: pdfView.topAnchor),
@@ -421,6 +428,7 @@ final class PDFContainerViewController: NSViewController {
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         pdfView.isHidden = visible
+        marginRail.isHidden = visible
         overlay.isHidden = visible
         ttsOverlay.isHidden = visible
         guard visible, let document = session.pdfDocument else { return }
