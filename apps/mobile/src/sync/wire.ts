@@ -72,6 +72,7 @@ export interface HighlightPayload extends PassageAnchor, ExtrasCarrier {
   /** 1 through 6. */
   color: number;
   rects?: number[][];
+  noteId?: string | null;
 }
 
 export interface NotePayload extends PassageAnchor, ExtrasCarrier {
@@ -81,6 +82,7 @@ export interface NotePayload extends PassageAnchor, ExtrasCarrier {
   provider?: string;
   scope: string;
   body: string;
+  highlightId?: string | null;
 }
 
 /** A word record does not embed lookups. Lookups are their own kind. */
@@ -312,7 +314,7 @@ export interface RegisterBookRequest {
 export interface RegisterBookResponse {
   status: "existing" | "attached" | "created";
   bookId: string;
-  book: BookListItem;
+  book: Envelope;
 }
 
 export interface RedeemRequest {

@@ -132,6 +132,9 @@ final class VaultCoordinator {
         session.onInsertConcept = { [weak self] concept in
             self?.ensureConceptStub(concept)
         }
+        session.onVaultHoldOwnWrite = { [weak self] in
+            self?.holdOwnWrite()
+        }
         restoreFallback(into: session)
         installWatcher(session)
     }

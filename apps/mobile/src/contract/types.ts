@@ -91,6 +91,8 @@ export interface HighlightRecord extends PassageAnchor {
    * Empty for EPUB and for this text spike.
    */
   rects: number[][];
+  /** Optional linked note ID (Mac sidecar `note` key). */
+  noteId?: string;
   /** Unknown comment keys, passed through untouched. */
   extras: { [key: string]: JsonValue };
 }
@@ -108,6 +110,8 @@ export interface NoteRecord extends PassageAnchor {
   /** Default `passage`. The sidecar writes `scope` only when it differs. */
   scope: string;
   body: string;
+  /** Optional back-reference to the linked highlight ID. */
+  highlightId?: string;
   extras: { [key: string]: JsonValue };
 }
 

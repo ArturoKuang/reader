@@ -212,7 +212,6 @@ async function main(): Promise<void> {
   const mock = new MockSyncServer({
     serverId: config.serverId,
     now: () => new Date().toISOString(),
-    rejectHighlightNoteId: false,
   });
 
   for (const manifest of config.seedManifests) {

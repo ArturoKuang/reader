@@ -183,4 +183,38 @@ final class WindowLifecycleTests: XCTestCase {
 
         try staged.hashGuard.verify()
     }
+
+    func testOpenForPaneSkipsStandaloneWindowAndPreservesVaultDocID() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(
+            manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first
+        )
+        let staged = try AppTestHarness.stageBook(book, mode: .vault, paths: paths, caseName: "lifecycle-pane-vault-docid")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let expectedPDFID = PDFIdentity.scan(try Data(contentsOf: staged.bookFileURL))
+        let openedExpectation = expectation(description: "openForPane completes")
+        var paneDocument: ReaderDocument?
+        ReaderDocument.openForPane(url: staged.openURL) { doc in
+            paneDocument = doc
+            openedExpectation.fulfill()
+        }
+        wait(for: [openedExpectation], timeout: 20)
+
+        let doc = try XCTUnwrap(paneDocument)
+        XCTAssertTrue(doc.windowControllers.isEmpty, "openForPane must not spawn a standalone window")
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertEqual(session.package.notes.frontMatter.pdfID, expectedPDFID)
+        XCTAssertNotNil(session.onVaultHoldOwnWrite, "vault session must wire onVaultHoldOwnWrite for tutor logs")
+
+        let index = LibraryIndex.load(from: AppEnvironment.current.paths.indexFile, fs: AppEnvironment.current.fs)
+        let entry = try XCTUnwrap(index.documents.first { $0.bookPath == staged.bookFileURL.path })
+        XCTAssertEqual(entry.pdfID, expectedPDFID)
+
+        doc.close()
+        try staged.hashGuard.verify()
+    }
 }

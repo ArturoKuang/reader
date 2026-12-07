@@ -84,7 +84,9 @@ final class TTSEngine {
     private var finishedWhilePaused = false
     private var needsSynthesisOnResume = false
     private var hasEmittedFirstAudio = false
+    #if DEBUG
     private var systemVoiceTTS: SystemVoiceTTS?
+    #endif
     /// Set while the document is still locating the visible text to start from.
     /// Pause, speed, and voice changes keep it; anything that cancels speech drops it.
     private var pendingViewportStart: UInt64?
@@ -319,11 +321,13 @@ final class TTSEngine {
             publish()
             return
         }
+        #if DEBUG
         if AppEnvironment.current.tts == .systemOnly {
             systemVoiceTTS?.pause()
             publish()
             return
         }
+        #endif
         if audioPlayer.hasScheduledBuffer {
             audioPlayer.pause()
         } else {
@@ -363,11 +367,13 @@ final class TTSEngine {
             advanceAfterCurrentPage()
             return
         }
+        #if DEBUG
         if AppEnvironment.current.tts == .systemOnly, systemVoiceTTS?.resume() == true {
             state.status = .playing
             publish()
             return
         }
+        #endif
         if audioPlayer.hasScheduledBuffer, audioPlayer.isBufferPaused, !needsSynthesisOnResume, currentClip != nil {
             do {
                 try audioPlayer.resume()
@@ -614,7 +620,9 @@ final class TTSEngine {
         if cancelPrefetch {
             prefetch.cancelTasks()
         }
+        #if DEBUG
         systemVoiceTTS?.stop()
+        #endif
         audioPlayer.stopBuffer()
         audiobook.pause()
         currentPage = nil
@@ -671,6 +679,7 @@ final class TTSEngine {
 
     private func beginSynthesizingCurrentPage(budget: TTSPageBudget) {
         let gen = generation
+        #if DEBUG
         // The system voice speaks one segment at a time. With no page or timeline,
         // finishing advances past this segment only.
         if AppEnvironment.current.tts == .systemOnly {
@@ -683,6 +692,7 @@ final class TTSEngine {
             )
             return
         }
+        #endif
         guard let page = plannedPage(chapter: chapterIndex, segment: segmentIndex, offset: utf16Offset, budget: budget) else {
             advanceAfterCurrentPage()
             return
@@ -1123,6 +1133,7 @@ final class TTSEngine {
         onStateChange?(state)
     }
 
+    #if DEBUG
     private func speakWithSystemVoice(sliceText: String, sliceOffset: Int, generation gen: UInt64) {
         let adapter = systemVoiceTTS ?? SystemVoiceTTS()
         systemVoiceTTS = adapter
@@ -1151,6 +1162,7 @@ final class TTSEngine {
             }
         )
     }
+    #endif
 
     private func emitFirstAudioIfNeeded(engine: String) {
         guard !hasEmittedFirstAudio else { return }

@@ -136,6 +136,7 @@ public struct KeychainItemBackend: SecretItemBackend {
     }
 }
 
+#if DEBUG
 /// Thread-safe in-memory `SecretItemBackend` for test mode and unit tests.
 /// Never touches the macOS login keychain and tracks every read/write/remove call.
 public final class InMemorySecretBackend: SecretItemBackend, @unchecked Sendable {
@@ -212,6 +213,7 @@ public final class InMemorySecretBackend: SecretItemBackend, @unchecked Sendable
         lock.unlock()
     }
 }
+#endif
 
 // MARK: - The one store the app uses
 

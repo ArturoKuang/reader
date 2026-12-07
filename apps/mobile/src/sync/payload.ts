@@ -26,6 +26,7 @@ export function highlightToPayload(highlight: HighlightRecord): JsonObject {
     cfi: highlight.cfi,
     section: highlight.section,
     rects: highlight.rects,
+    noteId: highlight.noteId,
   });
   return asJsonObject(payload);
 }
@@ -47,6 +48,7 @@ export function noteToPayload(note: NoteRecord): JsonObject {
     created: note.created,
     updated: note.updated,
     provider: note.provider,
+    highlightId: note.highlightId,
   });
   return asJsonObject(payload);
 }
@@ -138,9 +140,11 @@ export function highlightFromPayload(id: string, payload: JsonObject): Highlight
   const page = asNumber(payload.page);
   const cfi = asString(payload.cfi);
   const section = asString(payload.section);
+  const noteId = asString(payload.noteId);
   if (page !== undefined) record.page = page;
   if (cfi !== undefined) record.cfi = cfi;
   if (section !== undefined) record.section = section;
+  if (noteId !== undefined) record.noteId = noteId;
   return record;
 }
 
@@ -167,12 +171,14 @@ export function noteFromPayload(id: string, payload: JsonObject): NoteRecord | n
   const created = asString(payload.created);
   const updated = asString(payload.updated);
   const provider = asString(payload.provider);
+  const highlightId = asString(payload.highlightId);
   if (page !== undefined) record.page = page;
   if (cfi !== undefined) record.cfi = cfi;
   if (section !== undefined) record.section = section;
   if (created !== undefined) record.created = created;
   if (updated !== undefined) record.updated = updated;
   if (provider !== undefined) record.provider = provider;
+  if (highlightId !== undefined) record.highlightId = highlightId;
   return record;
 }
 

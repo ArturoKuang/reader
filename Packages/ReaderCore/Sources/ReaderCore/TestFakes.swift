@@ -1,3 +1,4 @@
+#if DEBUG
 import Foundation
 
 /// Optional JSON script format loaded from `$READER_TEST_AI_SCRIPT` in test mode.
@@ -383,3 +384,4 @@ public final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
         lock.unlock()
     }
 }
+#endif

@@ -62,12 +62,6 @@ export interface MockSyncServerOptions {
   now?: () => string;
   /** Base URL advertised in issued v=2 pairing QR codes (e.g. `http://127.0.0.1:12345/v1/reader`). */
   baseUrl?: string;
-  /**
-   * Older phone-only tests expect highlight payloads to reject `noteId`.
-   * TailDrive rev 3.2 and `highlight.schema.json` allow `noteId`, which the Mac client sends.
-   * Defaults to `true` for existing phone unit tests; the HTTP fake sets `false`.
-   */
-  rejectHighlightNoteId?: boolean;
 }
 
 interface VersionSnap {
@@ -181,13 +175,11 @@ export class MockSyncServer {
   private resolvedConflicts = new Set<string>();
   private resolvedResponses = new Map<string, StoredResolution>();
   private nowIso: () => string;
-  private rejectHighlightNoteId: boolean;
 
   constructor(options?: MockSyncServerOptions) {
     this.serverId = options?.serverId ?? "srv_mock";
     this.nowIso = options?.now ?? (() => new Date(0).toISOString());
     this.baseUrl = options?.baseUrl;
-    this.rejectHighlightNoteId = options?.rejectHighlightNoteId ?? true;
   }
 
   pairDevice(input: { deviceId: string; name: string; platform: string; kind: DeviceKind }): string {
@@ -868,11 +860,13 @@ export class MockSyncServer {
     if (change.kind === "highlight") {
       const color = payload.color;
       if (typeof color !== "number" || !isHighlightColor(color)) return "highlight color must be 1 through 6";
-      if (this.rejectHighlightNoteId && "noteId" in payload) {
-        return "highlight payload must not include noteId";
-      }
-      if (!this.rejectHighlightNoteId && "noteId" in payload && payload.noteId !== null && typeof payload.noteId !== "string") {
+      if ("noteId" in payload && payload.noteId !== null && typeof payload.noteId !== "string") {
         return "highlight noteId must be a string or null";
+      }
+    }
+    if (change.kind === "note") {
+      if ("highlightId" in payload && payload.highlightId !== null && typeof payload.highlightId !== "string") {
+        return "note highlightId must be a string or null";
       }
     }
     return null;

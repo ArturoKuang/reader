@@ -146,7 +146,6 @@ describe("MockSyncServer rev 3.2 endpoints", () => {
     const server = new MockSyncServer({
       serverId: "srv_rev32",
       baseUrl: "http://127.0.0.1:9999/v1/reader",
-      rejectHighlightNoteId: false,
       now: () => "2026-11-28T10:00:00.000Z",
     });
 
@@ -216,7 +215,6 @@ describe("MockSyncServer rev 3.2 endpoints", () => {
     const validator = new SpecSchemaValidator(SCHEMAS_DIR);
     const server = new MockSyncServer({
       serverId: "srv_rev32",
-      rejectHighlightNoteId: false,
       now: () => "2026-11-28T10:00:00.000Z",
     });
     const macCred = server.pairDevice({ deviceId: "mac-1", name: "Mac", platform: "macos", kind: "mac" });

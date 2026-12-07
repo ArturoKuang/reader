@@ -28,10 +28,8 @@ extension ReaderWindowController: ReaderSessionPresenting {
         if let position {
             MarkOpenQueue.store(path: url.path, position: position)
         }
-        ReaderDocument.openingIntoPane = true
-        NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { [weak self] document, _, _ in
-            ReaderDocument.openingIntoPane = false
-            guard let self, let reader = document as? ReaderDocument, let book = reader.session else { return }
+        ReaderDocument.openForPane(url: url) { [weak self] reader in
+            guard let self, let reader, let book = reader.session else { return }
             self.place(session: book, document: reader, position: position)
         }
     }
@@ -136,6 +134,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
 
     private func place(session book: ReaderSession, document: ReaderDocument, position: ReadingPosition?) {
         guard readingPanes.indices.contains(paneHost.activeIndex) else { return }
+        document.registerWithSyncIfNeeded()
         bind(book)
         if let index = readingPanes.firstIndex(where: { $0.session === book && $0.viewController !== readingPanes[paneHost.activeIndex].viewController }) {
             show(position, in: readingPanes[index])

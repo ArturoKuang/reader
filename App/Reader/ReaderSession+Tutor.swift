@@ -239,6 +239,7 @@ extension ReaderSession {
         guard let bookFolder else { return }
         let path = Paths.join(bookFolder, "learning/events.jsonl")
         let fs = AppEnvironment.current.fs
+        onVaultHoldOwnWrite?()
         try? fs.createDirectory(Paths.parent(path))
         let existing = (try? fs.readString(path)) ?? ""
         let line = event.jsonLine()

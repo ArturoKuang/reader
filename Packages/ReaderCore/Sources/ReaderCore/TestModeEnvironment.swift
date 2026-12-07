@@ -39,6 +39,7 @@ public enum TTSPolicy: Equatable, Sendable {
     case kokoro(modelsDirectory: String)
 }
 
+#if DEBUG
 /// Result of resolving process environment variables into app runtime policies and paths.
 public struct ResolvedProcessEnvironment: Equatable, Sendable {
     public let isTestMode: Bool
@@ -346,3 +347,4 @@ public enum ProcessEnvironmentResolver {
         return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 }
+#endif

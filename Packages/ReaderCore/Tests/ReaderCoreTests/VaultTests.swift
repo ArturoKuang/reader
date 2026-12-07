@@ -433,4 +433,28 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(store.global.isEmpty)
         XCTAssertFalse(store.remove(ids: ["missing"]))
     }
+
+    func testNoteVaultBookPreservesPDFAndEPUBDocIDs() {
+        var index = LibraryIndex()
+        SidecarStore.noteVaultBook(
+            bookPath: "/vault/books/alpha/alpha.pdf",
+            directory: "/vault/books/alpha",
+            title: "Alpha",
+            fingerprint: "sha256:aaa",
+            pdfID: "deadbeef01",
+            index: &index,
+            now: "2026-12-06T00:00:00Z"
+        )
+        SidecarStore.noteVaultBook(
+            bookPath: "/vault/books/beta/beta.epub",
+            directory: "/vault/books/beta",
+            title: "Beta",
+            fingerprint: "sha256:bbb",
+            epubID: "urn:isbn:12345",
+            index: &index,
+            now: "2026-12-06T00:00:00Z"
+        )
+        XCTAssertEqual(index.documents.first { $0.fingerprint == "sha256:aaa" }?.pdfID, "deadbeef01")
+        XCTAssertEqual(index.documents.first { $0.fingerprint == "sha256:bbb" }?.epubID, "urn:isbn:12345")
+    }
 }

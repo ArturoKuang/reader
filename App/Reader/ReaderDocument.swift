@@ -7,9 +7,45 @@ final class ReaderDocument: NSDocument {
     private var vault: VaultCoordinator?
     private var bookData = Data()
     private static var pendingVaultNotice: String?
-    /// Set while a book is being opened into an existing pane, so it does not also get its own window.
-    static var openingIntoPane = false
+    /// Per-URL reference count while a book is being opened into an existing pane,
+    /// so it does not also create its own standalone window.
+    private static var pendingPaneOpens: [String: Int] = [:]
+    private var registeredWithSync = false
     private static var queuedLinks: [String: ReaderLink] = [:]
+
+    /// Opens a document for hosting inside an existing window's split pane without
+    /// spawning a standalone window, while still registering its session with sync.
+    static func openForPane(url: URL, completion: @escaping (ReaderDocument?) -> Void) {
+        let pathKey = key(url.path)
+        pendingPaneOpens[pathKey, default: 0] += 1
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { document, _, _ in
+            if let remaining = pendingPaneOpens[pathKey] {
+                if remaining <= 1 {
+                    pendingPaneOpens.removeValue(forKey: pathKey)
+                } else {
+                    pendingPaneOpens[pathKey] = remaining - 1
+                }
+            }
+            guard let reader = document as? ReaderDocument else {
+                completion(nil)
+                return
+            }
+            reader.registerWithSyncIfNeeded()
+            completion(reader)
+        }
+    }
+
+    private static func consumePendingPaneOpen(for url: URL?) -> Bool {
+        guard let url else { return false }
+        let pathKey = key(url.path)
+        guard let count = pendingPaneOpens[pathKey], count > 0 else { return false }
+        if count <= 1 {
+            pendingPaneOpens.removeValue(forKey: pathKey)
+        } else {
+            pendingPaneOpens[pathKey] = count - 1
+        }
+        return true
+    }
 
     /// Holds a deep link until `read` builds the session, so the first layout can land on it.
     static func queue(_ link: ReaderLink) {
@@ -62,7 +98,9 @@ final class ReaderDocument: NSDocument {
         if let coordinator = openedVault.coordinator {
             Self.pendingVaultNotice = nil
             let hasState = fs.exists(Paths.join(coordinator.location.bookFolder, ".reader-state.json"))
-            let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint)
+            let pdfID = opened.kind == .pdf ? PDFIdentity.scan(opened.data) : nil
+            let epubID: String? = opened.kind == .epub ? (try? EPUBBook(data: opened.data).identifier) : nil
+            let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint, pdfID: pdfID, epubID: epubID)
             // Where notes go while saving to the vault is off. Nothing is created until then.
             let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: support, fs: fs, digest: digest)
             let result = OpenResult(package: SidecarPackage.empty(identity: identity), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
@@ -103,6 +141,8 @@ final class ReaderDocument: NSDocument {
                 directory: coordinator.location.bookFolder,
                 title: opened.url.deletingPathExtension().lastPathComponent,
                 fingerprint: identity.fingerprint,
+                pdfID: pdfID,
+                epubID: epubID,
                 index: &index,
                 now: ISO8601Clock.string()
             )
@@ -182,8 +222,20 @@ final class ReaderDocument: NSDocument {
         }
     }
 
+    func registerWithSyncIfNeeded() {
+        guard !registeredWithSync, let session else { return }
+        registeredWithSync = true
+        if AppEnvironment.current.sync != .disabled {
+            Task { @MainActor in
+                SyncController.shared.register(session)
+                SyncController.shared.applyOpeningPosition(to: session)
+            }
+        }
+    }
+
     override func makeWindowControllers() {
-        if Self.openingIntoPane { return }
+        registerWithSyncIfNeeded()
+        if Self.consumePendingPaneOpen(for: fileURL ?? session?.bookURL) { return }
         guard let session else { return }
         session.undoManager = undoManager
         let controller = ReaderWindowController(session: session)
@@ -191,12 +243,6 @@ final class ReaderDocument: NSDocument {
         session.undoManager = undoManager
         controller.attachHostDocument()
         refreshSubtitle()
-        if AppEnvironment.current.sync != .disabled {
-            Task { @MainActor in
-                SyncController.shared.register(session)
-                SyncController.shared.applyOpeningPosition(to: session)
-            }
-        }
     }
 
     override func close() {

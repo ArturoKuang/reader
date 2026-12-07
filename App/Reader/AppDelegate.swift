@@ -232,11 +232,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func prepareForUpdateExit() {
-        SyncController.shared.stop()
+        // Match applicationWillTerminate: flush & save every open document before stopping sync.
         for document in NSDocumentController.shared.documents {
             if let readerDoc = document as? ReaderDocument {
+                readerDoc.flushForTermination()
                 readerDoc.save(nil)
             }
+        }
+        if AppEnvironment.current.sync != .disabled {
+            SyncController.shared.stop()
         }
     }
 

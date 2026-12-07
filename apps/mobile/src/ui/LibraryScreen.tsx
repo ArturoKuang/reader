@@ -19,7 +19,8 @@ import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } 
 import { readShelf } from "../reader/shelfWrites";
 import { useSync } from "../sync/SyncProvider";
 import { SyncChrome } from "../sync/SyncStatusChip";
-import { highlightFromPayload, noteFromPayload, unpairedStatus } from "../sync";
+import { unpairedStatus } from "../sync/controller";
+import { highlightFromPayload, noteFromPayload } from "../sync/payload";
 import type { OpenConflict } from "../sync/wire";
 import { tokens } from "./tokens";
 
