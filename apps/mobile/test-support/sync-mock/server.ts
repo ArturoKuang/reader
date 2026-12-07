@@ -3,9 +3,9 @@
  * Used both in-process by mobile tests (`fetch`) and over HTTP by `scripts/fake-sync-server.ts`.
  */
 
-import { isHighlightColor } from "../../contract/types";
-import { canonicalJson, clone, sameRecord, utf8Size } from "../canonical";
-import { assertBookId, invalidRecordId, kindOfClient, normalizeWord } from "../ids";
+import { isHighlightColor } from "../../src/contract/types";
+import { canonicalJson, clone, sameRecord, utf8Size } from "../../src/sync/canonical";
+import { assertBookId, invalidRecordId, kindOfClient, normalizeWord } from "../../src/sync/ids";
 import {
   CHANGE_KEYS,
   LIMITS,
@@ -29,7 +29,7 @@ import {
   type PushRequest,
   type PushResponse,
   type RecordKind,
-} from "../wire";
+} from "../../src/sync/wire";
 
 interface StoredDevice {
   deviceId: string;

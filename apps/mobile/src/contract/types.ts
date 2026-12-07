@@ -142,3 +142,25 @@ export interface WordRecord {
 }
 
 export type IdentityMatch = "exact" | "stableID" | "different";
+
+export interface PdfPoint {
+  x: number;
+  y: number;
+}
+
+export interface PdfLocator {
+  format: "pdf";
+  /** 1-based. */
+  page: number;
+  point?: PdfPoint;
+}
+
+export interface EpubLocator {
+  format: "epub";
+  /** Full CFI. The phone does not trim this. */
+  cfi: string;
+  /** 0 through 1, when the reader has one. */
+  progression?: number;
+}
+
+export type Locator = PdfLocator | EpubLocator;

@@ -8,7 +8,8 @@ import {
   recentViewerPerfMarks,
   recordViewerPerfMark,
 } from "./perfMarks";
-import { buildTestSelectUrl, isPairingDeepLink, parseTestSelectUrl } from "./testSelect";
+import { isPairingDeepLink } from "../sync/pairing";
+import { buildTestSelectUrl, parseTestSelectUrl } from "./testSelect";
 import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
 
 describe("debug-only by-quote selection deep link (spec §7.7)", () => {

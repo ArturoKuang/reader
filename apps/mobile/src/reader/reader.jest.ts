@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseViewerMessage } from "../reader/bridge";
-import { epubViewerHtml, pdfViewerHtml } from "../reader/viewerHtml";
-import { emptyShelf, parseShelf, serializeShelf } from "../reader/shelf";
+import { parseViewerMessage } from "./bridge";
+import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
+import { emptyShelf, parseShelf, serializeShelf } from "../shared/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
 import type { HighlightRecord } from "../contract/types";
 

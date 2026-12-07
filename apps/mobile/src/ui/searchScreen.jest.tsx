@@ -39,7 +39,7 @@ jest.mock("../reader/shelfWrites", () => ({
   ),
 }));
 
-jest.mock("../sync/SyncProvider", () => {
+jest.mock("./sync/SyncProvider", () => {
   const mockSync = {
     mergeShelf: (shelf: unknown) => shelf,
     recordsFor: (bookId: string) =>

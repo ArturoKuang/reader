@@ -1,7 +1,7 @@
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { locationLabel } from "../notebook/items";
-import type { JumpTo } from "../ui/navigation";
+import type { JumpTo } from "../shared/navigation";
 import type { SearchRecord } from "./match";
 
 /** A searchable record plus what the results list needs to show and open it. */

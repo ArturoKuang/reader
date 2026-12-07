@@ -1,6 +1,6 @@
 import type { HighlightRecord, LookupRecord, NoteRecord, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
-import type { BookShelf } from "../reader/shelf";
+import type { BookShelf } from "../shared/shelf";
 import { highlightFromPayload, noteFromPayload, wordFromPayload } from "../sync/payload";
 import type { LocalRecord } from "../sync/storage";
 import { searchEntries, type SearchEntry } from "./corpus";

@@ -1,4 +1,4 @@
-import { isTestSelectEnabled } from "../ui/devFlags";
+import { isTestSelectEnabled } from "../shared/devFlags";
 
 export interface TestSelectRequest {
   readonly quote: string;
@@ -18,17 +18,6 @@ function parseReadersyncUrl(raw: string): URL | null {
   }
   if (parsed.protocol !== "readersync:") return null;
   return parsed;
-}
-
-/**
- * Returns true only for `readersync://pair...` deep links so debug test links
- * (`readersync://test/...`) are never routed into the pairing flow.
- */
-export function isPairingDeepLink(url: string): boolean {
-  const parsed = parseReadersyncUrl(url);
-  if (!parsed) return false;
-  const host = (parsed.hostname || parsed.host).toLowerCase();
-  return host === "pair";
 }
 
 /**

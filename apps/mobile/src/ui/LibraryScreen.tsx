@@ -17,8 +17,8 @@ import { parseProgress, progressKey, type BookProgress } from "../library/progre
 import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
 import { readShelf } from "../reader/shelfWrites";
-import { useSync } from "../sync/SyncProvider";
-import { SyncChrome } from "../sync/SyncStatusChip";
+import { useSync } from "./sync/SyncProvider";
+import { SyncChrome } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
 import { highlightFromPayload, noteFromPayload } from "../sync/payload";
 import type { OpenConflict } from "../sync/wire";

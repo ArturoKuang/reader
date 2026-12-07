@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
-import { tokens } from "../ui/tokens";
-import type { OpenConflict } from "./wire";
+import { tokens } from "../tokens";
+import type { OpenConflict } from "../../sync/wire";
 
 /**
  * Read-only. Reader on the Mac resolves the conflict; this phone does not.

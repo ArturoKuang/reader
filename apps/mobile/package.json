@@ -6,7 +6,7 @@
   "scripts": {
     "start": "expo start",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "test": "tsx --test src/contract/*.test.ts src/highlight/*.test.ts && jest --watchman=false --ci",
     "test:formal": "tsx --test src/formal/*.test.ts",
     "test:jest": "jest --watchman=false --ci",

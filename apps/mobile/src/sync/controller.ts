@@ -1,5 +1,5 @@
 import type { BookIdentity } from "../contract/types";
-import type { BookShelf } from "../reader/shelf";
+import type { BookShelf } from "../shared/shelf";
 import type { SyncStorage } from "./storage";
 import { createAsyncSyncStorage } from "./asyncStorage";
 import { createSecureCredentialStore, type CredentialStore } from "./credentials";

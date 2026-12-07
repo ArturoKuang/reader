@@ -5,7 +5,7 @@ import { readAssetBase64 } from "../reader/installViewer";
 import { epubModule, pdfModule } from "../reader/samples";
 import { isBookCached, readCachedBookBase64, writeCachedBook } from "../reader/bookCache";
 import { SyncApiError } from "../sync/transport";
-import { useSync } from "../sync/SyncProvider";
+import { useSync } from "./sync/SyncProvider";
 import type { LibraryBook } from "../library/catalog";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";

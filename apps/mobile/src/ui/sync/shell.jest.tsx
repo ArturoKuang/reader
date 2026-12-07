@@ -2,9 +2,9 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { tokens } from "../ui/tokens";
+import { tokens } from "../tokens";
 import { SyncChrome } from "./SyncStatusChip";
-import type { OpenConflict } from "./wire";
+import type { OpenConflict } from "../../sync/wire";
 
 const conflict: OpenConflict = {
   conflictId: "c_1",

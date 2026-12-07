@@ -16,7 +16,7 @@ import {
 } from "../search/display";
 import { loadSearchCorpus } from "../search/loadCorpus";
 import { groupByBook, queryTerms, search, type MatchRange, type SearchMatch } from "../search/match";
-import { useSync } from "../sync/SyncProvider";
+import { useSync } from "./sync/SyncProvider";
 import { tokens } from "./tokens";
 
 const DEBOUNCE_MS = 120;

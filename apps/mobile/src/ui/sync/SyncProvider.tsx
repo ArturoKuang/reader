@@ -1,21 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Linking, Platform } from "react-native";
-import type { HighlightRecord, NoteRecord } from "../contract/types";
-import type { BookShelf } from "../reader/shelf";
-import { readLocalBookBytes } from "../reader/bookCache";
-import { isPairingDeepLink } from "../reader/testSelect";
-import { createSecureCredentialStore } from "./credentials";
+import type { HighlightRecord, NoteRecord } from "../../contract/types";
+import type { BookShelf } from "../../shared/shelf";
+import { readLocalBookBytes } from "../../reader/bookCache";
+import { isPairingDeepLink } from "../../sync/pairing";
+import { createSecureCredentialStore } from "../../sync/credentials";
 import {
   createLiveEngine,
   loadOrCreateDeviceId,
   mergeBookShelf,
   presentStatus,
   unpairedStatus,
-} from "./controller";
-import type { BookUploadState, LocalShelfPatch, ReadingPlace, ResumeOffer, SyncEngine } from "./engine";
-import type { LocalRecord, StoredPosition } from "./storage";
-import type { SyncStatus } from "./status";
-import type { BookListItem, ClientKind, Locator, OpenConflict, RegisterBookRequest } from "./wire";
+} from "../../sync/controller";
+import type { BookUploadState, LocalShelfPatch, ReadingPlace, ResumeOffer, SyncEngine } from "../../sync/engine";
+import type { LocalRecord, StoredPosition } from "../../sync/storage";
+import type { SyncStatus } from "../../sync/status";
+import type { BookListItem, ClientKind, Locator, OpenConflict, RegisterBookRequest } from "../../sync/wire";
 
 export interface SyncController {
   status: SyncStatus;

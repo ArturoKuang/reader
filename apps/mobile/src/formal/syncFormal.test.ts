@@ -10,7 +10,7 @@ import { canonicalJson, payloadsEqual, sameRecord, sortJson } from "../sync/cano
 import { FakeClock } from "../sync/clock";
 import { MemoryCredentialStore } from "../sync/credentials";
 import { SyncEngine } from "../sync/engine";
-import { MockSyncServer } from "../sync/mock/server";
+import { MockSyncServer } from "../../test-support/sync-mock/server";
 import { MemorySyncStorage, type LocalRecord, type PersistedSync } from "../sync/storage";
 import { HttpTransport } from "../sync/transport";
 import type { ChangeInput, JsonObject, Locator } from "../sync/wire";

@@ -33,8 +33,8 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { SpecSchemaValidator } from "../src/sync/mock/schemaValidator";
-import { MockSyncServer } from "../src/sync/mock/server";
+import { SpecSchemaValidator } from "../test-support/sync-mock/schemaValidator";
+import { MockSyncServer } from "../test-support/sync-mock/server";
 
 const BIND_HOST = "127.0.0.1" as const;
 

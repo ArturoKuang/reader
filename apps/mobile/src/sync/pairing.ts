@@ -55,3 +55,18 @@ export function joinBase(baseUrl: string, path: string): string {
 function stripTrailingSlash(value: string): string {
   return value.replace(/\/+$/, "");
 }
+
+/**
+ * Returns true only for `readersync://pair...` deep links so debug test links
+ * (`readersync://test/...`) are never routed into the pairing flow.
+ */
+export function isPairingDeepLink(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "readersync:") return false;
+  return (parsed.hostname || parsed.host).toLowerCase() === "pair";
+}

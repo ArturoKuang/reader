@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from "@jest/globals";
-import { prepareBook } from "../library/addBook";
-import { sha256Hex } from "./blobs";
-import { FakeClock } from "./clock";
-import { MemoryCredentialStore } from "./credentials";
-import { SyncEngine } from "./engine";
-import { MockSyncServer } from "./mock/server";
-import { MemorySyncStorage } from "./storage";
-import { HttpTransport } from "./transport";
+import { prepareBook } from "./addBook";
+import { sha256Hex } from "../sync/blobs";
+import { FakeClock } from "../sync/clock";
+import { MemoryCredentialStore } from "../sync/credentials";
+import { SyncEngine } from "../sync/engine";
+import { MockSyncServer } from "../../test-support/sync-mock/server";
+import { MemorySyncStorage } from "../sync/storage";
+import { HttpTransport } from "../sync/transport";
 
 const BASE = "http://sync.test/v1/reader";
 const PDF = new TextEncoder().encode("%PDF-1.4\ntrailer << /ID [<C0FFEE01><00>] >>\n%%EOF\n");

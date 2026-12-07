@@ -296,7 +296,7 @@ check_mobile() {
   mkdir -p "$cache_dir/jest" "$cache_dir/eslint"
   local tmp_dir p_tsc p_tsx p_jest p_lint st=0
   tmp_dir="$(mktemp -d "$TMP_ROOT/reader-mobile-check.XXXXXX")"
-  ( cd "$m" && ./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile "$cache_dir/tsconfig.tsbuildinfo" ) >"$tmp_dir/tsc.log" 2>&1 & p_tsc=$!
+  ( cd "$m" && ./node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile "$cache_dir/tsconfig.tsbuildinfo" && ./node_modules/.bin/tsc -p tsconfig.scripts.json --noEmit --incremental --tsBuildInfoFile "$cache_dir/tsconfig.scripts.tsbuildinfo" ) >"$tmp_dir/tsc.log" 2>&1 & p_tsc=$!
   ( cd "$m" && ./node_modules/.bin/tsx --test src/contract/*.test.ts src/highlight/*.test.ts src/formal/*.test.ts ) >"$tmp_dir/tsx.log" 2>&1 & p_tsx=$!
   ( cd "$m" && ./node_modules/.bin/jest --watchman=false --ci --maxWorkers=4 --testTimeout=15000 --cacheDirectory "$cache_dir/jest" ) >"$tmp_dir/jest.log" 2>&1 & p_jest=$!
   ( cd "$m" && ./node_modules/.bin/eslint . --cache --cache-location "$cache_dir/eslint/cache" ) >"$tmp_dir/lint.log" 2>&1 & p_lint=$!

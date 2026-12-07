@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { locate } from "../highlight/locate";
-import type { TextSlice } from "../highlight/locate";
+import { locate } from "./locate";
+import type { TextSlice } from "./locate";
 
 interface HitFixture {
   quote: string;
@@ -24,7 +24,7 @@ interface HitFixture {
 
 function load(name: string): unknown {
   const here = dirname(fileURLToPath(import.meta.url));
-  return JSON.parse(readFileSync(join(here, "fixtures", name), "utf8"));
+  return JSON.parse(readFileSync(join(here, "../contract/fixtures", name), "utf8"));
 }
 
 function assertHit(fixture: HitFixture) {

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { conflictVersionsLabel, tokens } from "../ui/tokens";
-import type { SyncStatus } from "./status";
+import { conflictVersionsLabel, tokens } from "../tokens";
+import type { SyncStatus } from "../../sync/status";
 import { ConflictCard } from "./ConflictCard";
-import type { OpenConflict } from "./wire";
-import { PairingScan } from "../ui/PairingScan";
+import type { OpenConflict } from "../../sync/wire";
+import { PairingScan } from "../PairingScan";
 
 const chip = tokens.syncStatus;
 

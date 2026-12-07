@@ -7,7 +7,7 @@ import { FakeClock } from "./clock";
 import { MemoryCredentialStore } from "./credentials";
 import { SyncEngine, epubChapterKey } from "./engine";
 import { mergeSyncRecords } from "./mergeShelf";
-import { MockSyncServer } from "./mock/server";
+import { MockSyncServer } from "../../test-support/sync-mock/server";
 import { EMULATOR_BASE_URL, joinBase, parsePairingUrl, PRODUCTION_BASE_URL } from "./pairing";
 import { highlightFromPayload, highlightToPayload, noteFromPayload, noteToPayload } from "./payload";
 import { MemorySyncStorage, type PersistedSync, type SyncStorage } from "./storage";
