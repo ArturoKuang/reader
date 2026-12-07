@@ -1,7 +1,7 @@
 import AppKit
 import PDFKit
 import ReaderCore
-import ReaderSync
+import ReaderSecrets
 
 enum SettingsStore {
     static let didChangeNotification = Notification.Name("ReaderSettingsDidChange")

@@ -1,7 +1,6 @@
 import AppKit
 import PDFKit
 import ReaderCore
-import ReaderSync
 import SwiftUI
 
 struct WelcomeView: View {

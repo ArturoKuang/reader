@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import ReaderCore
-import ReaderSync
+import ReaderSecrets
 
 /// Time source injected via `AppEnvironment`.
 /// Timers stay real in both live and test modes; tests wait on readiness signals.

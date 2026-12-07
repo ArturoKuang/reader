@@ -61,7 +61,9 @@ public struct SyncClientConfiguration: Equatable, Sendable {
     public var userAgent: String
     public var deviceName: String
     public var appVersion: String
+    public var serverName: String
 
+    public static let defaultServerName = "Mac mini"
     public static let productionBaseURL = URL(string: "https://arturos-mac-mini.tail8dc761.ts.net/v1/reader")!
     public static let loopbackTestURL = URL(string: "http://127.0.0.1:8789/v1/reader")!
 
@@ -70,13 +72,15 @@ public struct SyncClientConfiguration: Equatable, Sendable {
         loopbackLogin: String? = nil,
         userAgent: String = "Reader-macOS/1.0",
         deviceName: String = "Mac",
-        appVersion: String = "1.0"
+        appVersion: String = "1.0",
+        serverName: String = SyncClientConfiguration.defaultServerName
     ) {
         self.baseURL = baseURL
         self.loopbackLogin = loopbackLogin
         self.userAgent = userAgent
         self.deviceName = deviceName
         self.appVersion = appVersion
+        self.serverName = serverName
     }
 
     public var hostCaption: String { baseURL.host ?? baseURL.absoluteString }

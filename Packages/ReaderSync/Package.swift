@@ -7,6 +7,7 @@ let package = Package(
         .macOS("15.0"),
     ],
     products: [
+        .library(name: "ReaderSecrets", targets: ["ReaderSecrets"]),
         .library(name: "ReaderSync", targets: ["ReaderSync"]),
         .executable(name: "ReaderSyncDriver", targets: ["ReaderSyncDriver"]),
     ],
@@ -15,8 +16,13 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "ReaderSecrets",
+            dependencies: [],
+            path: "Sources/ReaderSecrets"
+        ),
+        .target(
             name: "ReaderSync",
-            dependencies: ["ReaderCore"],
+            dependencies: ["ReaderCore", "ReaderSecrets"],
             path: "Sources/ReaderSync",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
@@ -29,7 +35,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ReaderSyncTests",
-            dependencies: ["ReaderSync", "ReaderCore"],
+            dependencies: ["ReaderSync", "ReaderSecrets", "ReaderCore"],
             path: "Tests/ReaderSyncTests"
         ),
     ]

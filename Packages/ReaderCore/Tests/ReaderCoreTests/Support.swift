@@ -144,3 +144,91 @@ final class FakeRunner: CommandRunning {
         return CommandResult(exitCode: 0, stdout: stdout, stderr: "", timedOut: false, cancelled: false)
     }
 }
+
+// MARK: - Test-only ZIP writer (moved out of production ReaderFormats)
+
+import CZLIB
+
+extension ZipArchive {
+    static func write(_ entries: [ZipEntry], compressed: Bool = true) throws -> Data {
+        var locals = Data()
+        var central = Data()
+        var records: [(name: Data, crc: UInt32, compressed: Data, method: UInt16, offset: UInt32, rawSize: UInt32)] = []
+        for entry in entries {
+            let name = Data(entry.name.utf8)
+            let crc = entry.data.withUnsafeBytes { raw in
+                UInt32(crc32(0, raw.bindMemory(to: Bytef.self).baseAddress, uInt(entry.data.count)))
+            }
+            let payload: Data
+            let method: UInt16
+            if compressed, !entry.data.isEmpty, entry.name != "mimetype" {
+                payload = try deflateRaw(entry.data)
+                method = 8
+            } else {
+                payload = entry.data
+                method = 0
+            }
+            let offset = UInt32(locals.count)
+            records.append((name, crc, payload, method, offset, UInt32(entry.data.count)))
+            var lh = Data()
+            lh.appendLE32(0x04034b50); lh.appendLE16(20); lh.appendLE16(1 << 11); lh.appendLE16(method)
+            lh.appendLE16(0); lh.appendLE16(0); lh.appendLE32(crc); lh.appendLE32(UInt32(payload.count))
+            lh.appendLE32(UInt32(entry.data.count)); lh.appendLE16(UInt16(name.count)); lh.appendLE16(0)
+            locals.append(lh); locals.append(name); locals.append(payload)
+        }
+        let centralStart = UInt32(locals.count)
+        for rec in records {
+            var ch = Data()
+            ch.appendLE32(0x02014b50); ch.appendLE16(20); ch.appendLE16(20); ch.appendLE16(1 << 11)
+            ch.appendLE16(rec.method); ch.appendLE16(0); ch.appendLE16(0); ch.appendLE32(rec.crc)
+            ch.appendLE32(UInt32(rec.compressed.count)); ch.appendLE32(rec.rawSize)
+            ch.appendLE16(UInt16(rec.name.count)); ch.appendLE16(0); ch.appendLE16(0)
+            ch.appendLE16(0); ch.appendLE16(0); ch.appendLE32(0); ch.appendLE32(rec.offset); ch.append(rec.name)
+            central.append(ch)
+        }
+        var eocd = Data()
+        eocd.appendLE32(0x06054b50); eocd.appendLE16(0); eocd.appendLE16(0)
+        eocd.appendLE16(UInt16(records.count)); eocd.appendLE16(UInt16(records.count))
+        eocd.appendLE32(UInt32(central.count)); eocd.appendLE32(centralStart); eocd.appendLE16(0)
+        var archive = Data()
+        archive.append(locals); archive.append(central); archive.append(eocd)
+        return archive
+    }
+
+    private static func deflateRaw(_ data: Data) throws -> Data {
+        var stream = z_stream()
+        let status = deflateInit2_(&stream, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY, zlibVersion(), Int32(MemoryLayout<z_stream>.size))
+        guard status == Z_OK else { throw ZipError.deflate(status) }
+        defer { deflateEnd(&stream) }
+        return try data.withUnsafeBytes { raw in
+            stream.next_in = UnsafeMutablePointer(mutating: raw.bindMemory(to: Bytef.self).baseAddress)
+            stream.avail_in = uInt(data.count)
+            var output = Data(count: max(data.count + 64, 64))
+            var produced = 0
+            var code: Int32 = Z_OK
+            while code != Z_STREAM_END {
+                if produced == output.count { output.append(Data(count: max(output.count, 64))) }
+                let capacity = output.count
+                let written: Int = try output.withUnsafeMutableBytes { outRaw in
+                    stream.next_out = outRaw.bindMemory(to: Bytef.self).baseAddress!.advanced(by: produced)
+                    stream.avail_out = uInt(capacity - produced)
+                    code = CZLIB.deflate(&stream, Z_FINISH)
+                    if code == Z_BUF_ERROR && stream.avail_out == 0 { return capacity - produced }
+                    if code != Z_OK && code != Z_STREAM_END { throw ZipError.deflate(code) }
+                    return (capacity - produced) - Int(stream.avail_out)
+                }
+                produced += written
+            }
+            output.removeSubrange(produced..<output.count)
+            return output
+        }
+    }
+}
+
+private extension Data {
+    mutating func appendLE16(_ v: UInt16) { append(UInt8(v & 0xff)); append(UInt8((v >> 8) & 0xff)) }
+    mutating func appendLE32(_ v: UInt32) {
+        append(UInt8(v & 0xff)); append(UInt8((v >> 8) & 0xff))
+        append(UInt8((v >> 16) & 0xff)); append(UInt8((v >> 24) & 0xff))
+    }
+}

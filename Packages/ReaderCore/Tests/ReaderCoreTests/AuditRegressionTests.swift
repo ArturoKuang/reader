@@ -1,6 +1,12 @@
 import Foundation
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class AuditRegressionTests: XCTestCase {
     func testSHA256HardwareMatchesPureSwiftFallbackAndStreaming() throws {

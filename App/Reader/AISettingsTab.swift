@@ -1,6 +1,6 @@
 import AppKit
 import ReaderCore
-import ReaderSync
+import ReaderSecrets
 import SwiftUI
 
 /// Settings → AI tab: Default provider, 5-row Provider Health Matrix with lightweight

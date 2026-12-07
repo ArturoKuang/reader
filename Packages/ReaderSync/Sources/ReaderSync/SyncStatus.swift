@@ -23,7 +23,7 @@ public enum SyncChipState: String, Equatable, Sendable, CaseIterable {
         }
     }
 
-    public func label(conflictCount: Int = 0, waitingBookCount: Int = 0) -> String {
+    public func label(conflictCount: Int = 0, waitingBookCount: Int = 0, serverName: String = SyncClientConfiguration.defaultServerName) -> String {
         switch self {
         case .synced: return "Synced"
         case .syncing: return "Syncing…"
@@ -31,8 +31,8 @@ public enum SyncChipState: String, Equatable, Sendable, CaseIterable {
         case .conflict:
             let n = max(conflictCount, 1)
             return n == 1 ? "1 version to review" : "\(n) versions to review"
-        case .error: return "Can't reach Mac mini"
-        case .storageFull: return "Mac mini is full"
+        case .error: return "Can't reach \(serverName)"
+        case .storageFull: return "\(serverName) is full"
         }
     }
 
