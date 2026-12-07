@@ -123,6 +123,9 @@ final class TTSEngine {
             self.state.statusDetail = detail
             self.publish()
         }
+        audiobook.onPlaybackFailed = { [weak self] reason in
+            self?.fallbackFromAudiobook(reason: reason)
+        }
 
         statusObserver = NotificationCenter.default.addObserver(
             forName: .kokoroStatusDidChange,
@@ -1023,11 +1026,15 @@ final class TTSEngine {
         let plansSnapshot = chapters
         audiobookPrepareTask = Task { [weak self] in
             guard let self else { return }
-            await self.audiobook.prepare(media: media, chapters: plansSnapshot)
+            let ready = await self.audiobook.prepare(media: media, chapters: plansSnapshot)
             guard !Task.isCancelled, self.generation == gen, self.state.isPresented, self.state.isUsingAudiobook else {
                 return
             }
             self.audiobookPrepareTask = nil
+            guard ready else {
+                self.fallbackFromAudiobook(reason: "file is unreadable or still syncing")
+                return
+            }
             self.audiobookPreparedPath = media.audioPath
             self.state.statusDetail = nil
             if self.audiobook.syncSource == .precomputed, self.audiobook.alignmentIndex.documentCoverage < 0.25 {
@@ -1049,6 +1056,16 @@ final class TTSEngine {
             self.updateAudiobookElapsed()
             self.publish()
         }
+    }
+
+    private func fallbackFromAudiobook(reason: String) {
+        guard state.isPresented, state.isUsingAudiobook else { return }
+        audiobook.stop()
+        audiobookPreparedPath = nil
+        state.isUsingAudiobook = false
+        state.statusDetail = nil
+        onToast?("Audiobook unavailable (\(reason)) · Falling back to Kokoro TTS")
+        restartAtCurrentWord()
     }
 
     private func syncPositionFromAudiobook(cause: TTSRepaintCause?, forceHighlight: Bool) {

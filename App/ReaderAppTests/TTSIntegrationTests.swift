@@ -731,9 +731,11 @@ private extension TTSIntegrationTests {
         XCTAssertTrue(key.text.contains(clickText), "Seek word '\(key.text)' should be '\(clickText)'", file: file, line: line)
         XCTAssertEqual(try js("getSelection().isCollapsed", webView) as? Bool, true, file: file, line: line)
     }
+}
 
-    // MARK: - Audiobook Sync & Menus
+// MARK: - Audiobook Sync & Menus
 
+extension TTSIntegrationTests {
     @MainActor
     func testAudiobookDiscoverySyncMenuAndFallbackToggle() throws {
         let opened = try openCorpusBook(id: "pdf-text-10p", caseName: "tts-audiobook")
@@ -817,6 +819,27 @@ private extension TTSIntegrationTests {
         XCTAssertTrue(wc.validateMenuItem(toggleMenuItem))
         XCTAssertEqual(toggleMenuItem.state, .off)
 
+        wc.tts.stop()
+        try opened.staged.hashGuard.verify()
+    }
+
+    @MainActor
+    func testUnplayableAudiobookFallsBackAutomaticallyToTTS() throws {
+        let opened = try openCorpusBook(id: "pdf-text-10p", caseName: "tts-audiobook-corrupt")
+        defer { opened.close() }
+        let wc = opened.wc
+
+        let bookDir = opened.staged.openURL.deletingLastPathComponent()
+        let audioDir = bookDir.appendingPathComponent("audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        // Simulate an empty/unsynced/corrupt M4B placeholder file.
+        try Data("not-valid-audio".utf8).write(to: audioDir.appendingPathComponent("broken.m4b"))
+
+        wc.tts.open(from: .viewport)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            wc.tts.state.isPresented && !wc.tts.state.isUsingAudiobook
+        }, "Unplayable audiobook must fall back automatically to synthesized TTS")
+        XCTAssertTrue(wc.tts.state.isAudiobookAvailable)
         wc.tts.stop()
         try opened.staged.hashGuard.verify()
     }
