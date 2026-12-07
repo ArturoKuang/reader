@@ -102,6 +102,7 @@ if [ "$SKIP_MOBILE" = 0 ] && [ -f "$ROOT/apps/mobile/package-lock.json" ]; then
 
   if [ -d "$NM_TARGET" ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE")" = "$CACHE_KEY" ]; then
     echo "cache[mobile]: HIT ($CACHE_KEY) -> reusing apps/mobile/node_modules in place"
+    node "$ROOT/apps/mobile/scripts/sync-vendor.mjs"
   else
     echo "cache[mobile]: MISS ($CACHE_KEY) -> running npm ci"
     rm -rf "$NM_TARGET"

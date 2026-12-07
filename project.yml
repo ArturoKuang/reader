@@ -28,10 +28,20 @@ targets:
           - Reader.entitlements
           - ReaderDebug.entitlements
           - Resources/Mermaid
-      # Copied as a folder: Reader.app/Contents/Resources/Mermaid/mermaid.min.js.
-      - path: App/Reader/Resources/Mermaid
-        type: folder
-        buildPhase: resources
+    postCompileScripts:
+      - name: Unpack Bundled Mermaid Asset
+        script: |
+          set -euo pipefail
+          DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Mermaid"
+          mkdir -p "$DEST"
+          cp "${SRCROOT}/App/Reader/Resources/Mermaid/LICENSE.txt" "$DEST/LICENSE.txt"
+          gzip -dc "${SRCROOT}/App/Reader/Resources/Mermaid/mermaid.min.js.gz" > "$DEST/mermaid.min.js"
+        inputFiles:
+          - $(SRCROOT)/App/Reader/Resources/Mermaid/mermaid.min.js.gz
+          - $(SRCROOT)/App/Reader/Resources/Mermaid/LICENSE.txt
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Mermaid/mermaid.min.js
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Mermaid/LICENSE.txt
     dependencies:
       - package: ReaderCore
         product: ReaderCore

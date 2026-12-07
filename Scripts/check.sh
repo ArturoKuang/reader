@@ -292,6 +292,7 @@ check_apptest() { READER_CHECK_LOG_DIR="$LOG_DIR" "$ROOT/Scripts/apptest.sh"; }
 
 check_mobile() {
   local m="$ROOT/apps/mobile"
+  [ -d "$m/assets/vendor" ] || ( cd "$m" && node scripts/sync-vendor.mjs ) || return 1
   local cache_dir="${READER_MOBILE_CACHE_DIR:-$TMP_ROOT/reader-mobile-cache}"
   mkdir -p "$cache_dir/jest" "$cache_dir/eslint"
   local tmp_dir p_tsc p_tsx p_jest p_lint st=0

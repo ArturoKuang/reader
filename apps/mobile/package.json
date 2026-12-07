@@ -11,7 +11,7 @@
     "test:formal": "tsx --test src/formal/*.test.ts",
     "test:jest": "jest --watchman=false --ci",
     "lint": "expo lint",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package && node scripts/sync-vendor.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
