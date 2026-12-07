@@ -41,6 +41,7 @@ jest.mock("../reader/samples", () => ({
   pdfBook: { fingerprint: "sha256:" + "aa".repeat(32), docId: "sample-pdf" },
   epubBook: { fingerprint: "sha256:" + "bb".repeat(32), docId: "sample-epub" },
   sampleTitles: { pdf: "Moby-Dick (Sample)", epub: "Moby-Dick EPUB (Sample)" },
+  sampleFilenames: { pdf: "ishmael-pdf.pdf", epub: "ishmael-epub.epub" },
 }));
 
 jest.mock("expo-file-system", () => ({

@@ -20,48 +20,83 @@ enum SettingsStore {
     static func autoConfigureCLIsInBackground() {
         guard AppEnvironment.current.allowsCLIDiscovery else { return }
         Task.detached(priority: .utility) {
-            let detectedAgy = CLILocator.locate("agy")
-            let detectedClaude = CLILocator.locate("claude")
-            let detectedCodex = CLILocator.locate("codex")
+            let detected = CLIDiscoveryService.detectInstalled()
             await MainActor.run {
                 let current = load()
                 var updated = current
-                let fm = FileManager.default
-                if updated.agyCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
-                    updated.agyCLIPath = detectedAgy
-                }
-                if updated.claudeCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
-                    updated.claudeCLIPath = detectedClaude
-                }
-                if updated.codexCLIPath.map({ !fm.isExecutableFile(atPath: $0) }) ?? true {
-                    updated.codexCLIPath = detectedCodex
-                }
-                let defaultUsable: Bool
-                switch updated.defaultProvider {
-                case .openai:
-                    defaultUsable = !(AppEnvironment.current.secrets.load(account: "openai")?.isEmpty ?? true)
-                case .anthropic:
-                    defaultUsable = !(AppEnvironment.current.secrets.load(account: "anthropic")?.isEmpty ?? true)
-                case .agyCLI:
-                    defaultUsable = updated.agyCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-                case .claudeCLI:
-                    defaultUsable = updated.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-                case .codexCLI:
-                    defaultUsable = updated.codexCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
-                }
-                if !defaultUsable {
-                    if let p = updated.agyCLIPath, fm.isExecutableFile(atPath: p) {
-                        updated.defaultProvider = .agyCLI
-                    } else if let p = updated.claudeCLIPath, fm.isExecutableFile(atPath: p) {
-                        updated.defaultProvider = .claudeCLI
-                    } else if let p = updated.codexCLIPath, fm.isExecutableFile(atPath: p) {
-                        updated.defaultProvider = .codexCLI
-                    }
-                }
+                CLIDiscoveryService.apply(
+                    detected: detected,
+                    to: &updated,
+                    overwriteExisting: false,
+                    promoteDefault: !CLIDiscoveryService.isProviderUsable(updated.defaultProvider, settings: updated)
+                )
                 if updated != current {
                     save(updated)
                 }
             }
+        }
+    }
+}
+
+/// Centralized CLI path discovery & default-provider promotion shared by startup and Settings.
+enum CLIDiscoveryService {
+    struct DetectedCLIs: Sendable {
+        var agy: String?
+        var claude: String?
+        var codex: String?
+
+        var foundNames: [String] {
+            [agy != nil ? "agy" : nil, claude != nil ? "claude" : nil, codex != nil ? "codex" : nil].compactMap { $0 }
+        }
+    }
+
+    static func detectInstalled() -> DetectedCLIs {
+        DetectedCLIs(
+            agy: CLILocator.locate("agy"),
+            claude: CLILocator.locate("claude"),
+            codex: CLILocator.locate("codex")
+        )
+    }
+
+    static func isProviderUsable(_ provider: ProviderID, settings: AISettings) -> Bool {
+        let fm = FileManager.default
+        switch provider {
+        case .openai:
+            return !(AppEnvironment.current.secrets.load(account: "openai")?.isEmpty ?? true)
+        case .anthropic:
+            return !(AppEnvironment.current.secrets.load(account: "anthropic")?.isEmpty ?? true)
+        case .agyCLI:
+            return settings.agyCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
+        case .claudeCLI:
+            return settings.claudeCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
+        case .codexCLI:
+            return settings.codexCLIPath.map { fm.isExecutableFile(atPath: $0) } ?? false
+        }
+    }
+
+    static func apply(
+        detected: DetectedCLIs,
+        to settings: inout AISettings,
+        overwriteExisting: Bool,
+        promoteDefault: Bool
+    ) {
+        let fm = FileManager.default
+        if overwriteExisting || (settings.agyCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
+            settings.agyCLIPath = detected.agy
+        }
+        if overwriteExisting || (settings.claudeCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
+            settings.claudeCLIPath = detected.claude
+        }
+        if overwriteExisting || (settings.codexCLIPath.map { !fm.isExecutableFile(atPath: $0) } ?? true) {
+            settings.codexCLIPath = detected.codex
+        }
+        guard promoteDefault else { return }
+        if let p = settings.agyCLIPath, fm.isExecutableFile(atPath: p) {
+            settings.defaultProvider = .agyCLI
+        } else if let p = settings.claudeCLIPath, fm.isExecutableFile(atPath: p) {
+            settings.defaultProvider = .claudeCLI
+        } else if let p = settings.codexCLIPath, fm.isExecutableFile(atPath: p) {
+            settings.defaultProvider = .codexCLI
         }
     }
 }
@@ -361,6 +396,19 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
     func currentPosition() -> ReadingPosition
     func showInPane(_ position: ReadingPosition)
     func reveal(_ position: ReadingPosition)
+    func applyDisplayMode()
+    func actualSize()
+    func zoomToFit()
+    func fitWidth()
+    func zoomIn()
+    func zoomOut()
+    func nextPage()
+    func previousPage()
+    func focusFind()
+    func setFindCount(_ text: String)
+    func findNext()
+    func findPrevious()
+    func refreshAnnotations()
     func setContactSheet(_ visible: Bool)
     func dismissFind()
     @discardableResult func dismissLookupIfShown() -> Bool
@@ -371,10 +419,16 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
 extension ReadingPaneContent {
     func tearDown() {}
     func freezeLayout() {}
+    func refreshAnnotations() {}
 }
 
 extension PDFContainerViewController: ReadingPaneContent {}
-extension WebDocumentContainerViewController: ReadingPaneContent {}
+extension WebDocumentContainerViewController: ReadingPaneContent {
+    func zoomIn() { zoom(by: 1.15) }
+    func zoomOut() { zoom(by: 1 / 1.15) }
+    func findNext() { find(forward: true) }
+    func findPrevious() { find(forward: false) }
+}
 
 struct LookupPresentation: Identifiable, Equatable {
     var id = UUID()

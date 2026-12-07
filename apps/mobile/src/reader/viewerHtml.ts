@@ -114,20 +114,21 @@ function perfNow() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
 function findQuoteOccurrences(text, quote, prefix, suffix) {
-  if (!quote) return [];
+  const needle = typeof quote === "string" ? quote.trim() : "";
+  if (!needle) return [];
   const hasContext = !!(prefix || suffix);
   function scan(requireContext) {
     const matches = [];
     let from = 0;
-    const step = Math.max(quote.length, 1);
+    const step = Math.max(needle.length, 1);
     while (from <= text.length) {
-      const index = text.indexOf(quote, from);
+      const index = text.indexOf(needle, from);
       if (index < 0) break;
       if (!hasContext) {
         matches.push(index);
       } else {
         const prefixOk = !prefix || (index >= prefix.length && text.slice(index - prefix.length, index) === prefix);
-        const afterStart = index + quote.length;
+        const afterStart = index + needle.length;
         const suffixOk = !suffix || text.slice(afterStart, afterStart + suffix.length) === suffix;
         if (requireContext) {
           if (prefixOk && suffixOk) matches.push(index);

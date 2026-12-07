@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type ComponentType, type Ref } from "react
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
-  AppState,
-  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -35,6 +33,7 @@ import { parseProgress, progressKey, serializeProgress, type BookProgress } from
 import type { LibraryBook } from "../library/catalog";
 import { epubChapterKey, type LocalShelfPatch } from "../sync/engine";
 import { canonicalJson } from "../sync/canonical";
+import { useNoteDraft } from "./hooks/useNoteDraft";
 import { useSync } from "./sync/SyncProvider";
 import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
@@ -128,8 +127,6 @@ export function BookReader({
   const loadBase64Ref = useRef(loadBase64);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeIdRef = useRef<string | null>(null);
-  const draftRef = useRef("");
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
@@ -144,15 +141,11 @@ export function BookReader({
   const [uri, setUri] = useState<string | null>(null);
   const [base64, setBase64] = useState<string | null>(null);
   const [workerSource, setWorkerSource] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraftState] = useState("");
   const [removed, setRemoved] = useState<RemovedHighlight | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
   const [location, setLocation] = useState<{ page?: number; pageCount?: number; section?: string; cfi?: string }>({});
-
-  const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
   const activeNote = shelf.notes.find((note) => note.id === active?.id);
   const status = sync?.status ?? unpairedStatus;
 
@@ -292,86 +285,21 @@ export function BookReader({
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
   }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
-  function setDraft(text: string) {
-    draftRef.current = text;
-    setDraftState(text);
-  }
+  const {
+    activeId,
+    draft,
+    setDraft,
+    setActive,
+    flushDraft,
+    openSheet,
+    dismissSheet,
+    leaveReader,
+  } = useNoteDraft({ shelfRef, commit, onNotice: setNotice, onBack });
 
-  function setActive(id: string | null) {
-    activeIdRef.current = id;
-    setActiveId(id);
-  }
-
-  /**
-   * Saves the open sheet's draft when it differs from the stored note.
-   * Implicit dismissals never delete a note: an emptied draft is only
-   * applied by the explicit "Remove note" button.
-   */
-  function flushDraft(): boolean {
-    const targetId = activeIdRef.current;
-    if (!targetId) return false;
-    const body = draftRef.current;
-    if (body.trim().length === 0) return false;
-    const current = shelfRef.current;
-    const stored = current.notes.find((note) => note.id === targetId)?.body ?? "";
-    if (body.trim() === stored.trim()) return false;
-    const saved = saveNote(current.highlights, current.notes, targetId, body, new Date().toISOString());
-    if (!saved) return false;
-    void commit({ ...current, highlights: saved.highlights, notes: saved.notes });
-    setNotice("Note saved");
-    return true;
-  }
-
-  /** Opens (or switches) the sheet. Switching saves the previous highlight's draft first. */
-  function openSheet(id: string) {
-    if (activeIdRef.current && activeIdRef.current !== id) flushDraft();
-    setActive(id);
-    setDraft(shelfRef.current.notes.find((note) => note.id === id)?.body ?? "");
-  }
-
-  function dismissSheet() {
-    flushDraft();
-    setActive(null);
-    setDraft("");
-  }
-
-  // Listeners registered once call the latest render's closures through these refs.
-  const flushDraftRef = useRef(flushDraft);
-  const dismissSheetRef = useRef(dismissSheet);
-  useEffect(() => {
-    flushDraftRef.current = flushDraft;
-    dismissSheetRef.current = dismissSheet;
-  });
-
-  function leaveReader(go: () => void) {
-    flushDraft();
-    go();
-  }
-
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (activeIdRef.current) {
-        dismissSheetRef.current();
-        return true;
-      }
-      onBack();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [onBack]);
-
-  useEffect(() => {
-    // Android can kill a backgrounded app; keep the draft before that happens.
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") flushDraftRef.current();
-    });
-    return () => subscription.remove();
-  }, []);
+  const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
 
   useEffect(() => {
     return () => {
-      // Leaving by any route (navigation, book switch) keeps the open sheet's draft.
-      flushDraftRef.current();
       if (toastTimer.current) clearTimeout(toastTimer.current);
       if (undoTimer.current) clearTimeout(undoTimer.current);
     };

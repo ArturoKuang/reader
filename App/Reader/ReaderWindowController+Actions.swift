@@ -56,24 +56,21 @@ extension ReaderWindowController {
         case .contact:
             break
         }
-        pdfController?.applyDisplayMode()
-        webController?.applyDisplayMode()
+        activePaneController?.applyDisplayMode()
         applyChrome()
     }
 
-    @objc func actualSize(_ sender: Any?) { pdfController?.actualSize(); webController?.actualSize() }
-    @objc func zoomToFit(_ sender: Any?) { pdfController?.zoomToFit(); webController?.zoomToFit() }
-    @objc func fitWidth(_ sender: Any?) { pdfController?.fitWidth(); webController?.fitWidth() }
+    @objc func actualSize(_ sender: Any?) { activePaneController?.actualSize() }
+    @objc func zoomToFit(_ sender: Any?) { activePaneController?.zoomToFit() }
+    @objc func fitWidth(_ sender: Any?) { activePaneController?.fitWidth() }
     @objc func zoomIn(_ sender: Any?) {
         guard let session else { return }
-        pdfController?.zoomIn()
-        webController?.zoom(by: 1.15)
+        activePaneController?.zoomIn()
         session.showToast("\(Int((session.zoom * 100).rounded()))%")
     }
     @objc func zoomOut(_ sender: Any?) {
         guard let session else { return }
-        pdfController?.zoomOut()
-        webController?.zoom(by: 1 / 1.15)
+        activePaneController?.zoomOut()
         session.showToast("\(Int((session.zoom * 100).rounded()))%")
     }
     @objc func zoomToSelection(_ sender: Any?) { pdfController?.zoomToSelection() }
@@ -230,7 +227,7 @@ extension ReaderWindowController {
 
     @objc func goBack(_ sender: Any?) {
         guard let session else { return }
-        let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
+        let current = activePaneController?.currentPosition() ?? ReadingPosition(page: session.page)
         if let position = session.backPosition(current: current) {
             reveal(position)
             return
@@ -240,7 +237,7 @@ extension ReaderWindowController {
 
     @objc func goForward(_ sender: Any?) {
         guard let session else { return }
-        let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
+        let current = activePaneController?.currentPosition() ?? ReadingPosition(page: session.page)
         if let position = session.forwardPosition(current: current) {
             reveal(position)
             return
@@ -248,8 +245,8 @@ extension ReaderWindowController {
         _ = pdfController?.goForward()
     }
 
-    @objc func nextPage(_ sender: Any?) { pdfController?.nextPage(); webController?.nextPage() }
-    @objc func previousPage(_ sender: Any?) { pdfController?.previousPage(); webController?.previousPage() }
+    @objc func nextPage(_ sender: Any?) { activePaneController?.nextPage() }
+    @objc func previousPage(_ sender: Any?) { activePaneController?.previousPage() }
     @objc func nextChapter(_ sender: Any?) { webController?.nextPage() }
     @objc func previousChapter(_ sender: Any?) { webController?.previousPage() }
 
@@ -272,21 +269,18 @@ extension ReaderWindowController {
     // MARK: - Find
 
     @objc func find(_ sender: Any?) {
-        pdfController?.focusFind()
-        webController?.focusFind()
+        activePaneController?.focusFind()
     }
 
     func claimFindSession(from controller: NSViewController) {
         for pane in readingPanes {
-            pane.pdf?.ownsFindSession = (pane.pdf === controller)
-            pane.web?.ownsFindSession = (pane.web === controller)
+            pane.controller.ownsFindSession = (pane.controller === controller)
         }
     }
 
     func showFindCount(_ index: Int, of total: Int) {
         let text = total > 0 ? "\(index) of \(total)" : ""
-        pdfController?.setFindCount(text)
-        webController?.setFindCount(text)
+        activePaneController?.setFindCount(text)
     }
 
     func searchFieldDidEndSearching(_ sender: NSSearchField) {
@@ -294,12 +288,11 @@ extension ReaderWindowController {
             session.setSidebar(previous)
             session.sidebarBeforeSearch = nil
         }
-        pdfController?.setFindCount("")
-        webController?.setFindCount("")
+        activePaneController?.setFindCount("")
     }
 
-    @objc func findNext(_ sender: Any?) { pdfController?.findNext(); webController?.find(forward: true) }
-    @objc func findPrevious(_ sender: Any?) { pdfController?.findPrevious(); webController?.find(forward: false) }
+    @objc func findNext(_ sender: Any?) { activePaneController?.findNext() }
+    @objc func findPrevious(_ sender: Any?) { activePaneController?.findPrevious() }
 
     // MARK: - Tools & Annotations
 

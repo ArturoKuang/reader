@@ -19,3 +19,8 @@ export const sampleTitles = {
   pdf: catalog.pdf.title,
   epub: catalog.epub.title,
 };
+
+export const sampleFilenames = {
+  pdf: catalog.pdf.file,
+  epub: catalog.epub.file,
+};
