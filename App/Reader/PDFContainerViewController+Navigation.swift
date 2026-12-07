@@ -33,6 +33,9 @@ extension PDFContainerViewController {
                 highlightIDs[ObjectIdentifier(annotation)] = highlight.id
             }
         }
+        if lastMarginNotesEnabled != session.showMarginNotes {
+            updateMarginGutter(refit: true)
+        }
         overlay.needsLayout = true
         ReaderSignals.emit(
             ReaderSignals.annotationsPainted,
@@ -211,6 +214,7 @@ extension PDFContainerViewController {
         // Do not nil `pdfView.document` here: PDFKit schedules a delayed
         // `-[PDFAccessibilityNodeAnnotation _reinsertAnnotation]` perform that
         // dereferences the document if it is cleared before the view deallocates.
+        (view as? MarginContainerView)?.scrollTarget = nil
         pdfView.removeFromSuperview()
     }
 
@@ -262,6 +266,7 @@ extension PDFContainerViewController {
             }
         }
         pinPageFromMark(position)
+        overlay.needsLayout = true
     }
 
     /// Scrolls this pane only and flashes the quote for about a second.
@@ -335,6 +340,7 @@ extension PDFContainerViewController {
         if didFinishOpeningLayout {
             stickJump = nil
         }
+        overlay.needsLayout = true
     }
 
     private func flashRect(_ rect: NSRect, on page: PDFPage, duration: TimeInterval = 1.2) {

@@ -261,6 +261,50 @@ final class AnnotationTests: XCTestCase {
         XCTAssertTrue(HighlightAppearance.css(dark: true).contains(".reader-hl-1"))
     }
 
+    func testMarginStackVariableHeightsAndPDFColumnGeometry() {
+        // Variable heights: upper tall card pushes lower card down without overlap;
+        // third card far below stays at its natural topY.
+        let variable = MarginLayout.stackVariable([
+            MarginSlot(id: "b", topY: 380, height: 34),
+            MarginSlot(id: "a", topY: 400, height: 70),
+            MarginSlot(id: "c", topY: 200, height: 40),
+        ], gap: 6)
+        XCTAssertEqual(variable.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(variable[0].y, 330) // 400 - 70
+        XCTAssertEqual(variable[1].y, 290) // (330 - 6) - 34
+        XCTAssertEqual(variable[2].y, 160) // 200 - 40
+
+        // Gutter width stays 0 when off or when the pane is too narrow.
+        XCTAssertEqual(MarginLayout.pdfGutterWidth(containerWidth: 900, showMarginNotes: false), 0)
+        XCTAssertEqual(MarginLayout.pdfGutterWidth(containerWidth: 460, showMarginNotes: true), 0)
+        // At 500pt, gutter reserves 180pt and preserves 320pt for the PDF.
+        XCTAssertEqual(MarginLayout.pdfGutterWidth(containerWidth: 500, showMarginNotes: true), 180)
+        // Standard 760pt pane (window with sidebar + inspector open).
+        XCTAssertEqual(MarginLayout.pdfGutterWidth(containerWidth: 760, showMarginNotes: true), 197)
+        // Wide pane caps gutter at 240pt.
+        XCTAssertEqual(MarginLayout.pdfGutterWidth(containerWidth: 1280, showMarginNotes: true), 240)
+
+        // Card column: off returns nil.
+        XCTAssertNil(MarginLayout.pdfCardColumn(containerWidth: 1000, pdfTrailingX: 1000, rightmostPageMaxX: 700, showMarginNotes: false))
+        // Normal pane with gutter (760pt total, 563pt PDF, page ends at 551pt).
+        XCTAssertEqual(
+            MarginLayout.pdfCardColumn(containerWidth: 760, pdfTrailingX: 563, rightmostPageMaxX: 551, showMarginNotes: true),
+            PDFMarginColumn(x: 563, width: 189)
+        )
+        // Zoomed-in PDF whose page extends past pdfView.frame.maxX clamps to pdfTrailingX.
+        XCTAssertEqual(
+            MarginLayout.pdfCardColumn(containerWidth: 760, pdfTrailingX: 563, rightmostPageMaxX: 980, showMarginNotes: true),
+            PDFMarginColumn(x: 575, width: 177)
+        )
+        // Wide monitor anchors cards right beside the centered page rather than the far edge.
+        XCTAssertEqual(
+            MarginLayout.pdfCardColumn(containerWidth: 1280, pdfTrailingX: 1040, rightmostPageMaxX: 820, showMarginNotes: true),
+            PDFMarginColumn(x: 832, width: MarginLayout.maxPDFCardWidth)
+        )
+        // Tiny pane with no margin falls back to nil (glyphs).
+        XCTAssertNil(MarginLayout.pdfCardColumn(containerWidth: 420, pdfTrailingX: 420, rightmostPageMaxX: 408, showMarginNotes: true))
+    }
+
     func testExportMatchesVaultCallout() {
         let highlight = HighlightEntry(id: "h1", color: 1, page: 4, cfi: "page=4", quote: "hard to vary", section: "Chapter 4", noteID: "n1")
         let note = NoteEntry(id: "n1", page: 4, quote: "hard to vary", section: "Chapter 4", body: "A note of mine.")
