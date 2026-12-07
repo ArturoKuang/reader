@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseViewerMessage } from "./bridge";
 import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
+import { locate } from "../highlight/locate";
 import { emptyShelf, parseShelf, serializeShelf } from "../shared/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
 import type { HighlightRecord } from "../contract/types";
@@ -144,5 +145,37 @@ describe("epub viewer HTML", () => {
     const html = pdfViewerHtml();
     expect(html).toContain('reason: "restore"');
     expect(html).toContain("escapeAttrValue");
+  });
+
+  test("findQuoteSpan trims whitespace in parity with highlight/locate without overshooting", () => {
+    for (const html of [pdfViewerHtml(), epubViewerHtml()]) {
+      const startMarker = "function findQuoteOccurrences(";
+      const endMarker = "function isWordChar(";
+      const from = html.indexOf(startMarker);
+      const to = html.indexOf(endMarker);
+      expect(from).toBeGreaterThan(-1);
+      expect(to).toBeGreaterThan(from);
+      const fn = new Function(`${html.slice(from, to)}; return { findQuote, findQuoteSpan };`) as () => {
+        findQuote: (text: string, quote: string, prefix: string, suffix: string) => number | null;
+        findQuoteSpan: (
+          text: string,
+          quote: string,
+          prefix: string,
+          suffix: string,
+        ) => { start: number; end: number; needle: string } | null;
+      };
+      const { findQuoteSpan } = fn();
+      const text = "Call me Ishmael.";
+      const paddedQuote = "  Ishmael  ";
+      const expected = locate(paddedQuote, "Call me ", ".", [{ page: 1, text }]);
+      const actual = findQuoteSpan(text, paddedQuote, "Call me ", ".");
+      expect(expected).not.toBeNull();
+      expect(actual).toEqual({ start: expected!.start, end: expected!.end, needle: "Ishmael" });
+      expect(actual!.end).toBeLessThanOrEqual(text.length);
+      expect(text.slice(actual!.start, actual!.end)).toBe("Ishmael");
+      expect(findQuoteSpan(text, "   ", "", "")).toBeNull();
+      expect(html).not.toContain("index + highlight.quote.length");
+      expect(html).not.toContain("index + request.quote.length");
+    }
   });
 });

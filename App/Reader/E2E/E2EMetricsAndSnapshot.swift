@@ -56,9 +56,11 @@ enum E2EMetricsAndSnapshot {
             ? nil
             : MainActor.assumeIsolated { SyncController.shared.status.state.rawValue }
 
+        let webLoading = isAnyWebViewLoading()
         return E2EAppState(
             pid: getpid(),
             appearance: appearanceName,
+            idle: E2EIdleState(settled: !webLoading, webLoading: webLoading),
             windows: windowInfos,
             documents: docs,
             lastError: E2EWebAndSelection.lastOpenError,
@@ -67,6 +69,23 @@ enum E2EMetricsAndSnapshot {
             ttsStatus: ttsStatus,
             syncState: syncState
         )
+    }
+
+    private static func isAnyWebViewLoading() -> Bool {
+        for window in NSApp.windows {
+            guard let controller = window.windowController as? ReaderWindowController else { continue }
+            for pane in controller.readingPanes {
+                guard let webController = pane.web else { continue }
+                if webController.webView?.isLoading == true { return true }
+                switch webController.session.loadedDocument {
+                case .epub, .markdown:
+                    if !webController.spineLoaded { return true }
+                case .pdf, .failed:
+                    break
+                }
+            }
+        }
+        return false
     }
 
     static func snapshot(windowName: String?) throws -> E2ESnapshotResult {

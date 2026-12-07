@@ -150,6 +150,12 @@ function findQuote(text, quote, prefix, suffix) {
   const matches = findQuoteOccurrences(text, quote, prefix, suffix);
   return matches.length > 0 ? matches[0] : null;
 }
+function findQuoteSpan(text, quote, prefix, suffix) {
+  const needle = typeof quote === "string" ? quote.trim() : "";
+  if (!needle) return null;
+  const start = findQuote(text, needle, prefix, suffix);
+  return start === null ? null : { start, end: start + needle.length, needle };
+}
 function isWordChar(ch) {
   return /[0-9A-Za-z]/.test(ch) || ch === "'" || ch === "\\u2019" || ch === "-";
 }
@@ -327,10 +333,10 @@ function paint(highlight, ignorePageHint) {
     const marks = page.element.querySelector(".marks");
     marks.querySelectorAll(selector).forEach((node) => node.remove());
     if (!ignorePageHint && highlight.page && page.pageNumber !== highlight.page) continue;
-    const index = findQuote(page.text, highlight.quote, highlight.prefix, highlight.suffix);
-    if (index === null) continue;
+    const span = findQuoteSpan(page.text, highlight.quote, highlight.prefix, highlight.suffix);
+    if (!span) continue;
     const layer = page.textLayer;
-    const range = rangeFromIndexes(layer, index, index + highlight.quote.length);
+    const range = rangeFromIndexes(layer, span.start, span.end);
     if (!range) continue;
     const box = page.element.getBoundingClientRect();
     for (const rect of range.getClientRects()) {
@@ -377,9 +383,9 @@ function removeHighlight(id) {
 }
 function locate(request) {
   for (const page of pages) {
-    const index = findQuote(page.text, request.quote, request.prefix, request.suffix);
-    if (index === null) continue;
-    const range = rangeFromIndexes(page.textLayer, index, index + request.quote.length);
+    const span = findQuoteSpan(page.text, request.quote, request.prefix, request.suffix);
+    if (!span) continue;
+    const range = rangeFromIndexes(page.textLayer, span.start, span.end);
     const rects = [];
     if (range) {
       const box = page.element.getBoundingClientRect();
@@ -389,8 +395,8 @@ function locate(request) {
         rects.push([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
       }
     }
-    const before = page.text.slice(0, index);
-    const after = page.text.slice(index + request.quote.length);
+    const before = page.text.slice(0, span.start);
+    const after = page.text.slice(span.end);
     return {
       type: "located",
       id: request.id,
@@ -465,8 +471,8 @@ function gotoPdf(page) {
   emitPdfLocation(true);
 }
 function selectQuotePdf(request) {
-  const quote = typeof request.quote === "string" ? request.quote : "";
-  if (!quote.trim()) return;
+  const quote = typeof request.quote === "string" ? request.quote.trim() : "";
+  if (!quote) return;
   const prefix = typeof request.prefix === "string" ? request.prefix : "";
   const suffix = typeof request.suffix === "string" ? request.suffix : "";
   const target = Number.isInteger(request.occurrence) && request.occurrence > 0 ? request.occurrence : 1;
@@ -686,12 +692,12 @@ async function sectionDocs() {
 async function locate(request) {
   const docs = sections.length ? sections : await sectionDocs();
   for (const item of docs) {
-    const index = findQuote(item.text, request.quote, request.prefix, request.suffix);
-    if (index === null) continue;
-    const range = rangeFromIndexes(item.doc.body, index, index + request.quote.length);
+    const span = findQuoteSpan(item.text, request.quote, request.prefix, request.suffix);
+    if (!span) continue;
+    const range = rangeFromIndexes(item.doc.body, span.start, span.end);
     const cfi = range ? view.getCFI(item.index, range) : undefined;
-    const before = item.text.slice(0, index);
-    const after = item.text.slice(index + request.quote.length);
+    const before = item.text.slice(0, span.start);
+    const after = item.text.slice(span.end);
     return {
       type: "located",
       id: request.id,
@@ -756,8 +762,8 @@ async function gotoEpub(cfi) {
   await view.goTo(cfi);
 }
 async function selectQuoteEpub(request) {
-  const quote = typeof request.quote === "string" ? request.quote : "";
-  if (!quote.trim()) return;
+  const quote = typeof request.quote === "string" ? request.quote.trim() : "";
+  if (!quote) return;
   const prefix = typeof request.prefix === "string" ? request.prefix : "";
   const suffix = typeof request.suffix === "string" ? request.suffix : "";
   const target = Number.isInteger(request.occurrence) && request.occurrence > 0 ? request.occurrence : 1;

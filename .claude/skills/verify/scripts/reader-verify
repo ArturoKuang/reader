@@ -821,19 +821,6 @@ def cmd_verify_books(args: argparse.Namespace) -> None:
     print(f"OK: {len(meta.get('tracked_books') or {})} tracked book(s) unchanged")
 
 
-def cmd_flow(args: argparse.Namespace) -> None:
-    app = resolve_app_bundle(args.app)
-    cmd = [
-        "swift", "run",
-        "--package-path", str(REPO_ROOT / "Packages" / "ReaderE2E"),
-        "reader-flow", "test", args.path,
-        "--app", str(app),
-        "--manifest", str(MANIFEST_PATH),
-    ] + args.extra
-    proc = subprocess.run(cmd)
-    sys.exit(proc.returncode)
-
-
 def cmd_cleanup(args: argparse.Namespace) -> None:
     meta = load_run(args.run_id)
     pid = int(meta["pid"])
@@ -994,12 +981,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("verify-books", help="Verify tracked book SHA-256 hashes are unchanged")
     sp.set_defaults(func=cmd_verify_books)
-
-    sp = sub.add_parser("flow", help="Run a YAML flow file via Packages/ReaderE2E reader-flow")
-    sp.add_argument("path")
-    sp.add_argument("--app", default=None, help="Explicit path to Debug Reader.app")
-    sp.add_argument("extra", nargs=argparse.REMAINDER)
-    sp.set_defaults(func=cmd_flow)
 
     sp = sub.add_parser("cleanup", help="Quit isolated Reader, verify book hashes, remove scratch, preserve evidence")
     sp.set_defaults(func=cmd_cleanup)

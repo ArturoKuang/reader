@@ -5,42 +5,60 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { NotebookScreen } from "./NotebookScreen";
 
-jest.mock("@react-native-async-storage/async-storage", () => ({
-  __esModule: true,
-  default: {
-    getItem: jest.fn(async () =>
-      JSON.stringify({
-        lastColor: 1,
-        highlights: [
-          {
-            id: "h1",
-            color: 1,
-            quote: "Call me Ishmael.",
-            prefix: "",
-            suffix: "",
-            page: 12,
-            rects: [],
-            extras: {},
-          },
-        ],
-        notes: [
-          {
-            id: "h1",
-            quote: "Call me Ishmael.",
-            prefix: "",
-            suffix: "",
-            page: 12,
-            ai: false,
-            scope: "passage",
-            body: "The narrator.",
-            extras: {},
-          },
-        ],
-      }),
-    ),
-    setItem: jest.fn(async () => undefined),
-  },
-}));
+jest.mock("@react-native-async-storage/async-storage", () => {
+  const pdfShelf = JSON.stringify({
+    lastColor: 1,
+    highlights: [
+      {
+        id: "h1",
+        color: 1,
+        quote: "Call me Ishmael.",
+        prefix: "",
+        suffix: "",
+        page: 12,
+        rects: [],
+        extras: {},
+      },
+    ],
+    notes: [
+      {
+        id: "h1",
+        quote: "Call me Ishmael.",
+        prefix: "",
+        suffix: "",
+        page: 12,
+        ai: false,
+        scope: "passage",
+        body: "The narrator.",
+        extras: {},
+      },
+    ],
+  });
+  const epubShelf = JSON.stringify({
+    lastColor: 2,
+    highlights: [
+      {
+        id: "h2",
+        color: 2,
+        quote: "driving off the spleen",
+        prefix: "",
+        suffix: "",
+        cfi: "epubcfi(/6/4!/4,/1:0,/1:22)",
+        section: "Chapter 2",
+        rects: [],
+        extras: {},
+      },
+    ],
+    notes: [],
+  });
+  return {
+    __esModule: true,
+    default: {
+      getItem: jest.fn(async (key: string) => (key.includes("fp-epub") ? epubShelf : pdfShelf)),
+      setItem: jest.fn(async () => undefined),
+    },
+  };
+});
 
 jest.mock("./sync/SyncProvider", () => ({
   useSync: () => null,
@@ -63,6 +81,16 @@ const book: LibraryBook = {
   lastReadAt: 0,
 };
 
+const epubBook: LibraryBook = {
+  ...book,
+  id: "fp-epub",
+  title: "Book B",
+  format: "epub",
+  fingerprint: "fp-epub",
+  filename: "b.epub",
+  noteCount: 0,
+};
+
 function wrap(node: ReactElement) {
   return (
     <SafeAreaProvider
@@ -77,12 +105,32 @@ function wrap(node: ReactElement) {
 }
 
 describe("notebook rows", () => {
-  it("renders the note body without a Note: prefix", async () => {
-    await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={() => undefined} />));
+  it("renders the note body without a Note: prefix and jumps with structured PDF locator", async () => {
+    const onJump = jest.fn();
+    await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={onJump} />));
     await waitFor(() => expect(screen.getByText("The narrator.")).toBeTruthy());
     expect(screen.queryByText("Note: The narrator.")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("notebook-item-h1"));
+    expect(onJump).toHaveBeenCalledWith({
+      highlightId: "h1",
+      locator: { format: "pdf", page: 12 },
+    });
+
     await fireEvent.press(screen.getByTestId("notebook-tab-notes"));
     expect(screen.getByText("The narrator.")).toBeTruthy();
     expect(screen.queryByText(/Note: /)).toBeNull();
+  });
+
+  it("jumps with structured EPUB CFI locator when tapping an EPUB highlight", async () => {
+    const onJump = jest.fn();
+    await render(wrap(<NotebookScreen book={epubBook} onBack={() => undefined} onJump={onJump} />));
+    await waitFor(() => expect(screen.getByText("driving off the spleen")).toBeTruthy());
+
+    await fireEvent.press(screen.getByTestId("notebook-item-h2"));
+    expect(onJump).toHaveBeenCalledWith({
+      highlightId: "h2",
+      locator: { format: "epub", cfi: "epubcfi(/6/4!/4,/1:0,/1:22)" },
+    });
   });
 });

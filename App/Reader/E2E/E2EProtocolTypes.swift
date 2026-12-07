@@ -226,6 +226,11 @@ struct E2ESignalsResult: Codable, Sendable {
     var signals: [E2ESignalEvent]
 }
 
+struct E2EIdleState: Codable, Sendable {
+    var settled: Bool
+    var webLoading: Bool
+}
+
 struct E2EWindowInfo: Codable, Sendable {
     var title: String
     var isKey: Bool
@@ -256,6 +261,7 @@ struct E2EDocumentState: Codable, Sendable {
 struct E2EAppState: Codable, Sendable {
     var pid: Int32?
     var appearance: String?
+    var idle: E2EIdleState
     var windows: [E2EWindowInfo]
     var documents: [E2EDocumentState]
     var lastError: String?

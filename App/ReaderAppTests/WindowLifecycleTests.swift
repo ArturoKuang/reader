@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ReaderCore
+import ReaderSync
 import ReaderTestSupport
 import XCTest
 @testable import Reader
@@ -455,6 +456,121 @@ final class WindowLifecycleTests: XCTestCase {
 
         wc3.window?.close()
         doc3.close()
+        try staged.hashGuard.verify()
+    }
+
+    #if READER_E2E
+    func testE2EAppStateReportsIdleSettledForVerifyDriver() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "qa-e2e-idle-state")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+
+        let state = E2EMetricsAndSnapshot.state()
+        XCTAssertTrue(state.idle.settled, "E2EAppState.idle.settled must be true once the PDF has drawn (required by reader-verify)")
+        XCTAssertFalse(state.idle.webLoading)
+        XCTAssertEqual(state.documents.count, 1)
+
+        wc.window?.close()
+        doc.close()
+        try staged.hashGuard.verify()
+    }
+    #endif
+
+    func testPolymorphicPaneActionsAndSyncedAnnotationProjection() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "qa-pane-and-sync-projection")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session = try XCTUnwrap(doc.session)
+
+        // 1. Polymorphic ReadingPaneContent actions (zoom & page navigation).
+        let baseZoom = session.zoom
+        wc.zoomIn(nil)
+        XCTAssertGreaterThan(session.zoom, baseZoom, "Polymorphic zoomIn must increase zoom on PDF pane")
+        wc.actualSize(nil)
+        XCTAssertEqual(session.zoom, 1.0, accuracy: 0.05)
+        wc.nextPage(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.page >= 2 }, "Polymorphic nextPage must advance PDF page")
+        wc.previousPage(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.page == 1 }, "Polymorphic previousPage must return to page 1")
+
+        // 2. VaultRecordProjector -> ReaderSession.applySyncedAnnotations (insert + tombstone).
+        let syncedHighlight = HighlightEntry(id: "h_sync_1", color: 2, page: 3, quote: "brown fox", noteID: "n_sync_1")
+        let syncedNote = NoteEntry(id: "n_sync_1", page: 3, quote: "brown fox", body: "Synced from phone")
+        let records = [
+            RecordEnvelope(
+                bookId: "sha256:test",
+                kind: .highlight,
+                recordId: "h_sync_1",
+                version: 1,
+                baseVersion: 0,
+                deleted: false,
+                deviceId: "dev_phone",
+                changeId: "chg_1",
+                clientTime: "2026-01-01T00:00:00Z",
+                seq: 1,
+                payload: RecordAdapter.highlightPayload(syncedHighlight),
+                conflict: nil
+            ),
+            RecordEnvelope(
+                bookId: "sha256:test",
+                kind: .note,
+                recordId: "n_sync_1",
+                version: 1,
+                baseVersion: 0,
+                deleted: false,
+                deviceId: "dev_phone",
+                changeId: "chg_2",
+                clientTime: "2026-01-01T00:00:00Z",
+                seq: 2,
+                payload: RecordAdapter.notePayload(syncedNote, highlightId: "h_sync_1"),
+                conflict: nil
+            ),
+        ]
+        VaultRecordProjector.shared.apply(records: records, to: session)
+        XCTAssertEqual(session.highlights.first(where: { $0.id == "h_sync_1" })?.noteID, "n_sync_1")
+        XCTAssertEqual(session.notes.first(where: { $0.id == "n_sync_1" })?.body, "Synced from phone")
+        XCTAssertTrue(doc.isDocumentEdited, "applySyncedAnnotations must mark document dirty")
+
+        let deleteRecord = RecordEnvelope(
+            bookId: "sha256:test",
+            kind: .highlight,
+            recordId: "h_sync_1",
+            version: 2,
+            baseVersion: 1,
+            deleted: true,
+            deviceId: "dev_phone",
+            changeId: "chg_3",
+            clientTime: "2026-01-01T00:01:00Z",
+            seq: 3,
+            payload: nil,
+            conflict: nil
+        )
+        VaultRecordProjector.shared.apply(records: [deleteRecord], to: session)
+        XCTAssertNil(session.highlights.first(where: { $0.id == "h_sync_1" }))
+        XCTAssertTrue(session.deletedAnnotationIDs.contains("h_sync_1"))
+
+        wc.window?.close()
+        doc.close()
         try staged.hashGuard.verify()
     }
 }

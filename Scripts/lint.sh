@@ -101,6 +101,19 @@ else
   pass "ReaderSync conflict-copy guard"
 fi
 
+# 4b. Hook installer script references only existing Scripts/*.sh paths
+HOOK_REFS="$(grep -oE 'Scripts/[A-Za-z0-9_./-]+\.sh' Scripts/install-hooks.sh | sort -u || true)"
+MISSING_HOOK_REF=""
+for ref in $HOOK_REFS; do
+  [[ -f "$ref" ]] || MISSING_HOOK_REF="${MISSING_HOOK_REF}${ref}"$'\n'
+done
+if [[ -n "$MISSING_HOOK_REF" ]]; then
+  printf '%s' "$MISSING_HOOK_REF" >&2
+  fail "Scripts/install-hooks.sh references missing script(s)"
+else
+  pass "install-hooks.sh script references"
+fi
+
 # 5. Mobile ESLint (full mode or when mobile files staged)
 RUN_MOBILE=0
 if [[ "$STAGED_ONLY" -eq 0 ]]; then
