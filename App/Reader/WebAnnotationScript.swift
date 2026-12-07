@@ -15,11 +15,11 @@ enum WebAnnotationScript {
 
       // The page text with every whitespace run, block edge, and <br> as one space.
       // `runs` maps positions in it back to the text nodes.
-      function pageIndex() {
+      function pageIndex(root) {
         let text = "", gap = false;
         const nodes = [], runs = [];
-        (function walk(root) {
-          for (let child = root.firstChild; child; child = child.nextSibling) {
+        (function walk(container) {
+          for (let child = container.firstChild; child; child = child.nextSibling) {
             if (child.nodeType === 3) {
               const node = nodes.push(child) - 1;
               const words = /\S+/g;
@@ -39,7 +39,7 @@ enum WebAnnotationScript {
               if (block) gap = true;
             }
           }
-        })(document.body);
+        })(root || document.body);
         return { text, nodes, runs };
       }
 
@@ -414,6 +414,10 @@ enum WebAnnotationScript {
         window.__readerMarginHoverInstalled = true;
         let activeHighlightID = null;
         document.addEventListener("mouseover", event => {
+          if (!showMarginCards) {
+            activeHighlightID = null;
+            return;
+          }
           const span = event.target && event.target.closest ? event.target.closest("span[data-annotation-id]") : null;
           const nextID = span ? span.dataset.annotationId : null;
           if (nextID === activeHighlightID) return;
@@ -493,23 +497,142 @@ enum WebAnnotationScript {
         return { x: left, y: top, width: right - left, height: bottom - top };
       };
 
-      window.readerFlash = function (quote) {
-        const index = pageIndex();
-        const found = occurrences(index, quote).next().value;
-        if (!found) return;
-        const spans = found.flatMap(slice => {
+      let flashSpanTimer = 0;
+      let flashedHighlightSpans = [];
+
+      function clearHighlightPulse() {
+        if (flashSpanTimer) { clearTimeout(flashSpanTimer); flashSpanTimer = 0; }
+        for (const el of flashedHighlightSpans) el.classList.remove("reader-hl-flash");
+        flashedHighlightSpans = [];
+      }
+
+      function pulseHighlightSpans(spans) {
+        clearHighlightPulse();
+        if (!spans.length) return;
+        for (const el of spans) el.classList.remove("reader-hl-flash");
+        void spans[0].offsetWidth;
+        for (const el of spans) el.classList.add("reader-hl-flash");
+        flashedHighlightSpans = spans;
+        flashSpanTimer = setTimeout(clearHighlightPulse, 950);
+      }
+
+      function openAncestorDetails(el) {
+        let opened = false;
+        for (let cur = el; cur; cur = cur.parentElement) {
+          if (cur.tagName === "DETAILS" && !cur.open) { cur.open = true; opened = true; }
+        }
+        if (opened && window.__readerInvalidateSectionMetrics) window.__readerInvalidateSectionMetrics();
+      }
+
+      function scrollTargetIntoComfortBand(el) {
+        if (!el || !el.getBoundingClientRect) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return;
+        const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+        const pad = Math.min(64, Math.max(24, vh * 0.1));
+        if (rect.top >= pad && rect.bottom <= vh - pad) return;
+        const targetTop = Math.max(0, (window.scrollY || 0) + rect.top - Math.max((vh - rect.height) / 2, pad));
+        window.scrollTo({ top: targetTop, left: 0, behavior: "auto" });
+      }
+
+      function matchQuoteInRoot(root, mark) {
+        const index = pageIndex(root);
+        const runs = rankedOccurrences(index, mark);
+        if (!runs.length) return null;
+        return { index, slices: runs[0].slices };
+      }
+
+      function paintedHighlightSpansForSlices(index, slices) {
+        const ids = new Set();
+        for (const slice of slices) {
+          const node = index.nodes[slice.node];
+          const hl = node && node.parentElement && node.parentElement.closest("span[data-annotation-id]");
+          if (hl && hl.dataset.annotationId) ids.add(hl.dataset.annotationId);
+        }
+        if (ids.size !== 1) return null;
+        const id = [...ids][0];
+        const spans = [...document.querySelectorAll('span[data-annotation-id="' + CSS.escape(id) + '"]')];
+        return spans.length ? spans : null;
+      }
+
+      function revealAndFlashMatch(match) {
+        const { index, slices } = match;
+        const existingSpans = paintedHighlightSpansForSlices(index, slices);
+        if (existingSpans) {
+          openAncestorDetails(existingSpans[0]);
+          scrollTargetIntoComfortBand(existingSpans[0]);
+          pulseHighlightSpans(existingSpans);
+          return true;
+        }
+        const firstEl = index.nodes[slices[0].node] && index.nodes[slices[0].node].parentElement;
+        if (firstEl) openAncestorDetails(firstEl);
+        const spans = slices.flatMap(slice => {
           const node = index.nodes[slice.node];
           const parent = node.parentElement;
-          if (parent.closest("math") || (!node.nodeValue.slice(slice.from, slice.to).trim() && parent.matches(CONTAINERS))) return [];
+          if (!parent || parent.closest("math") || (!node.nodeValue.slice(slice.from, slice.to).trim() && parent.matches(CONTAINERS))) return [];
           return wrap(node, [{ from: slice.from, to: slice.to, className: "reader-flash" }]);
         });
-        const target = spans[0] || index.nodes[found[0].node].parentElement;
-        target.scrollIntoView({ block: "center" });
-        if (window.readerTTSInvalidate) window.readerTTSInvalidate();
-        setTimeout(() => {
-          spans.forEach(unwrap);
+        const target = spans[0] || firstEl;
+        if (target) scrollTargetIntoComfortBand(target);
+        if (spans.length) {
           if (window.readerTTSInvalidate) window.readerTTSInvalidate();
-        }, 1200);
+          setTimeout(() => {
+            spans.forEach(unwrap);
+            if (window.readerTTSInvalidate) window.readerTTSInvalidate();
+          }, 1200);
+        }
+        return !!target;
+      }
+
+      // Single atomic reveal for highlights, notes, words, and deep links.
+      // Priority: 1) painted span[data-annotation-id] / .reader-glyph, 2) section-scoped quote
+      // with prefix/suffix, 3) whole-document quote with prefix/suffix, 4) anchor heading/section.
+      window.readerRevealTarget = function (opts) {
+        opts = opts || {};
+        if (window.readerTTSStopScroll) window.readerTTSStopScroll();
+        let found = false;
+        if (opts.id) {
+          const key = CSS.escape(String(opts.id));
+          const spans = [...document.querySelectorAll('span[data-annotation-id="' + key + '"]')];
+          if (spans.length) {
+            openAncestorDetails(spans[0]);
+            scrollTargetIntoComfortBand(spans[0]);
+            pulseHighlightSpans(spans);
+            found = true;
+          } else {
+            const glyph = document.querySelector('.reader-glyph[data-id="' + key + '"]');
+            if (glyph) {
+              openAncestorDetails(glyph);
+              scrollTargetIntoComfortBand(glyph);
+              found = true;
+            }
+          }
+        }
+        if (!found && opts.quote) {
+          const mark = { quote: opts.quote, prefix: opts.prefix || "", suffix: opts.suffix || "" };
+          let match = null;
+          if (typeof opts.sectionIndex === "number" && Number.isFinite(opts.sectionIndex)) {
+            const sec = document.querySelector('section[data-tts-section="' + opts.sectionIndex + '"], section[data-index="' + opts.sectionIndex + '"]');
+            if (sec) match = matchQuoteInRoot(sec, mark);
+          }
+          if (!match) match = matchQuoteInRoot(document.body, mark);
+          if (match) found = revealAndFlashMatch(match);
+        }
+        if (!found && opts.anchor) {
+          const anchor = String(opts.anchor);
+          const el = document.getElementById(anchor) || document.querySelector('section[data-anchor="' + CSS.escape(anchor) + '"]');
+          if (el) {
+            openAncestorDetails(el);
+            el.scrollIntoView({ behavior: "auto", block: "start" });
+            found = true;
+          }
+        }
+        const state = window.readerCurrentScrollState ? window.readerCurrentScrollState() : { index: opts.sectionIndex ?? 0, scrollY: 0 };
+        return { found, index: state.index, scrollY: state.scrollY };
+      };
+
+      window.readerFlash = function (quote) {
+        window.readerRevealTarget({ quote });
       };
 
       // The text of `root` laid out like the parsed book text that re-anchoring searches:
@@ -658,6 +781,12 @@ enum WebAnnotationScript {
     span[class^="reader-hl-"] { cursor: pointer; border-radius: 2px; transition: filter 0.12s ease; }
     span[class^="reader-hl-"]:hover, span[class^="reader-hl-"].reader-hl-linked { filter: brightness(0.90); }
     @media (prefers-color-scheme: dark) { span[class^="reader-hl-"]:hover, span[class^="reader-hl-"].reader-hl-linked { filter: brightness(1.18); } }
+    @keyframes reader-hl-pulse {
+      0% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #007aff) 75%, transparent); filter: brightness(0.88); }
+      65% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #007aff) 45%, transparent); filter: brightness(0.93); }
+      100% { box-shadow: 0 0 0 0 transparent; filter: none; }
+    }
+    span[class^="reader-hl-"].reader-hl-flash { animation: reader-hl-pulse 0.9s ease-out; }
     .reader-glyph {
       display: inline-flex; align-items: center; justify-content: center; float: none;
       width: 15px; height: 15px; margin: 0 0 0 3px; padding: 0; box-sizing: border-box;
@@ -721,6 +850,7 @@ enum WebAnnotationScript {
     .reader-margin-empty-detail { font-size: 11px; }
     @media (prefers-reduced-motion: reduce) {
       span[class^="reader-hl-"], .reader-glyph, .reader-margin-note { transition: none; }
+      span[class^="reader-hl-"].reader-hl-flash { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #007aff) 65%, transparent); }
     }
     """#
 }

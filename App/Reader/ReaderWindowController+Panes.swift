@@ -70,9 +70,8 @@ extension ReaderWindowController: ReaderSessionPresenting {
     }
 
     private func openInPane(_ item: Annotation, session book: ReaderSession, document: ReaderDocument?) {
-        let position = ReadingPosition(page: item.page, cfi: item.cfi, section: item.section, quote: item.quote)
         guard let document else { return }
-        place(session: book, document: document, position: position)
+        place(session: book, document: document, position: item.readingPosition)
     }
 
     func splitPane(sideBySide: Bool) {

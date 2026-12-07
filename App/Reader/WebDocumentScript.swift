@@ -17,38 +17,61 @@ enum WebDocumentScript {
         window.__readerTTSComputedVisibility = \(computedVisibility);
         const allSections = () => [...document.querySelectorAll("section[id^='spine-'], section[data-tts-section]")];
         const sectionIndexOf = el => Number(el.dataset.index ?? el.dataset.ttsSection ?? 0);
+        let cachedSections = null;
+        let lastReportedSpine = -1;
+        const invalidateSectionMetrics = () => { cachedSections = null; };
+        window.__readerInvalidateSectionMetrics = invalidateSectionMetrics;
+        const sectionMetrics = () => {
+          if (cachedSections) return cachedSections;
+          cachedSections = allSections().map(el => ({
+            index: sectionIndexOf(el),
+            top: el.offsetTop,
+            height: Math.max(el.offsetHeight || 0, 1)
+          }));
+          return cachedSections;
+        };
+        window.addEventListener("resize", invalidateSectionMetrics, { passive: true });
+        if (typeof ResizeObserver !== "undefined" && document.body) {
+          new ResizeObserver(invalidateSectionMetrics).observe(document.body);
+        }
+        document.addEventListener("toggle", invalidateSectionMetrics, true);
+
         const sections = [...document.querySelectorAll("section[id^='spine-']")];
         if (sections.length) {
           const observer = new IntersectionObserver(entries => {
             const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
             if (!visible) return;
             const index = Number(visible.target.dataset.index || 0);
+            if (index === lastReportedSpine) return;
+            lastReportedSpine = index;
             if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "spine", index});
           }, { root: null, threshold: [0.2, 0.5] });
           sections.forEach(section => observer.observe(section));
         }
-        let reportScroll = () => {
-          const items = allSections();
-          const y = window.scrollY || 0;
-          let index = items.length ? sectionIndexOf(items[0]) : 0;
-          let scrollY = 0;
-          if (items.length) {
-            let current = items[0];
-            for (const section of items) {
-              if (section.offsetTop <= y + 8) current = section;
-              else break;
-            }
-            index = sectionIndexOf(current);
-            const height = Math.max(current.offsetHeight || 0, 1);
-            scrollY = Math.min(1, Math.max(0, (y - current.offsetTop) / height));
-          } else {
+
+        const sectionStateAtScroll = y => {
+          const items = sectionMetrics();
+          if (!items.length) {
             const maxScroll = Math.max(document.documentElement.scrollHeight - window.innerHeight, 1);
-            scrollY = Math.min(1, Math.max(0, y / maxScroll));
+            return { index: 0, scrollY: Math.min(1, Math.max(0, y / maxScroll)) };
           }
-          if (window.webkit && window.webkit.messageHandlers.reader) {
-            window.webkit.messageHandlers.reader.postMessage({kind: "scroll", index, scrollY});
+          const probe = y + 8;
+          let lo = 0, hi = items.length - 1, best = 0;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (items[mid].top <= probe) { best = mid; lo = mid + 1; }
+            else { hi = mid - 1; }
           }
+          const current = items[best];
+          const scrollY = Math.min(1, Math.max(0, (y - current.top) / current.height));
+          return { index: current.index, scrollY };
         };
+        window.readerCurrentScrollState = function() {
+          const state = sectionStateAtScroll(window.scrollY || 0);
+          lastReportedSpine = state.index;
+          return state;
+        };
+
         window.readerRestoreScroll = function(index, fraction) {
           const frac = (typeof fraction === "number" && Number.isFinite(fraction)) ? Math.min(1, Math.max(0, fraction)) : 0;
           const apply = () => {
@@ -68,24 +91,16 @@ enum WebDocumentScript {
           requestAnimationFrame(apply);
           return ok;
         };
-        let sectionTick = false;
-        window.addEventListener("scroll", () => {
-          if (sectionTick) return;
-          sectionTick = true;
-          requestAnimationFrame(() => {
-            sectionTick = false;
-            const all = [...document.querySelectorAll("section[data-tts-section]")];
-            if (!all.length) return;
-            const passed = all.filter(section => section.getBoundingClientRect().top <= window.innerHeight * 0.3);
-            const current = passed.length ? passed[passed.length - 1] : all[0];
-            window.webkit.messageHandlers.reader.postMessage({kind: "spine", index: Number(current.dataset.ttsSection)});
-          });
-        });
         window.readerScrollToAnchor = function(anchor) {
           const target = document.getElementById(anchor) || document.querySelector('section[data-anchor="' + CSS.escape(anchor) + '"]');
-          if (!target) return;
-          for (let el = target; el; el = el.parentElement) if (el.tagName === "DETAILS") el.open = true;
-          target.scrollIntoView({behavior: "smooth", block: "start"});
+          if (!target) return null;
+          let openedDetails = false;
+          for (let el = target; el; el = el.parentElement) {
+            if (el.tagName === "DETAILS" && !el.open) { el.open = true; openedDetails = true; }
+          }
+          if (openedDetails) invalidateSectionMetrics();
+          target.scrollIntoView({behavior: "auto", block: "start"});
+          return window.readerCurrentScrollState();
         };
         window.readerStyle = function(theme, variables, columns, highlightCSS) {
           if (theme) { document.body.dataset.theme = theme; if (window.readerTTSSetTheme) window.readerTTSSetTheme(theme); }
@@ -106,6 +121,7 @@ enum WebDocumentScript {
           if (style.textContent !== nextCSS) style.textContent = nextCSS;
           // Diagrams take their colors and type size from the variables just set.
           window.readerMermaidRender();
+          invalidateSectionMetrics();
           if (window.readerLayoutMarginNotes) window.readerLayoutMarginNotes();
         };
         window.readerAddCopyButtons = function() {
@@ -135,25 +151,45 @@ enum WebDocumentScript {
           window.readerMermaidRender();
           window.readerPaint(highlights);
           window.readerMarginNotes(notes, showMarginNotes);
+          invalidateSectionMetrics();
           window.scrollTo(x, y);
         };
         let scrollRaf = 0;
-        let dismissedBarInBurst = false;
-        let barBurstTimer = 0;
-        document.addEventListener("scroll", () => {
+        let scrollIdleTimer = 0;
+        let lastScrollPostAt = 0;
+        let lastDismissBarAt = 0;
+        const SCROLL_POST_INTERVAL_MS = 140;
+        const emitScrollState = force => {
+          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reader;
+          if (!handler) return;
+          const state = sectionStateAtScroll(window.scrollY || 0);
+          const sectionChanged = state.index !== lastReportedSpine;
+          if (sectionChanged) lastReportedSpine = state.index;
+          const now = performance.now();
+          if (force || sectionChanged || (now - lastScrollPostAt) >= SCROLL_POST_INTERVAL_MS) {
+            lastScrollPostAt = now;
+            handler.postMessage({kind: "scroll", index: state.index, scrollY: state.scrollY});
+          }
+        };
+        window.addEventListener("scroll", () => {
+          const now = performance.now();
           // Follow-text scrolling must not take the bar away while it is being clicked.
-          if (!dismissedBarInBurst && !(performance.now() < window.__readerTTSProgrammaticUntil)) {
-            dismissedBarInBurst = true;
+          if ((now - lastDismissBarAt) >= 200 && !(now < window.__readerTTSProgrammaticUntil)) {
+            lastDismissBarAt = now;
             if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "dismiss-bar"});
           }
-          clearTimeout(barBurstTimer);
-          barBurstTimer = setTimeout(() => { dismissedBarInBurst = false; }, 160);
-          if (scrollRaf) return;
-          scrollRaf = requestAnimationFrame(() => {
-            scrollRaf = 0;
-            reportScroll();
-          });
-        }, { capture: true, passive: true });
+          if (!scrollRaf) {
+            scrollRaf = requestAnimationFrame(() => {
+              scrollRaf = 0;
+              emitScrollState(false);
+            });
+          }
+          if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+          scrollIdleTimer = setTimeout(() => {
+            scrollIdleTimer = 0;
+            emitScrollState(true);
+          }, SCROLL_POST_INTERVAL_MS);
+        }, { passive: true });
         document.addEventListener("mouseup", () => {
           const value = window.readerSelection();
           if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage(value || {kind: "selection-cleared"});
@@ -235,7 +271,7 @@ enum WebDocumentScript {
           const painted = event.target.closest && event.target.closest("span[data-annotation-id]");
           const selection = window.getSelection && window.getSelection();
           if (painted && painted.dataset.annotationId && (!selection || selection.isCollapsed) && window.webkit) {
-            window.webkit.messageHandlers.reader.postMessage({kind: "open-highlight", id: painted.dataset.annotationId});
+            window.webkit.messageHandlers.reader.postMessage({kind: "open-highlight", id: painted.dataset.annotationId, option: !!event.altKey});
             return;
           }
         });

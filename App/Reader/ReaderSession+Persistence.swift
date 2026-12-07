@@ -309,11 +309,17 @@ extension ReaderSession {
     }
 
     func updatePage(_ page: Int, count: Int, section: String?) {
-        self.page = page
-        self.pageCount = count
-        if let section, !section.isEmpty { sectionTitle = section }
-        onPageChange?()
-        notifyPresentersPageChanged()
+        let nextSection = (section?.isEmpty == false) ? section! : sectionTitle
+        let changed = self.page != page || self.pageCount != count || self.sectionTitle != nextSection
+        if changed {
+            if self.page != page { self.page = page }
+            if self.pageCount != count { self.pageCount = count }
+            if self.sectionTitle != nextSection { self.sectionTitle = nextSection }
+            onPageChange?()
+            notifyPresentersPageChanged()
+        } else if pendingReaderLink != nil || pendingAnchor != nil {
+            notifyPresentersPageChanged()
+        }
     }
 
     func rememberZoom(_ scale: Double, fit: FitMode) {
@@ -331,7 +337,9 @@ extension ReaderSession {
         package.state.scrollY = position.scrollY
         if let page = position.page {
             package.state.page = page
-            self.page = page
+            if self.page != page {
+                self.page = page
+            }
         }
         scheduleViewStateSave()
     }

@@ -279,6 +279,7 @@ public struct ReadingPosition: Equatable, Sendable {
     public var quote: String?
     public var prefix: String?
     public var suffix: String?
+    public var annotationID: String?
 
     public init(
         page: Int? = nil,
@@ -290,7 +291,8 @@ public struct ReadingPosition: Equatable, Sendable {
         section: String? = nil,
         quote: String? = nil,
         prefix: String? = nil,
-        suffix: String? = nil
+        suffix: String? = nil,
+        annotationID: String? = nil
     ) {
         self.page = page
         self.scrollY = scrollY
@@ -302,6 +304,7 @@ public struct ReadingPosition: Equatable, Sendable {
         self.quote = quote
         self.prefix = prefix
         self.suffix = suffix
+        self.annotationID = annotationID
     }
 }
 
