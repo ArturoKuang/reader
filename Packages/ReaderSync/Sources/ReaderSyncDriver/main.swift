@@ -182,74 +182,20 @@ struct ReaderSyncDriver {
         let fileData = try Data(contentsOf: fileURL)
         let highlights: [HighlightEntry] = (obj.array("highlights") ?? []).compactMap { item in
             guard let row = item.object, let id = row.string("id") else { return nil }
-            let rects: [[Double]] = (row.array("rects") ?? []).compactMap { rectVal in
-                guard let nums = rectVal.array else { return nil }
-                let doubles = nums.compactMap(\.double)
-                return doubles.count == nums.count ? doubles : nil
-            }
-            return HighlightEntry(
-                id: id,
-                color: row.int("color") ?? 1,
-                page: row.int("page"),
-                cfi: row.string("cfi"),
-                quote: row.string("quote") ?? "",
-                prefix: row.string("prefix") ?? "",
-                suffix: row.string("suffix") ?? "",
-                section: row.string("section"),
-                rects: rects,
-                noteID: row.string("noteId"),
-                extras: row.object("extras") ?? [:]
-            )
+            return RecordAdapter.highlight(from: row, id: id)
         }
         let notes: [NoteEntry] = (obj.array("notes") ?? []).compactMap { item in
             guard let row = item.object, let id = row.string("id") else { return nil }
-            return NoteEntry(
-                id: id,
-                page: row.int("page"),
-                cfi: row.string("cfi"),
-                quote: row.string("quote") ?? "",
-                prefix: row.string("prefix") ?? "",
-                suffix: row.string("suffix") ?? "",
-                section: row.string("section"),
-                created: row.string("created"),
-                updated: row.string("updated"),
-                ai: row.bool("ai") ?? false,
-                provider: row.string("provider"),
-                scope: row.string("scope") ?? "passage",
-                body: row.string("body") ?? "",
-                extras: row.object("extras") ?? [:]
-            )
+            return RecordAdapter.note(from: row, id: id)
         }
         let words: [WordEntry] = (obj.array("words") ?? []).compactMap { item in
             guard let row = item.object, let word = row.string("word") else { return nil }
             let id = row.string("id") ?? RecordAdapter.wordId(for: word)
             let lookups: [LookupEntry] = (row.array("lookups") ?? []).compactMap { lookupVal in
                 guard let lrow = lookupVal.object, let lid = lrow.string("id") else { return nil }
-                return LookupEntry(
-                    id: lid,
-                    page: lrow.int("page"),
-                    cfi: lrow.string("cfi"),
-                    section: lrow.string("section"),
-                    quote: lrow.string("quote") ?? "",
-                    prefix: lrow.string("prefix") ?? "",
-                    suffix: lrow.string("suffix") ?? "",
-                    sentence: lrow.string("sentence") ?? "",
-                    date: lrow.string("date") ?? "",
-                    extras: lrow.object("extras") ?? [:]
-                )
+                return RecordAdapter.lookup(from: lrow, id: lid)
             }
-            return WordEntry(
-                id: id,
-                word: word,
-                definition: row.string("definition") ?? "",
-                explanation: row.string("explanation"),
-                explanationProvider: row.string("explanationProvider"),
-                pronunciation: row.string("pronunciation"),
-                partOfSpeech: row.string("partOfSpeech"),
-                learned: row.bool("learned") ?? false,
-                lookups: lookups,
-                extras: row.object("extras") ?? [:]
-            )
+            return RecordAdapter.word(from: row, id: id, lookups: lookups)
         }
         let locator: SyncLocator
         if let locObj = obj.object("locator"), let parsed = SyncLocator.parse(from: locObj) {

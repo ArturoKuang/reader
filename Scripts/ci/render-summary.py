@@ -16,7 +16,6 @@ PHASE_ORDER = [
     ("synce2e", "Fast (parallel)"),
     ("app", "macOS Build & Guard"),
     ("apptest", "macOS App Integration"),
-    ("e2e", "Mac E2E & Leaks"),
 ]
 
 
@@ -82,10 +81,7 @@ def main() -> int:
             badge = {"PASS": "PASS", "FAIL": "**FAIL**", "SKIP": "SKIP"}.get(status, status)
             lines.append(f"| `{name}` | {phase} | {badge} | {dur} | {note} |")
         elif plan and name not in planned:
-            reason = "unchanged in PR diff"
-            if name in ("e2e", "perf") and not plan.get(f"has_{name}", True):
-                reason = "not yet installed on branch"
-            lines.append(f"| `{name}` | {phase} | skipped | - | {reason} |")
+            lines.append(f"| `{name}` | {phase} | skipped | - | unchanged in PR diff |")
 
     for name, row in results.items():
         if name in known:

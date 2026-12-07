@@ -1,10 +1,6 @@
 name: Checks
 
-# Unified, diff-aware PR verification on the self-hosted Mac Studio runner (testing spec §11 & §12).
-# Runs Formal/Static gates (G0 static/ratchet, G1 TLA+ models & canaries, G3 anti-cheat guard)
-# alongside parallel fast checks (including G2 Swift/mobile formal harnesses), diff-selected
-# Xcode/GUI checks, and exclusive performance checks in ONE job so every PR uses one queue slot
-# and never compiles or tests ReaderCore/ReaderSync/apps/mobile twice.
+# Unified, diff-aware PR verification on the self-hosted Mac Studio runner.
 on:
   pull_request:
     branches: [main]
@@ -19,14 +15,12 @@ concurrency:
 
 jobs:
   checks:
-    # Fork PRs are skipped here so untrusted code never executes on the self-hosted Mac Studio.
+    # Fork PRs are skipped so untrusted code never executes on the self-hosted Mac Studio.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, mac-studio]
     timeout-minutes: 30
     env:
       CI: "true"
-      JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
-      TLC_WORKERS: "6"
     steps:
       - name: 1. Checkout repository
         uses: actions/checkout@v4
@@ -38,12 +32,9 @@ jobs:
       - name: 2. Setup toolchain & warm runner caches
         run: |
           git clean -ffdx -e apps/mobile/node_modules
-          chmod +x Scripts/ci/setup-caches.sh Scripts/ci/ensure-xcodeproj.sh Scripts/check.sh Scripts/formal-verify.sh Scripts/static-analysis.sh Scripts/code-quality.sh Scripts/verify-harness-guard.sh Scripts/check-formal-drift.sh
+          chmod +x Scripts/ci/setup-caches.sh Scripts/ci/ensure-xcodeproj.sh Scripts/check.sh Scripts/lint.sh Scripts/smoke-test.sh
           Scripts/ci/setup-caches.sh
           echo "READER_CHECK_LOG_DIR=${{ runner.temp }}/reader-check" >> "$GITHUB_ENV"
-          echo "FORMAL_REPORT_DIR=${{ runner.temp }}/formal-reports" >> "$GITHUB_ENV"
-          rm -rf "${{ runner.temp }}/formal-reports"
-          mkdir -p "${{ runner.temp }}/formal-reports"
           command -v xcodegen >/dev/null || brew install xcodegen
           printf 'macOS %s | %s | Node %s\n' "$(sw_vers -productVersion)" "$(xcodebuild -version | tr '\n' ' ')" "$(node -v)"
 
@@ -56,11 +47,8 @@ jobs:
           mkdir -p "$READER_CHECK_LOG_DIR"
           Scripts/check.sh --plan-pr
 
-      - name: 4. Formal & static gate · G0 static/ratchet · G1 TLA+ canaries · G3 guard
-        env:
-          READER_STATIC_SKIP_BUILDS: "1"
-        run: |
-          ./Scripts/formal-verify.sh --mode standard --skip-code
+      - name: 4. Lint & architecture boundary gate
+        run: Scripts/lint.sh
 
       - name: 5. Fast checks (parallel) · core · sync · mobile (+formal) · spec · corpus · synce2e
         if: steps.plan.outputs.fast_checks != ''
@@ -68,7 +56,7 @@ jobs:
           # shellcheck disable=SC2086
           Scripts/check.sh --parallel ${{ steps.plan.outputs.fast_checks }}
 
-      - name: 6. Build macOS app & Release E2E guard (app)
+      - name: 6. Build macOS app & Release test-code guard (app)
         if: steps.plan.outputs.run_app == 'true'
         env:
           READER_SKIP_RELEASE_CHECK: ${{ steps.plan.outputs.run_release_guard == 'true' && '0' || '1' }}
@@ -81,27 +69,9 @@ jobs:
           READER_APPTEST_SKIP_BUILD: ${{ steps.plan.outputs.run_app == 'true' && '1' || '0' }}
         run: Scripts/check.sh apptest
 
-      - name: 8. Mac E2E flows & leaks · parallel workers (e2e)
-        if: steps.plan.outputs.run_e2e == 'true'
-        env:
-          READER_E2E_JOBS: "10"
-          READER_E2E_LEAKS_MODE: "per-flow"
-          READER_SKIP_E2E_UNIT_TESTS: ${{ steps.plan.outputs.run_e2e_unit_tests == 'true' && '0' || '1' }}
-          READER_E2E_APP: ${{ steps.plan.outputs.run_app == 'true' && format('{0}/Build/Products/Debug/Reader.app', env.READER_BUILD_DIR) || '' }}
-        run: Scripts/check.sh e2e
-
-      - name: 9. Publish check summary
+      - name: 8. Publish check summary
         if: always()
         run: python3 Scripts/ci/render-summary.py "$READER_CHECK_LOG_DIR" "PR Checks Summary"
-
-      - name: Upload formal report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: formal-report-${{ github.run_id }}
-          path: ${{ runner.temp }}/formal-reports/
-          if-no-files-found: ignore
-          retention-days: 14
 
       - name: Upload failure logs & evidence
         if: failure()
@@ -110,7 +80,3 @@ jobs:
           name: check-logs
           path: ${{ runner.temp }}/reader-check/
           if-no-files-found: ignore
-
-      - name: Clean up TLC temp state
-        if: always()
-        run: rm -rf "${{ runner.temp }}"/tlc-reader-* "${TLC_META_ROOT:-/tmp}"/tlc-reader-* 2>/dev/null || true

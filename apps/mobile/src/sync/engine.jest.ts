@@ -8,7 +8,7 @@ import { MemoryCredentialStore } from "./credentials";
 import { SyncEngine, epubChapterKey } from "./engine";
 import { mergeSyncRecords } from "./mergeShelf";
 import { MockSyncServer } from "./mock/server";
-import { EMULATOR_BASE_URL, parsePairingUrl } from "./pairing";
+import { EMULATOR_BASE_URL, joinBase, parsePairingUrl, PRODUCTION_BASE_URL } from "./pairing";
 import { highlightFromPayload, highlightToPayload, noteFromPayload, noteToPayload } from "./payload";
 import { MemorySyncStorage, type PersistedSync, type SyncStorage } from "./storage";
 import { deriveSyncStatus, ERROR_AFTER_MS, POSITION_TOAST_MS, SYNC_STATES } from "./status";
@@ -108,6 +108,15 @@ describe("sync engine", () => {
     expect(other.server.seenRequests[0]?.host).toBe("10.0.2.2:8789");
     expect(() => parsePairingUrl("readersync://pair?v=1&host=10.0.0.1&port=8788&token=t&server=s")).toThrow(
       /v=1/,
+    );
+    expect(() => parsePairingUrl("readersync://pair?token=t&server=s")).toThrow(/missing or unsupported/);
+    expect(() => parsePairingUrl("readersync://pair?v=2&token=t&server=s")).toThrow(/missing url/);
+    expect(() => parsePairingUrl("readersync://pair?v=2&url=ftp://files.example/v1/reader&token=t&server=s")).toThrow(
+      /http or https/,
+    );
+    expect(joinBase(PRODUCTION_BASE_URL + "/", "/v1/changes")).toBe(`${PRODUCTION_BASE_URL}/v1/changes`);
+    expect(joinBase("http://10.0.2.2:8789/v1/reader/", "/v1/health")).toBe(
+      "http://10.0.2.2:8789/v1/reader/v1/health",
     );
   });
 

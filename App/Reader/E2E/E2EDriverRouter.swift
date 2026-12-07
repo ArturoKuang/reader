@@ -11,26 +11,8 @@ final class E2EDriverRouter {
     private init() {}
 
     func handle(_ request: E2ERequestEnvelope, completion: @escaping (E2EResponseEnvelope) -> Void) {
-        let isReadOnlyPoll = request.command == "state"
-            || request.command == "signals"
-            || request.command == "tree"
-            || request.command == "metrics"
-
-        if isReadOnlyPoll {
-            E2EIdleTracker.shared.beginDriverPoll()
-        }
-
         DispatchQueue.main.async {
-            if !isReadOnlyPoll {
-                E2EIdleTracker.shared.noteActivity()
-            }
-            let finish: (E2EResponseEnvelope) -> Void = { response in
-                if isReadOnlyPoll {
-                    E2EIdleTracker.shared.endDriverPoll()
-                }
-                completion(response)
-            }
-            self.dispatchOnMain(request, finish: finish)
+            self.dispatchOnMain(request, finish: completion)
         }
     }
 
@@ -147,12 +129,6 @@ final class E2EDriverRouter {
                 let result = try E2EMetricsAndSnapshot.snapshot(windowName: window)
                 finish(try ok(request.id, result))
 
-            case "metrics":
-                let timingsOnly = boolParam("timingsOnly", in: request.params) ?? false
-                E2EMetricsAndSnapshot.metrics(timingsOnly: timingsOnly) { result in
-                    finish(self.encodeOK(request.id, result))
-                }
-
             case "appearance":
                 let mode = try requireStringParam("mode", in: request.params)
                 let result = try E2EMetricsAndSnapshot.appearance(mode: mode)
@@ -214,11 +190,6 @@ final class E2EDriverRouter {
 
     private func intParam(_ key: String, in params: [String: E2EWireJSON]) -> Int? {
         params[key]?.value.int
-    }
-
-    private func boolParam(_ key: String, in params: [String: E2EWireJSON]) -> Bool? {
-        guard case .bool(let flag)? = params[key]?.value else { return nil }
-        return flag
     }
 
     private func stringArrayParam(_ key: String, in params: [String: E2EWireJSON]) -> [String] {
