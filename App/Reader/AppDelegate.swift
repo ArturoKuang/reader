@@ -104,8 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func resolveBookURL(for link: ReaderLink) -> URL? {
         let fm = FileManager.default
         if let fp = link.fingerprint, !fp.isEmpty {
-            let env = AppEnvironment.current
-            let index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
+            let index = LibraryIndexRepository.shared.load()
             if let entry = index.documents.first(where: { $0.fingerprint == fp }), fm.fileExists(atPath: entry.bookPath) {
                 return URL(fileURLWithPath: entry.bookPath).standardizedFileURL
             }
@@ -127,7 +126,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         welcome?.center()
         welcome?.makeKeyAndOrderFront(nil)
-        AppMetrics.shared.completeLaunchIfNeeded(document: nil, windowTitle: welcome?.title)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -232,17 +230,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func prepareForUpdateExit() {
-        SyncController.shared.stop()
+        // Match applicationWillTerminate: flush & save every open document before stopping sync.
         for document in NSDocumentController.shared.documents {
             if let readerDoc = document as? ReaderDocument {
+                readerDoc.flushForTermination()
                 readerDoc.save(nil)
             }
+        }
+        if AppEnvironment.current.sync != .disabled {
+            SyncController.shared.stop()
         }
     }
 
     @objc func showWords(_ sender: Any?) {
-        let env = AppEnvironment.current
-        let books = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs).documents
+        let books = LibraryIndexRepository.shared.load().documents
         let host = NSHostingController(rootView: WordsBrowser(books: books))
         let window = NSWindow(contentViewController: host)
         window.title = "Words"
@@ -504,7 +505,7 @@ enum WordLibrary {
     static func export(csv: Bool) -> (String, [String]) {
         let env = AppEnvironment.current
         let fs = env.fs
-        let index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
+        let index = LibraryIndexRepository.shared.load()
         var books: [ExportBook] = []
         var missing: [String] = []
         for entry in index.documents {

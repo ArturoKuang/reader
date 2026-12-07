@@ -102,7 +102,7 @@ extension ReaderSession {
                     sentenceDiffers: differs
                 )
             )
-            onPresentLookup?()
+            presentLookup()
             return
         }
 
@@ -141,7 +141,7 @@ extension ReaderSession {
                 preliminaryDefinition: preliminary.isEmpty ? nil : preliminary
             )
         )
-        onPresentLookup?()
+        presentLookup()
 
         let bookTitle = bookURL.deletingPathExtension().lastPathComponent
         let section = selection.section ?? sectionTitle

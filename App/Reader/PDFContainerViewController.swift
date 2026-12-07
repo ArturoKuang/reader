@@ -172,7 +172,6 @@ final class PDFContainerViewController: NSViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(visiblePagesChanged), name: .PDFViewVisiblePagesChanged, object: pdfView)
         pdfView.beginFind = { [weak self] in self?.toggleFind() }
         pdfView.onPageDrawn = { [weak self] in self?.handlePageDrawn() }
-        pdfView.onPageTurnKey = { [weak self] in self?.beginPageTurnMetric(direction: "key") }
         session.watchAnnotations(self) { [weak self] in
             self?.refreshAnnotations()
         }
@@ -456,7 +455,6 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func dismissFind() {
-        AppMetrics.shared.cancel(.find, key: session.bookURL.path)
         titleStrip.setFindVisible(false)
         titleStrip.setCount("")
         if session.sidebar == .searchResults {
@@ -559,7 +557,6 @@ final class PDFContainerViewController: NSViewController {
         ttsOverlay.needsDisplay = true
         overlay.needsLayout = true
         refreshPaneTitle()
-        finishPageTurnAfterPageChanged()
         // A page turn the voice did not make detaches follow-text, even if nothing scrolled.
         reportUserScrollIfNeeded()
         guard publishesPosition else { return }

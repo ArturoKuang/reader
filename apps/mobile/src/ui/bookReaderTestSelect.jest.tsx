@@ -52,7 +52,7 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
-jest.mock("../sync/SyncProvider", () => ({
+jest.mock("./sync/SyncProvider", () => ({
   useSync: () => null,
 }));
 

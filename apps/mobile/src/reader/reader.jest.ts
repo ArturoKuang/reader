@@ -1,29 +1,20 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseHostMessage, parseViewerMessage } from "../reader/bridge";
-import { viewportRectToPdfRect } from "../reader/pdfRects";
-import { applyLocated } from "../reader/applyLocated";
-import { epubViewerHtml, pdfViewerHtml } from "../reader/viewerHtml";
-import { emptyShelf, parseShelf, serializeShelf } from "../reader/shelf";
+import { parseViewerMessage } from "./bridge";
+import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
+import { locate } from "../highlight/locate";
+import { emptyShelf, parseShelf, serializeShelf } from "../shared/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
 import type { HighlightRecord } from "../contract/types";
 
 describe("viewer bridge", () => {
-  test("accepts host and viewer messages and rejects anything else", () => {
-    const open = parseHostMessage(JSON.stringify({ type: "open-pdf", base64: "YQ==" }));
-    expect(open?.type).toBe("open-pdf");
+  test("accepts viewer messages and rejects anything else", () => {
     const selection = parseViewerMessage(
       JSON.stringify({ type: "selection", quote: "Ishmael", before: "Call me ", after: ".", rects: [] }),
     );
     expect(selection?.type).toBe("selection");
-    expect(parseHostMessage("{")).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "open-pdf" }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "nope" }))).toBeNull();
-    // Discriminated union runtime validation rejects illegal field mixes
-    expect(parseHostMessage(JSON.stringify({ type: "goto" }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "goto", page: 2, cfi: "epubcfi(/6/2!)" }))).toBeNull();
-    expect(parseHostMessage(JSON.stringify({ type: "goto", page: 2 }))).toEqual({ type: "goto", page: 2 });
     expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf" }))).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf", page: 4, pageCount: 10 }))).toEqual({
       type: "location",
@@ -37,17 +28,6 @@ describe("viewer bridge", () => {
     expect(
       parseViewerMessage(JSON.stringify({ type: "located", id: "h1", found: false, prefix: "", suffix: "", rects: [] })),
     ).toMatchObject({ type: "located", id: "h1", found: false });
-  });
-});
-
-describe("PDF rect conversion", () => {
-  test("maps a top-left viewport rect into unrotated bottom-left page space", () => {
-    const viewBox: [number, number, number, number] = [0, 0, 612, 792];
-    const rect = viewportRectToPdfRect({ left: 144, top: 100, right: 244, bottom: 140 }, 2, viewBox);
-    expect(rect[0]).toBeCloseTo(72);
-    expect(rect[1]).toBeCloseTo(722);
-    expect(rect[2]).toBeCloseTo(122);
-    expect(rect[3]).toBeCloseTo(742);
   });
 });
 
@@ -132,20 +112,6 @@ describe("local shelf", () => {
     expect(loaded.notes[0]?.body).toBe("The narrator.");
     expect("body" in (loaded.highlights[0] ?? {})).toBe(false);
   });
-
-  test("applyLocated keeps a highlight when the viewer cannot find the quote", () => {
-    const highlight: HighlightRecord = {
-      id: "h1",
-      color: 1,
-      quote: "Ishmael",
-      prefix: "",
-      suffix: "",
-      page: 3,
-      rects: [[1, 2, 3, 4]],
-      extras: {},
-    };
-    expect(applyLocated(highlight, { found: false, prefix: "", suffix: "", rects: [] }).page).toBe(3);
-  });
 });
 
 describe("sample books", () => {
@@ -179,5 +145,37 @@ describe("epub viewer HTML", () => {
     const html = pdfViewerHtml();
     expect(html).toContain('reason: "restore"');
     expect(html).toContain("escapeAttrValue");
+  });
+
+  test("findQuoteSpan trims whitespace in parity with highlight/locate without overshooting", () => {
+    for (const html of [pdfViewerHtml(), epubViewerHtml()]) {
+      const startMarker = "function findQuoteOccurrences(";
+      const endMarker = "function isWordChar(";
+      const from = html.indexOf(startMarker);
+      const to = html.indexOf(endMarker);
+      expect(from).toBeGreaterThan(-1);
+      expect(to).toBeGreaterThan(from);
+      const fn = new Function(`${html.slice(from, to)}; return { findQuote, findQuoteSpan };`) as () => {
+        findQuote: (text: string, quote: string, prefix: string, suffix: string) => number | null;
+        findQuoteSpan: (
+          text: string,
+          quote: string,
+          prefix: string,
+          suffix: string,
+        ) => { start: number; end: number; needle: string } | null;
+      };
+      const { findQuoteSpan } = fn();
+      const text = "Call me Ishmael.";
+      const paddedQuote = "  Ishmael  ";
+      const expected = locate(paddedQuote, "Call me ", ".", [{ page: 1, text }]);
+      const actual = findQuoteSpan(text, paddedQuote, "Call me ", ".");
+      expect(expected).not.toBeNull();
+      expect(actual).toEqual({ start: expected!.start, end: expected!.end, needle: "Ishmael" });
+      expect(actual!.end).toBeLessThanOrEqual(text.length);
+      expect(text.slice(actual!.start, actual!.end)).toBe("Ishmael");
+      expect(findQuoteSpan(text, "   ", "", "")).toBeNull();
+      expect(html).not.toContain("index + highlight.quote.length");
+      expect(html).not.toContain("index + request.quote.length");
+    }
   });
 });

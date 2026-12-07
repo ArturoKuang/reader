@@ -7,15 +7,6 @@ extension PDFContainerViewController {
 
     func refreshAnnotations() {
         let docPath = session.bookURL.path
-        if !AppMetrics.shared.hasActive(.annotationsPaint, key: docPath),
-           !session.highlights.isEmpty || !session.notes.isEmpty {
-            AppMetrics.shared.begin(
-                .annotationsPaint,
-                key: docPath,
-                document: docPath,
-                info: ["kind": "pdf"]
-            )
-        }
         applyDisplayedRotations()
         // A rotated page moves its text without scrolling.
         ttsOverlay.needsDisplay = true
@@ -53,15 +44,6 @@ extension PDFContainerViewController {
                 "notes": "\(session.notes.count)",
             ]
         )
-        AppMetrics.shared.end(
-            .annotationsPaint,
-            key: docPath,
-            extraInfo: [
-                "kind": "pdf",
-                "highlights": "\(session.highlights.count)",
-                "notes": "\(session.notes.count)",
-            ]
-        )
     }
 
     func unlockPDF(password: String) -> Bool {
@@ -88,38 +70,6 @@ extension PDFContainerViewController {
 
     func handlePageDrawn() {
         emitFirstDrawnIfNeeded()
-        let docPath = session.bookURL.path
-        if AppMetrics.shared.hasActive(.pageTurn, key: docPath) {
-            AppMetrics.shared.end(
-                .pageTurn,
-                key: docPath,
-                extraInfo: ["page": "\(displayedPageNumber())"]
-            )
-        }
-    }
-
-    func beginPageTurnMetric(direction: String) {
-        let docPath = session.bookURL.path
-        AppMetrics.shared.begin(
-            .pageTurn,
-            key: docPath,
-            document: docPath,
-            info: ["kind": "pdf", "direction": direction]
-        )
-    }
-
-    func finishPageTurnAfterPageChanged() {
-        let docPath = session.bookURL.path
-        if AppMetrics.shared.hasActive(.pageTurn, key: docPath) {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                AppMetrics.shared.end(
-                    .pageTurn,
-                    key: docPath,
-                    extraInfo: ["page": "\(self.displayedPageNumber())"]
-                )
-            }
-        }
     }
 
     func emitFirstDrawnIfNeeded() {
@@ -138,7 +88,6 @@ extension PDFContainerViewController {
                 "page": page,
             ]
         )
-        AppMetrics.shared.endOpen(document: docPath, extraInfo: ["page": page])
     }
 
     func applyDisplayedRotations() {
@@ -206,17 +155,11 @@ extension PDFContainerViewController {
 
     func nextPage() {
         noteUserNavigation()
-        if pdfView.canGoToNextPage {
-            beginPageTurnMetric(direction: "next")
-        }
         pdfView.goToNextPage(nil)
     }
 
     func previousPage() {
         noteUserNavigation()
-        if pdfView.canGoToPreviousPage {
-            beginPageTurnMetric(direction: "previous")
-        }
         pdfView.goToPreviousPage(nil)
     }
 
@@ -265,7 +208,6 @@ extension PDFContainerViewController {
         pdfView.containsSelectionAt = nil
         pdfView.beginFind = nil
         pdfView.onPageDrawn = nil
-        pdfView.onPageTurnKey = nil
         // Do not nil `pdfView.document` here: PDFKit schedules a delayed
         // `-[PDFAccessibilityNodeAnnotation _reinsertAnnotation]` perform that
         // dereferences the document if it is cleared before the view deallocates.

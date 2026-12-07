@@ -10,15 +10,13 @@ extension ReaderSession {
 
     func acceptMove() {
         guard let destination = offerMoveTo else { return }
-        let env = AppEnvironment.current
-        let fs = env.fs
-        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         do {
-            try SidecarStore.acceptMove(from: directory, to: destination, bookPath: bookURL.path, fingerprint: fingerprint, index: &index, fs: fs)
-            try index.save(to: env.paths.indexFile, fs: fs)
+            try LibraryIndexRepository.shared.mutate { index, fs in
+                try SidecarStore.acceptMove(from: directory, to: destination, bookPath: bookURL.path, fingerprint: fingerprint, index: &index, fs: fs)
+            }
             directory = destination
             placement = .sibling
-            lastSidecarDiskSnapshot = SidecarDiskSnapshot.capture(directory: directory, fs: fs)
+            lastSidecarDiskSnapshot = SidecarDiskSnapshot.capture(directory: directory, fs: AppEnvironment.current.fs)
             offerMoveTo = nil
             notice = "Moved the notes next to this book."
         } catch {
@@ -122,7 +120,7 @@ extension ReaderSession {
             notice = warning
         }
         if usesVault {
-            var state = vaultFallbackState?() ?? PausedVaultState(authoritative: true)
+            var state = vaultBridge?.fallbackState() ?? PausedVaultState(authoritative: true)
             state.authoritative = true
             try state.save(directory: directory, fs: fs)
         }
@@ -137,22 +135,13 @@ extension ReaderSession {
     /// ⌘S and autosave. Open note editors stay open.
     func saveNow() throws {
         let docPath = bookURL.path
-        if !AppMetrics.shared.hasActive(.save, key: docPath) {
-            AppMetrics.shared.begin(.save, key: docPath, document: docPath)
-        }
-        do {
-            flushNoteBodies()
-            if writesToVault {
-                try onVaultFlushNow?(true)
-            } else {
-                try persistSidecar()
-            }
-        } catch {
-            AppMetrics.shared.cancel(.save, key: docPath)
-            throw error
+        flushNoteBodies()
+        if writesToVault {
+            try vaultBridge?.flushVaultNow(for: self, force: true)
+        } else {
+            try persistSidecar()
         }
         let storageMode = writesToVault ? "vault" : placement.rawValue
-        let entryCount = highlights.count + notes.count + words.count + marks.count
         ReaderSignals.emit(
             ReaderSignals.sidecarSaved,
             object: self,
@@ -160,14 +149,6 @@ extension ReaderSession {
             info: [
                 "storage": storageMode,
                 "directory": writesToVault ? (bookFolder ?? directory) : directory,
-            ]
-        )
-        AppMetrics.shared.end(
-            .save,
-            key: docPath,
-            extraInfo: [
-                "storage": storageMode,
-                "entries": "\(entryCount)",
             ]
         )
     }
@@ -178,7 +159,7 @@ extension ReaderSession {
         saveViewNow()
         do {
             if writesToVault {
-                try onVaultFlushNow?(false)
+                try vaultBridge?.flushVaultNow(for: self, force: false)
             } else if sidecarNeedsWrite {
                 try persistSidecar()
             }
@@ -202,7 +183,7 @@ extension ReaderSession {
         guard !viewRestorePending, !isClosed else { return }
         captureState()
         if usesVault {
-            onSaveVaultState?()
+            vaultBridge?.saveVaultState(for: self)
             return
         }
         guard let result = try? SidecarMerge.saveStateMergingExternal(
@@ -309,7 +290,7 @@ extension ReaderSession {
         package.state.panelVisible = true
         package.state.panelTab = tab
         saveViewQuietly()
-        onApplyChrome?()
+        applyChrome()
     }
 
     func updatePage(_ page: Int, count: Int, section: String?) {
@@ -411,11 +392,11 @@ extension ReaderSession {
     func showToast(_ text: String) {
         let present = {
             self.toast = text
-            self.onToast?(text)
+            self.presentToast(text)
             self.toastTimer?.invalidate()
             let timer = Timer(timeInterval: 1.2, repeats: false) { [weak self] _ in
                 self?.toast = nil
-                self?.onToast?(nil)
+                self?.presentToast(nil)
             }
             RunLoop.main.add(timer, forMode: .common)
             self.toastTimer = timer
@@ -431,7 +412,7 @@ extension ReaderSession {
         captureState()
         if writesToVault {
             persistVaultMarks()
-            onVaultFlush?()
+            vaultBridge?.scheduleVaultFlush(for: self)
         } else {
             let env = AppEnvironment.current
             globalHub.publish(globalMarks, source: globalObserver, applicationSupport: env.ensureDirectory(env.paths.support), fs: env.fs)
@@ -464,17 +445,15 @@ extension ReaderSession {
             needsReanchor = false
         }
         captureState()
-        let env = AppEnvironment.current
-        let fs = env.fs
-        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
         do {
-            try SidecarStore.adoptEditedBook(
-                package: &package, directory: nil, bookPath: bookURL.path,
-                fingerprint: fingerprint, index: &index, fs: fs
-            )
-            try index.save(to: env.paths.indexFile, fs: fs)
+            try LibraryIndexRepository.shared.mutate { index, fs in
+                try SidecarStore.adoptEditedBook(
+                    package: &package, directory: nil, bookPath: bookURL.path,
+                    fingerprint: fingerprint, index: &index, fs: fs
+                )
+            }
             if writesToVault {
-                if hasAnnotations { onVaultRelocate?() }
+                if hasAnnotations { vaultBridge?.relocateVaultNotes(for: self) }
             } else if !usesVault || hasAnnotations {
                 try persistSidecar()
             }

@@ -1,6 +1,12 @@
 import Foundation
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class TTSSpeakablePositionTests: XCTestCase {
     private func makePlan(index: Int, total: Int = 3, texts: [String]) -> TTSChapterPlan {

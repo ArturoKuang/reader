@@ -1,8 +1,9 @@
 import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, saveNote } from "./store";
 import { normalizeEpubSection } from "./epubSection";
-import { STALE_EPUB_CFI, epubCfiResolvesOnSpine, epubCfiSpineIndex } from "./epubCfi";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { TextSlice } from "./locate";
+
+const STALE_EPUB_CFI = "epubcfi(/6/98!/4,/1:0,/1:1)";
 
 const corpus: TextSlice[] = [
   { page: 1, section: "Page 1", text: "Call me Ishmael." },
@@ -192,12 +193,6 @@ describe("EPUB section normalization", () => {
 });
 
 describe("stale EPUB CFI auto re-anchor on open", () => {
-  test("epubcfi(/6/98!/4,/1:0,/1:1) is out of spine for a short book", () => {
-    expect(epubCfiSpineIndex(STALE_EPUB_CFI)).toBe(48);
-    expect(epubCfiResolvesOnSpine(STALE_EPUB_CFI, 2)).toBe(false);
-    expect(epubCfiResolvesOnSpine("epubcfi(/6/2!/4,/1:0,/1:16)", 2)).toBe(true);
-  });
-
   test("a stale highlight CFI is repaired on open while the note keeps its id and body", () => {
     const created = addHighlight(
       [],

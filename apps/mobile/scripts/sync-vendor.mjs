@@ -31,15 +31,8 @@ const files = [
     "overlayer.js",
     "text-walker.js",
     "epub.js",
-    "comic-book.js",
-    "fb2.js",
-    "mobi.js",
-    "fixed-layout.js",
     "paginator.js",
-    "search.js",
-    "tts.js",
     "vendor/zip.js",
-    "vendor/fflate.js",
   ].map((rel) => [`foliate-js/${rel}`, join(srcRoot, rel)]),
 ];
 

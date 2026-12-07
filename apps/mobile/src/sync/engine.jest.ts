@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import { wordId } from "../contract/wordId";
 import { downloadBookBlob, sha256Hex } from "./blobs";
+import { sameRecord } from "./canonical";
 import { FakeClock } from "./clock";
 import { MemoryCredentialStore } from "./credentials";
 import { SyncEngine, epubChapterKey } from "./engine";
 import { mergeSyncRecords } from "./mergeShelf";
-import { MockSyncServer } from "./mock/server";
-import { EMULATOR_BASE_URL, parsePairingUrl } from "./pairing";
+import { MockSyncServer } from "../../test-support/sync-mock/server";
+import { EMULATOR_BASE_URL, joinBase, parsePairingUrl, PRODUCTION_BASE_URL } from "./pairing";
+import { highlightFromPayload, highlightToPayload, noteFromPayload, noteToPayload } from "./payload";
 import { MemorySyncStorage, type PersistedSync, type SyncStorage } from "./storage";
 import { deriveSyncStatus, ERROR_AFTER_MS, POSITION_TOAST_MS, SYNC_STATES } from "./status";
 import { HttpTransport } from "./transport";
@@ -106,6 +108,15 @@ describe("sync engine", () => {
     expect(other.server.seenRequests[0]?.host).toBe("10.0.2.2:8789");
     expect(() => parsePairingUrl("readersync://pair?v=1&host=10.0.0.1&port=8788&token=t&server=s")).toThrow(
       /v=1/,
+    );
+    expect(() => parsePairingUrl("readersync://pair?token=t&server=s")).toThrow(/missing or unsupported/);
+    expect(() => parsePairingUrl("readersync://pair?v=2&token=t&server=s")).toThrow(/missing url/);
+    expect(() => parsePairingUrl("readersync://pair?v=2&url=ftp://files.example/v1/reader&token=t&server=s")).toThrow(
+      /http or https/,
+    );
+    expect(joinBase(PRODUCTION_BASE_URL + "/", "/v1/changes")).toBe(`${PRODUCTION_BASE_URL}/v1/changes`);
+    expect(joinBase("http://10.0.2.2:8789/v1/reader/", "/v1/health")).toBe(
+      "http://10.0.2.2:8789/v1/reader/v1/health",
     );
   });
 
@@ -303,10 +314,23 @@ describe("sync engine", () => {
       baseVersion: 1,
       deleted: false,
       clientTime: "2026-01-01T00:00:00.000Z",
-      payload: { color: 1, quote: "quoted", prefix: "pre", suffix: "suf", noteId: HID, extras: {} },
+      payload: { color: 1, quote: "quoted", prefix: "pre", suffix: "suf", noteId: 123 as unknown as string, extras: {} },
     });
     expect(rejected.results[0]?.status).toBe("rejected");
     expect(rejected.results[0]?.error?.code).toBe("bad_request");
+    const accepted = await pushRaw(env.server, env.session.credential ?? "", {
+      changeId: crypto.randomUUID(),
+      bookId: BOOK,
+      kind: "highlight",
+      id: HID,
+      baseVersion: 1,
+      deleted: false,
+      clientTime: "2026-01-01T00:00:00.000Z",
+      payload: { color: 1, quote: "quoted", prefix: "pre", suffix: "suf", noteId: HID, extras: {} },
+    });
+    expect(accepted.results[0]?.status).toBe("applied");
+    await env.engine.pull();
+    expect(env.engine.recordsFor(BOOK).find((r) => r.kind === "highlight" && r.id === HID)?.payload.noteId).toBe(HID);
     const before = env.server.pushes.length;
     await env.engine.deleteHighlight(BOOK, HID);
     await env.engine.flush();
@@ -1028,5 +1052,46 @@ describe("applyLocalShelf and serialized persist", () => {
 
     expect(saveOrder.slice(1)).toEqual(["snapshot-1", "snapshot-2"]);
     expect(base.snapshot?.records.find((r) => r.kind === "note" && r.id === HID)?.payload.body).toBe("snapshot-2");
+  });
+
+  it("preserves Mac sidecar highlight.noteId and note.highlightId across payload round-trips", () => {
+    const hl: HighlightRecord = {
+      ...highlight(HID, "linked quote"),
+      noteId: "n_linked",
+    };
+    const hlPayload = highlightToPayload(hl);
+    expect(hlPayload.noteId).toBe("n_linked");
+    expect(highlightFromPayload(HID, hlPayload)?.noteId).toBe("n_linked");
+
+    const nt: NoteRecord = {
+      id: "n_linked",
+      quote: "linked quote",
+      prefix: "pre",
+      suffix: "suf",
+      ai: false,
+      scope: "passage",
+      body: "note body",
+      highlightId: HID,
+      extras: {},
+    };
+    const ntPayload = noteToPayload(nt);
+    expect(ntPayload.highlightId).toBe(HID);
+    expect(noteFromPayload("n_linked", ntPayload)?.highlightId).toBe(HID);
+  });
+
+  it("treats two tombstones as equal in sameRecord regardless of payload shape", () => {
+    expect(sameRecord({ deleted: true, payload: null }, { deleted: true, payload: { extras: {} } })).toBe(true);
+    expect(sameRecord({ deleted: true, payload: { extras: { a: 1 } } }, { deleted: true, payload: { extras: {} } })).toBe(true);
+    expect(sameRecord({ deleted: true, payload: null }, { deleted: false, payload: null })).toBe(false);
+  });
+
+  it("types RegisterBookResponse.book as an Envelope", async () => {
+    const env = harness();
+    env.server.issueToken("tok");
+    await env.engine.pair(qr(BASE, "tok", env.server.serverId));
+    const response = await env.transport.registerBook(bookReq);
+    expect(response.book.kind).toBe("book");
+    expect(response.book.bookId).toBe(response.bookId);
+    expect(response.book.payload.title).toBe(bookReq.title);
   });
 });

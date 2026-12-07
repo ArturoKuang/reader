@@ -6,6 +6,14 @@ public enum RecordAdapter {
         "w_" + WordStore.normalize(word)
     }
 
+    public static func isHandWrittenVaultWord(_ word: WordEntry) -> Bool {
+        word.id.hasPrefix("hand_") || word.id.hasPrefix("hand-")
+    }
+
+    public static func normalizedWordId(for word: WordEntry) -> String {
+        word.id.hasPrefix("w_") ? word.id : wordId(for: word.word)
+    }
+
     public static func positionId(bookId: String, deviceId: String) -> String {
         "p_\(bookId)_\(deviceId)"
     }

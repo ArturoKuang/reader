@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# check-release-driver.sh: Release proof that the Debug-only in-app E2E driver
-# (App/Reader/E2E/) is completely absent from a Release Reader.app binary (spec §4, §7.5.2).
+# check-release-driver.sh: Release proof that Debug-only E2E driver and test-mode
+# doubles are completely absent from a Release Reader.app binary.
 #
 # Usage:
 #   Scripts/check-release-driver.sh <path/to/Reader.app>
@@ -20,7 +20,7 @@ if [ ! -f "$MAIN_BINARY" ]; then
   exit 1
 fi
 
-FORBIDDEN_PATTERN='READER_E2E_SOCKET|E2ESocketServer|E2EDriverRouter|E2ETreeWalker|E2EInputActions|E2EWebAndSelection|E2EMetricsAndSnapshot|E2EIdleTracker|E2EDeepLinkAndVault'
+FORBIDDEN_PATTERN='READER_E2E_SOCKET|E2ESocketServer|E2EDriverRouter|E2ETreeWalker|E2EInputActions|E2EWebAndSelection|E2EMetricsAndSnapshot|E2EIdleTracker|E2EDeepLinkAndVault|READER_TEST_MODE|READER_TEST_AI_SCRIPT|FakeAITransport|FakeCommandRunner|InMemorySecretBackend|SystemVoiceTTS|TestModeEnvironmentError|ProcessEnvironmentResolver'
 
 BINARIES=()
 while IFS= read -r candidate; do
@@ -50,4 +50,4 @@ if [ "$FAILURES" -gt 0 ]; then
   exit 1
 fi
 
-echo "[PASS] Release proof: no READER_E2E_SOCKET string or E2E driver symbols in $APP_BUNDLE (${#BINARIES[@]} binary checked)"
+echo "[PASS] Release proof: no E2E driver or test-mode symbols in $APP_BUNDLE (${#BINARIES[@]} binary checked)"

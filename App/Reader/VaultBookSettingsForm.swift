@@ -29,7 +29,7 @@ struct VaultBookSettingsForm: View {
             }
             Toggle("Write notes into this vault", isOn: $session.vaultEnabled)
                 .accessibilityIdentifier(AccessibilityID.vaultEnabledToggle)
-                .onChange(of: session.vaultEnabled) { _, _ in session.onSaveVaultState?() }
+                .onChange(of: session.vaultEnabled) { _, _ in session.vaultBridge?.saveVaultState(for: session) }
             LabeledContent("Notes folder") {
                 TextField("notes", text: $notesDraft)
                     .accessibilityIdentifier(AccessibilityID.vaultNotesFolderField)
@@ -86,9 +86,9 @@ struct VaultBookSettingsForm: View {
         alert.addButton(withTitle: "Cancel")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            session.onRelocateNotes?(session.vaultNotesFolder, next, true)
+            session.vaultBridge?.relocateNotesFolder(for: session, from: session.vaultNotesFolder, to: next, move: true)
         case .alertSecondButtonReturn:
-            session.onRelocateNotes?(session.vaultNotesFolder, next, false)
+            session.vaultBridge?.relocateNotesFolder(for: session, from: session.vaultNotesFolder, to: next, move: false)
         default:
             notesDraft = session.vaultNotesFolder
         }
@@ -102,6 +102,6 @@ struct VaultBookSettingsForm: View {
             return
         }
         session.vaultVocabularyFile = next
-        session.onSaveVaultState?()
+        session.vaultBridge?.saveVaultState(for: session)
     }
 }

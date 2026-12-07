@@ -56,24 +56,21 @@ extension ReaderWindowController {
         case .contact:
             break
         }
-        pdfController?.applyDisplayMode()
-        webController?.applyDisplayMode()
+        activePaneController?.applyDisplayMode()
         applyChrome()
     }
 
-    @objc func actualSize(_ sender: Any?) { pdfController?.actualSize(); webController?.actualSize() }
-    @objc func zoomToFit(_ sender: Any?) { pdfController?.zoomToFit(); webController?.zoomToFit() }
-    @objc func fitWidth(_ sender: Any?) { pdfController?.fitWidth(); webController?.fitWidth() }
+    @objc func actualSize(_ sender: Any?) { activePaneController?.actualSize() }
+    @objc func zoomToFit(_ sender: Any?) { activePaneController?.zoomToFit() }
+    @objc func fitWidth(_ sender: Any?) { activePaneController?.fitWidth() }
     @objc func zoomIn(_ sender: Any?) {
         guard let session else { return }
-        pdfController?.zoomIn()
-        webController?.zoom(by: 1.15)
+        activePaneController?.zoomIn()
         session.showToast("\(Int((session.zoom * 100).rounded()))%")
     }
     @objc func zoomOut(_ sender: Any?) {
         guard let session else { return }
-        pdfController?.zoomOut()
-        webController?.zoom(by: 1 / 1.15)
+        activePaneController?.zoomOut()
         session.showToast("\(Int((session.zoom * 100).rounded()))%")
     }
     @objc func zoomToSelection(_ sender: Any?) { pdfController?.zoomToSelection() }
@@ -82,7 +79,6 @@ extension ReaderWindowController {
     @objc func togglePanel(_ sender: Any?) { session?.togglePanel(); applyChrome() }
     @objc func showNotesTab(_ sender: Any?) { session?.show(tab: .notes, forceOpen: true); applyChrome() }
     @objc func showWordsTab(_ sender: Any?) { session?.show(tab: .words, forceOpen: true); applyChrome() }
-    @objc func showHighlightsTab(_ sender: Any?) { session?.show(tab: .highlights, forceOpen: true); applyChrome() }
     @objc func showAskTab(_ sender: Any?) { session?.openAskAI(); applyChrome() }
 
     @objc func chooseLineSpacing(_ sender: NSMenuItem) {
@@ -101,27 +97,6 @@ extension ReaderWindowController {
         guard let session else { return }
         session.package.state.epubJustify.toggle()
         appearanceDidChange(from: sender)
-    }
-
-    @objc func showAppearance(_ sender: Any?) {
-        guard let session else { return }
-        let menu = NSMenu()
-        for theme in ["original", "paper", "quiet", "night"] {
-            let item = NSMenuItem(title: theme.capitalized, action: #selector(chooseTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = session.package.state.epubTheme == theme ? .on : .off
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        for font in ["Original", "New York", "San Francisco", "Georgia", "Charter", "Iowan"] {
-            let item = NSMenuItem(title: font, action: #selector(chooseFont(_:)), keyEquivalent: "")
-            item.target = self
-            item.state = session.package.state.epubFont == font ? .on : .off
-            menu.addItem(item)
-        }
-        if let event = NSApp.currentEvent, let view = window?.contentView {
-            NSMenu.popUpContextMenu(menu, with: event, for: view)
-        }
     }
 
     @objc func chooseTheme(_ sender: NSMenuItem) {
@@ -252,7 +227,7 @@ extension ReaderWindowController {
 
     @objc func goBack(_ sender: Any?) {
         guard let session else { return }
-        let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
+        let current = activePaneController?.currentPosition() ?? ReadingPosition(page: session.page)
         if let position = session.backPosition(current: current) {
             reveal(position)
             return
@@ -262,7 +237,7 @@ extension ReaderWindowController {
 
     @objc func goForward(_ sender: Any?) {
         guard let session else { return }
-        let current = pdfController?.currentPosition() ?? webController?.currentPosition() ?? ReadingPosition(page: session.page)
+        let current = activePaneController?.currentPosition() ?? ReadingPosition(page: session.page)
         if let position = session.forwardPosition(current: current) {
             reveal(position)
             return
@@ -270,8 +245,8 @@ extension ReaderWindowController {
         _ = pdfController?.goForward()
     }
 
-    @objc func nextPage(_ sender: Any?) { pdfController?.nextPage(); webController?.nextPage() }
-    @objc func previousPage(_ sender: Any?) { pdfController?.previousPage(); webController?.previousPage() }
+    @objc func nextPage(_ sender: Any?) { activePaneController?.nextPage() }
+    @objc func previousPage(_ sender: Any?) { activePaneController?.previousPage() }
     @objc func nextChapter(_ sender: Any?) { webController?.nextPage() }
     @objc func previousChapter(_ sender: Any?) { webController?.previousPage() }
 
@@ -294,34 +269,18 @@ extension ReaderWindowController {
     // MARK: - Find
 
     @objc func find(_ sender: Any?) {
-        pdfController?.focusFind()
-        webController?.focusFind()
-    }
-
-    @objc func submitSearch(_ sender: Any?) {
-        guard let session else { return }
-        let query = searchItem?.searchField.stringValue ?? ""
-        session.findQuery = query
-        for pane in readingPanes {
-            pane.pdf?.ownsFindSession = false
-            pane.web?.ownsFindSession = false
-        }
-        let advance = FindCommit.isExplicitAdvance()
-        pdfController?.search(query, explicitAdvance: advance)
-        webController?.search(query, explicitAdvance: advance)
+        activePaneController?.focusFind()
     }
 
     func claimFindSession(from controller: NSViewController) {
         for pane in readingPanes {
-            pane.pdf?.ownsFindSession = (pane.pdf === controller)
-            pane.web?.ownsFindSession = (pane.web === controller)
+            pane.controller.ownsFindSession = (pane.controller === controller)
         }
     }
 
     func showFindCount(_ index: Int, of total: Int) {
         let text = total > 0 ? "\(index) of \(total)" : ""
-        pdfController?.setFindCount(text)
-        webController?.setFindCount(text)
+        activePaneController?.setFindCount(text)
     }
 
     func searchFieldDidEndSearching(_ sender: NSSearchField) {
@@ -329,12 +288,11 @@ extension ReaderWindowController {
             session.setSidebar(previous)
             session.sidebarBeforeSearch = nil
         }
-        pdfController?.setFindCount("")
-        webController?.setFindCount("")
+        activePaneController?.setFindCount("")
     }
 
-    @objc func findNext(_ sender: Any?) { pdfController?.findNext(); webController?.find(forward: true) }
-    @objc func findPrevious(_ sender: Any?) { pdfController?.findPrevious(); webController?.find(forward: false) }
+    @objc func findNext(_ sender: Any?) { activePaneController?.findNext() }
+    @objc func findPrevious(_ sender: Any?) { activePaneController?.findPrevious() }
 
     // MARK: - Tools & Annotations
 

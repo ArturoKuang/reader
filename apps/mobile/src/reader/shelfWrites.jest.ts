@@ -4,10 +4,10 @@ import { FakeClock } from "../sync/clock";
 import { MemoryCredentialStore } from "../sync/credentials";
 import { SyncEngine } from "../sync/engine";
 import { mergeSyncRecords } from "../sync/mergeShelf";
-import { MockSyncServer } from "../sync/mock/server";
+import { MockSyncServer } from "../../test-support/sync-mock/server";
 import { MemorySyncStorage } from "../sync/storage";
 import { HttpTransport } from "../sync/transport";
-import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "./shelf";
+import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../shared/shelf";
 import {
   queueShelfWrite,
   readShelf,

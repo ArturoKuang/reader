@@ -1,6 +1,12 @@
 import Foundation
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class WordResolutionTests: XCTestCase {
     func testOutlineTitleIgnoresRowsWithoutAPage() {
@@ -152,16 +158,16 @@ final class WordResolutionTests: XCTestCase {
     }
 
     func testAIErrorClassificationAndDisplayMessage() {
-        XCTAssertTrue(AIError.missingKey(provider: "OpenAI").needsSettings)
-        XCTAssertTrue(AIError.missingCLI(name: "claude").needsSettings)
-        XCTAssertFalse(AIError.failed(provider: "OpenAI", detail: "timeout").needsSettings)
+        XCTAssertTrue(AIErrorDiagnostic.missingKey(provider: .openai).needsSettings)
+        XCTAssertTrue(AIErrorDiagnostic.missingCLI(provider: .claudeCLI).needsSettings)
+        XCTAssertFalse(AIErrorDiagnostic.timeout(provider: .openai, seconds: 30).needsSettings)
 
         XCTAssertEqual(
-            AIError.displayMessage(for: AIError.missingCLI(name: "claude")),
-            "claude was not found. Set its path in Settings."
+            AIErrorDiagnostic.displayMessage(for: AIErrorDiagnostic.missingCLI(provider: .claudeCLI)),
+            "Claude Code was not found."
         )
         XCTAssertEqual(
-            AIError.displayMessage(for: ReaderFailure("custom failure")),
+            AIErrorDiagnostic.displayMessage(for: ReaderFailure("custom failure")),
             "custom failure"
         )
     }

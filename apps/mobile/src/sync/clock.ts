@@ -29,8 +29,12 @@ interface FakeTimer {
 
 /** Deterministic clock for tests. `advance` runs due timers in order. */
 export class FakeClock implements Clock {
-  private timeMs = 0;
+  private timeMs: number;
   private timers: FakeTimer[] = [];
+
+  constructor(initialMs = 0) {
+    this.timeMs = initialMs;
+  }
 
   now(): number {
     return this.timeMs;

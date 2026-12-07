@@ -1,5 +1,11 @@
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class TTSStartTests: XCTestCase {
     /// "the" appears three times in section 0 and once in section 1.

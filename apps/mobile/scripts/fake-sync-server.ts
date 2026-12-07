@@ -22,18 +22,19 @@
  *   GET  /_admin/state     Inspect server stats, active faults, and validation failure count.
  *   POST /_admin/faults    Set `{ diskFull?, fullCode?, offline?, httpError?, loseResponses? }`.
  *   POST /_admin/reset     Clear all injected faults.
- *   POST /_admin/seed      Seed a book `{ path }` or `{ sha256, bytesBase64, title, filename, format, docId? }`.
  *   POST /_admin/shutdown  Gracefully shut down (exits 1 if FAKE_VALIDATE recorded any mismatch).
  */
 
 import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
 import path from "node:path";
-import { SpecSchemaValidator } from "../src/sync/mock/schemaValidator";
-import { MockSyncServer } from "../src/sync/mock/server";
+import { SpecSchemaValidator } from "../test-support/sync-mock/schemaValidator";
+import { MockSyncServer } from "../test-support/sync-mock/server";
 
 const BIND_HOST = "127.0.0.1" as const;
 
@@ -58,6 +59,16 @@ interface CliConfig {
 
 function defaultSchemasDir(): string {
   return path.resolve(__dirname, "../../../docs/sync-design/spec/schemas");
+}
+
+function resolveSchemasDir(dir: string): { dir: string; temporary: boolean } {
+  if (fs.existsSync(path.join(dir, "common.schema.json"))) {
+    return { dir, temporary: false };
+  }
+  const makeSchemas = path.resolve(__dirname, "../../../docs/sync-design/tools/make_schemas.py");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "reader-fake-schemas-"));
+  execFileSync("python3", ["-I", makeSchemas, tempDir], { stdio: "ignore" });
+  return { dir: tempDir, temporary: true };
 }
 
 function parseArgs(argv: string[]): CliConfig {
@@ -208,11 +219,14 @@ function stripReaderPrefix(pathname: string): string {
 
 async function main(): Promise<void> {
   const config = parseArgs(process.argv.slice(2));
-  const validator = config.validate ? new SpecSchemaValidator(config.schemasDir) : null;
+  const resolvedSchemas = config.validate ? resolveSchemasDir(config.schemasDir) : null;
+  if (resolvedSchemas?.temporary) {
+    process.on("exit", () => fs.rmSync(resolvedSchemas.dir, { recursive: true, force: true }));
+  }
+  const validator = resolvedSchemas ? new SpecSchemaValidator(resolvedSchemas.dir) : null;
   const mock = new MockSyncServer({
     serverId: config.serverId,
     now: () => new Date().toISOString(),
-    rejectHighlightNoteId: false,
   });
 
   for (const manifest of config.seedManifests) {
@@ -332,48 +346,6 @@ async function main(): Promise<void> {
       mock.loseResponses = 0;
       httpErrorFault = null;
       writeJson(res, 200, { ok: true });
-      return;
-    }
-
-    if (method === "POST" && pathname === "/_admin/seed") {
-      const raw = await readBody(req);
-      let body: Record<string, unknown>;
-      try {
-        body = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
-      } catch {
-        writeJson(res, 400, { error: { code: "bad_request", message: "invalid JSON" } });
-        return;
-      }
-      if (typeof body.path === "string") {
-        const bookId = seedFileInto(mock, body.path, {
-          format: typeof body.format === "string" ? body.format : undefined,
-          title: typeof body.title === "string" ? body.title : undefined,
-          docId: typeof body.docId === "string" ? body.docId : undefined,
-        });
-        writeJson(res, 200, { ok: true, bookId });
-        return;
-      }
-      if (
-        typeof body.sha256 === "string" &&
-        typeof body.bytesBase64 === "string" &&
-        typeof body.title === "string" &&
-        typeof body.filename === "string" &&
-        typeof body.format === "string"
-      ) {
-        const buf = Buffer.from(body.bytesBase64, "base64");
-        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-        const result = mock.seedBook({
-          sha256: body.sha256,
-          bytes,
-          title: body.title,
-          filename: body.filename,
-          format: body.format,
-          docId: typeof body.docId === "string" ? body.docId : undefined,
-        });
-        writeJson(res, 200, { ok: true, ...result });
-        return;
-      }
-      writeJson(res, 400, { error: { code: "bad_request", message: "expected { path } or inline book fields" } });
       return;
     }
 

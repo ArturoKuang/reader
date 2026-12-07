@@ -1,4 +1,5 @@
-import type { Locator, ResumeOffer } from "../sync";
+import type { ResumeOffer } from "../sync/engine";
+import type { Locator } from "../sync/wire";
 import { POSITION_TOAST_MS } from "../sync/status";
 
 export interface PositionToastView {

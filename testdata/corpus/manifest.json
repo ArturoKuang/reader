@@ -1,1740 +1,711 @@
 {
-  "annotationCounts" : [
+  "annotationCounts": [
     0,
     50,
     2000
   ],
-  "books" : [
+  "books": [
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 400,
-        "quotes" : [
-          {
-            "page" : 1,
-            "prefix" : "Expedition chronicle chapter 1 charts the ",
-            "quote" : "northern archipelago",
-            "suffix" : " in winter."
-          },
-          {
-            "page" : 200,
-            "prefix" : "Mid-voyage chronicle chapter 200 sights the ",
-            "quote" : "basalt lighthouse",
-            "suffix" : " through fog."
-          },
-          {
-            "page" : 400,
-            "prefix" : "Final chronicle chapter 400 reaches the ",
-            "quote" : "southern anchorage",
-            "suffix" : " before dusk."
-          }
-        ],
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
-        },
-        "text" : [
-          {
-            "contains" : "Expedition chronicle chapter 1",
-            "page" : 1
-          },
-          {
-            "contains" : "Mid-voyage chronicle chapter 200",
-            "page" : 200
-          },
-          {
-            "contains" : "Final chronicle chapter 400",
-            "page" : 400
-          }
-        ],
-        "toc" : [
-          "Chapter 1",
-          "Chapter 2",
-          "Chapter 3",
-          "Chapter 4",
-          "Chapter 5",
-          "Chapter 6",
-          "Chapter 7",
-          "Chapter 8",
-          "Chapter 9",
-          "Chapter 10",
-          "Chapter 11",
-          "Chapter 12",
-          "Chapter 13",
-          "Chapter 14",
-          "Chapter 15",
-          "Chapter 16",
-          "Chapter 17",
-          "Chapter 18",
-          "Chapter 19",
-          "Chapter 20",
-          "Chapter 21",
-          "Chapter 22",
-          "Chapter 23",
-          "Chapter 24",
-          "Chapter 25",
-          "Chapter 26",
-          "Chapter 27",
-          "Chapter 28",
-          "Chapter 29",
-          "Chapter 30",
-          "Chapter 31",
-          "Chapter 32",
-          "Chapter 33",
-          "Chapter 34",
-          "Chapter 35",
-          "Chapter 36",
-          "Chapter 37",
-          "Chapter 38",
-          "Chapter 39",
-          "Chapter 40",
-          "Chapter 41",
-          "Chapter 42",
-          "Chapter 43",
-          "Chapter 44",
-          "Chapter 45",
-          "Chapter 46",
-          "Chapter 47",
-          "Chapter 48",
-          "Chapter 49",
-          "Chapter 50",
-          "Chapter 51",
-          "Chapter 52",
-          "Chapter 53",
-          "Chapter 54",
-          "Chapter 55",
-          "Chapter 56",
-          "Chapter 57",
-          "Chapter 58",
-          "Chapter 59",
-          "Chapter 60",
-          "Chapter 61",
-          "Chapter 62",
-          "Chapter 63",
-          "Chapter 64",
-          "Chapter 65",
-          "Chapter 66",
-          "Chapter 67",
-          "Chapter 68",
-          "Chapter 69",
-          "Chapter 70",
-          "Chapter 71",
-          "Chapter 72",
-          "Chapter 73",
-          "Chapter 74",
-          "Chapter 75",
-          "Chapter 76",
-          "Chapter 77",
-          "Chapter 78",
-          "Chapter 79",
-          "Chapter 80",
-          "Chapter 81",
-          "Chapter 82",
-          "Chapter 83",
-          "Chapter 84",
-          "Chapter 85",
-          "Chapter 86",
-          "Chapter 87",
-          "Chapter 88",
-          "Chapter 89",
-          "Chapter 90",
-          "Chapter 91",
-          "Chapter 92",
-          "Chapter 93",
-          "Chapter 94",
-          "Chapter 95",
-          "Chapter 96",
-          "Chapter 97",
-          "Chapter 98",
-          "Chapter 99",
-          "Chapter 100",
-          "Chapter 101",
-          "Chapter 102",
-          "Chapter 103",
-          "Chapter 104",
-          "Chapter 105",
-          "Chapter 106",
-          "Chapter 107",
-          "Chapter 108",
-          "Chapter 109",
-          "Chapter 110",
-          "Chapter 111",
-          "Chapter 112",
-          "Chapter 113",
-          "Chapter 114",
-          "Chapter 115",
-          "Chapter 116",
-          "Chapter 117",
-          "Chapter 118",
-          "Chapter 119",
-          "Chapter 120",
-          "Chapter 121",
-          "Chapter 122",
-          "Chapter 123",
-          "Chapter 124",
-          "Chapter 125",
-          "Chapter 126",
-          "Chapter 127",
-          "Chapter 128",
-          "Chapter 129",
-          "Chapter 130",
-          "Chapter 131",
-          "Chapter 132",
-          "Chapter 133",
-          "Chapter 134",
-          "Chapter 135",
-          "Chapter 136",
-          "Chapter 137",
-          "Chapter 138",
-          "Chapter 139",
-          "Chapter 140",
-          "Chapter 141",
-          "Chapter 142",
-          "Chapter 143",
-          "Chapter 144",
-          "Chapter 145",
-          "Chapter 146",
-          "Chapter 147",
-          "Chapter 148",
-          "Chapter 149",
-          "Chapter 150",
-          "Chapter 151",
-          "Chapter 152",
-          "Chapter 153",
-          "Chapter 154",
-          "Chapter 155",
-          "Chapter 156",
-          "Chapter 157",
-          "Chapter 158",
-          "Chapter 159",
-          "Chapter 160",
-          "Chapter 161",
-          "Chapter 162",
-          "Chapter 163",
-          "Chapter 164",
-          "Chapter 165",
-          "Chapter 166",
-          "Chapter 167",
-          "Chapter 168",
-          "Chapter 169",
-          "Chapter 170",
-          "Chapter 171",
-          "Chapter 172",
-          "Chapter 173",
-          "Chapter 174",
-          "Chapter 175",
-          "Chapter 176",
-          "Chapter 177",
-          "Chapter 178",
-          "Chapter 179",
-          "Chapter 180",
-          "Chapter 181",
-          "Chapter 182",
-          "Chapter 183",
-          "Chapter 184",
-          "Chapter 185",
-          "Chapter 186",
-          "Chapter 187",
-          "Chapter 188",
-          "Chapter 189",
-          "Chapter 190",
-          "Chapter 191",
-          "Chapter 192",
-          "Chapter 193",
-          "Chapter 194",
-          "Chapter 195",
-          "Chapter 196",
-          "Chapter 197",
-          "Chapter 198",
-          "Chapter 199",
-          "Chapter 200",
-          "Chapter 201",
-          "Chapter 202",
-          "Chapter 203",
-          "Chapter 204",
-          "Chapter 205",
-          "Chapter 206",
-          "Chapter 207",
-          "Chapter 208",
-          "Chapter 209",
-          "Chapter 210",
-          "Chapter 211",
-          "Chapter 212",
-          "Chapter 213",
-          "Chapter 214",
-          "Chapter 215",
-          "Chapter 216",
-          "Chapter 217",
-          "Chapter 218",
-          "Chapter 219",
-          "Chapter 220",
-          "Chapter 221",
-          "Chapter 222",
-          "Chapter 223",
-          "Chapter 224",
-          "Chapter 225",
-          "Chapter 226",
-          "Chapter 227",
-          "Chapter 228",
-          "Chapter 229",
-          "Chapter 230",
-          "Chapter 231",
-          "Chapter 232",
-          "Chapter 233",
-          "Chapter 234",
-          "Chapter 235",
-          "Chapter 236",
-          "Chapter 237",
-          "Chapter 238",
-          "Chapter 239",
-          "Chapter 240",
-          "Chapter 241",
-          "Chapter 242",
-          "Chapter 243",
-          "Chapter 244",
-          "Chapter 245",
-          "Chapter 246",
-          "Chapter 247",
-          "Chapter 248",
-          "Chapter 249",
-          "Chapter 250",
-          "Chapter 251",
-          "Chapter 252",
-          "Chapter 253",
-          "Chapter 254",
-          "Chapter 255",
-          "Chapter 256",
-          "Chapter 257",
-          "Chapter 258",
-          "Chapter 259",
-          "Chapter 260",
-          "Chapter 261",
-          "Chapter 262",
-          "Chapter 263",
-          "Chapter 264",
-          "Chapter 265",
-          "Chapter 266",
-          "Chapter 267",
-          "Chapter 268",
-          "Chapter 269",
-          "Chapter 270",
-          "Chapter 271",
-          "Chapter 272",
-          "Chapter 273",
-          "Chapter 274",
-          "Chapter 275",
-          "Chapter 276",
-          "Chapter 277",
-          "Chapter 278",
-          "Chapter 279",
-          "Chapter 280",
-          "Chapter 281",
-          "Chapter 282",
-          "Chapter 283",
-          "Chapter 284",
-          "Chapter 285",
-          "Chapter 286",
-          "Chapter 287",
-          "Chapter 288",
-          "Chapter 289",
-          "Chapter 290",
-          "Chapter 291",
-          "Chapter 292",
-          "Chapter 293",
-          "Chapter 294",
-          "Chapter 295",
-          "Chapter 296",
-          "Chapter 297",
-          "Chapter 298",
-          "Chapter 299",
-          "Chapter 300",
-          "Chapter 301",
-          "Chapter 302",
-          "Chapter 303",
-          "Chapter 304",
-          "Chapter 305",
-          "Chapter 306",
-          "Chapter 307",
-          "Chapter 308",
-          "Chapter 309",
-          "Chapter 310",
-          "Chapter 311",
-          "Chapter 312",
-          "Chapter 313",
-          "Chapter 314",
-          "Chapter 315",
-          "Chapter 316",
-          "Chapter 317",
-          "Chapter 318",
-          "Chapter 319",
-          "Chapter 320",
-          "Chapter 321",
-          "Chapter 322",
-          "Chapter 323",
-          "Chapter 324",
-          "Chapter 325",
-          "Chapter 326",
-          "Chapter 327",
-          "Chapter 328",
-          "Chapter 329",
-          "Chapter 330",
-          "Chapter 331",
-          "Chapter 332",
-          "Chapter 333",
-          "Chapter 334",
-          "Chapter 335",
-          "Chapter 336",
-          "Chapter 337",
-          "Chapter 338",
-          "Chapter 339",
-          "Chapter 340",
-          "Chapter 341",
-          "Chapter 342",
-          "Chapter 343",
-          "Chapter 344",
-          "Chapter 345",
-          "Chapter 346",
-          "Chapter 347",
-          "Chapter 348",
-          "Chapter 349",
-          "Chapter 350",
-          "Chapter 351",
-          "Chapter 352",
-          "Chapter 353",
-          "Chapter 354",
-          "Chapter 355",
-          "Chapter 356",
-          "Chapter 357",
-          "Chapter 358",
-          "Chapter 359",
-          "Chapter 360",
-          "Chapter 361",
-          "Chapter 362",
-          "Chapter 363",
-          "Chapter 364",
-          "Chapter 365",
-          "Chapter 366",
-          "Chapter 367",
-          "Chapter 368",
-          "Chapter 369",
-          "Chapter 370",
-          "Chapter 371",
-          "Chapter 372",
-          "Chapter 373",
-          "Chapter 374",
-          "Chapter 375",
-          "Chapter 376",
-          "Chapter 377",
-          "Chapter 378",
-          "Chapter 379",
-          "Chapter 380",
-          "Chapter 381",
-          "Chapter 382",
-          "Chapter 383",
-          "Chapter 384",
-          "Chapter 385",
-          "Chapter 386",
-          "Chapter 387",
-          "Chapter 388",
-          "Chapter 389",
-          "Chapter 390",
-          "Chapter 391",
-          "Chapter 392",
-          "Chapter 393",
-          "Chapter 394",
-          "Chapter 395",
-          "Chapter 396",
-          "Chapter 397",
-          "Chapter 398",
-          "Chapter 399",
-          "Chapter 400"
-        ]
+      "expect": {
+        "error": "invalid-zip",
+        "opens": false
       },
-      "file" : "generated/chapters-400-5mb.epub",
-      "format" : "epub",
-      "id" : "epub-400ch-5mb",
-      "platforms" : [
+      "file": "small/broken-zip.epub",
+      "format": "epub",
+      "id": "epub-broken-zip",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "tags" : [
-        "text-layer",
-        "epub3",
-        "large",
-        "400-chapters"
-      ],
-      "tier" : "L"
-    },
-    {
-      "expect" : {
-        "error" : "invalid-zip",
-        "opens" : false
-      },
-      "file" : "small/broken-zip.epub",
-      "format" : "epub",
-      "id" : "epub-broken-zip",
-      "platforms" : [
-        "mac",
-        "phone"
-      ],
-      "sha256" : "04ad32c764be49188e51d6c9a0a7a114da900e976873e6a1c182ad7c02d5a89b",
-      "tags" : [
+      "sha256": "04ad32c764be49188e51d6c9a0a7a114da900e976873e6a1c182ad7c02d5a89b",
+      "tags": [
         "broken",
         "broken-zip"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 2,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 2,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Inspect ",
-            "quote" : "fixed plate",
-            "suffix" : " dimensions carefully."
+            "page": 1,
+            "prefix": "Inspect ",
+            "quote": "fixed plate",
+            "suffix": " dimensions carefully."
           }
         ],
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "pre-paginated",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "default",
+          "language": "en",
+          "layout": "pre-paginated",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "fixed plate",
-            "page" : 1
+            "contains": "fixed plate",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Plate 1",
           "Plate 2"
         ]
       },
-      "file" : "small/fixed-layout.epub",
-      "format" : "epub",
-      "id" : "epub-fixed-layout",
-      "platforms" : [
+      "file": "small/fixed-layout.epub",
+      "format": "epub",
+      "id": "epub-fixed-layout",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "9f37a4605e0c9cd1a7c0eb5e5cd3c919f423cd15cf5721641d83b563487cd7ee",
-      "tags" : [
+      "sha256": "9f37a4605e0c9cd1a7c0eb5e5cd3c919f423cd15cf5721641d83b563487cd7ee",
+      "tags": [
         "text-layer",
         "fixed-layout"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "links" : [
+      "expect": {
+        "links": [
           {
-            "page" : 1,
-            "resolves" : true,
-            "target" : "two.xhtml#fn1",
-            "text" : "Field note 1"
+            "page": 1,
+            "resolves": true,
+            "target": "two.xhtml#fn1",
+            "text": "Field note 1"
           },
           {
-            "page" : 1,
-            "resolves" : true,
-            "target" : "two.xhtml#top",
-            "text" : "Chapter 2"
+            "page": 1,
+            "resolves": true,
+            "target": "two.xhtml#top",
+            "text": "Chapter 2"
           },
           {
-            "page" : 2,
-            "resolves" : true,
-            "target" : "one.xhtml#ref1",
-            "text" : "Return"
+            "page": 2,
+            "resolves": true,
+            "target": "one.xhtml#ref1",
+            "text": "Return"
           }
         ],
-        "opens" : true,
-        "pages" : 2,
-        "quotes" : [
+        "opens": true,
+        "pages": 2,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Check the ",
-            "quote" : "estuary gauge",
-            "suffix" : " before departure."
+            "page": 1,
+            "prefix": "Check the ",
+            "quote": "estuary gauge",
+            "suffix": " before departure."
           }
         ],
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "default",
+          "language": "en",
+          "layout": "reflowable",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "estuary gauge",
-            "page" : 1
+            "contains": "estuary gauge",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           "Chapter 2"
         ]
       },
-      "file" : "small/footnotes-links.epub",
-      "format" : "epub",
-      "id" : "epub-footnotes-links",
-      "platforms" : [
+      "file": "small/footnotes-links.epub",
+      "format": "epub",
+      "id": "epub-footnotes-links",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "37a31d87fdd32d40773e63fca6bea090f90dc3149f1fec8875894d239be34a70",
-      "tags" : [
+      "sha256": "37a31d87fdd32d40773e63fca6bea090f90dc3149f1fec8875894d239be34a70",
+      "tags": [
         "text-layer",
         "footnotes",
         "internal-links"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "images" : [
+      "expect": {
+        "images": [
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-1.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-1.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-2.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-2.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-3.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-3.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-4.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-4.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-5.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-5.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-6.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-6.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-7.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-7.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-8.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-8.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-9.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-9.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-10.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-10.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-11.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-11.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-12.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-12.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-13.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-13.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-14.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-14.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-15.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-15.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-16.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-16.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-17.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-17.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-18.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-18.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-19.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-19.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-20.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-20.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-21.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-21.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-22.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-22.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-23.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-23.svg"
           },
           {
-            "exists" : true,
-            "page" : 1,
-            "src" : "images/chart-24.svg"
+            "exists": true,
+            "page": 1,
+            "src": "images/chart-24.svg"
           }
         ],
-        "opens" : true,
-        "pages" : 2,
-        "quotes" : [
+        "opens": true,
+        "pages": 2,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Twenty-four ",
-            "quote" : "tidal diagrams",
-            "suffix" : " illustrate the monthly cycle."
+            "page": 1,
+            "prefix": "Twenty-four ",
+            "quote": "tidal diagrams",
+            "suffix": " illustrate the monthly cycle."
           }
         ],
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "default",
+          "language": "en",
+          "layout": "reflowable",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "tidal diagrams",
-            "page" : 1
+            "contains": "tidal diagrams",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Charts",
           "Notes"
         ]
       },
-      "file" : "small/many-images.epub",
-      "format" : "epub",
-      "id" : "epub-many-images",
-      "platforms" : [
+      "file": "small/many-images.epub",
+      "format": "epub",
+      "id": "epub-many-images",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "3af8f85912da104b6e359479b61d71c088c178d5ecf15664de6d84ca56c4a1e4",
-      "tags" : [
+      "sha256": "3af8f85912da104b6e359479b61d71c088c178d5ecf15664de6d84ca56c4a1e4",
+      "tags": [
         "text-layer",
         "many-images"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "error" : "missing-opf",
-        "opens" : false
+      "expect": {
+        "error": "missing-opf",
+        "opens": false
       },
-      "file" : "small/missing-opf.epub",
-      "format" : "epub",
-      "id" : "epub-missing-opf",
-      "platforms" : [
+      "file": "small/missing-opf.epub",
+      "format": "epub",
+      "id": "epub-missing-opf",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "cf0d734dff1fd0bc364af3a3cd635dc665d1eff6914f3ee47806e151a2bc86da",
-      "tags" : [
+      "sha256": "cf0d734dff1fd0bc364af3a3cd635dc665d1eff6914f3ee47806e151a2bc86da",
+      "tags": [
         "broken",
         "missing-opf"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 2,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 2,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "نقرأ ",
-            "quote" : "خريطة البحر",
-            "suffix" : " عند الفجر."
+            "page": 1,
+            "prefix": "\u0646\u0642\u0631\u0623 ",
+            "quote": "\u062e\u0631\u064a\u0637\u0629 \u0627\u0644\u0628\u062d\u0631",
+            "suffix": " \u0639\u0646\u062f \u0627\u0644\u0641\u062c\u0631."
           }
         ],
-        "rendition" : {
-          "direction" : "rtl",
-          "language" : "ar",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "rtl",
+          "language": "ar",
+          "layout": "reflowable",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "خريطة البحر",
-            "page" : 1
+            "contains": "\u062e\u0631\u064a\u0637\u0629 \u0627\u0644\u0628\u062d\u0631",
+            "page": 1
           }
         ],
-        "toc" : [
-          "الفصل الأول",
-          "الفصل الثاني"
+        "toc": [
+          "\u0627\u0644\u0641\u0635\u0644 \u0627\u0644\u0623\u0648\u0644",
+          "\u0627\u0644\u0641\u0635\u0644 \u0627\u0644\u062b\u0627\u0646\u064a"
         ]
       },
-      "file" : "small/rtl-arabic.epub",
-      "format" : "epub",
-      "id" : "epub-rtl-arabic",
-      "platforms" : [
+      "file": "small/rtl-arabic.epub",
+      "format": "epub",
+      "id": "epub-rtl-arabic",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "974c72011a343887897d10f9407b4c43d5fc41e35e17b61b3bbbde1f12f8285c",
-      "tags" : [
+      "sha256": "974c72011a343887897d10f9407b4c43d5fc41e35e17b61b3bbbde1f12f8285c",
+      "tags": [
         "text-layer",
         "rtl",
         "arabic"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 2,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 2,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Calibrate the ",
-            "quote" : "brass sextant",
-            "suffix" : " before noon."
+            "page": 1,
+            "prefix": "Calibrate the ",
+            "quote": "brass sextant",
+            "suffix": " before noon."
           }
         ],
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "default",
+          "language": "en",
+          "layout": "reflowable",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "brass sextant",
-            "page" : 1
+            "contains": "brass sextant",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           "Chapter 2"
         ]
       },
-      "file" : "small/epub2-ncx.epub",
-      "format" : "epub",
-      "id" : "epub-v2-ncx",
-      "platforms" : [
+      "file": "small/epub2-ncx.epub",
+      "format": "epub",
+      "id": "epub-v2-ncx",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "b74eca1b12405d61bc3843f39e597dd57965cba681091c4631f4596a48813a34",
-      "tags" : [
+      "sha256": "b74eca1b12405d61bc3843f39e597dd57965cba681091c4631f4596a48813a34",
+      "tags": [
         "text-layer",
         "epub2",
         "ncx-toc"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 3,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 3,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Morning crews open the ",
-            "quote" : "tidal observatory",
-            "suffix" : " at six."
+            "page": 1,
+            "prefix": "Morning crews open the ",
+            "quote": "tidal observatory",
+            "suffix": " at six."
           },
           {
-            "page" : 2,
-            "prefix" : "Waves strike the ",
-            "quote" : "granite breakwater",
-            "suffix" : " during spring tides."
+            "page": 2,
+            "prefix": "Waves strike the ",
+            "quote": "granite breakwater",
+            "suffix": " during spring tides."
           },
           {
-            "page" : 3,
-            "prefix" : "Keep the ",
-            "quote" : "cedar sounding pole",
-            "suffix" : " dry in the boathouse."
+            "page": 3,
+            "prefix": "Keep the ",
+            "quote": "cedar sounding pole",
+            "suffix": " dry in the boathouse."
           }
         ],
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "default",
+          "language": "en",
+          "layout": "reflowable",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "tidal observatory",
-            "page" : 1
+            "contains": "tidal observatory",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           "Chapter 2",
           "Chapter 3"
         ]
       },
-      "file" : "small/epub3-nav.epub",
-      "format" : "epub",
-      "id" : "epub-v3-nav",
-      "platforms" : [
+      "file": "small/epub3-nav.epub",
+      "format": "epub",
+      "id": "epub-v3-nav",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "6e0302a849c3376783ce809170e985e57fbd8753ec64c5eeaac7fdadba6ccee6",
-      "tags" : [
+      "sha256": "6e0302a849c3376783ce809170e985e57fbd8753ec64c5eeaac7fdadba6ccee6",
+      "tags": [
         "text-layer",
         "epub3",
         "nav-toc"
       ],
-      "tier" : "S",
-      "variants" : {
-        "newEdition" : "epub-v3-nav-v2"
+      "tier": "S",
+      "variants": {
+        "newEdition": "epub-v3-nav-v2"
       }
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 4,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 4,
+        "quotes": [
           {
-            "page" : 4,
-            "prefix" : "Store the ",
-            "quote" : "aluminum depth gauge",
-            "suffix" : " inside the locker."
+            "page": 4,
+            "prefix": "Store the ",
+            "quote": "aluminum depth gauge",
+            "suffix": " inside the locker."
           }
         ],
-        "reanchor" : {
-          "from" : "epub-v3-nav",
-          "results" : [
+        "reanchor": {
+          "from": "epub-v3-nav",
+          "results": [
             {
-              "newPage" : 2,
-              "outcome" : "exactContext",
-              "page" : 1,
-              "prefix" : "Morning crews open the ",
-              "quote" : "tidal observatory",
-              "suffix" : " at six."
+              "newPage": 2,
+              "outcome": "exactContext",
+              "page": 1,
+              "prefix": "Morning crews open the ",
+              "quote": "tidal observatory",
+              "suffix": " at six."
             },
             {
-              "newPage" : 3,
-              "outcome" : "quoteOnly",
-              "page" : 2,
-              "prefix" : "Waves strike the ",
-              "quote" : "granite breakwater",
-              "suffix" : " during spring tides."
+              "newPage": 3,
+              "outcome": "quoteOnly",
+              "page": 2,
+              "prefix": "Waves strike the ",
+              "quote": "granite breakwater",
+              "suffix": " during spring tides."
             },
             {
-              "outcome" : "unresolved",
-              "page" : 3,
-              "prefix" : "Keep the ",
-              "quote" : "cedar sounding pole",
-              "suffix" : " dry in the boathouse."
+              "outcome": "unresolved",
+              "page": 3,
+              "prefix": "Keep the ",
+              "quote": "cedar sounding pole",
+              "suffix": " dry in the boathouse."
             }
           ]
         },
-        "rendition" : {
-          "direction" : "default",
-          "language" : "en",
-          "layout" : "reflowable",
-          "writingMode" : "horizontal-tb"
+        "rendition": {
+          "direction": "default",
+          "language": "en",
+          "layout": "reflowable",
+          "writingMode": "horizontal-tb"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "tidal observatory",
-            "page" : 2
+            "contains": "tidal observatory",
+            "page": 2
           }
         ],
-        "toc" : [
+        "toc": [
           "Preface",
           "Chapter 1",
           "Chapter 2",
           "Chapter 3"
         ]
       },
-      "file" : "small/epub3-nav-v2.epub",
-      "format" : "epub",
-      "id" : "epub-v3-nav-v2",
-      "platforms" : [
+      "file": "small/epub3-nav-v2.epub",
+      "format": "epub",
+      "id": "epub-v3-nav-v2",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "84eb8bc020e31d1f4a1bc53e99ee156eced4dba469007c77db2a09d3a4569905",
-      "tags" : [
+      "sha256": "84eb8bc020e31d1f4a1bc53e99ee156eced4dba469007c77db2a09d3a4569905",
+      "tags": [
         "text-layer",
         "epub3",
         "nav-toc",
         "new-edition",
         "reanchor"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 2,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 2,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "朝に",
-            "quote" : "海の地図",
-            "suffix" : "を開く。"
+            "page": 1,
+            "prefix": "\u671d\u306b",
+            "quote": "\u6d77\u306e\u5730\u56f3",
+            "suffix": "\u3092\u958b\u304f\u3002"
           }
         ],
-        "rendition" : {
-          "direction" : "rtl",
-          "language" : "ja",
-          "layout" : "reflowable",
-          "writingMode" : "vertical-rl"
+        "rendition": {
+          "direction": "rtl",
+          "language": "ja",
+          "layout": "reflowable",
+          "writingMode": "vertical-rl"
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "海の地図",
-            "page" : 1
+            "contains": "\u6d77\u306e\u5730\u56f3",
+            "page": 1
           }
         ],
-        "toc" : [
-          "第一章",
-          "第二章"
+        "toc": [
+          "\u7b2c\u4e00\u7ae0",
+          "\u7b2c\u4e8c\u7ae0"
         ]
       },
-      "file" : "small/vertical-japanese.epub",
-      "format" : "epub",
-      "id" : "epub-vertical-japanese",
-      "platforms" : [
+      "file": "small/vertical-japanese.epub",
+      "format": "epub",
+      "id": "epub-vertical-japanese",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "1311f7ce452621b2698396bd57ee9dd6ec7aaa69492cbd8174452fcc2a20ebc5",
-      "tags" : [
+      "sha256": "1311f7ce452621b2698396bd57ee9dd6ec7aaa69492cbd8174452fcc2a20ebc5",
+      "tags": [
         "text-layer",
         "vertical",
         "japanese"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "codeLanguages" : [
-          "swift",
-          "python",
-          "sql",
-          "json"
-        ],
-        "math" : {
-          "block" : 500,
-          "inline" : 500
-        },
-        "opens" : true,
-        "pages" : 500,
-        "quotes" : [
-          {
-            "page" : 1,
-            "prefix" : "Opening ",
-            "quote" : "archive transect",
-            "suffix" : " establishes the fifty-thousand-line baseline."
-          },
-          {
-            "page" : 250,
-            "prefix" : "Mid-archive tidal model refines the ",
-            "quote" : "harmonic coefficient",
-            "suffix" : " across deep basins."
-          },
-          {
-            "page" : 500,
-            "prefix" : "Closing archive summary seals the ",
-            "quote" : "bathymetric ledger",
-            "suffix" : " for verification."
-          }
-        ],
-        "text" : [
-          {
-            "contains" : "Opening archive transect",
-            "page" : 1
-          },
-          {
-            "contains" : "Mid-archive tidal model",
-            "page" : 250
-          },
-          {
-            "contains" : "Closing archive summary",
-            "page" : 500
-          }
-        ],
-        "toc" : [
-          "Section 1",
-          "Section 2",
-          "Section 3",
-          "Section 4",
-          "Section 5",
-          "Section 6",
-          "Section 7",
-          "Section 8",
-          "Section 9",
-          "Section 10",
-          "Section 11",
-          "Section 12",
-          "Section 13",
-          "Section 14",
-          "Section 15",
-          "Section 16",
-          "Section 17",
-          "Section 18",
-          "Section 19",
-          "Section 20",
-          "Section 21",
-          "Section 22",
-          "Section 23",
-          "Section 24",
-          "Section 25",
-          "Section 26",
-          "Section 27",
-          "Section 28",
-          "Section 29",
-          "Section 30",
-          "Section 31",
-          "Section 32",
-          "Section 33",
-          "Section 34",
-          "Section 35",
-          "Section 36",
-          "Section 37",
-          "Section 38",
-          "Section 39",
-          "Section 40",
-          "Section 41",
-          "Section 42",
-          "Section 43",
-          "Section 44",
-          "Section 45",
-          "Section 46",
-          "Section 47",
-          "Section 48",
-          "Section 49",
-          "Section 50",
-          "Section 51",
-          "Section 52",
-          "Section 53",
-          "Section 54",
-          "Section 55",
-          "Section 56",
-          "Section 57",
-          "Section 58",
-          "Section 59",
-          "Section 60",
-          "Section 61",
-          "Section 62",
-          "Section 63",
-          "Section 64",
-          "Section 65",
-          "Section 66",
-          "Section 67",
-          "Section 68",
-          "Section 69",
-          "Section 70",
-          "Section 71",
-          "Section 72",
-          "Section 73",
-          "Section 74",
-          "Section 75",
-          "Section 76",
-          "Section 77",
-          "Section 78",
-          "Section 79",
-          "Section 80",
-          "Section 81",
-          "Section 82",
-          "Section 83",
-          "Section 84",
-          "Section 85",
-          "Section 86",
-          "Section 87",
-          "Section 88",
-          "Section 89",
-          "Section 90",
-          "Section 91",
-          "Section 92",
-          "Section 93",
-          "Section 94",
-          "Section 95",
-          "Section 96",
-          "Section 97",
-          "Section 98",
-          "Section 99",
-          "Section 100",
-          "Section 101",
-          "Section 102",
-          "Section 103",
-          "Section 104",
-          "Section 105",
-          "Section 106",
-          "Section 107",
-          "Section 108",
-          "Section 109",
-          "Section 110",
-          "Section 111",
-          "Section 112",
-          "Section 113",
-          "Section 114",
-          "Section 115",
-          "Section 116",
-          "Section 117",
-          "Section 118",
-          "Section 119",
-          "Section 120",
-          "Section 121",
-          "Section 122",
-          "Section 123",
-          "Section 124",
-          "Section 125",
-          "Section 126",
-          "Section 127",
-          "Section 128",
-          "Section 129",
-          "Section 130",
-          "Section 131",
-          "Section 132",
-          "Section 133",
-          "Section 134",
-          "Section 135",
-          "Section 136",
-          "Section 137",
-          "Section 138",
-          "Section 139",
-          "Section 140",
-          "Section 141",
-          "Section 142",
-          "Section 143",
-          "Section 144",
-          "Section 145",
-          "Section 146",
-          "Section 147",
-          "Section 148",
-          "Section 149",
-          "Section 150",
-          "Section 151",
-          "Section 152",
-          "Section 153",
-          "Section 154",
-          "Section 155",
-          "Section 156",
-          "Section 157",
-          "Section 158",
-          "Section 159",
-          "Section 160",
-          "Section 161",
-          "Section 162",
-          "Section 163",
-          "Section 164",
-          "Section 165",
-          "Section 166",
-          "Section 167",
-          "Section 168",
-          "Section 169",
-          "Section 170",
-          "Section 171",
-          "Section 172",
-          "Section 173",
-          "Section 174",
-          "Section 175",
-          "Section 176",
-          "Section 177",
-          "Section 178",
-          "Section 179",
-          "Section 180",
-          "Section 181",
-          "Section 182",
-          "Section 183",
-          "Section 184",
-          "Section 185",
-          "Section 186",
-          "Section 187",
-          "Section 188",
-          "Section 189",
-          "Section 190",
-          "Section 191",
-          "Section 192",
-          "Section 193",
-          "Section 194",
-          "Section 195",
-          "Section 196",
-          "Section 197",
-          "Section 198",
-          "Section 199",
-          "Section 200",
-          "Section 201",
-          "Section 202",
-          "Section 203",
-          "Section 204",
-          "Section 205",
-          "Section 206",
-          "Section 207",
-          "Section 208",
-          "Section 209",
-          "Section 210",
-          "Section 211",
-          "Section 212",
-          "Section 213",
-          "Section 214",
-          "Section 215",
-          "Section 216",
-          "Section 217",
-          "Section 218",
-          "Section 219",
-          "Section 220",
-          "Section 221",
-          "Section 222",
-          "Section 223",
-          "Section 224",
-          "Section 225",
-          "Section 226",
-          "Section 227",
-          "Section 228",
-          "Section 229",
-          "Section 230",
-          "Section 231",
-          "Section 232",
-          "Section 233",
-          "Section 234",
-          "Section 235",
-          "Section 236",
-          "Section 237",
-          "Section 238",
-          "Section 239",
-          "Section 240",
-          "Section 241",
-          "Section 242",
-          "Section 243",
-          "Section 244",
-          "Section 245",
-          "Section 246",
-          "Section 247",
-          "Section 248",
-          "Section 249",
-          "Section 250",
-          "Section 251",
-          "Section 252",
-          "Section 253",
-          "Section 254",
-          "Section 255",
-          "Section 256",
-          "Section 257",
-          "Section 258",
-          "Section 259",
-          "Section 260",
-          "Section 261",
-          "Section 262",
-          "Section 263",
-          "Section 264",
-          "Section 265",
-          "Section 266",
-          "Section 267",
-          "Section 268",
-          "Section 269",
-          "Section 270",
-          "Section 271",
-          "Section 272",
-          "Section 273",
-          "Section 274",
-          "Section 275",
-          "Section 276",
-          "Section 277",
-          "Section 278",
-          "Section 279",
-          "Section 280",
-          "Section 281",
-          "Section 282",
-          "Section 283",
-          "Section 284",
-          "Section 285",
-          "Section 286",
-          "Section 287",
-          "Section 288",
-          "Section 289",
-          "Section 290",
-          "Section 291",
-          "Section 292",
-          "Section 293",
-          "Section 294",
-          "Section 295",
-          "Section 296",
-          "Section 297",
-          "Section 298",
-          "Section 299",
-          "Section 300",
-          "Section 301",
-          "Section 302",
-          "Section 303",
-          "Section 304",
-          "Section 305",
-          "Section 306",
-          "Section 307",
-          "Section 308",
-          "Section 309",
-          "Section 310",
-          "Section 311",
-          "Section 312",
-          "Section 313",
-          "Section 314",
-          "Section 315",
-          "Section 316",
-          "Section 317",
-          "Section 318",
-          "Section 319",
-          "Section 320",
-          "Section 321",
-          "Section 322",
-          "Section 323",
-          "Section 324",
-          "Section 325",
-          "Section 326",
-          "Section 327",
-          "Section 328",
-          "Section 329",
-          "Section 330",
-          "Section 331",
-          "Section 332",
-          "Section 333",
-          "Section 334",
-          "Section 335",
-          "Section 336",
-          "Section 337",
-          "Section 338",
-          "Section 339",
-          "Section 340",
-          "Section 341",
-          "Section 342",
-          "Section 343",
-          "Section 344",
-          "Section 345",
-          "Section 346",
-          "Section 347",
-          "Section 348",
-          "Section 349",
-          "Section 350",
-          "Section 351",
-          "Section 352",
-          "Section 353",
-          "Section 354",
-          "Section 355",
-          "Section 356",
-          "Section 357",
-          "Section 358",
-          "Section 359",
-          "Section 360",
-          "Section 361",
-          "Section 362",
-          "Section 363",
-          "Section 364",
-          "Section 365",
-          "Section 366",
-          "Section 367",
-          "Section 368",
-          "Section 369",
-          "Section 370",
-          "Section 371",
-          "Section 372",
-          "Section 373",
-          "Section 374",
-          "Section 375",
-          "Section 376",
-          "Section 377",
-          "Section 378",
-          "Section 379",
-          "Section 380",
-          "Section 381",
-          "Section 382",
-          "Section 383",
-          "Section 384",
-          "Section 385",
-          "Section 386",
-          "Section 387",
-          "Section 388",
-          "Section 389",
-          "Section 390",
-          "Section 391",
-          "Section 392",
-          "Section 393",
-          "Section 394",
-          "Section 395",
-          "Section 396",
-          "Section 397",
-          "Section 398",
-          "Section 399",
-          "Section 400",
-          "Section 401",
-          "Section 402",
-          "Section 403",
-          "Section 404",
-          "Section 405",
-          "Section 406",
-          "Section 407",
-          "Section 408",
-          "Section 409",
-          "Section 410",
-          "Section 411",
-          "Section 412",
-          "Section 413",
-          "Section 414",
-          "Section 415",
-          "Section 416",
-          "Section 417",
-          "Section 418",
-          "Section 419",
-          "Section 420",
-          "Section 421",
-          "Section 422",
-          "Section 423",
-          "Section 424",
-          "Section 425",
-          "Section 426",
-          "Section 427",
-          "Section 428",
-          "Section 429",
-          "Section 430",
-          "Section 431",
-          "Section 432",
-          "Section 433",
-          "Section 434",
-          "Section 435",
-          "Section 436",
-          "Section 437",
-          "Section 438",
-          "Section 439",
-          "Section 440",
-          "Section 441",
-          "Section 442",
-          "Section 443",
-          "Section 444",
-          "Section 445",
-          "Section 446",
-          "Section 447",
-          "Section 448",
-          "Section 449",
-          "Section 450",
-          "Section 451",
-          "Section 452",
-          "Section 453",
-          "Section 454",
-          "Section 455",
-          "Section 456",
-          "Section 457",
-          "Section 458",
-          "Section 459",
-          "Section 460",
-          "Section 461",
-          "Section 462",
-          "Section 463",
-          "Section 464",
-          "Section 465",
-          "Section 466",
-          "Section 467",
-          "Section 468",
-          "Section 469",
-          "Section 470",
-          "Section 471",
-          "Section 472",
-          "Section 473",
-          "Section 474",
-          "Section 475",
-          "Section 476",
-          "Section 477",
-          "Section 478",
-          "Section 479",
-          "Section 480",
-          "Section 481",
-          "Section 482",
-          "Section 483",
-          "Section 484",
-          "Section 485",
-          "Section 486",
-          "Section 487",
-          "Section 488",
-          "Section 489",
-          "Section 490",
-          "Section 491",
-          "Section 492",
-          "Section 493",
-          "Section 494",
-          "Section 495",
-          "Section 496",
-          "Section 497",
-          "Section 498",
-          "Section 499",
-          "Section 500"
-        ]
+      "expect": {
+        "error": "invalid-utf8",
+        "opens": false
       },
-      "file" : "generated/large-50k.md",
-      "format" : "markdown",
-      "id" : "markdown-50k-lines",
-      "platforms" : [
+      "file": "small/invalid-utf8.md",
+      "format": "markdown",
+      "id": "markdown-invalid-utf8",
+      "platforms": [
         "mac"
       ],
-      "tags" : [
-        "text-layer",
-        "large",
-        "50k-lines",
-        "code-fences",
-        "latex-inline",
-        "latex-block"
-      ],
-      "tier" : "L"
-    },
-    {
-      "expect" : {
-        "error" : "invalid-utf8",
-        "opens" : false
-      },
-      "file" : "small/invalid-utf8.md",
-      "format" : "markdown",
-      "id" : "markdown-invalid-utf8",
-      "platforms" : [
-        "mac"
-      ],
-      "sha256" : "1efe6ef47b33ddf86f754655a918703d97dd2d7629d79043449acaf8c0789430",
-      "tags" : [
+      "sha256": "1efe6ef47b33ddf86f754655a918703d97dd2d7629d79043449acaf8c0789430",
+      "tags": [
         "broken",
         "invalid-utf8"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "frontMatter" : {
-          "tags" : [
+      "expect": {
+        "frontMatter": {
+          "tags": [
             "survey",
             "coastal"
           ],
-          "title" : "Field journal"
+          "title": "Field journal"
         },
-        "images" : [
+        "images": [
           {
-            "exists" : true,
-            "page" : 2,
-            "src" : "assets/tide.svg"
+            "exists": true,
+            "page": 2,
+            "src": "assets/tide.svg"
           },
           {
-            "exists" : false,
-            "page" : 2,
-            "src" : "assets/absent.svg"
+            "exists": false,
+            "page": 2,
+            "src": "assets/absent.svg"
           }
         ],
-        "links" : [
+        "links": [
           {
-            "page" : 1,
-            "resolves" : true,
-            "target" : "Stations",
-            "text" : "Stations"
+            "page": 1,
+            "resolves": true,
+            "target": "Stations",
+            "text": "Stations"
           },
           {
-            "page" : 1,
-            "resolves" : false,
-            "target" : "Absent Station",
-            "text" : "Absent Station"
+            "page": 1,
+            "resolves": false,
+            "target": "Absent Station",
+            "text": "Absent Station"
           }
         ],
-        "math" : {
-          "block" : 1,
-          "inline" : 2
+        "math": {
+          "block": 1,
+          "inline": 2
         },
-        "opens" : true,
-        "pages" : 3,
-        "quotes" : [
+        "opens": true,
+        "pages": 3,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Log the ",
-            "quote" : "dawn barometer",
-            "suffix" : " before checking the pier."
+            "page": 1,
+            "prefix": "Log the ",
+            "quote": "dawn barometer",
+            "suffix": " before checking the pier."
           },
           {
-            "page" : 2,
-            "prefix" : "Compute ",
-            "quote" : "drift velocity",
-            "suffix" : " across the channel narrows."
+            "page": 2,
+            "prefix": "Compute ",
+            "quote": "drift velocity",
+            "suffix": " across the channel narrows."
           },
           {
-            "page" : 3,
-            "prefix" : "Rinse the ",
-            "quote" : "salinity probe",
-            "suffix" : " in distilled water afterward."
+            "page": 3,
+            "prefix": "Rinse the ",
+            "quote": "salinity probe",
+            "suffix": " in distilled water afterward."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "dawn barometer",
-            "page" : 1
+            "contains": "dawn barometer",
+            "page": 1
           },
           {
-            "contains" : "drift velocity",
-            "page" : 2
+            "contains": "drift velocity",
+            "page": 2
           },
           {
-            "contains" : "salinity probe",
-            "page" : 3
+            "contains": "salinity probe",
+            "page": 3
           }
         ],
-        "toc" : [
+        "toc": [
           "Field journal",
           {
-            "depth" : 1,
-            "title" : "Observations"
+            "depth": 1,
+            "title": "Observations"
           },
           {
-            "depth" : 1,
-            "title" : "Measurements"
+            "depth": 1,
+            "title": "Measurements"
           }
         ]
       },
-      "file" : "small/journal.md",
-      "format" : "markdown",
-      "id" : "markdown-journal",
-      "platforms" : [
+      "file": "small/journal.md",
+      "format": "markdown",
+      "id": "markdown-journal",
+      "platforms": [
         "mac"
       ],
-      "resources" : [
+      "resources": [
         {
-          "file" : "small/Stations.markdown",
-          "sha256" : "b5c776063e7c312d94f7a0921b925d07f2c83de6d6b474b2ad6bb4c7056ed929"
+          "file": "small/Stations.markdown",
+          "sha256": "b5c776063e7c312d94f7a0921b925d07f2c83de6d6b474b2ad6bb4c7056ed929"
         },
         {
-          "file" : "small/assets/tide.svg",
-          "sha256" : "41abd66937b8ad7afb328886f48f1a78b440611eafda8b7ff84a511c4c3c9cd3"
+          "file": "small/assets/tide.svg",
+          "sha256": "41abd66937b8ad7afb328886f48f1a78b440611eafda8b7ff84a511c4c3c9cd3"
         }
       ],
-      "sha256" : "ba3aba6f890638533caedddba1541bed95b359197c3e3c3d41e6676718891f76",
-      "tags" : [
+      "sha256": "ba3aba6f890638533caedddba1541bed95b359197c3e3c3d41e6676718891f76",
+      "tags": [
         "text-layer",
         "front-matter",
         "wiki-resolved",
@@ -1744,95 +715,95 @@
         "local-image",
         "missing-image"
       ],
-      "tier" : "S",
-      "variants" : {
-        "newEdition" : "markdown-journal-v2"
+      "tier": "S",
+      "variants": {
+        "newEdition": "markdown-journal-v2"
       }
     },
     {
-      "expect" : {
-        "frontMatter" : {
-          "tags" : [
+      "expect": {
+        "frontMatter": {
+          "tags": [
             "survey",
             "coastal"
           ],
-          "title" : "Field journal (Revised)"
+          "title": "Field journal (Revised)"
         },
-        "opens" : true,
-        "pages" : 4,
-        "quotes" : [
+        "opens": true,
+        "pages": 4,
+        "quotes": [
           {
-            "page" : 4,
-            "prefix" : "Store the ",
-            "quote" : "optical thermometer",
-            "suffix" : " inside its padded case."
+            "page": 4,
+            "prefix": "Store the ",
+            "quote": "optical thermometer",
+            "suffix": " inside its padded case."
           }
         ],
-        "reanchor" : {
-          "from" : "markdown-journal",
-          "results" : [
+        "reanchor": {
+          "from": "markdown-journal",
+          "results": [
             {
-              "newPage" : 2,
-              "outcome" : "exactContext",
-              "page" : 1,
-              "prefix" : "Log the ",
-              "quote" : "dawn barometer",
-              "suffix" : " before checking the pier."
+              "newPage": 2,
+              "outcome": "exactContext",
+              "page": 1,
+              "prefix": "Log the ",
+              "quote": "dawn barometer",
+              "suffix": " before checking the pier."
             },
             {
-              "newPage" : 3,
-              "outcome" : "quoteOnly",
-              "page" : 2,
-              "prefix" : "Compute ",
-              "quote" : "drift velocity",
-              "suffix" : " across the channel narrows."
+              "newPage": 3,
+              "outcome": "quoteOnly",
+              "page": 2,
+              "prefix": "Compute ",
+              "quote": "drift velocity",
+              "suffix": " across the channel narrows."
             },
             {
-              "outcome" : "unresolved",
-              "page" : 3,
-              "prefix" : "Rinse the ",
-              "quote" : "salinity probe",
-              "suffix" : " in distilled water afterward."
+              "outcome": "unresolved",
+              "page": 3,
+              "prefix": "Rinse the ",
+              "quote": "salinity probe",
+              "suffix": " in distilled water afterward."
             }
           ]
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "dawn barometer",
-            "page" : 2
+            "contains": "dawn barometer",
+            "page": 2
           }
         ],
-        "toc" : [
+        "toc": [
           "Preface",
           "Field journal",
           {
-            "depth" : 1,
-            "title" : "Observations"
+            "depth": 1,
+            "title": "Observations"
           },
           {
-            "depth" : 1,
-            "title" : "Measurements"
+            "depth": 1,
+            "title": "Measurements"
           }
         ]
       },
-      "file" : "small/journal-v2.md",
-      "format" : "markdown",
-      "id" : "markdown-journal-v2",
-      "platforms" : [
+      "file": "small/journal-v2.md",
+      "format": "markdown",
+      "id": "markdown-journal-v2",
+      "platforms": [
         "mac"
       ],
-      "sha256" : "ad5450e56418666912556375c1d76683ec0dd4e5c887c06de896fad79f94eef1",
-      "tags" : [
+      "sha256": "ad5450e56418666912556375c1d76683ec0dd4e5c887c06de896fad79f94eef1",
+      "tags": [
         "text-layer",
         "front-matter",
         "new-edition",
         "reanchor"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "codeLanguages" : [
+      "expect": {
+        "codeLanguages": [
           "swift",
           "python",
           "javascript",
@@ -1849,260 +820,147 @@
           "cpp",
           "markdown"
         ],
-        "opens" : true,
-        "pages" : 1,
-        "quotes" : [
+        "opens": true,
+        "pages": 1,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Verify the ",
-            "quote" : "tokenizer roster",
-            "suffix" : " against every supported language."
+            "page": 1,
+            "prefix": "Verify the ",
+            "quote": "tokenizer roster",
+            "suffix": " against every supported language."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "tokenizer roster",
-            "page" : 1
+            "contains": "tokenizer roster",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Languages"
         ]
       },
-      "file" : "small/languages.mdown",
-      "format" : "markdown",
-      "id" : "markdown-languages",
-      "platforms" : [
+      "file": "small/languages.mdown",
+      "format": "markdown",
+      "id": "markdown-languages",
+      "platforms": [
         "mac"
       ],
-      "sha256" : "f542660756d5238d190f90a0f7991f6c196cda49b3ee2ee34aaefdc463bc1a14",
-      "tags" : [
+      "sha256": "f542660756d5238d190f90a0f7991f6c196cda49b3ee2ee34aaefdc463bc1a14",
+      "tags": [
         "text-layer",
         "code-fences"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 1,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 1,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "The ",
-            "quote" : "north station",
-            "suffix" : " sits at the end of the granite jetty."
+            "page": 1,
+            "prefix": "The ",
+            "quote": "north station",
+            "suffix": " sits at the end of the granite jetty."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "north station",
-            "page" : 1
+            "contains": "north station",
+            "page": 1
           }
         ],
-        "toc" : [
+        "toc": [
           "Stations"
         ]
       },
-      "file" : "small/Stations.markdown",
-      "format" : "markdown",
-      "id" : "markdown-stations",
-      "platforms" : [
+      "file": "small/Stations.markdown",
+      "format": "markdown",
+      "id": "markdown-stations",
+      "platforms": [
         "mac"
       ],
-      "sha256" : "b5c776063e7c312d94f7a0921b925d07f2c83de6d6b474b2ad6bb4c7056ed929",
-      "tags" : [
+      "sha256": "b5c776063e7c312d94f7a0921b925d07f2c83de6d6b474b2ad6bb4c7056ed929",
+      "tags": [
         "text-layer",
         "wiki-target"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 1200,
-        "quotes" : [
-          {
-            "page" : 1,
-            "prefix" : "Ledger begins at ",
-            "quote" : "opening meridian",
-            "suffix" : " station one."
-          },
-          {
-            "page" : 600,
-            "prefix" : "Reading logs the ",
-            "quote" : "midpoint barometer",
-            "suffix" : " across the sound."
-          },
-          {
-            "page" : 1200,
-            "prefix" : "Closing ",
-            "quote" : "hydrographic tally",
-            "suffix" : " ends the record."
-          }
-        ],
-        "text" : [
-          {
-            "contains" : "Long survey page 1.",
-            "page" : 1
-          },
-          {
-            "contains" : "Midpoint barometer reading",
-            "page" : 600
-          },
-          {
-            "contains" : "Closing hydrographic tally",
-            "page" : 1200
-          }
-        ],
-        "toc" : [
-          "Chapter 1",
-          "Chapter 2",
-          "Chapter 3",
-          "Chapter 4",
-          "Chapter 5",
-          "Chapter 6",
-          "Chapter 7",
-          "Chapter 8",
-          "Chapter 9",
-          "Chapter 10",
-          "Chapter 11",
-          "Chapter 12",
-          "Chapter 13",
-          "Chapter 14",
-          "Chapter 15",
-          "Chapter 16",
-          "Chapter 17",
-          "Chapter 18",
-          "Chapter 19",
-          "Chapter 20",
-          "Chapter 21",
-          "Chapter 22",
-          "Chapter 23",
-          "Chapter 24"
-        ]
+      "expect": {
+        "error": "invalid-pdf",
+        "opens": false
       },
-      "file" : "generated/large-1200p.pdf",
-      "format" : "pdf",
-      "id" : "pdf-1200p",
-      "platforms" : [
+      "file": "small/bad-xref.pdf",
+      "format": "pdf",
+      "id": "pdf-bad-xref",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "tags" : [
-        "text-layer",
-        "outline",
-        "large"
-      ],
-      "tier" : "L"
-    },
-    {
-      "expect" : {
-        "opens" : true,
-        "pages" : 60,
-        "quotes" : [
-          {
-            "page" : 1,
-            "prefix" : "High-resolution plate 1. Catalog ",
-            "quote" : "archival plate",
-            "suffix" : " verified."
-          }
-        ],
-        "text" : [
-          {
-            "contains" : "High-resolution plate 1.",
-            "page" : 1
-          }
-        ]
-      },
-      "file" : "generated/image-heavy-300mb.pdf",
-      "format" : "pdf",
-      "id" : "pdf-300mb",
-      "platforms" : [
-        "mac",
-        "phone"
-      ],
-      "tags" : [
-        "text-layer",
-        "image-heavy",
-        "large",
-        "full-only"
-      ],
-      "tier" : "L"
-    },
-    {
-      "expect" : {
-        "error" : "invalid-pdf",
-        "opens" : false
-      },
-      "file" : "small/bad-xref.pdf",
-      "format" : "pdf",
-      "id" : "pdf-bad-xref",
-      "platforms" : [
-        "mac",
-        "phone"
-      ],
-      "sha256" : "bd4b058399cdf5527528032ad31650a2b16609f42de2d92d56e66a9a221b8bf0",
-      "tags" : [
+      "sha256": "bd4b058399cdf5527528032ad31650a2b16609f42de2d92d56e66a9a221b8bf0",
+      "tags": [
         "broken",
         "bad-xref"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "formFields" : [
+      "expect": {
+        "formFields": [
           {
-            "kind" : "text",
-            "name" : "Observer",
-            "value" : "Ada"
+            "kind": "text",
+            "name": "Observer",
+            "value": "Ada"
           },
           {
-            "kind" : "checkbox",
-            "name" : "Verified",
-            "value" : "Yes"
+            "kind": "checkbox",
+            "name": "Verified",
+            "value": "Yes"
           },
           {
-            "kind" : "choice",
-            "name" : "Station",
-            "value" : "North"
+            "kind": "choice",
+            "name": "Station",
+            "value": "North"
           }
         ],
-        "opens" : true,
-        "pages" : 1,
-        "quotes" : [
+        "opens": true,
+        "pages": 1,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Complete the ",
-            "quote" : "station logbook",
-            "suffix" : " before low tide."
+            "page": 1,
+            "prefix": "Complete the ",
+            "quote": "station logbook",
+            "suffix": " before low tide."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "station logbook",
-            "page" : 1
+            "contains": "station logbook",
+            "page": 1
           }
         ]
       },
-      "file" : "small/form.pdf",
-      "format" : "pdf",
-      "id" : "pdf-form",
-      "platforms" : [
+      "file": "small/form.pdf",
+      "format": "pdf",
+      "id": "pdf-form",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "3fd201ef21e5b6ff32572471f726ecf9f9ac8182c7b5dfc82dc7ef78a3069b70",
-      "tags" : [
+      "sha256": "3fd201ef21e5b6ff32572471f726ecf9f9ac8182c7b5dfc82dc7ef78a3069b70",
+      "tags": [
         "text-layer",
         "forms"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pageSizes" : [
+      "expect": {
+        "opens": true,
+        "pageSizes": [
           [
             360,
             540
@@ -2116,269 +974,269 @@
             600
           ]
         ],
-        "pages" : 3,
-        "quotes" : [
+        "pages": 3,
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "Quarter turn holds the ",
-            "quote" : "coastal meridian",
-            "suffix" : " steady."
+            "page": 1,
+            "prefix": "Quarter turn holds the ",
+            "quote": "coastal meridian",
+            "suffix": " steady."
           }
         ],
-        "rotations" : [
+        "rotations": [
           90,
           180,
           270
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "coastal meridian",
-            "page" : 1
+            "contains": "coastal meridian",
+            "page": 1
           }
         ]
       },
-      "file" : "small/mixed-rotation.pdf",
-      "format" : "pdf",
-      "id" : "pdf-mixed-rotation",
-      "platforms" : [
+      "file": "small/mixed-rotation.pdf",
+      "format": "pdf",
+      "id": "pdf-mixed-rotation",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "0735635052f93b9f2ba9cbb0e211b05a158b82257c51f51532ca8afec7432d26",
-      "tags" : [
+      "sha256": "0735635052f93b9f2ba9cbb0e211b05a158b82257c51f51532ca8afec7432d26",
+      "tags": [
         "text-layer",
         "mixed-page-sizes",
         "rotations"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 6,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 6,
+        "quotes": [
           {
-            "page" : 2,
-            "prefix" : "Depth readings follow the ",
-            "quote" : "silver sounding line",
-            "suffix" : " closely."
+            "page": 2,
+            "prefix": "Depth readings follow the ",
+            "quote": "silver sounding line",
+            "suffix": " closely."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "silver sounding line",
-            "page" : 2
+            "contains": "silver sounding line",
+            "page": 2
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           {
-            "depth" : 1,
-            "title" : "Section 1.1"
+            "depth": 1,
+            "title": "Section 1.1"
           },
           {
-            "depth" : 1,
-            "title" : "Section 1.2"
+            "depth": 1,
+            "title": "Section 1.2"
           },
           "Chapter 2",
           {
-            "depth" : 1,
-            "title" : "Section 2.1"
+            "depth": 1,
+            "title": "Section 2.1"
           }
         ]
       },
-      "file" : "small/outline.pdf",
-      "format" : "pdf",
-      "id" : "pdf-outline",
-      "platforms" : [
+      "file": "small/outline.pdf",
+      "format": "pdf",
+      "id": "pdf-outline",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "2b321339249222eb46ed4e7ecaaf264b8009364e4309991ce7214051d7a78cdf",
-      "tags" : [
+      "sha256": "2b321339249222eb46ed4e7ecaaf264b8009364e4309991ce7214051d7a78cdf",
+      "tags": [
         "text-layer",
         "outline",
         "nested-toc"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 2,
-        "password" : "reader",
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 2,
+        "password": "reader",
+        "quotes": [
           {
-            "page" : 1,
-            "prefix" : "The sealed vault holds the ",
-            "quote" : "amber astrolabe",
-            "suffix" : " safely."
+            "page": 1,
+            "prefix": "The sealed vault holds the ",
+            "quote": "amber astrolabe",
+            "suffix": " safely."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "amber astrolabe",
-            "page" : 1
+            "contains": "amber astrolabe",
+            "page": 1
           }
         ]
       },
-      "file" : "small/password.pdf",
-      "format" : "pdf",
-      "id" : "pdf-password",
-      "platforms" : [
+      "file": "small/password.pdf",
+      "format": "pdf",
+      "id": "pdf-password",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "f3131989839681560af224a3364a45cb6114859de9713ae037562e72c208cfe5",
-      "tags" : [
+      "sha256": "f3131989839681560af224a3364a45cb6114859de9713ae037562e72c208cfe5",
+      "tags": [
         "text-layer",
         "password"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 2
+      "expect": {
+        "opens": true,
+        "pages": 2
       },
-      "file" : "small/scanned.pdf",
-      "format" : "pdf",
-      "id" : "pdf-scanned",
-      "platforms" : [
+      "file": "small/scanned.pdf",
+      "format": "pdf",
+      "id": "pdf-scanned",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "eb90af0bd0598163be3e5e9651f8de60e098980c0cc8341f727a30145e481984",
-      "tags" : [
+      "sha256": "eb90af0bd0598163be3e5e9651f8de60e098980c0cc8341f727a30145e481984",
+      "tags": [
         "scanned",
         "image-only"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 10,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 10,
+        "quotes": [
           {
-            "page" : 3,
-            "prefix" : "The quick ",
-            "quote" : "brown fox",
-            "suffix" : " jumps"
+            "page": 3,
+            "prefix": "The quick ",
+            "quote": "brown fox",
+            "suffix": " jumps"
           },
           {
-            "page" : 5,
-            "prefix" : "From the jetty the ",
-            "quote" : "harbor beacon",
-            "suffix" : " blinked twice."
+            "page": 5,
+            "prefix": "From the jetty the ",
+            "quote": "harbor beacon",
+            "suffix": " blinked twice."
           },
           {
-            "page" : 8,
-            "prefix" : "Inside the oak box a ",
-            "quote" : "copper compass",
-            "suffix" : " pointed north."
+            "page": 8,
+            "prefix": "Inside the oak box a ",
+            "quote": "copper compass",
+            "suffix": " pointed north."
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "The quick brown fox",
-            "page" : 3
+            "contains": "The quick brown fox",
+            "page": 3
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           "Chapter 2"
         ]
       },
-      "file" : "small/text-10p.pdf",
-      "format" : "pdf",
-      "id" : "pdf-text-10p",
-      "platforms" : [
+      "file": "small/text-10p.pdf",
+      "format": "pdf",
+      "id": "pdf-text-10p",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "9ac9162dc237792cdf1fbcacdf56545d53710083700b1a916e023965228decff",
-      "tags" : [
+      "sha256": "9ac9162dc237792cdf1fbcacdf56545d53710083700b1a916e023965228decff",
+      "tags": [
         "text-layer",
         "outline"
       ],
-      "tier" : "S",
-      "variants" : {
-        "newEdition" : "pdf-text-10p-v2"
+      "tier": "S",
+      "variants": {
+        "newEdition": "pdf-text-10p-v2"
       }
     },
     {
-      "expect" : {
-        "opens" : true,
-        "pages" : 11,
-        "quotes" : [
+      "expect": {
+        "opens": true,
+        "pages": 11,
+        "quotes": [
           {
-            "page" : 9,
-            "prefix" : "Inside the oak box a ",
-            "quote" : "brass barometer",
-            "suffix" : " rested quietly."
+            "page": 9,
+            "prefix": "Inside the oak box a ",
+            "quote": "brass barometer",
+            "suffix": " rested quietly."
           }
         ],
-        "reanchor" : {
-          "from" : "pdf-text-10p",
-          "results" : [
+        "reanchor": {
+          "from": "pdf-text-10p",
+          "results": [
             {
-              "newPage" : 4,
-              "outcome" : "exactContext",
-              "page" : 3,
-              "prefix" : "The quick ",
-              "quote" : "brown fox",
-              "suffix" : " jumps"
+              "newPage": 4,
+              "outcome": "exactContext",
+              "page": 3,
+              "prefix": "The quick ",
+              "quote": "brown fox",
+              "suffix": " jumps"
             },
             {
-              "newPage" : 6,
-              "outcome" : "quoteOnly",
-              "page" : 5,
-              "prefix" : "From the jetty the ",
-              "quote" : "harbor beacon",
-              "suffix" : " blinked twice."
+              "newPage": 6,
+              "outcome": "quoteOnly",
+              "page": 5,
+              "prefix": "From the jetty the ",
+              "quote": "harbor beacon",
+              "suffix": " blinked twice."
             },
             {
-              "outcome" : "unresolved",
-              "page" : 8,
-              "prefix" : "Inside the oak box a ",
-              "quote" : "copper compass",
-              "suffix" : " pointed north."
+              "outcome": "unresolved",
+              "page": 8,
+              "prefix": "Inside the oak box a ",
+              "quote": "copper compass",
+              "suffix": " pointed north."
             }
           ]
         },
-        "text" : [
+        "text": [
           {
-            "contains" : "The quick brown fox",
-            "page" : 4
+            "contains": "The quick brown fox",
+            "page": 4
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           "Chapter 2"
         ]
       },
-      "file" : "small/text-10p-v2.pdf",
-      "format" : "pdf",
-      "id" : "pdf-text-10p-v2",
-      "platforms" : [
+      "file": "small/text-10p-v2.pdf",
+      "format": "pdf",
+      "id": "pdf-text-10p-v2",
+      "platforms": [
         "mac",
         "phone"
       ],
-      "sha256" : "61a166f6c124663af44041e2e91e4b102f975d4004735d08a58c56db696a442d",
-      "tags" : [
+      "sha256": "61a166f6c124663af44041e2e91e4b102f975d4004735d08a58c56db696a442d",
+      "tags": [
         "text-layer",
         "outline",
         "new-edition",
         "reanchor"
       ],
-      "tier" : "S"
+      "tier": "S"
     },
     {
-      "expect" : {
-        "entries" : {
-          "bookmarks" : 1,
-          "colors" : [
+      "expect": {
+        "entries": {
+          "bookmarks": 1,
+          "colors": [
             1,
             2,
             3,
@@ -2386,52 +1244,52 @@
             5,
             6
           ],
-          "highlights" : 6,
-          "lookups" : 1,
-          "marks" : 1,
-          "notes" : 3,
-          "words" : 1
+          "highlights": 6,
+          "lookups": 1,
+          "marks": 1,
+          "notes": 3,
+          "words": 1
         },
-        "opens" : true,
-        "pages" : 10,
-        "quotes" : [
+        "opens": true,
+        "pages": 10,
+        "quotes": [
           {
-            "page" : 3,
-            "prefix" : "The quick ",
-            "quote" : "brown fox",
-            "suffix" : " jumps"
+            "page": 3,
+            "prefix": "The quick ",
+            "quote": "brown fox",
+            "suffix": " jumps"
           }
         ],
-        "text" : [
+        "text": [
           {
-            "contains" : "The quick brown fox",
-            "page" : 3
+            "contains": "The quick brown fox",
+            "page": 3
           }
         ],
-        "toc" : [
+        "toc": [
           "Chapter 1",
           "Chapter 2"
         ]
       },
-      "file" : "small/notes/Survey.reader",
-      "format" : "reader",
-      "id" : "reader-all-entries",
-      "platforms" : [
+      "file": "small/notes/Survey.reader",
+      "format": "reader",
+      "id": "reader-all-entries",
+      "platforms": [
         "mac"
       ],
-      "resources" : [
+      "resources": [
         {
-          "file" : "small/notes/Survey.pdf",
-          "sha256" : "9ac9162dc237792cdf1fbcacdf56545d53710083700b1a916e023965228decff"
+          "file": "small/notes/Survey.pdf",
+          "sha256": "9ac9162dc237792cdf1fbcacdf56545d53710083700b1a916e023965228decff"
         }
       ],
-      "sha256" : "e97de194a73f099caced26f95383e159066190657424e8dc4de2af4f0de96ae8",
-      "tags" : [
+      "sha256": "e97de194a73f099caced26f95383e159066190657424e8dc4de2af4f0de96ae8",
+      "tags": [
         "direct-open",
         "all-entry-types"
       ],
-      "tier" : "S"
+      "tier": "S"
     }
   ],
-  "version" : 1
+  "version": 1
 }

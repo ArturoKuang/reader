@@ -765,17 +765,22 @@ public final class SyncStore: @unchecked Sendable {
     }
 
     public func waitingBooks() -> [(sha256: String, title: String, filename: String, size: Int)] {
+        waitingBooksWithPaths().map { ($0.sha256, $0.title, $0.filename, $0.size) }
+    }
+
+    public func waitingBooksWithPaths() -> [(sha256: String, title: String, filename: String, size: Int, filePath: String?)] {
         withLock {
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, "SELECT sha256, title, filename, size FROM books WHERE waiting_for_space = 1;", -1, &statement, nil) == SQLITE_OK else { return [] }
-            var rows: [(String, String, String, Int)] = []
+            guard sqlite3_prepare_v2(db, "SELECT sha256, title, filename, size, file_path FROM books WHERE waiting_for_space = 1;", -1, &statement, nil) == SQLITE_OK else { return [] }
+            var rows: [(String, String, String, Int, String?)] = []
             while sqlite3_step(statement) == SQLITE_ROW {
                 func text(_ i: Int32) -> String {
                     guard let pointer = sqlite3_column_text(statement, i) else { return "" }
                     return String(cString: pointer)
                 }
-                rows.append((text(0), text(1), text(2), Int(sqlite3_column_int64(statement, 3))))
+                let pathVal = text(4)
+                rows.append((text(0), text(1), text(2), Int(sqlite3_column_int64(statement, 3)), pathVal.isEmpty ? nil : pathVal))
             }
             return rows
         }

@@ -7,7 +7,15 @@
  * reuse `PassageAnchor` and `JsonValue` from `src/contract`.
  */
 
-import type { JsonValue, PassageAnchor } from "../contract/types";
+import type {
+  EpubLocator,
+  JsonValue,
+  Locator,
+  PassageAnchor,
+  PdfLocator,
+  PdfPoint,
+} from "../contract/types";
+export type { EpubLocator, Locator, PdfLocator, PdfPoint };
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -72,6 +80,7 @@ export interface HighlightPayload extends PassageAnchor, ExtrasCarrier {
   /** 1 through 6. */
   color: number;
   rects?: number[][];
+  noteId?: string | null;
 }
 
 export interface NotePayload extends PassageAnchor, ExtrasCarrier {
@@ -81,6 +90,7 @@ export interface NotePayload extends PassageAnchor, ExtrasCarrier {
   provider?: string;
   scope: string;
   body: string;
+  highlightId?: string | null;
 }
 
 /** A word record does not embed lookups. Lookups are their own kind. */
@@ -99,28 +109,6 @@ export interface LookupPayload extends PassageAnchor, ExtrasCarrier {
   sentence: string;
   date: string;
 }
-
-export interface PdfPoint {
-  x: number;
-  y: number;
-}
-
-export interface PdfLocator {
-  format: "pdf";
-  /** 1-based. */
-  page: number;
-  point?: PdfPoint;
-}
-
-export interface EpubLocator {
-  format: "epub";
-  /** Full CFI. The phone does not trim this. */
-  cfi: string;
-  /** 0 through 1, when the reader has one. */
-  progression?: number;
-}
-
-export type Locator = PdfLocator | EpubLocator;
 
 export interface PositionPayload extends ExtrasCarrier {
   bookId: string;
@@ -312,7 +300,7 @@ export interface RegisterBookRequest {
 export interface RegisterBookResponse {
   status: "existing" | "attached" | "created";
   bookId: string;
-  book: BookListItem;
+  book: Envelope;
 }
 
 export interface RedeemRequest {

@@ -2,7 +2,7 @@ import { StatusBar } from "expo-status-bar";
 import { StyleSheet } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { installCryptoPolyfill } from "./src/sync/cryptoPolyfill";
-import { SyncProvider } from "./src/sync/SyncProvider";
+import { SyncProvider } from "./src/ui/sync/SyncProvider";
 import { AppShell } from "./src/ui/AppShell";
 import { tokens } from "./src/ui/tokens";
 

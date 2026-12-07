@@ -1,5 +1,11 @@
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class AIReliabilityTests: XCTestCase {
     func testClaudeInvocationIncludesStrictMCPAndNoSessionPersistence() {
@@ -39,7 +45,7 @@ final class AIReliabilityTests: XCTestCase {
         {"type":"turn.failed","error":{"message":"Authentication expired: run codex login"}}
         """
         XCTAssertThrowsError(try CLIOutput.parseCodex(stdout)) { error in
-            XCTAssertTrue(AIError.displayMessage(for: error).contains("Authentication expired"))
+            XCTAssertTrue(AIErrorDiagnostic.displayMessage(for: error).contains("Authentication expired"))
         }
     }
 
@@ -92,7 +98,7 @@ final class AIReliabilityTests: XCTestCase {
         } catch let diagnostic as AIErrorDiagnostic {
             XCTAssertEqual(diagnostic.kind, .missingKey(provider: .openai))
             XCTAssertTrue(diagnostic.needsSettings)
-            XCTAssertTrue(AIError.needsSettings(for: diagnostic))
+            XCTAssertTrue(AIErrorDiagnostic.needsSettings(for: diagnostic))
         }
 
         var cliSettings = AISettings.default

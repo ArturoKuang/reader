@@ -1,5 +1,11 @@
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class TTSTests: XCTestCase {
     private func sentences(_ text: String, max: Int = 360, lineBreaks: TTSTextPlanner.LineBreaks = .boundary) -> [String] {

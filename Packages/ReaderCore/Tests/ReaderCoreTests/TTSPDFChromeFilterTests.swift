@@ -1,5 +1,11 @@
 import XCTest
 @testable import ReaderCore
+@testable import ReaderModels
+@testable import ReaderFormats
+@testable import ReaderStorage
+@testable import ReaderAI
+@testable import ReaderTTS
+@testable import ReaderUpdater
 
 final class TTSPDFChromeFilterTests: XCTestCase {
     private func slice(_ text: String, _ range: TTSUTF16Range) -> String {

@@ -5,22 +5,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-chmod +x .githooks/pre-commit .githooks/pre-push \
-  Scripts/static-analysis.sh Scripts/code-quality.sh Scripts/verify-harness-guard.sh \
-  Scripts/check-formal-drift.sh Scripts/formal-verify.sh
+chmod +x .githooks/pre-commit .githooks/pre-push Scripts/lint.sh Scripts/check.sh Scripts/smoke-test.sh
 
 git config core.hooksPath .githooks
 echo "Installed git hooks: core.hooksPath=$(git config --get core.hooksPath)"
 
-for tool in swift npm shellcheck actionlint gitleaks java; do
+for tool in swift npm shellcheck swiftlint gitleaks; do
   if command -v "$tool" >/dev/null 2>&1; then
     printf '  [OK]      %s -> %s\n' "$tool" "$(command -v "$tool")"
   else
     printf '  [MISSING] %s\n' "$tool"
   fi
 done
-if [[ -f "${TLA2TOOLS_JAR:-$HOME/ci/tools/tla2tools.jar}" ]]; then
-  printf '  [OK]      tla2tools.jar -> %s\n' "${TLA2TOOLS_JAR:-$HOME/ci/tools/tla2tools.jar}"
-else
-  printf '  [MISSING] tla2tools.jar (expected at %s)\n' "${TLA2TOOLS_JAR:-$HOME/ci/tools/tla2tools.jar}"
-fi

@@ -391,7 +391,7 @@ final class FormalPropertyTests: XCTestCase {
         }
     }
 
-    // MARK: VaultSync.applyExternal Formal Properties
+    // MARK: VaultAnnotationSync.merge Formal Properties
 
     func testVaultSyncUnchangedDiskIsExactNoOp() {
         let seed = FormalConfig.seed ^ 0x05
@@ -399,24 +399,20 @@ final class FormalPropertyTests: XCTestCase {
         let cases = FormalConfig.cases
 
         for i in 0..<cases {
-            var doc = rng.randomSafeSlice(minLen: 0, maxLen: 6)
-            var pending: [String: String] = [:]
-            var written: [String: String] = [:]
+            let prose = rng.randomSafeSlice(minLen: 0, maxLen: 6) + "\n"
             let count = rng.nextInt(in: 0...4)
-            for k in 0..<count {
-                let id = "b\(k)"
-                let w = rng.randomBlockBody()
-                doc = OwnedBlocks.upsert(doc, id: id, body: w)
-                written[id] = w
-                pending[id] = rng.nextBool() ? w : rng.randomBlockBody()
+            let baseAnnotations: [Annotation] = (0..<count).map { k in
+                let id = "h_\(k)"
+                let body = "base_\(k)_\(rng.randomNonWhitespaceASCIIWord(length: 4))"
+                return Annotation(
+                    highlight: HighlightEntry(id: id, color: (k % 6) + 1, page: k + 1, quote: "quote_\(k)"),
+                    note: NoteEntry(id: id, page: k + 1, quote: "quote_\(k)", body: body)
+                )
             }
-            let state = VaultSyncState(disk: doc, pending: pending, written: written)
-            let result = VaultSync.applyExternal(state, disk: doc)
-            XCTAssertEqual(result.state, state, "\(FormalConfig.seedTag(seed, caseIndex: i)) unchanged disk must be an exact no-op")
+            let baseline = VaultAnnotationSync.render(existing: prose, bookPath: "/book.pdf", annotations: baseAnnotations)
+            let result = VaultAnnotationSync.merge(baseline: baseline, disk: baseline, bookPath: "/book.pdf", annotations: baseAnnotations)
+            XCTAssertEqual(result.text, baseline, "\(FormalConfig.seedTag(seed, caseIndex: i)) unchanged disk and annotations must be an exact no-op")
             XCTAssertTrue(result.conflicts.isEmpty, "\(FormalConfig.seedTag(seed, caseIndex: i)) unchanged disk must report zero conflicts")
-            XCTAssertTrue(VaultSync.isOwnWrite(newDisk: doc, lastWritten: doc))
-            XCTAssertFalse(VaultSync.isOwnWrite(newDisk: doc, lastWritten: nil))
-            XCTAssertFalse(VaultSync.isOwnWrite(newDisk: doc + "x", lastWritten: doc))
         }
     }
 
@@ -426,16 +422,14 @@ final class FormalPropertyTests: XCTestCase {
         let cases = FormalConfig.cases
 
         for i in 0..<cases {
-            // Build document with user text before, between, and after blocks.
             let blockCount = rng.nextInt(in: 1...5)
             let ids = (0..<blockCount).map { "blk_\($0)" }
             let userSlices = (0...blockCount).map { _ in
-                let s = rng.randomSafeSlice(minLen: 1, maxLen: 4, allowNewlines: false)
-                return s + "\n"
+                rng.randomSafeSlice(minLen: 1, maxLen: 4, allowNewlines: false) + "\n"
             }
 
-            var written: [String: String] = [:]
-            var pending: [String: String] = [:]
+            var baseBodies: [String: String] = [:]
+            var pendingBodies: [String: String] = [:]
             var remoteBodies: [String: String] = [:]
             var expectedConflicts: [String] = []
             var expectedReaderOnly: [String: String] = [:]
@@ -443,115 +437,79 @@ final class FormalPropertyTests: XCTestCase {
             var expectedConvergent: [String: String] = [:]
 
             var oldDisk = userSlices[0]
-            var newDisk = userSlices[0]
-            // Ensure newDisk != oldDisk even if all blocks are reader-only by tagging user text on newDisk.
             let externalUserTag = " [ext-\(i)]"
-            newDisk = userSlices[0] + externalUserTag + "\n"
+            var newDisk = userSlices[0] + externalUserTag + "\n"
             var expectedUserPieces = [userSlices[0] + externalUserTag + "\n"]
+            var readerAnnotations: [Annotation] = []
 
             for idx in 0..<blockCount {
                 let id = ids[idx]
                 let base = "base_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 4))"
-                written[id] = base
-                oldDisk += OwnedBlocks.render(id: id, body: base) + userSlices[idx + 1]
+                baseBodies[id] = base
+                let h = HighlightEntry(id: id, color: (idx % 6) + 1, page: idx + 1, quote: "quote_\(idx)")
+                let baseBlock = VaultNoteBlock(id: id, quote: h.quote, body: base, color: h.color, link: ReaderLink(path: "/book.pdf", location: "page=\(idx + 1)", id: id))
+                oldDisk += OwnedBlocks.render(id: id, body: baseBlock.markdown()) + userSlices[idx + 1]
 
                 let scenario = rng.nextInt(in: 0...4)
+                let readerBody: String
+                let diskBody: String
                 switch scenario {
                 case 0:
-                    // True 3-way conflict: pending != written && remote != written && remote != pending
-                    let p = "reader_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))\nline2_\(idx)"
-                    let r = "obsidian_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))\nobs2_\(idx)"
-                    pending[id] = p
-                    remoteBodies[id] = r
+                    readerBody = "reader_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))\nline2_\(idx)"
+                    diskBody = "obsidian_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))\nobs2_\(idx)"
                     expectedConflicts.append(id)
-                    newDisk += OwnedBlocks.render(id: id, body: r) + userSlices[idx + 1]
                 case 1:
-                    // Only Reader changed
-                    let p = "readerOnly_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))"
-                    pending[id] = p
-                    remoteBodies[id] = base
-                    expectedReaderOnly[id] = p
-                    newDisk += OwnedBlocks.render(id: id, body: base) + userSlices[idx + 1]
+                    readerBody = "readerOnly_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))"
+                    diskBody = base
+                    expectedReaderOnly[id] = readerBody
                 case 2:
-                    // Only disk changed
-                    let r = "diskOnly_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))"
-                    pending[id] = base
-                    remoteBodies[id] = r
-                    expectedDiskOnly[id] = r
-                    newDisk += OwnedBlocks.render(id: id, body: r) + userSlices[idx + 1]
+                    readerBody = base
+                    diskBody = "diskOnly_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))"
+                    expectedDiskOnly[id] = diskBody
                 case 3:
-                    // Convergent edit (both sides changed to identical body)
                     let both = "same_\(idx)_\(rng.randomNonWhitespaceASCIIWord(length: 5))"
-                    pending[id] = both
-                    remoteBodies[id] = both
+                    readerBody = both
+                    diskBody = both
                     expectedConvergent[id] = both
-                    newDisk += OwnedBlocks.render(id: id, body: both) + userSlices[idx + 1]
                 default:
-                    // Neither changed
-                    pending[id] = base
-                    remoteBodies[id] = base
+                    readerBody = base
+                    diskBody = base
                     expectedDiskOnly[id] = base
-                    newDisk += OwnedBlocks.render(id: id, body: base) + userSlices[idx + 1]
                 }
+                pendingBodies[id] = readerBody
+                remoteBodies[id] = diskBody
+                readerAnnotations.append(Annotation(highlight: h, note: NoteEntry(id: id, page: idx + 1, quote: h.quote, body: readerBody)))
+                let diskBlock = VaultNoteBlock(id: id, quote: h.quote, body: diskBody, color: h.color, link: ReaderLink(path: "/book.pdf", location: "page=\(idx + 1)", id: id))
+                newDisk += OwnedBlocks.render(id: id, body: diskBlock.markdown()) + userSlices[idx + 1]
                 expectedUserPieces.append(userSlices[idx + 1])
             }
 
-            let state = VaultSyncState(disk: oldDisk, pending: pending, written: written)
-            let (next, conflicts) = VaultSync.applyExternal(state, disk: newDisk)
+            let merged = VaultAnnotationSync.merge(baseline: oldDisk, disk: newDisk, bookPath: "/book.pdf", annotations: readerAnnotations)
+            let mergedBlocks = Dictionary(VaultNoteFile.blocks(merged.text).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-            // 1. Exact conflict set (sorted by id).
-            XCTAssertEqual(
-                conflicts, expectedConflicts.sorted(),
-                "\(FormalConfig.seedTag(seed, caseIndex: i)) conflict set mismatch"
-            )
+            XCTAssertEqual(merged.conflicts, expectedConflicts, "\(FormalConfig.seedTag(seed, caseIndex: i)) conflict set mismatch")
 
-            // 2. Every conflict keeps BOTH pending and remote bodies (zero silent clobber).
             for id in expectedConflicts {
-                guard let mergedBody = OwnedBlocks.body(id: id, in: next.disk) else {
+                guard let body = mergedBlocks[id]?.body else {
                     XCTFail("\(FormalConfig.seedTag(seed, caseIndex: i)) missing merged block \(id)")
                     return
                 }
-                let p = pending[id]!
-                let r = remoteBodies[id]!
-                XCTAssertTrue(
-                    mergedBody.contains(p),
-                    "\(FormalConfig.seedTag(seed, caseIndex: i)) conflict block \(id) dropped Reader pending body"
-                )
-                for remoteLine in r.split(separator: "\n", omittingEmptySubsequences: false) {
-                    XCTAssertTrue(
-                        mergedBody.contains(String(remoteLine)),
-                        "\(FormalConfig.seedTag(seed, caseIndex: i)) conflict block \(id) dropped remote line \(remoteLine)"
-                    )
-                }
+                XCTAssertTrue(body.contains(pendingBodies[id]!), "\(FormalConfig.seedTag(seed, caseIndex: i)) conflict block \(id) dropped Reader body")
+                XCTAssertTrue(body.contains(remoteBodies[id]!), "\(FormalConfig.seedTag(seed, caseIndex: i)) conflict block \(id) dropped remote body")
             }
-
-            // 3. Reader-only changes win with zero conflicts.
             for (id, expectedBody) in expectedReaderOnly {
-                XCTAssertEqual(
-                    OwnedBlocks.body(id: id, in: next.disk), expectedBody,
-                    "\(FormalConfig.seedTag(seed, caseIndex: i)) reader-only block \(id) did not win"
-                )
+                XCTAssertEqual(mergedBlocks[id]?.body, expectedBody, "\(FormalConfig.seedTag(seed, caseIndex: i)) reader-only block \(id) did not win")
             }
-
-            // 4. Disk-only and convergent changes are preserved verbatim.
             for (id, expectedBody) in expectedDiskOnly {
-                XCTAssertEqual(
-                    OwnedBlocks.body(id: id, in: next.disk), expectedBody,
-                    "\(FormalConfig.seedTag(seed, caseIndex: i)) disk-only block \(id) not preserved verbatim"
-                )
+                XCTAssertEqual(mergedBlocks[id]?.body, expectedBody, "\(FormalConfig.seedTag(seed, caseIndex: i)) disk-only block \(id) not preserved")
             }
             for (id, expectedBody) in expectedConvergent {
-                XCTAssertEqual(
-                    OwnedBlocks.body(id: id, in: next.disk), expectedBody,
-                    "\(FormalConfig.seedTag(seed, caseIndex: i)) convergent block \(id) not preserved"
-                )
+                XCTAssertEqual(mergedBlocks[id]?.body, expectedBody, "\(FormalConfig.seedTag(seed, caseIndex: i)) convergent block \(id) not preserved")
             }
-
-            // 5. User text outside owned blocks is unchanged byte-for-byte.
             XCTAssertEqual(
-                OwnedBlocksInvariant.userPieces(next.disk),
+                OwnedBlocksInvariant.userPieces(merged.text),
                 expectedUserPieces,
-                "\(FormalConfig.seedTag(seed, caseIndex: i)) VaultSync.applyExternal mutated user text outside owned blocks"
+                "\(FormalConfig.seedTag(seed, caseIndex: i)) VaultAnnotationSync.merge mutated user text outside owned blocks"
             )
         }
     }

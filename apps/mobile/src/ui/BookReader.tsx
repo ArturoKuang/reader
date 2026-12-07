@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type ComponentType, type Ref } from "react
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
-  AppState,
-  BackHandler,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -23,19 +21,21 @@ import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHig
 import { parseViewerMessage } from "../reader/bridge";
 import { recordViewerPerfMark } from "../reader/perfMarks";
 import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
-import { isTestSelectEnabled, SHOW_HIGHLIGHT_HARNESS } from "./devFlags";
+import { isTestSelectEnabled } from "../shared/devFlags";
 import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
-import { emptyShelf, serializeShelf } from "../reader/shelf";
+import { emptyShelf, serializeShelf } from "../shared/shelf";
 import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
-import type { BookShelf } from "../reader/shelf";
+import type { BookShelf } from "../shared/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
 import type { LibraryBook } from "../library/catalog";
 import { epubChapterKey, type LocalShelfPatch } from "../sync/engine";
-import { useSync } from "../sync/SyncProvider";
-import { SyncStatusChip } from "../sync/SyncStatusChip";
+import { canonicalJson } from "../sync/canonical";
+import { useNoteDraft } from "./hooks/useNoteDraft";
+import { useSync } from "./sync/SyncProvider";
+import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
 import type { Locator, RegisterBookRequest } from "../sync/wire";
 import { tokens } from "./tokens";
@@ -127,8 +127,6 @@ export function BookReader({
   const loadBase64Ref = useRef(loadBase64);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeIdRef = useRef<string | null>(null);
-  const draftRef = useRef("");
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
@@ -143,15 +141,11 @@ export function BookReader({
   const [uri, setUri] = useState<string | null>(null);
   const [base64, setBase64] = useState<string | null>(null);
   const [workerSource, setWorkerSource] = useState<string | null>(null);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraftState] = useState("");
   const [removed, setRemoved] = useState<RemovedHighlight | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
   const [location, setLocation] = useState<{ page?: number; pageCount?: number; section?: string; cfi?: string }>({});
-
-  const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
   const activeNote = shelf.notes.find((note) => note.id === active?.id);
   const status = sync?.status ?? unpairedStatus;
 
@@ -182,11 +176,11 @@ export function BookReader({
     }
     const putHighlights = next.highlights.filter((highlight) => {
       const prev = prevHighlights.get(highlight.id);
-      return !prev || JSON.stringify(prev) !== JSON.stringify(highlight);
+      return !prev || canonicalJson(prev) !== canonicalJson(highlight);
     });
     const putNotes = next.notes.filter((note) => {
       const prev = prevNotes.get(note.id);
-      return !prev || JSON.stringify(prev) !== JSON.stringify(note);
+      return !prev || canonicalJson(prev) !== canonicalJson(note);
     });
     if (deleteHighlights.length + deleteNotes.length + putHighlights.length + putNotes.length === 0) return null;
     return {
@@ -291,86 +285,21 @@ export function BookReader({
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
   }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
-  function setDraft(text: string) {
-    draftRef.current = text;
-    setDraftState(text);
-  }
+  const {
+    activeId,
+    draft,
+    setDraft,
+    setActive,
+    flushDraft,
+    openSheet,
+    dismissSheet,
+    leaveReader,
+  } = useNoteDraft({ shelfRef, commit, onNotice: setNotice, onBack });
 
-  function setActive(id: string | null) {
-    activeIdRef.current = id;
-    setActiveId(id);
-  }
-
-  /**
-   * Saves the open sheet's draft when it differs from the stored note.
-   * Implicit dismissals never delete a note: an emptied draft is only
-   * applied by the explicit "Remove note" button.
-   */
-  function flushDraft(): boolean {
-    const targetId = activeIdRef.current;
-    if (!targetId) return false;
-    const body = draftRef.current;
-    if (body.trim().length === 0) return false;
-    const current = shelfRef.current;
-    const stored = current.notes.find((note) => note.id === targetId)?.body ?? "";
-    if (body.trim() === stored.trim()) return false;
-    const saved = saveNote(current.highlights, current.notes, targetId, body, new Date().toISOString());
-    if (!saved) return false;
-    void commit({ ...current, highlights: saved.highlights, notes: saved.notes });
-    setNotice("Note saved");
-    return true;
-  }
-
-  /** Opens (or switches) the sheet. Switching saves the previous highlight's draft first. */
-  function openSheet(id: string) {
-    if (activeIdRef.current && activeIdRef.current !== id) flushDraft();
-    setActive(id);
-    setDraft(shelfRef.current.notes.find((note) => note.id === id)?.body ?? "");
-  }
-
-  function dismissSheet() {
-    flushDraft();
-    setActive(null);
-    setDraft("");
-  }
-
-  // Listeners registered once call the latest render's closures through these refs.
-  const flushDraftRef = useRef(flushDraft);
-  const dismissSheetRef = useRef(dismissSheet);
-  useEffect(() => {
-    flushDraftRef.current = flushDraft;
-    dismissSheetRef.current = dismissSheet;
-  });
-
-  function leaveReader(go: () => void) {
-    flushDraft();
-    go();
-  }
-
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (activeIdRef.current) {
-        dismissSheetRef.current();
-        return true;
-      }
-      onBack();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [onBack]);
-
-  useEffect(() => {
-    // Android can kill a backgrounded app; keep the draft before that happens.
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") flushDraftRef.current();
-    });
-    return () => subscription.remove();
-  }, []);
+  const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
 
   useEffect(() => {
     return () => {
-      // Leaving by any route (navigation, book switch) keeps the open sheet's draft.
-      flushDraftRef.current();
       if (toastTimer.current) clearTimeout(toastTimer.current);
       if (undoTimer.current) clearTimeout(undoTimer.current);
     };
@@ -682,34 +611,6 @@ export function BookReader({
     send({ type: "paint", highlight: toViewer(snapshot.highlight) });
   }
 
-  function scramble() {
-    const targetId = active?.id;
-    if (!targetId) return;
-    const current = shelfRef.current;
-    const highlights = current.highlights.map((highlight) =>
-      highlight.id === targetId
-        ? {
-            ...highlight,
-            page: book.format === "pdf" ? 99 : highlight.page,
-            cfi: book.format === "epub" ? "epubcfi(/6/98!/4,/1:0,/1:1)" : highlight.cfi,
-          }
-        : highlight,
-    );
-    void commit({ ...current, highlights });
-    setNotice("Hint scrambled. Re-anchor by quote to find the passage again.");
-  }
-
-  function reanchor() {
-    if (!active) return;
-    send({
-      type: "locate",
-      id: active.id,
-      quote: active.quote,
-      prefix: active.prefix,
-      suffix: active.suffix,
-    });
-  }
-
   const pageLabel =
     book.format === "pdf" && location.page
       ? location.pageCount
@@ -860,16 +761,6 @@ export function BookReader({
                 >
                   <Text style={styles.buttonLabelDark}>Remove highlight</Text>
                 </Pressable>
-                {SHOW_HIGHLIGHT_HARNESS ? (
-                  <>
-                    <Pressable onPress={scramble} style={styles.buttonSecondary}>
-                      <Text style={styles.buttonLabelDark}>Scramble hint</Text>
-                    </Pressable>
-                    <Pressable onPress={reanchor} style={styles.buttonSecondary}>
-                      <Text style={styles.buttonLabelDark}>Re-anchor by quote</Text>
-                    </Pressable>
-                  </>
-                ) : null}
               </View>
             </View>
           </KeyboardAvoidingView>

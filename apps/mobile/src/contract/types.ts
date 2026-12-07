@@ -91,6 +91,8 @@ export interface HighlightRecord extends PassageAnchor {
    * Empty for EPUB and for this text spike.
    */
   rects: number[][];
+  /** Optional linked note ID (Mac sidecar `note` key). */
+  noteId?: string;
   /** Unknown comment keys, passed through untouched. */
   extras: { [key: string]: JsonValue };
 }
@@ -108,6 +110,8 @@ export interface NoteRecord extends PassageAnchor {
   /** Default `passage`. The sidecar writes `scope` only when it differs. */
   scope: string;
   body: string;
+  /** Optional back-reference to the linked highlight ID. */
+  highlightId?: string;
   extras: { [key: string]: JsonValue };
 }
 
@@ -139,62 +143,24 @@ export interface WordRecord {
 
 export type IdentityMatch = "exact" | "stableID" | "different";
 
-export interface SidecarFrontMatter {
-  kind: string;
-  version: number;
-  document: string;
-  fingerprint: string;
-  pdfId?: string;
-  epubId?: string;
+export interface PdfPoint {
+  x: number;
+  y: number;
 }
 
-export type MarkScope = "local" | "global";
-
-export interface ReadingPosition {
-  page?: number;
-  scrollY?: number;
-  zoom?: number;
-  pdfX?: number;
-  pdfY?: number;
-  cfi?: string;
-  section?: string;
-  quote?: string;
-  prefix?: string;
-  suffix?: string;
+export interface PdfLocator {
+  format: "pdf";
+  /** 1-based. */
+  page: number;
+  point?: PdfPoint;
 }
 
-export interface MarkRecord {
-  id: string;
-  symbol: string;
-  scope: MarkScope;
-  position: ReadingPosition;
-  bookFingerprint?: string;
-  bookPath?: string;
-  documentTitle?: string;
-  setAt: string;
-  extras: { [key: string]: JsonValue };
+export interface EpubLocator {
+  format: "epub";
+  /** Full CFI. The phone does not trim this. */
+  cfi: string;
+  /** 0 through 1, when the reader has one. */
+  progression?: number;
 }
 
-export interface NotesDocument {
-  frontMatter: SidecarFrontMatter;
-  entries: NoteRecord[];
-  warnings: string[];
-}
-
-export interface HighlightsDocument {
-  frontMatter: SidecarFrontMatter;
-  entries: HighlightRecord[];
-  warnings: string[];
-}
-
-export interface WordsDocument {
-  frontMatter: SidecarFrontMatter;
-  entries: WordRecord[];
-  warnings: string[];
-}
-
-export interface MarksDocument {
-  frontMatter: SidecarFrontMatter;
-  entries: MarkRecord[];
-  warnings: string[];
-}
+export type Locator = PdfLocator | EpubLocator;

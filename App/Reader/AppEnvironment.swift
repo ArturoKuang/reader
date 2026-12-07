@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 import ReaderCore
-import ReaderSync
+import ReaderSecrets
 
 /// Time source injected via `AppEnvironment`.
 /// Timers stay real in both live and test modes; tests wait on readiness signals.
@@ -93,10 +93,12 @@ struct AppEnvironment {
     let showsWelcomeOnEmptyLaunch: Bool
     let showsFirstRunTips: Bool
 
+    #if DEBUG
     /// Test-mode handles exposed for hosted `ReaderAppTests` (nil in live mode).
     let inMemorySecretBackend: InMemorySecretBackend?
     let fakeHTTPTransport: FakeAITransport?
     let fakeCommandRunner: FakeCommandRunner?
+    #endif
 
     private static let stateLock = NSLock()
     private static var _current: AppEnvironment?
@@ -142,6 +144,7 @@ struct AppEnvironment {
     static func bootstrapProcess(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
+        #if DEBUG
         let defaults = defaultLivePaths()
         let realHome = realUserHomeDirectory()
         do {
@@ -166,6 +169,9 @@ struct AppEnvironment {
             fflush(stderr)
             exit(2)
         }
+        #else
+        configureOnce(makeLive())
+        #endif
     }
 
     static func makeLive(
@@ -173,6 +179,7 @@ struct AppEnvironment {
         signalsFilePath: String? = nil
     ) -> AppEnvironment {
         let fs = LocalFileSystem()
+        #if DEBUG
         return AppEnvironment(
             isTestMode: false,
             fs: fs,
@@ -194,8 +201,29 @@ struct AppEnvironment {
             fakeHTTPTransport: nil,
             fakeCommandRunner: nil
         )
+        #else
+        return AppEnvironment(
+            isTestMode: false,
+            fs: fs,
+            paths: paths,
+            settings: AppSettingsStore(fs: fs, settingsFile: paths.settingsFile),
+            secrets: SecretStore.shared,
+            http: URLSessionTransport(),
+            commands: ProcessCommandRunner(),
+            makeCommandRunner: { ProcessCommandRunner() },
+            updater: .live,
+            sync: .live,
+            tts: .live,
+            clock: .live,
+            signals: ReaderSignalLog(filePath: signalsFilePath, maxEntries: 256),
+            allowsCLIDiscovery: true,
+            showsWelcomeOnEmptyLaunch: true,
+            showsFirstRunTips: true
+        )
+        #endif
     }
 
+    #if DEBUG
     static func makeTest(resolved: ResolvedProcessEnvironment) throws -> AppEnvironment {
         let fs = LocalFileSystem()
         try fs.createDirectory(resolved.paths.support)
@@ -236,6 +264,7 @@ struct AppEnvironment {
             fakeCommandRunner: fakeCommands
         )
     }
+    #endif
 
     /// Ensures the support and caches directories exist on disk before access.
     func ensureDirectory(_ path: String) -> String {
@@ -256,6 +285,7 @@ struct AppEnvironment {
         return AppPathSet(support: support, caches: caches)
     }
 
+    #if DEBUG
     private static func realUserHomeDirectory() -> String {
         if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
             let path = String(cString: dir)
@@ -263,6 +293,7 @@ struct AppEnvironment {
         }
         return FileManager.default.homeDirectoryForCurrentUser.path
     }
+    #endif
 }
 
 extension ReaderSignals {

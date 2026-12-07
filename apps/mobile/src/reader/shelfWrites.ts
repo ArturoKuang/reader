@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { parseShelf, shelfKey, type BookShelf } from "./shelf";
+import { parseShelf, shelfKey, type BookShelf } from "../shared/shelf";
 
 /**
  * Per-book serialized local shelf storage lane plus latest unsaved-shelf overlay.

@@ -7,9 +7,45 @@ final class ReaderDocument: NSDocument {
     private var vault: VaultCoordinator?
     private var bookData = Data()
     private static var pendingVaultNotice: String?
-    /// Set while a book is being opened into an existing pane, so it does not also get its own window.
-    static var openingIntoPane = false
+    /// Per-URL reference count while a book is being opened into an existing pane,
+    /// so it does not also create its own standalone window.
+    private static var pendingPaneOpens: [String: Int] = [:]
+    private var registeredWithSync = false
     private static var queuedLinks: [String: ReaderLink] = [:]
+
+    /// Opens a document for hosting inside an existing window's split pane without
+    /// spawning a standalone window, while still registering its session with sync.
+    static func openForPane(url: URL, completion: @escaping (ReaderDocument?) -> Void) {
+        let pathKey = key(url.path)
+        pendingPaneOpens[pathKey, default: 0] += 1
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: false) { document, _, _ in
+            if let remaining = pendingPaneOpens[pathKey] {
+                if remaining <= 1 {
+                    pendingPaneOpens.removeValue(forKey: pathKey)
+                } else {
+                    pendingPaneOpens[pathKey] = remaining - 1
+                }
+            }
+            guard let reader = document as? ReaderDocument else {
+                completion(nil)
+                return
+            }
+            reader.registerWithSyncIfNeeded()
+            completion(reader)
+        }
+    }
+
+    private static func consumePendingPaneOpen(for url: URL?) -> Bool {
+        guard let url else { return false }
+        let pathKey = key(url.path)
+        guard let count = pendingPaneOpens[pathKey], count > 0 else { return false }
+        if count <= 1 {
+            pendingPaneOpens.removeValue(forKey: pathKey)
+        } else {
+            pendingPaneOpens[pathKey] = count - 1
+        }
+        return true
+    }
 
     /// Holds a deep link until `read` builds the session, so the first layout can land on it.
     static func queue(_ link: ReaderLink) {
@@ -28,7 +64,6 @@ final class ReaderDocument: NSDocument {
     override class var preservesVersions: Bool { false }
 
     override func read(from url: URL, ofType typeName: String) throws {
-        let openStartNs = ReaderSignalClock.continuousNanoseconds()
         let opened = try Self.resolveBook(url)
         try Self.validateBook(data: opened.data, kind: opened.kind)
         bookData = opened.data
@@ -41,8 +76,7 @@ final class ReaderDocument: NSDocument {
         let env = AppEnvironment.current
         let fs = env.fs
         let support = env.ensureDirectory(env.paths.support)
-        var index = LibraryIndex.load(from: env.paths.indexFile, fs: fs)
-        let linked = index.documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
+        let linked = LibraryIndexRepository.shared.load().documents.first { $0.bookPath == opened.url.path }?.vaultBookFolder
         let unlinked = UserDefaults.standard.stringArray(forKey: "reader.unlinkedVaults")?.contains(opened.url.path) == true
         let openedVault: (coordinator: VaultCoordinator?, notice: String?) = unlinked ? (nil, nil) : VaultCoordinator.make(bookPath: opened.url.path, linkedFolder: linked)
         if let notice = openedVault.notice {
@@ -51,30 +85,16 @@ final class ReaderDocument: NSDocument {
         }
         let digest = SHA256.hex(opened.data)
         let fingerprint = "sha256:" + digest
-        let bookTextCachePath = BookTextCache.path(caches: env.paths.caches, fingerprint: fingerprint)
-        let hasBookTextCache = fs.exists(bookTextCachePath)
-        var sessionCreated = false
-        defer {
-            if !sessionCreated {
-                AppMetrics.shared.cancelOpen(document: opened.url.path)
-            }
-        }
         if let coordinator = openedVault.coordinator {
             Self.pendingVaultNotice = nil
             let hasState = fs.exists(Paths.join(coordinator.location.bookFolder, ".reader-state.json"))
-            let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint)
+            let pdfID = opened.kind == .pdf ? PDFIdentity.scan(opened.data) : nil
+            let epubID: String? = opened.kind == .epub ? (try? EPUBBook(data: opened.data).identifier) : nil
+            let identity = FrontMatter(kind: "notes", document: opened.url.lastPathComponent, fingerprint: fingerprint, pdfID: pdfID, epubID: epubID)
             // Where notes go while saving to the vault is off. Nothing is created until then.
             let sidecar = SidecarStore.fallbackLocation(bookPath: opened.url.path, bookData: opened.data, applicationSupport: support, fs: fs, digest: digest)
             let result = OpenResult(package: SidecarPackage.empty(identity: identity), directory: sidecar.directory, placement: sidecar.placement, hasSavedViewState: hasState)
-            AppMetrics.shared.beginOpen(
-                document: opened.url.path,
-                fingerprint: fingerprint,
-                kind: opened.kind.rawValue,
-                cacheExists: hasBookTextCache,
-                startNs: openStartNs
-            )
             let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
-            sessionCreated = true
             if hasState {
                 session.package.state = VaultBookSettings.load(bookFolder: coordinator.location.bookFolder, fs: fs).view
                 session.fitMode = session.package.state.fitMode
@@ -98,15 +118,18 @@ final class ReaderDocument: NSDocument {
             if let link = Self.takeQueuedLink(for: opened.url.path) {
                 session.pendingReaderLink = link
             }
-            SidecarStore.noteVaultBook(
-                bookPath: opened.url.path,
-                directory: coordinator.location.bookFolder,
-                title: opened.url.deletingPathExtension().lastPathComponent,
-                fingerprint: identity.fingerprint,
-                index: &index,
-                now: ISO8601Clock.string()
-            )
-            try? index.save(to: env.paths.indexFile, fs: fs)
+            LibraryIndexRepository.shared.mutate { index, _ in
+                SidecarStore.noteVaultBook(
+                    bookPath: opened.url.path,
+                    directory: coordinator.location.bookFolder,
+                    title: opened.url.deletingPathExtension().lastPathComponent,
+                    fingerprint: identity.fingerprint,
+                    pdfID: pdfID,
+                    epubID: epubID,
+                    index: &index,
+                    now: ISO8601Clock.string()
+                )
+            }
             self.vault = coordinator
             self.session = session
             ReaderSignals.emit(
@@ -122,24 +145,17 @@ final class ReaderDocument: NSDocument {
             DispatchQueue.main.async { [weak self] in self?.refreshSubtitle() }
             return
         }
-        let result = try SidecarStore.open(
-            bookPath: opened.url.path,
-            bookData: opened.data,
-            title: opened.url.deletingPathExtension().lastPathComponent,
-            index: &index,
-            applicationSupport: support,
-            fs: fs
-        )
-        try index.save(to: env.paths.indexFile, fs: fs)
-        AppMetrics.shared.beginOpen(
-            document: opened.url.path,
-            fingerprint: fingerprint,
-            kind: opened.kind.rawValue,
-            cacheExists: hasBookTextCache,
-            startNs: openStartNs
-        )
+        let result = try LibraryIndexRepository.shared.mutate { index, fs in
+            try SidecarStore.open(
+                bookPath: opened.url.path,
+                bookData: opened.data,
+                title: opened.url.deletingPathExtension().lastPathComponent,
+                index: &index,
+                applicationSupport: support,
+                fs: fs
+            )
+        }
         let session = ReaderSession(bookURL: opened.url, bookData: opened.data, fingerprint: fingerprint, open: result)
-        sessionCreated = true
         if let pending = MarkOpenQueue.take(path: opened.url.path) {
             session.pendingMarkReveal = pending
             if let page = pending.page {
@@ -182,8 +198,20 @@ final class ReaderDocument: NSDocument {
         }
     }
 
+    func registerWithSyncIfNeeded() {
+        guard !registeredWithSync, let session else { return }
+        registeredWithSync = true
+        if AppEnvironment.current.sync != .disabled {
+            Task { @MainActor in
+                SyncController.shared.register(session)
+                SyncController.shared.applyOpeningPosition(to: session)
+            }
+        }
+    }
+
     override func makeWindowControllers() {
-        if Self.openingIntoPane { return }
+        registerWithSyncIfNeeded()
+        if Self.consumePendingPaneOpen(for: fileURL ?? session?.bookURL) { return }
         guard let session else { return }
         session.undoManager = undoManager
         let controller = ReaderWindowController(session: session)
@@ -191,12 +219,6 @@ final class ReaderDocument: NSDocument {
         session.undoManager = undoManager
         controller.attachHostDocument()
         refreshSubtitle()
-        if AppEnvironment.current.sync != .disabled {
-            Task { @MainActor in
-                SyncController.shared.register(session)
-                SyncController.shared.applyOpeningPosition(to: session)
-            }
-        }
     }
 
     override func close() {
@@ -209,31 +231,7 @@ final class ReaderDocument: NSDocument {
         session?.markClosed()
     }
 
-    static func openMark(path: String, position: ReadingPosition) {
-        MarkOpenQueue.store(path: path, position: position)
-        NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { document, _, _ in
-            (document as? ReaderDocument)?.revealMark(position)
-        }
-    }
-
-    func revealMark(_ position: ReadingPosition) {
-        session?.pendingMarkReveal = position
-        if let page = position.page {
-            session?.page = max(page, 1)
-            session?.package.state.page = session?.page ?? 1
-        }
-        if let scroll = position.scrollY {
-            session?.package.state.scrollY = scroll
-        }
-        if let controller = windowControllers.first as? ReaderWindowController {
-            controller.reveal(position)
-        }
-    }
-
     override func save(_ sender: Any?) {
-        if let docPath = session?.bookURL.path {
-            AppMetrics.shared.begin(.save, key: docPath, document: docPath)
-        }
         // Avoid NSDocument's performActivityWithSynchronousWaiting path.
         // If an earlier activity is stuck (historically a modal "Save to Vault"
         // alert during windowDidBecomeKey), that wait freezes the main thread
@@ -392,8 +390,7 @@ final class ReaderDocument: NSDocument {
                     return (sibling, try Data(contentsOf: sibling), .markdown)
                 }
             }
-            let env = AppEnvironment.current
-            let index = LibraryIndex.load(from: env.paths.indexFile, fs: env.fs)
+            let index = LibraryIndexRepository.shared.load()
             if let entry = index.documents.first(where: { $0.sidecarPath == url.path }),
                FileManager.default.fileExists(atPath: entry.bookPath) {
                 let book = URL(fileURLWithPath: entry.bookPath)

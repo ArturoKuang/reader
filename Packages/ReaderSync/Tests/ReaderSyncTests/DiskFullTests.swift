@@ -103,4 +103,139 @@ final class DiskFullTests: XCTestCase {
         XCTAssertEqual(engine.status().detail, "Books paused. Highlights and notes still sync.")
         XCTAssertEqual(engine.status().bookBadge, "Waiting for space")
     }
+
+    func testRetryWaitingUploadsReuploadsFromStoredFilePathWhenSpaceClears() async throws {
+        let bookBytes = Data("waiting-book-bytes-for-retry".utf8)
+        let sha = SHA256.hex(bookBytes)
+        let bookId = "sha256:\(sha)"
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("retry-waiting-\(UUID().uuidString).pdf")
+        try bookBytes.write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        var diskFull = true
+        var uploaded = false
+        let transport = MockTransport()
+        transport.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["ok": true, "serverId": "srv_retry", "serverVersion": "1.0.0", "protocol": 1, "seq": 0]) }
+            if path.hasSuffix("/v1/books") && method == "POST" {
+                return jsonResponse(200, ["status": "created", "bookId": bookId])
+            }
+            if path.contains("/v1/blobs/\(sha)") && method == "HEAD" {
+                return uploaded
+                    ? SyncHTTPResponse(status: 200, headers: ["Upload-Offset": "\(bookBytes.count)", "Upload-Complete": "true"], data: Data())
+                    : SyncHTTPResponse(status: 404, headers: ["Upload-Offset": "0"], data: Data())
+            }
+            if path.contains("/v1/blobs/\(sha)") && method == "PUT" {
+                if diskFull { return jsonResponse(507, ["error": ["code": "disk_full", "message": "full"]]) }
+                uploaded = true
+                return jsonResponse(200, ["ok": true, "sha256": sha])
+            }
+            if path.hasSuffix("/v1/changes") && method == "POST" {
+                let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+                let changes = body?["changes"] as? [[String: Any]] ?? []
+                let results: [[String: Any]] = changes.map { ["changeId": $0["changeId"] as? String ?? "", "status": "applied", "version": 1, "seq": 1] }
+                return jsonResponse(200, ["batchId": body?["batchId"] as? String ?? "b", "seq": 1, "results": results])
+            }
+            if path.hasSuffix("/v1/changes") && method == "GET" { return jsonResponse(200, ["changes": [], "cursor": 1, "hasMore": false, "serverId": "srv_retry"]) }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let (engine, credentials, dir) = try makeEngine(transport: transport)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try credentials.save(account: SyncKeychainAccount.credential, secret: "cred")
+        engine.http.credential = "cred"
+
+        let snapshot = BookSyncSnapshot(
+            fileURL: tempFile,
+            fileData: bookBytes,
+            format: "pdf",
+            title: "RetryBook",
+            docId: "doc_retry",
+            highlights: [],
+            notes: [],
+            words: [],
+            locator: .pdf(page: 1)
+        )
+        try await engine.sync(snapshot: snapshot)
+        XCTAssertTrue(engine.store.storageFull)
+        XCTAssertEqual(engine.store.waitingBookCount(), 1)
+        XCTAssertFalse(uploaded)
+
+        // Free space and invoke retryWaitingUploads() WITHOUT re-passing snapshot.
+        diskFull = false
+        try await engine.retryWaitingUploads()
+        XCTAssertTrue(uploaded, "retryWaitingUploads must upload waiting blob from stored file_path")
+        XCTAssertFalse(engine.store.storageFull)
+        XCTAssertEqual(engine.store.waitingBookCount(), 0)
+    }
+
+    func testRetryWaitingUploadsSkipsFileWhoseBytesChangedOnDisk() async throws {
+        let originalBytes = Data("original-book-bytes".utf8)
+        let sha = SHA256.hex(originalBytes)
+        let bookId = "sha256:\(sha)"
+        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("retry-mismatch-\(UUID().uuidString).pdf")
+        try originalBytes.write(to: tempFile)
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+
+        var diskFull = true
+        var uploadAttemptsAfterClear = 0
+        let transport = MockTransport()
+        transport.handler = { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            if path.hasSuffix("/v1/health") { return jsonResponse(200, ["ok": true, "serverId": "srv_mismatch", "serverVersion": "1.0.0", "protocol": 1, "seq": 0]) }
+            if path.hasSuffix("/v1/books") && method == "POST" {
+                return jsonResponse(200, ["status": "created", "bookId": bookId])
+            }
+            if path.contains("/v1/blobs/\(sha)") && method == "HEAD" {
+                return SyncHTTPResponse(status: 404, headers: ["Upload-Offset": "0"], data: Data())
+            }
+            if path.contains("/v1/blobs/\(sha)") && method == "PUT" {
+                if diskFull { return jsonResponse(507, ["error": ["code": "disk_full", "message": "full"]]) }
+                uploadAttemptsAfterClear += 1
+                return jsonResponse(200, ["ok": true, "sha256": sha])
+            }
+            if path.hasSuffix("/v1/changes") && method == "POST" {
+                let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+                let changes = body?["changes"] as? [[String: Any]] ?? []
+                let results: [[String: Any]] = changes.map { ["changeId": $0["changeId"] as? String ?? "", "status": "applied", "version": 1, "seq": 1] }
+                return jsonResponse(200, ["batchId": body?["batchId"] as? String ?? "b", "seq": 1, "results": results])
+            }
+            if path.hasSuffix("/v1/changes") && method == "GET" { return jsonResponse(200, ["changes": [], "cursor": 1, "hasMore": false, "serverId": "srv_mismatch"]) }
+            if path.hasSuffix("/v1/conflicts") { return jsonResponse(200, ["conflicts": []]) }
+            if path.hasSuffix("/v1/devices") { return jsonResponse(200, ["devices": []]) }
+            return jsonResponse(200, [:])
+        }
+
+        let (engine, credentials, dir) = try makeEngine(transport: transport)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try credentials.save(account: SyncKeychainAccount.credential, secret: "cred")
+        engine.http.credential = "cred"
+
+        let snapshot = BookSyncSnapshot(
+            fileURL: tempFile,
+            fileData: originalBytes,
+            format: "pdf",
+            title: "MismatchBook",
+            docId: "doc_mismatch",
+            highlights: [],
+            notes: [],
+            words: [],
+            locator: .pdf(page: 1)
+        )
+        try await engine.sync(snapshot: snapshot)
+        XCTAssertEqual(engine.store.waitingBookCount(), 1)
+
+        // Mutate the file on disk so its SHA-256 no longer matches the waiting book record.
+        try Data("tampered-different-bytes".utf8).write(to: tempFile)
+        diskFull = false
+        try await engine.retryWaitingUploads()
+
+        XCTAssertEqual(uploadAttemptsAfterClear, 0, "retryWaitingUploads must never upload bytes whose SHA-256 does not match the recorded book hash")
+        XCTAssertEqual(engine.store.waitingBookCount(), 1)
+    }
 }

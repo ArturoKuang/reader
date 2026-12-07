@@ -9,12 +9,6 @@ extension ReaderWindowController {
         toolbar.allowsUserCustomization = false
         toolbar.displayMode = .iconOnly
         window?.toolbar = toolbar
-        let indexes = toolbar.items.enumerated().compactMap { index, item in
-            item.itemIdentifier == .search || item.itemIdentifier == .findCount ? index : nil
-        }.reversed()
-        for index in indexes {
-            toolbar.removeItem(at: index)
-        }
         for item in toolbar.items where item.itemIdentifier == .toggleInspector {
             item.toolTip = "Toggle Inspector (⌘I)"
         }
@@ -89,22 +83,6 @@ extension ReaderWindowController {
             item.view = highlightControl()
             item.label = "Highlight"
             item.toolTip = "Highlight Selected Text (⌃⌘H)"
-            return item
-        case .search:
-            let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
-            item.searchField.placeholderString = "Find"
-            item.searchField.target = self
-            item.searchField.action = #selector(submitSearch(_:))
-            item.searchField.delegate = self
-            (item.searchField.cell as? NSActionCell)?.sendsActionOnEndEditing = false
-            searchItem = item
-            item.label = "Find"
-            item.toolTip = "Find in Book (⌘F)"
-            return item
-        case .findCount:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.view = findCountLabel
-            item.label = "Matches"
             return item
         case .syncStatus:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -394,8 +372,6 @@ extension ReaderWindowController {
 extension NSToolbarItem.Identifier {
     static let sidebarModes = NSToolbarItem.Identifier(AccessibilityID.toolbarSidebar)
     static let backForward = NSToolbarItem.Identifier(AccessibilityID.toolbarBackForward)
-    static let search = NSToolbarItem.Identifier("search")
-    static let findCount = NSToolbarItem.Identifier("findCount")
     static let highlight = NSToolbarItem.Identifier(AccessibilityID.toolbarHighlight)
     static let addNote = NSToolbarItem.Identifier("addNote")
     static let zoomIn = NSToolbarItem.Identifier(AccessibilityID.toolbarZoomIn)
