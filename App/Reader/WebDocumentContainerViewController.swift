@@ -150,7 +150,7 @@ final class WebDocumentContainerViewController: NSViewController {
         installWebView()
         session.watchAnnotations(self) { [weak self] in
             guard let self else { return }
-            self.webView?.evaluateJavaScript("window.readerPaint && window.readerPaint(\(self.highlightScript())); window.readerMarginNotes && window.readerMarginNotes(\(self.marginNoteScript()));") { [weak self] _, _ in
+            self.webView?.evaluateJavaScript("window.readerPaint && window.readerPaint(\(self.highlightScript())); window.readerMarginNotes && window.readerMarginNotes(\(self.marginNoteScript()), \(self.session.showMarginNotes ? "true" : "false"));") { [weak self] _, _ in
                 guard let self else { return }
                 ReaderSignals.emit(
                     ReaderSignals.annotationsPainted,
@@ -358,6 +358,7 @@ final class WebDocumentContainerViewController: NSViewController {
         document.body.style.color = '\(style.foreground)';
         document.body.style.textAlign = '\(style.align)';
         window.readerTTSSetTheme && window.readerTTSSetTheme(\(WebHTMLBuilder.javaScriptString(style.theme)));
+        window.readerLayoutMarginNotes && window.readerLayoutMarginNotes();
         """
     }
 

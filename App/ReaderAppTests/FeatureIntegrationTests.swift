@@ -624,4 +624,222 @@ final class FeatureIntegrationTests: XCTestCase {
         try staged.hashGuard.verify()
         AppTestHarness.closeDocument(doc, windowController: wc)
     }
+
+    // MARK: - Show Notes in Margin (PDF, EPUB, Markdown)
+
+    func testPDFShowNotesInMarginToggleAndScrollCleanup() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "pdf-margin-notes")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        let pdf = try XCTUnwrap(wc.pdfController)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+
+        let notePage = quote.page ?? 1
+        let selection = SelectionContext(
+            text: quote.quote,
+            page: notePage,
+            cfi: nil,
+            section: nil,
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: [],
+            ttsStart: nil
+        )
+        session.addNote(to: selection, body: "Margin note on page \(notePage) verifying card layout and scroll cleanup.", ai: false, provider: nil)
+        wc.reveal(ReadingPosition(page: notePage))
+
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            pdf.overlay.layoutSubtreeIfNeeded()
+            return pdf.overlay.visibleGlyphCount == 1 && pdf.overlay.visibleCardCount == 0
+        }, "Expected 1 glyph and 0 margin cards while Show Notes in Margin is off")
+
+        // Turn Show Notes in Margin ON.
+        wc.showMarginNotes(nil)
+        XCTAssertTrue(session.showMarginNotes)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            pdf.view.layoutSubtreeIfNeeded()
+            pdf.overlay.layoutSubtreeIfNeeded()
+            return pdf.overlay.visibleCardCount == 1 && pdf.overlay.visibleGlyphCount == 0
+        }, "Expected 1 margin card and 0 glyphs while Show Notes in Margin is on")
+        XCTAssertLessThan(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX - 100, "Expected dedicated PDF margin gutter")
+
+        // Scroll away to a distant page with no notes; stale cards and glyphs must be removed.
+        let distantPage = notePage >= 5 ? 1 : min(session.pageCount, notePage + 5)
+        wc.reveal(ReadingPosition(page: distantPage))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            pdf.overlay.layoutSubtreeIfNeeded()
+            return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 0
+        }, "Expected stale PDF margin cards and glyphs to disappear when scrolling away")
+
+        // Return to the annotated page; card reappears.
+        wc.reveal(ReadingPosition(page: notePage))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            pdf.overlay.layoutSubtreeIfNeeded()
+            return pdf.overlay.visibleCardCount == 1
+        }, "Expected margin card to reappear when returning to annotated page")
+
+        // Turn Show Notes in Margin OFF; card disappears, glyph returns, gutter closes.
+        wc.showMarginNotes(nil)
+        XCTAssertFalse(session.showMarginNotes)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            pdf.view.layoutSubtreeIfNeeded()
+            pdf.overlay.layoutSubtreeIfNeeded()
+            return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 1
+        }, "Expected margin card to clear and glyph to return when toggled off")
+        XCTAssertEqual(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX, accuracy: 2.0)
+
+        try staged.hashGuard.verify()
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+
+    func testWebShowNotesInMarginEPUBAndMarkdown() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+
+        // 1. EPUB
+        let epubBook = try XCTUnwrap(manifest.book(id: "epub-v3-nav"))
+        let epubQuote = try XCTUnwrap(epubBook.expect.quotes?.first)
+        let stagedEPUB = try AppTestHarness.stageBook(epubBook, mode: .sidecar, paths: paths, caseName: "epub-margin-notes")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            stagedEPUB.cleanup()
+        }
+
+        let epubSeq = AppEnvironment.current.signals.latestSeq
+        let (epubDoc, epubWC) = try AppTestHarness.openDocument(at: stagedEPUB.openURL, timeout: 20)
+        let epubSession = try XCTUnwrap(epubDoc.session)
+        let epubWeb = try XCTUnwrap(epubWC.webController)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: epubSeq, documentPath: stagedEPUB.bookFileURL.path, timeout: 20))
+
+        let epubNoteBody = "EPUB margin card body 7742"
+        epubSession.addNote(
+            to: SelectionContext(
+                text: epubQuote.quote,
+                page: nil,
+                cfi: nil,
+                section: nil,
+                prefix: epubQuote.prefix,
+                suffix: epubQuote.suffix,
+                sentence: epubQuote.sentence,
+                rects: [],
+                ttsStart: nil
+            ),
+            body: epubNoteBody,
+            ai: false,
+            provider: nil
+        )
+
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-glyph').length") == 1
+                && Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 0
+        }, "Expected 1 glyph and 0 margin cards in EPUB when off")
+
+        epubWC.showMarginNotes(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1
+        }, "Expected 1 margin card in EPUB when Show Notes in Margin is toggled on")
+
+        // Margin cards live outside document.body so body text, Find, and TTS stay untouched.
+        let epubBodyHasNote = Self.evalBool(epubWeb.webView, "(document.body ? document.body.innerText : '').includes('\(epubNoteBody)')")
+        XCTAssertEqual(epubBodyHasNote, false, "Margin note card text must stay outside document.body")
+
+        epubWC.showMarginNotes(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 0
+        }, "Expected 0 margin cards in EPUB when toggled off")
+
+        try stagedEPUB.hashGuard.verify()
+        AppTestHarness.closeDocument(epubDoc, windowController: epubWC)
+
+        // 2. Markdown (including live reload preservation)
+        let mdBook = try XCTUnwrap(manifest.book(id: "markdown-journal"))
+        let mdQuote = try XCTUnwrap(mdBook.expect.quotes?.first)
+        let stagedMD = try AppTestHarness.stageBook(mdBook, mode: .sidecar, paths: paths, caseName: "md-margin-notes")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            stagedMD.cleanup()
+        }
+
+        let mdSeq = AppEnvironment.current.signals.latestSeq
+        let (mdDoc, mdWC) = try AppTestHarness.openDocument(at: stagedMD.openURL, timeout: 20)
+        let mdSession = try XCTUnwrap(mdDoc.session)
+        let mdWeb = try XCTUnwrap(mdWC.webController)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: mdSeq, documentPath: stagedMD.bookFileURL.path, timeout: 20))
+
+        let mdNoteBody = "Markdown margin card body 9183"
+        mdSession.addNote(
+            to: SelectionContext(
+                text: mdQuote.quote,
+                page: nil,
+                cfi: nil,
+                section: nil,
+                prefix: mdQuote.prefix,
+                suffix: mdQuote.suffix,
+                sentence: mdQuote.sentence,
+                rects: [],
+                ttsStart: nil
+            ),
+            body: mdNoteBody,
+            ai: false,
+            provider: nil
+        )
+        mdWC.showMarginNotes(nil)
+
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(mdWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1
+        }, "Expected 1 margin card in Markdown when Show Notes in Margin is on")
+
+        // Live reload must preserve the active margin card.
+        mdWeb.reloadMarkdown(mdSession.bookData)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(mdWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1
+        }, "Expected Markdown margin card to survive live reload")
+
+        mdWC.showMarginNotes(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            Self.evalInt(mdWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 0
+        }, "Expected 0 margin cards in Markdown when toggled off")
+
+        try stagedMD.hashGuard.verify()
+        AppTestHarness.closeDocument(mdDoc, windowController: mdWC)
+    }
+
+    private static func evalInt(_ webView: WKWebView?, _ script: String) -> Int? {
+        guard let webView else { return nil }
+        var done = false
+        var value: Int?
+        webView.evaluateJavaScript(script) { result, _ in
+            value = (result as? NSNumber)?.intValue
+            done = true
+        }
+        let deadline = Date().addingTimeInterval(2.0)
+        while !done && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        return value
+    }
+
+    private static func evalBool(_ webView: WKWebView?, _ script: String) -> Bool? {
+        guard let webView else { return nil }
+        var done = false
+        var value: Bool?
+        webView.evaluateJavaScript(script) { result, _ in
+            value = result as? Bool
+            done = true
+        }
+        let deadline = Date().addingTimeInterval(2.0)
+        while !done && Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        return value
+    }
 }

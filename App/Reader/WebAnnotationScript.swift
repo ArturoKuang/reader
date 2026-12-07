@@ -8,7 +8,7 @@ enum WebAnnotationScript {
     static let source = #"""
     (function () {
       // Text Reader injects into the article; never part of a quote.
-      const SKIP = "script, style, noscript, template, .reader-glyph, .reader-note-pill, .reader-copy, [data-tts-exclude=\"true\"]";
+      const SKIP = "script, style, noscript, template, .reader-glyph, .reader-note-pill, .reader-margin-note, #reader-margin-layer, .reader-copy, [data-tts-exclude=\"true\"]";
       const BLOCKS = new Set(["address", "article", "aside", "blockquote", "body", "caption", "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"]);
       // A span around the formatting whitespace inside these would be a stray child.
       const CONTAINERS = "article, blockquote, body, details, div, dl, ol, section, table, tbody, tfoot, thead, tr, ul";
@@ -180,16 +180,188 @@ enum WebAnnotationScript {
 
       const NOTE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5h8a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H5.6L3 10.8V9H2a1 1 0 0 1-1-1V2.5a1 1 0 0 1 1-1z"/></svg>';
 
+      let lastMarginNotes = [];
+      let showMarginCards = false;
+      let marginLayoutRaf = 0;
+      let marginResizeObserver = null;
+      let marginResizeInstalled = false;
+
+      function scheduleMarginLayout() {
+        if (!showMarginCards || marginLayoutRaf) return;
+        marginLayoutRaf = requestAnimationFrame(() => {
+          marginLayoutRaf = 0;
+          layoutMarginCards();
+        });
+      }
+
+      function detachMarginObservers() {
+        if (marginLayoutRaf) { cancelAnimationFrame(marginLayoutRaf); marginLayoutRaf = 0; }
+        if (marginResizeObserver) { marginResizeObserver.disconnect(); marginResizeObserver = null; }
+        if (marginResizeInstalled) {
+          window.removeEventListener("resize", scheduleMarginLayout);
+          marginResizeInstalled = false;
+        }
+      }
+
+      function ensureMarginObservers() {
+        if (!marginResizeObserver && typeof ResizeObserver !== "undefined" && document.body) {
+          marginResizeObserver = new ResizeObserver(scheduleMarginLayout);
+          marginResizeObserver.observe(document.body);
+        }
+        if (!marginResizeInstalled) {
+          window.addEventListener("resize", scheduleMarginLayout);
+          marginResizeInstalled = true;
+        }
+      }
+
+      function clearMarginLayer() {
+        const existing = document.getElementById("reader-margin-layer");
+        if (existing) existing.remove();
+        const root = document.documentElement;
+        root.classList.remove("reader-margin-notes-on", "reader-margin-notes-shift");
+        root.style.removeProperty("--reader-mn-left");
+        root.style.removeProperty("--reader-mn-right");
+        root.style.removeProperty("--reader-mn-maxw");
+        root.style.removeProperty("--reader-mn-pad-l");
+        root.style.removeProperty("--reader-mn-pad-r");
+        root.style.removeProperty("--reader-mn-fg");
+      }
+
+      function anchorRectForNote(id) {
+        const key = CSS.escape(id);
+        const spans = [...document.querySelectorAll("span[data-annotation-id=\"" + key + "\"]")];
+        for (const el of spans) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) return rect;
+        }
+        const glyph = document.querySelector(".reader-glyph[data-id=\"" + key + "\"]");
+        if (glyph) {
+          const rect = glyph.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) return rect;
+        }
+        return null;
+      }
+
+      function layoutMarginCards() {
+        if (!showMarginCards) {
+          detachMarginObservers();
+          clearMarginLayer();
+          return;
+        }
+        ensureMarginObservers();
+        const root = document.documentElement;
+        const body = document.body;
+        if (!body) return;
+        const vw = root.clientWidth || window.innerWidth || 0;
+        if (vw < 480) {
+          clearMarginLayer();
+          return;
+        }
+        root.classList.add("reader-margin-notes-on");
+        const article = document.getElementById("reader-md-article");
+        const isMarkdown = !!article;
+        const isTwoCol = isMarkdown
+          ? getComputedStyle(article).columnCount === "2"
+          : getComputedStyle(body).columnCount === "2";
+        const desiredCol = isMarkdown ? (isTwoCol ? 1400 : 720) : (isTwoCol ? 920 : 680);
+        const laneW = Math.min(230, Math.max(168, Math.floor(vw * 0.25)));
+        const gap = 18;
+        const edgePad = 14;
+        const reserve = laneW + gap + edgePad;
+
+        const bodyStyle = getComputedStyle(body);
+        const naturalPadX = isMarkdown ? (parseFloat(bodyStyle.getPropertyValue("--page-margin")) || 48) : 0;
+        const naturalContentW = Math.min(desiredCol, Math.max(240, vw - naturalPadX * 2));
+        const naturalRightEdge = vw / 2 + naturalContentW / 2;
+        const naturalRightSpace = vw - naturalRightEdge;
+
+        if (naturalRightSpace >= reserve) {
+          root.classList.remove("reader-margin-notes-shift");
+        } else {
+          const totalPair = desiredCol + reserve;
+          const leftInset = Math.max(24, Math.floor((vw - totalPair) / 2));
+          const colMax = Math.max(240, Math.min(desiredCol, vw - leftInset - reserve));
+          if (isMarkdown) {
+            root.style.setProperty("--reader-mn-left", Math.max(0, leftInset - 24) + "px");
+            root.style.setProperty("--reader-mn-right", reserve + "px");
+            root.style.setProperty("--reader-mn-maxw", (colMax + 36) + "px");
+            root.style.setProperty("--reader-mn-pad-l", "24px");
+            root.style.setProperty("--reader-mn-pad-r", "12px");
+          } else {
+            root.style.setProperty("--reader-mn-left", leftInset + "px");
+            root.style.setProperty("--reader-mn-right", reserve + "px");
+            root.style.setProperty("--reader-mn-maxw", colMax + "px");
+            root.style.setProperty("--reader-mn-pad-l", "0px");
+            root.style.setProperty("--reader-mn-pad-r", "0px");
+          }
+          root.classList.add("reader-margin-notes-shift");
+        }
+
+        const contentEl = article || body;
+        const contentRight = contentEl.getBoundingClientRect().right;
+        const cardLeft = Math.round(contentRight + gap);
+        const cardWidth = Math.min(laneW, Math.floor(vw - cardLeft - edgePad));
+        let layer = document.getElementById("reader-margin-layer");
+        if (cardWidth < 130) {
+          if (layer) layer.remove();
+          return;
+        }
+        if (!layer) {
+          layer = document.createElement("div");
+          layer.id = "reader-margin-layer";
+          layer.dataset.ttsExclude = "true";
+          layer.setAttribute("aria-label", "Margin notes");
+          root.appendChild(layer);
+        }
+        layer.innerHTML = "";
+        root.style.setProperty("--reader-mn-fg", getComputedStyle(body).color);
+
+        const items = [];
+        lastMarginNotes.forEach((note, order) => {
+          const text = String(note.body || "").trim();
+          if (!text) return;
+          const rect = anchorRectForNote(note.id);
+          if (!rect) return;
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "reader-margin-note";
+          card.dataset.id = note.id;
+          card.dataset.ttsExclude = "true";
+          card.setAttribute("aria-label", text);
+          card.title = text;
+          card.style.setProperty("--hl-color", note.color || "#888");
+          card.style.left = cardLeft + "px";
+          card.style.width = cardWidth + "px";
+          card.textContent = text;
+          layer.appendChild(card);
+          items.push({ el: card, desiredTop: rect.top + window.scrollY, order });
+        });
+
+        items.sort((a, b) => a.desiredTop - b.desiredTop || a.order - b.order);
+        let nextTop = 8;
+        for (const entry of items) {
+          const top = Math.max(entry.desiredTop, nextTop);
+          entry.el.style.top = Math.round(top) + "px";
+          nextTop = top + entry.el.offsetHeight + 6;
+        }
+      }
+
+      window.readerLayoutMarginNotes = layoutMarginCards;
+
       // A compact pill right after the last painted span of the note's highlight, so it reads as
-      // part of the passage. A note without a painted highlight falls back to its first occurrence.
-      window.readerMarginNotes = function (notes) {
+      // part of the passage. A note without a painted highlight falls back to its ranked occurrence.
+      // When `showCards` is true, editorial margin cards are also rendered beside the reading column.
+      window.readerMarginNotes = function (notes, showCards) {
+        lastMarginNotes = notes || [];
+        if (typeof showCards === "boolean") showMarginCards = showCards;
         document.querySelectorAll(".reader-glyph").forEach(node => node.remove());
         const index = pageIndex();
-        (notes || []).forEach(note => {
+        lastMarginNotes.forEach(note => {
           const spans = document.querySelectorAll("span[data-annotation-id=\"" + CSS.escape(note.id) + "\"]");
           let anchor = spans[spans.length - 1];
           if (!anchor) {
-            const found = occurrences(index, note.quote).next().value;
+            const ranked = rankedOccurrences(index, note);
+            const found = ranked.length ? ranked[0].slices : null;
             if (!found) return;
             anchor = index.nodes[found[found.length - 1].node];
           }
@@ -204,6 +376,7 @@ enum WebAnnotationScript {
           mark.title = (note.body || "").split("\n")[0];
           anchor.after(mark);
         });
+        layoutMarginCards();
         if (window.readerTTSInvalidate) window.readerTTSInvalidate();
       };
 
@@ -351,7 +524,7 @@ enum WebAnnotationScript {
     (function () {
       if (window.__readerTTSPointerInstalled) return;
       window.__readerTTSPointerInstalled = true;
-      const CONTROLS = "a, button, input, textarea, select, summary, .reader-glyph, .reader-note-pill, .reader-copy, .reader-copy-btn";
+      const CONTROLS = "a, button, input, textarea, select, summary, .reader-glyph, .reader-note-pill, .reader-margin-note, .reader-copy, .reader-copy-btn";
       const SLOP = 6;
       let down = null, swallowClick = false;
       const release = () => { window.__readerTTSPointerDown = false; };
@@ -413,6 +586,37 @@ enum WebAnnotationScript {
     }
     .reader-glyph:hover { transform: scale(1.16); background: color-mix(in srgb, var(--hl-color, #888) 40%, transparent); }
     .reader-glyph svg { width: 9px; height: 9px; fill: currentColor; }
+    html.reader-margin-notes-on { position: relative; }
+    html.reader-margin-notes-shift body {
+      box-sizing: border-box !important;
+      margin-left: var(--reader-mn-left, 24px) !important;
+      margin-right: var(--reader-mn-right, 220px) !important;
+      max-width: var(--reader-mn-maxw, 680px) !important;
+      padding-left: var(--reader-mn-pad-l, 0px) !important;
+      padding-right: var(--reader-mn-pad-r, 0px) !important;
+    }
+    #reader-margin-layer {
+      position: absolute; top: 0; left: 0; width: 0; height: 0;
+      pointer-events: none; z-index: 50;
+    }
+    .reader-margin-note {
+      position: absolute; pointer-events: auto; box-sizing: border-box;
+      margin: 0; padding: 6px 8px 6px 10px; text-align: left;
+      font: 11.5px/1.38 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      color: var(--reader-mn-fg, inherit);
+      background: color-mix(in srgb, var(--hl-color, #888) 14%, transparent);
+      border: 1px solid color-mix(in srgb, var(--hl-color, #888) 32%, transparent);
+      border-left: 3px solid var(--hl-color, #888);
+      border-radius: 6px; cursor: pointer;
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
+      overflow: hidden; word-break: break-word; white-space: pre-wrap;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .reader-margin-note:hover {
+      background: color-mix(in srgb, var(--hl-color, #888) 24%, transparent);
+      border-color: color-mix(in srgb, var(--hl-color, #888) 52%, transparent);
+      border-left-color: var(--hl-color, #888);
+    }
     """#
 }
 
@@ -422,7 +626,18 @@ extension WebDocumentContainerViewController {
         json(session.annotations.filter(\.hasNote).map { item -> [String: Any] in
             let rgb = HighlightPalette.rgb(item.color)
             let color = String(format: "#%02X%02X%02X", Int((rgb?.r ?? 0) * 255), Int((rgb?.g ?? 0) * 255), Int((rgb?.b ?? 0) * 255))
-            return ["id": item.id, "quote": item.quote, "body": item.body, "color": color]
+            let prefix = item.highlight?.prefix ?? item.note?.prefix ?? ""
+            let suffix = item.highlight?.suffix ?? item.note?.suffix ?? ""
+            var object: [String: Any] = [
+                "id": item.id, "quote": item.quote, "body": item.body, "color": color,
+                "prefix": prefix, "suffix": suffix,
+            ]
+            if let cfi = item.cfi, let parsed = EPUBCFI(value: cfi), let spine = parsed.spineIndex {
+                object["spine"] = spine
+            } else if let cfi = item.cfi, let parsed = MarkdownAnchor(value: cfi) {
+                object["spine"] = parsed.sectionIndex
+            }
+            return object
         })
     }
 

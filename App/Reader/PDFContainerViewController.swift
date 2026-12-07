@@ -18,6 +18,8 @@ final class PDFContainerViewController: NSViewController {
     private let titleStrip = PaneTitleStrip()
     private var findBar: NSSearchField { titleStrip.findField }
     private var stripTop: NSLayoutConstraint?
+    private var pdfTrailing: NSLayoutConstraint?
+    var lastMarginNotesEnabled = false
     let ttsOverlay = PDFTTSOverlay()
     var onManualScrollDuringTTS: (() -> Void)?
     /// The player is open, so scrolls the user makes detach follow-text.
@@ -61,7 +63,10 @@ final class PDFContainerViewController: NSViewController {
     required init?(coder: NSCoder) { nil }
 
     override func loadView() {
-        view = NSView()
+        let container = MarginContainerView()
+        container.scrollTarget = pdfView
+        view = container
+        lastMarginNotesEnabled = session.showMarginNotes
         pdfView.translatesAutoresizingMaskIntoConstraints = false
         pdfView.autoScales = false
         pdfView.displayDirection = .vertical
@@ -97,20 +102,22 @@ final class PDFContainerViewController: NSViewController {
         view.addSubview(titleStrip)
         let stripConstraint = titleStrip.topAnchor.constraint(equalTo: view.topAnchor)
         stripTop = stripConstraint
+        let trailingConstraint = pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        pdfTrailing = trailingConstraint
         NSLayoutConstraint.activate([
             titleStrip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             titleStrip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             stripConstraint,
             pdfView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            pdfView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            trailingConstraint,
             pdfView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             pdfView.topAnchor.constraint(equalTo: titleStrip.bottomAnchor),
             ttsOverlay.leadingAnchor.constraint(equalTo: pdfView.leadingAnchor),
             ttsOverlay.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor),
             ttsOverlay.topAnchor.constraint(equalTo: pdfView.topAnchor),
             ttsOverlay.bottomAnchor.constraint(equalTo: pdfView.bottomAnchor),
-            overlay.leadingAnchor.constraint(equalTo: pdfView.leadingAnchor),
-            overlay.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor),
+            overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             overlay.topAnchor.constraint(equalTo: pdfView.topAnchor),
             overlay.bottomAnchor.constraint(equalTo: pdfView.bottomAnchor),
         ])
@@ -189,9 +196,32 @@ final class PDFContainerViewController: NSViewController {
         // A resize re-flows the clip view; that is not the user scrolling.
         if ttsSessionActive { beginTTSProgrammaticScroll(0.3) }
         placePDFBelowToolbar()
+        updateMarginGutter()
         applyFittingScale()
         ttsOverlay.needsDisplay = true
+        overlay.needsLayout = true
         scheduleFirstDrawnCheckIfNeeded()
+    }
+
+    /// Reserves a right margin lane beside `pdfView` when "Show Notes in Margin" is on so
+    /// margin cards stay readable in fit-page, fit-width, zoomed, and two-page layouts.
+    func updateMarginGutter(refit: Bool = false) {
+        let gutter = MarginLayout.pdfGutterWidth(containerWidth: Double(view.bounds.width), showMarginNotes: session.showMarginNotes)
+        let target = -CGFloat(gutter)
+        let changed = pdfTrailing.map { abs($0.constant - target) > 0.5 } ?? false
+        if changed {
+            pdfTrailing?.constant = target
+        }
+        lastMarginNotesEnabled = session.showMarginNotes
+        if changed, refit {
+            view.layoutSubtreeIfNeeded()
+            let mode = publishesPosition ? session.fitMode : (lockedFit ?? session.fitMode)
+            if mode == .fitPage || mode == .fitWidth {
+                lastFitSize = .zero
+                applyFittingScale(force: true)
+            }
+        }
+        overlay.needsLayout = true
     }
 
     /// The PDF scroll view fills the full-height pane, which runs under the toolbar.
@@ -225,6 +255,8 @@ final class PDFContainerViewController: NSViewController {
         lastFitSize = .zero
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            self.updateMarginGutter()
+            self.view.layoutSubtreeIfNeeded()
             self.applyFittingScale(force: true)
             self.restorePositionOnce()
             if let stickJump = self.stickJump {
@@ -232,6 +264,7 @@ final class PDFContainerViewController: NSViewController {
             }
             self.stickJump = nil
             self.didFinishOpeningLayout = true
+            self.overlay.needsLayout = true
         }
         observesScrolling = true
         observeScrollClip()
@@ -259,6 +292,7 @@ final class PDFContainerViewController: NSViewController {
 
     @objc private func visiblePagesChanged() {
         ttsOverlay.needsDisplay = true
+        overlay.needsLayout = true
     }
 
     /// Fit modes track the view size, the way Preview's Zoom to Fit does.
@@ -364,10 +398,12 @@ final class PDFContainerViewController: NSViewController {
         case (false, true): pdfView.displayMode = .twoUp
         }
         ttsOverlay.needsDisplay = true
+        overlay.needsLayout = true
         // The new layout exists only after this pass.
         DispatchQueue.main.async { [weak self] in
             self?.observeScrollClip()
             self?.ttsOverlay.needsDisplay = true
+            self?.overlay.needsLayout = true
         }
     }
 
@@ -603,10 +639,10 @@ final class PDFContainerViewController: NSViewController {
 
     @objc private func scaleChanged() {
         ttsOverlay.needsDisplay = true
+        overlay.needsLayout = true
         if ttsSessionActive { beginTTSProgrammaticScroll(0.4) }
         guard !suppressScaleSave else { return }
         guard pdfView.bounds.width > 160, pdfView.bounds.height > 160 else { return }
-        overlay.needsLayout = true
         let scale = pdfView.scaleFactor
         guard scale.isFinite, scale > 0.05 else { return }
         if pdfView.autoScales {

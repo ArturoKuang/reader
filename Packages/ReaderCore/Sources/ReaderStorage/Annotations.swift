@@ -591,23 +591,94 @@ public enum AnnotationExport {
     }
 }
 
+public struct MarginSlot: Equatable, Sendable {
+    public var id: String
+    /// Desired top edge of the card in a y-up coordinate space.
+    public var topY: Double
+    public var height: Double
+
+    public init(id: String, topY: Double, height: Double) {
+        self.id = id
+        self.topY = topY
+        self.height = height
+    }
+}
+
+public struct PDFMarginColumn: Equatable, Sendable {
+    public var x: Double
+    public var width: Double
+
+    public init(x: Double, width: Double) {
+        self.x = x
+        self.width = width
+    }
+}
+
 public enum MarginLayout {
+    /// Minimum container width before reserving a dedicated PDF right margin gutter.
+    public static let minPDFGutterContainerWidth: Double = 500
+    /// Minimum reading width preserved for `PDFView` when reserving a margin gutter.
+    public static let minPDFReadingWidth: Double = 320
+    /// Minimum usable width for drawing margin cards in a PDF pane.
+    public static let minPDFCardWidth: Double = 140
+    /// Maximum comfortable editorial width for margin note cards.
+    public static let maxPDFCardWidth: Double = 224
+
     /// Sort by vertical position and push a card down when it would cover the one above.
     /// `y` is the bottom of the card in a y-up coordinate space. Higher cards stay put; the next card moves down.
     public static func stack(_ cards: [(id: String, y: Double)], height: Double, gap: Double = 4) -> [(id: String, y: Double)] {
-        let sorted = cards.sorted { lhs, rhs in
-            if lhs.y == rhs.y { return lhs.id < rhs.id }
-            return lhs.y > rhs.y
+        stackVariable(
+            cards.map { MarginSlot(id: $0.id, topY: $0.y + height, height: height) },
+            gap: gap
+        )
+    }
+
+    /// Stack variable-height cards in a y-up coordinate space without overlap.
+    /// Returns each card's bottom `y` coordinate in descending visual order.
+    public static func stackVariable(_ slots: [MarginSlot], gap: Double = 6) -> [(id: String, y: Double)] {
+        let sorted = slots.sorted { lhs, rhs in
+            if lhs.topY == rhs.topY { return lhs.id < rhs.id }
+            return lhs.topY > rhs.topY
         }
         var placed: [(id: String, y: Double)] = []
+        placed.reserveCapacity(sorted.count)
         var nextTop = Double.greatestFiniteMagnitude
-        for card in sorted {
-            let top = min(card.y + height, nextTop)
-            let y = top - height
-            placed.append((card.id, y))
+        for slot in sorted {
+            let clampedHeight = max(slot.height, 0)
+            let top = min(slot.topY, nextTop)
+            let y = top - clampedHeight
+            placed.append((slot.id, y))
             nextTop = y - gap
         }
         return placed
+    }
+
+    /// Width to reserve to the right of `PDFView` when "Show Notes in Margin" is on.
+    /// Returns `0` when off or when the pane is too narrow to keep a readable PDF beside the gutter.
+    public static func pdfGutterWidth(containerWidth: Double, showMarginNotes: Bool) -> Double {
+        guard showMarginNotes, containerWidth >= minPDFGutterContainerWidth else { return 0 }
+        let proportional = floor(containerWidth * 0.26)
+        let maxAllowed = max(0, containerWidth - minPDFReadingWidth)
+        let target = min(240, max(180, proportional))
+        return min(target, maxAllowed)
+    }
+
+    /// Horizontal placement for PDF margin cards in container coordinates, or `nil` when too narrow.
+    /// Anchors beside `rightmostPageMaxX` (clamped to `pdfTrailingX` so zoomed PDFs are never covered).
+    public static func pdfCardColumn(
+        containerWidth: Double,
+        pdfTrailingX: Double,
+        rightmostPageMaxX: Double,
+        showMarginNotes: Bool
+    ) -> PDFMarginColumn? {
+        guard showMarginNotes else { return nil }
+        let leadingGap = 12.0
+        let trailingGap = 8.0
+        let pageEdge = min(rightmostPageMaxX, pdfTrailingX)
+        let available = containerWidth - pageEdge - leadingGap - trailingGap
+        guard available >= minPDFCardWidth else { return nil }
+        let width = min(available, maxPDFCardWidth)
+        return PDFMarginColumn(x: pageEdge + leadingGap, width: width)
     }
 }
 

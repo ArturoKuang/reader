@@ -277,8 +277,9 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         guard hasLoadedDocument else { return }
         guard spineLoaded, let model = session.markdown else { return loadDocument() }
         let article = MarkdownHTMLRenderer.renderArticleHTML(model, options: markdownOptions(), fs: AppEnvironment.current.fs)
-        call("window.readerReplaceArticle(article, JSON.parse(highlights), JSON.parse(notes))", [
+        call("window.readerReplaceArticle(article, JSON.parse(highlights), JSON.parse(notes), showMarginNotes)", [
             "article": article, "highlights": highlightScript(), "notes": marginNoteScript(),
+            "showMarginNotes": session.showMarginNotes,
         ])
     }
 
@@ -326,6 +327,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         WebDocumentScript.source(
             highlightsJSON: highlightScript(),
             marginNotesJSON: marginNoteScript(),
+            showMarginNotes: session.showMarginNotes,
             theme: session.package.state.epubTheme,
             computedVisibility: pageLayout == .wholeDocument
         )

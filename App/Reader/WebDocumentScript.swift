@@ -7,6 +7,7 @@ enum WebDocumentScript {
     static func source(
         highlightsJSON: String,
         marginNotesJSON: String,
+        showMarginNotes: Bool,
         theme: String,
         computedVisibility: Bool
     ) -> String {
@@ -80,6 +81,7 @@ enum WebDocumentScript {
           if (style.textContent !== nextCSS) style.textContent = nextCSS;
           // Diagrams take their colors and type size from the variables just set.
           window.readerMermaidRender();
+          if (window.readerLayoutMarginNotes) window.readerLayoutMarginNotes();
         };
         window.readerAddCopyButtons = function() {
           document.querySelectorAll("#reader-md-article pre").forEach(pre => {
@@ -92,7 +94,7 @@ enum WebDocumentScript {
           });
         };
         window.readerAddCopyButtons();
-        window.readerReplaceArticle = function(html, highlights, notes) {
+        window.readerReplaceArticle = function(html, highlights, notes, showMarginNotes) {
           const x = window.scrollX, y = window.scrollY;
           if (window.readerTTSReset) window.readerTTSReset();
           const article = document.getElementById("reader-md-article");
@@ -107,7 +109,7 @@ enum WebDocumentScript {
           article.style.minHeight = "";
           window.readerMermaidRender();
           window.readerPaint(highlights);
-          window.readerMarginNotes(notes);
+          window.readerMarginNotes(notes, showMarginNotes);
           window.scrollTo(x, y);
         };
         let scrollRaf = 0;
@@ -188,7 +190,7 @@ enum WebDocumentScript {
           return true;
         };
         window.readerPaint(\(highlightsJSON));
-        window.readerMarginNotes(\(marginNotesJSON));
+        window.readerMarginNotes(\(marginNotesJSON), \(showMarginNotes ? "true" : "false"));
         window.readerTTSSetTheme(\(themeLiteral));
         const reportContextHighlight = event => {
           const painted = event.target && event.target.closest && event.target.closest("span[data-annotation-id]");
@@ -199,7 +201,7 @@ enum WebDocumentScript {
         }, true);
         document.addEventListener("contextmenu", reportContextHighlight, true);
         document.addEventListener("click", event => {
-          const glyph = event.target.closest && event.target.closest(".reader-glyph");
+          const glyph = event.target.closest && event.target.closest(".reader-glyph, .reader-margin-note");
           if (glyph && glyph.dataset.id && window.webkit) {
             window.webkit.messageHandlers.reader.postMessage({kind: "note", id: glyph.dataset.id, option: !!event.altKey});
             return;
