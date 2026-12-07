@@ -289,20 +289,49 @@ final class AnnotationTests: XCTestCase {
         // Normal pane with gutter (760pt total, 563pt PDF, page ends at 551pt).
         XCTAssertEqual(
             MarginLayout.pdfCardColumn(containerWidth: 760, pdfTrailingX: 563, rightmostPageMaxX: 551, showMarginNotes: true),
-            PDFMarginColumn(x: 563, width: 189)
+            PDFMarginColumn(x: 565, width: 185)
         )
         // Zoomed-in PDF whose page extends past pdfView.frame.maxX clamps to pdfTrailingX.
         XCTAssertEqual(
             MarginLayout.pdfCardColumn(containerWidth: 760, pdfTrailingX: 563, rightmostPageMaxX: 980, showMarginNotes: true),
-            PDFMarginColumn(x: 575, width: 177)
+            PDFMarginColumn(x: 577, width: 173)
         )
         // Wide monitor anchors cards right beside the centered page rather than the far edge.
         XCTAssertEqual(
             MarginLayout.pdfCardColumn(containerWidth: 1280, pdfTrailingX: 1040, rightmostPageMaxX: 820, showMarginNotes: true),
-            PDFMarginColumn(x: 832, width: MarginLayout.maxPDFCardWidth)
+            PDFMarginColumn(x: 834, width: MarginLayout.maxPDFCardWidth)
         )
         // Tiny pane with no margin falls back to nil (glyphs).
         XCTAssertNil(MarginLayout.pdfCardColumn(containerWidth: 420, pdfTrailingX: 420, rightmostPageMaxX: 408, showMarginNotes: true))
+
+        // Closed sum-type rail state & empty copy.
+        XCTAssertEqual(
+            MarginLayout.railState(showMarginNotes: false, hasRoom: true, visibleNoteCount: 2, bookNoteCount: 2, currentPage: 3),
+            .off
+        )
+        XCTAssertEqual(
+            MarginLayout.railState(showMarginNotes: true, hasRoom: false, visibleNoteCount: 2, bookNoteCount: 2, currentPage: 3),
+            .narrowFallback
+        )
+        let emptyBook = MarginLayout.railState(showMarginNotes: true, hasRoom: true, visibleNoteCount: 0, bookNoteCount: 0, currentPage: 1)
+        XCTAssertEqual(emptyBook, .emptyPage(bookNoteCount: 0, currentPage: 1))
+        XCTAssertEqual(emptyBook.emptyCopy?.title, "No notes yet")
+        let emptyPage = MarginLayout.railState(showMarginNotes: true, hasRoom: true, visibleNoteCount: 0, bookNoteCount: 4, currentPage: 7)
+        XCTAssertEqual(emptyPage, .emptyPage(bookNoteCount: 4, currentPage: 7))
+        XCTAssertEqual(emptyPage.emptyCopy?.title, "No notes on p. 7")
+        XCTAssertEqual(emptyPage.emptyCopy?.detail, "4 notes elsewhere in this book.")
+        XCTAssertEqual(
+            MarginLayout.railState(showMarginNotes: true, hasRoom: true, visibleNoteCount: 2, bookNoteCount: 4, currentPage: 3),
+            .populated(visibleNoteCount: 2)
+        )
+
+        // Displacement flag triggers when stacked card is pushed >= 18pt below its anchor.
+        let editorial = MarginLayout.stackEditorial([
+            MarginSlot(id: "top", topY: 400, height: 60),
+            MarginSlot(id: "pushed", topY: 390, height: 40),
+            MarginSlot(id: "free", topY: 200, height: 40),
+        ], gap: 10)
+        XCTAssertEqual(editorial.map(\.displaced), [false, true, false])
     }
 
     func testExportMatchesVaultCallout() {

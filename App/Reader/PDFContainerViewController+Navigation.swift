@@ -216,7 +216,10 @@ extension PDFContainerViewController {
         ttsOverlay.removeFromSuperview()
         overlay.pdfView = nil
         overlay.session = nil
+        overlay.railView = nil
         overlay.removeFromSuperview()
+        marginRail.pdfView = nil
+        marginRail.removeFromSuperview()
         pdfView.session = nil
         pdfView.onMouseUp = nil
         pdfView.highlightIDAt = nil
@@ -232,7 +235,6 @@ extension PDFContainerViewController {
         // Do not nil `pdfView.document` here: PDFKit schedules a delayed
         // `-[PDFAccessibilityNodeAnnotation _reinsertAnnotation]` perform that
         // dereferences the document if it is cleared before the view deallocates.
-        (view as? MarginContainerView)?.scrollTarget = nil
         pdfView.removeFromSuperview()
     }
 

@@ -604,6 +604,39 @@ public struct MarginSlot: Equatable, Sendable {
     }
 }
 
+public struct MarginPlacedSlot: Equatable, Sendable {
+    public var id: String
+    /// Bottom edge in a y-up coordinate space.
+    public var y: Double
+    /// True when stacking pushed this note down from its passage anchor by at least `displacementThreshold`.
+    public var displaced: Bool
+
+    public init(id: String, y: Double, displaced: Bool) {
+        self.id = id
+        self.y = y
+        self.displaced = displaced
+    }
+}
+
+/// Mutually exclusive UI states for the editorial margin rail.
+public enum MarginRailState: Equatable, Sendable {
+    case off
+    case narrowFallback
+    case emptyPage(bookNoteCount: Int, currentPage: Int?)
+    case populated(visibleNoteCount: Int)
+
+    /// Whisper-quiet editorial empty hint for `emptyPage`; nil in all other states.
+    public var emptyCopy: (title: String, detail: String?)? {
+        guard case let .emptyPage(bookNoteCount, currentPage) = self else { return nil }
+        if bookNoteCount == 0 {
+            return ("No notes yet", "Select text, then press ⇧⌘N.")
+        }
+        let noun = bookNoteCount == 1 ? "note" : "notes"
+        let heading = currentPage.map { "No notes on p. \($0)" } ?? "No notes in this section"
+        return (heading, "\(bookNoteCount) \(noun) elsewhere in this book.")
+    }
+}
+
 public struct PDFMarginColumn: Equatable, Sendable {
     public var x: Double
     public var width: Double
@@ -623,6 +656,24 @@ public enum MarginLayout {
     public static let minPDFCardWidth: Double = 140
     /// Maximum comfortable editorial width for margin note cards.
     public static let maxPDFCardWidth: Double = 224
+    /// Minimum vertical displacement (pt) before showing a passage quote cue on a stacked note.
+    public static let displacementThreshold: Double = 18
+
+    /// Computes the closed UI state of the margin rail.
+    public static func railState(
+        showMarginNotes: Bool,
+        hasRoom: Bool,
+        visibleNoteCount: Int,
+        bookNoteCount: Int,
+        currentPage: Int?
+    ) -> MarginRailState {
+        guard showMarginNotes else { return .off }
+        guard hasRoom else { return .narrowFallback }
+        if visibleNoteCount > 0 {
+            return .populated(visibleNoteCount: visibleNoteCount)
+        }
+        return .emptyPage(bookNoteCount: max(bookNoteCount, 0), currentPage: currentPage)
+    }
 
     /// Sort by vertical position and push a card down when it would cover the one above.
     /// `y` is the bottom of the card in a y-up coordinate space. Higher cards stay put; the next card moves down.
@@ -636,18 +687,24 @@ public enum MarginLayout {
     /// Stack variable-height cards in a y-up coordinate space without overlap.
     /// Returns each card's bottom `y` coordinate in descending visual order.
     public static func stackVariable(_ slots: [MarginSlot], gap: Double = 6) -> [(id: String, y: Double)] {
+        stackEditorial(slots, gap: gap).map { ($0.id, $0.y) }
+    }
+
+    /// Stack variable-height marginalia slots and flag entries displaced downward from their anchor.
+    public static func stackEditorial(_ slots: [MarginSlot], gap: Double = 10) -> [MarginPlacedSlot] {
         let sorted = slots.sorted { lhs, rhs in
             if lhs.topY == rhs.topY { return lhs.id < rhs.id }
             return lhs.topY > rhs.topY
         }
-        var placed: [(id: String, y: Double)] = []
+        var placed: [MarginPlacedSlot] = []
         placed.reserveCapacity(sorted.count)
         var nextTop = Double.greatestFiniteMagnitude
         for slot in sorted {
             let clampedHeight = max(slot.height, 0)
             let top = min(slot.topY, nextTop)
             let y = top - clampedHeight
-            placed.append((slot.id, y))
+            let displaced = (slot.topY - top) >= displacementThreshold
+            placed.append(MarginPlacedSlot(id: slot.id, y: y, displaced: displaced))
             nextTop = y - gap
         }
         return placed
@@ -672,8 +729,8 @@ public enum MarginLayout {
         showMarginNotes: Bool
     ) -> PDFMarginColumn? {
         guard showMarginNotes else { return nil }
-        let leadingGap = 12.0
-        let trailingGap = 8.0
+        let leadingGap = 14.0
+        let trailingGap = 10.0
         let pageEdge = min(rightmostPageMaxX, pdfTrailingX)
         let available = containerWidth - pageEdge - leadingGap - trailingGap
         guard available >= minPDFCardWidth else { return nil }
