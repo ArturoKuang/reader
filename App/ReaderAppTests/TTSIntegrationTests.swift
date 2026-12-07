@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import PDFKit
 import ReaderCore
@@ -729,5 +730,112 @@ private extension TTSIntegrationTests {
         XCTAssertEqual(key.position?.pageOrSection, expectedSection, "Seek must land in the clicked section", file: file, line: line)
         XCTAssertTrue(key.text.contains(clickText), "Seek word '\(key.text)' should be '\(clickText)'", file: file, line: line)
         XCTAssertEqual(try js("getSelection().isCollapsed", webView) as? Bool, true, file: file, line: line)
+    }
+
+    // MARK: - Audiobook Sync & Menus
+
+    @MainActor
+    func testAudiobookDiscoverySyncMenuAndFallbackToggle() throws {
+        let opened = try openCorpusBook(id: "pdf-text-10p", caseName: "tts-audiobook")
+        defer { opened.close() }
+        let wc = opened.wc
+
+        // 1. Without a sibling audiobook, Voice menu shows disabled Audiobook entry.
+        wc.tts.open(from: .viewport)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { wc.tts.state.isPresented })
+        XCTAssertFalse(wc.tts.state.isAudiobookAvailable)
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+        let menuWithout = wc.ttsPlayer.view.makeSpeedMenu()
+        let voiceSubWithout = try XCTUnwrap(menuWithout.item(withTitle: "Voice")?.submenu)
+        let unavailableItem = voiceSubWithout.items.first { $0.title.contains("Audiobook") && !$0.isSectionHeader }
+        XCTAssertNotNil(unavailableItem)
+        XCTAssertFalse(unavailableItem?.isEnabled ?? true)
+        wc.tts.stop()
+
+        // 2. Stage a valid 2-second M4A audiobook + matching .sync.json next to the open PDF.
+        let bookDir = opened.staged.openURL.deletingLastPathComponent()
+        let audioDir = bookDir.appendingPathComponent("audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        let audioURL = audioDir.appendingPathComponent("book.m4a")
+        try writeSilentM4A(to: audioURL, durationSec: 2.0)
+
+        let pageText = wc.pdfController?.pdfView.document?.page(at: 0)?.string ?? "Page one text"
+        let words = pageText.split(whereSeparator: \.isWhitespace).prefix(12).enumerated().map { idx, tok in
+            AudiobookTimedWord(
+                word: String(tok),
+                startSec: Double(idx) * 0.15,
+                endSec: Double(idx) * 0.15 + 0.12,
+                confidence: 0.97
+            )
+        }
+        let syncMap = AudiobookSyncMap(
+            audioFile: audioURL.lastPathComponent,
+            audioDurationSec: 2.0,
+            aligner: "ctc-forced-aligner",
+            words: words
+        )
+        try syncMap.save(to: audioDir.appendingPathComponent("book.sync.json").path)
+        try """
+        ---
+        type: audiobook
+        title: "Corpus Test Book"
+        narrator: "Test Narrator"
+        ---
+        """.write(to: bookDir.appendingPathComponent("audiobook.md"), atomically: true, encoding: .utf8)
+
+        // 3. Opening Read Aloud now auto-selects Audiobook mode and exposes checked Voice menu item.
+        wc.tts.open(from: .viewport)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { wc.tts.state.isPresented && wc.tts.state.isUsingAudiobook })
+        XCTAssertTrue(wc.tts.state.isAudiobookAvailable)
+        XCTAssertEqual(wc.tts.state.audiobookLabel, "Audiobook — Test Narrator")
+
+        let menuWith = wc.ttsPlayer.view.makeSpeedMenu()
+        let voiceSubWith = try XCTUnwrap(menuWith.item(withTitle: "Voice")?.submenu)
+        let audiobookItem = try XCTUnwrap(voiceSubWith.items.first {
+            ($0.representedObject as? String) == AudiobookVoiceSelection.identifier
+        })
+        XCTAssertTrue(audiobookItem.isEnabled)
+        XCTAssertEqual(audiobookItem.state, .on)
+        XCTAssertEqual(audiobookItem.title, "Audiobook — Test Narrator")
+
+        // 4. Switching to a Kokoro voice leaves Audiobook mode; selecting Audiobook switches back.
+        wc.tts.setVoiceIdentifier(KokoroVoiceCatalog.defaultVoiceID)
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+        wc.tts.setVoiceIdentifier(AudiobookVoiceSelection.identifier)
+        XCTAssertTrue(wc.tts.state.isUsingAudiobook)
+
+        // 5. Tools menu toggle updates preference and live state.
+        let toggleMenuItem = NSMenuItem(
+            title: "Use Audiobook When Available",
+            action: #selector(ReaderWindowController.togglePreferAudiobook(_:)),
+            keyEquivalent: ""
+        )
+        XCTAssertTrue(wc.validateMenuItem(toggleMenuItem))
+        XCTAssertEqual(toggleMenuItem.state, .on)
+        wc.togglePreferAudiobook(nil)
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+        XCTAssertTrue(wc.validateMenuItem(toggleMenuItem))
+        XCTAssertEqual(toggleMenuItem.state, .off)
+
+        wc.tts.stop()
+        try opened.staged.hashGuard.verify()
+    }
+
+    private func writeSilentM4A(to url: URL, durationSec: Double) throws {
+        let sampleRate = 16_000.0
+        let frameCount = AVAudioFrameCount(sampleRate * durationSec)
+        guard let pcmFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: frameCount) else {
+            throw NSError(domain: "AudiobookTest", code: 1)
+        }
+        buffer.frameLength = frameCount
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderBitRateKey: 32_000,
+        ]
+        let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        try file.write(from: buffer)
     }
 }

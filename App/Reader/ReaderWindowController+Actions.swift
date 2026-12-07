@@ -439,6 +439,8 @@ extension ReaderWindowController {
         case #selector(togglePanel(_:)): menuItem.state = session.panelVisible ? .on : .off
         case #selector(showMarginNotes(_:)): menuItem.state = session.showMarginNotes ? .on : .off
         case #selector(toggleReadAloud(_:)): menuItem.state = isTTSPresented ? .on : .off
+        case #selector(togglePreferAudiobook(_:)):
+            menuItem.state = AppEnvironment.current.settings.load().ttsPreferAudiobook ? .on : .off
         case #selector(delete(_:)):
             if let text = window?.firstResponder as? NSTextView, text.isEditable { return true }
             return !session.annotationSelection.isEmpty || !session.wordSelection.isEmpty || !session.markSelection.isEmpty

@@ -166,6 +166,7 @@ final class TTSPlayerView: NSView {
         playButton.symbol = playing ? "pause.fill" : "play.fill"
         playButton.describe(playing ? "Pause" : "Play")
         speedButton.title = TTSRateMapper.formatMultiplier(state.rate)
+        speedButton.describe(state.isUsingAudiobook ? "Playback speed & voice (Audiobook)" : "Playback speed & voice")
         followButton.isOn = state.autoScrollEnabled
         followButton.contentAlpha = state.autoScrollEnabled ? 1 : 0.38
         followButton.describe(state.autoScrollEnabled ? "Turn off automatic scrolling" : "Turn on automatic scrolling")
@@ -241,7 +242,7 @@ final class TTSPlayerView: NSView {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: speedButton.bounds.maxY + 6 + menu.size.height), in: speedButton)
     }
 
-    private func makeSpeedMenu() -> NSMenu {
+    func makeSpeedMenu() -> NSMenu {
         let menu = NSMenu(title: "Playback Speed")
         for preset in TTSSpeedPreset.allCases {
             let item = NSMenuItem(title: preset.label, action: #selector(speedChosen(_:)), keyEquivalent: "")
@@ -251,10 +252,21 @@ final class TTSPlayerView: NSView {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let selectedVoiceID = KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
-        let voices = NSMenu(title: "Kokoro Voice")
-        for (index, group) in KokoroVoiceCatalog.groups().enumerated() {
-            if index > 0 { voices.addItem(.separator()) }
+        let selectedVoiceID = state.isUsingAudiobook
+            ? AudiobookVoiceSelection.identifier
+            : KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
+        let voices = NSMenu(title: "Voice")
+        voices.addItem(.sectionHeader(title: "Audiobook"))
+        if state.isAudiobookAvailable {
+            let label = state.audiobookLabel ?? "Audiobook"
+            voices.addItem(voiceItem(label, identifier: AudiobookVoiceSelection.identifier, selectedID: selectedVoiceID))
+        } else {
+            let unavailable = NSMenuItem(title: "Audiobook (Not found for this book)", action: nil, keyEquivalent: "")
+            unavailable.isEnabled = false
+            voices.addItem(unavailable)
+        }
+        for group in KokoroVoiceCatalog.groups() {
+            voices.addItem(.separator())
             voices.addItem(.sectionHeader(title: group.title))
             for voice in group.voices {
                 voices.addItem(voiceItem(voice.label, identifier: voice.id, selectedID: selectedVoiceID))
