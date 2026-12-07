@@ -393,6 +393,7 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
     func setPaneActive(_ active: Bool)
     func consumePendingJump()
     func publishCurrentPosition()
+    func capturePositionForSave()
     func currentPosition() -> ReadingPosition
     func showInPane(_ position: ReadingPosition)
     func reveal(_ position: ReadingPosition)
@@ -417,6 +418,7 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
 }
 
 extension ReadingPaneContent {
+    func capturePositionForSave() {}
     func tearDown() {}
     func freezeLayout() {}
     func refreshAnnotations() {}

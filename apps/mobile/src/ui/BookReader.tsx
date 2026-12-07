@@ -122,6 +122,7 @@ export function BookReader({
   const jumpRef = useRef(jumpTo);
   const progressRef = useRef<BookProgress | null>(null);
   const openedRef = useRef(false);
+  const resumeSettledRef = useRef(false);
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const loadBase64Ref = useRef(loadBase64);
@@ -253,6 +254,9 @@ export function BookReader({
         shelfRef.current = saved;
         loadedRef.current = true;
         progressRef.current = progress;
+        openedRef.current = false;
+        resumeSettledRef.current = false;
+        backLocatorRef.current = null;
         lastLocationRef.current = {};
         corpusReadyRef.current = false;
         pendingTestSelectRef.current = null;
@@ -349,6 +353,7 @@ export function BookReader({
     openedRef.current = true;
     const target = jumpRef.current;
     if (target?.highlightId || target?.locator) {
+      resumeSettledRef.current = true;
       applyJump(target);
       return;
     }
@@ -361,15 +366,20 @@ export function BookReader({
         : { chapterKey: saved?.chapterKey };
     const offer = controller ? await controller.openBook(book.fingerprint, here) : null;
     const planned = planResume(offer, prior);
+    resumeSettledRef.current = true;
     if (planned.jump) {
+      backLocatorRef.current = planned.jump;
       gotoLocator(planned.jump);
-      if (planned.jump.format === "pdf") {
-        void persistProgress({ page: planned.jump.page });
-      } else {
-        void persistProgress({
-          chapterKey: epubChapterKey(planned.jump.cfi),
-          progression: planned.jump.progression,
-        });
+      if (offer) {
+        if (planned.jump.format === "pdf") {
+          void persistProgress({ page: planned.jump.page });
+        } else {
+          void persistProgress({
+            chapterKey: epubChapterKey(planned.jump.cfi),
+            cfi: planned.jump.cfi,
+            progression: planned.jump.progression,
+          });
+        }
       }
     }
     if (planned.toast) showToast(planned.toast);
@@ -426,12 +436,15 @@ export function BookReader({
       return;
     }
     if (message.type === "location") {
+      if (!resumeSettledRef.current) return;
       const held = backLocatorRef.current;
       if (held) {
         const arrived =
           held.format === "pdf"
             ? message.format === "pdf" && message.page === held.page
-            : message.format === "epub" && message.cfi === held.cfi;
+            : message.format === "epub" &&
+              (message.cfi === held.cfi ||
+                (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)));
         if (!arrived) return;
         backLocatorRef.current = null;
       }
@@ -478,7 +491,7 @@ export function BookReader({
         });
         if (typeof message.cfi === "string") {
           void persistProgress(
-            { chapterKey: epubChapterKey(message.cfi), progression: message.progression },
+            { chapterKey: epubChapterKey(message.cfi), cfi: message.cfi, progression: message.progression },
             { format: "epub", cfi: message.cfi, progression: message.progression },
           );
         }

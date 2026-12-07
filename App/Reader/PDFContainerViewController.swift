@@ -48,6 +48,8 @@ final class PDFContainerViewController: NSViewController {
     var didEmitFirstDrawn = false
     var applyingJump = false
     var stickJump: PDFJump?
+    /// Saved or synced position kept through opening layout passes until the final scale is settled.
+    var pendingOpeningRestore: ReadingPosition?
     /// 1-based page from a mark/link reveal. Kept until PDFKit reports that page
     /// so a closed-book jump to body page 3 cannot show "Page 2" in the subtitle.
     var pinnedRevealPage: Int?
@@ -183,6 +185,9 @@ final class PDFContainerViewController: NSViewController {
             self?.refreshAnnotations()
         }
         refreshAnnotations()
+        if publishesPosition {
+            pendingOpeningRestore = session.openingPosition
+        }
         setPaneActive(publishesPosition)
     }
 
@@ -258,13 +263,15 @@ final class PDFContainerViewController: NSViewController {
             self.updateMarginGutter()
             self.view.layoutSubtreeIfNeeded()
             self.applyFittingScale(force: true)
-            self.restorePositionOnce()
+            self.applyOpeningPositionIfNeeded()
             if let stickJump = self.stickJump {
                 self.showJump(stickJump, flash: false)
             }
             self.stickJump = nil
+            self.pendingOpeningRestore = nil
             self.didFinishOpeningLayout = true
             self.overlay.needsLayout = true
+            self.session.finishViewRestore()
         }
         observesScrolling = true
         observeScrollClip()
@@ -301,14 +308,15 @@ final class PDFContainerViewController: NSViewController {
         guard view.window != nil else { return }
         let bounds = pdfView.bounds
         guard bounds.width > 160, bounds.height > 160, pdfView.document != nil else { return }
-        // Restore a pending mark (or saved place) before capturing the destination
-        // used to hold the page across a scale change. Otherwise the pre-restore
-        // page 1 (or a 0-based neighbor) is fitted back into view and the subtitle
-        // shows the wrong page.
-        if session.pendingMarkReveal != nil || !didRestorePosition {
-            restorePositionOnce()
-        }
-        let anchored = pdfView.currentDestination
+        // Only hold the current destination during post-opening resizes; during initial
+        // layout the view is still on page 1 and must land on the opening position after scaling.
+        let anchored = (didFinishOpeningLayout
+            && stickJump == nil
+            && session.pendingMarkReveal == nil
+            && session.pendingReaderLink == nil
+            && pendingOpeningRestore == nil)
+            ? pdfView.currentDestination
+            : nil
         let mode: FitMode = {
             if !publishesPosition, let lockedFit { return lockedFit }
             return session.hasSavedViewState ? session.fitMode : .fitPage
@@ -316,7 +324,7 @@ final class PDFContainerViewController: NSViewController {
         switch mode {
         case .fitPage:
             guard force || bounds.size != lastFitSize else {
-                restorePositionOnce()
+                applyOpeningPositionIfNeeded()
                 return
             }
             lastFitSize = bounds.size
@@ -330,15 +338,15 @@ final class PDFContainerViewController: NSViewController {
             suppressScaleSave = false
             storeZoom(pdfView.scaleFactor, fit: .fitPage)
         case .fitWidth:
-            guard bounds.size != lastFitSize else {
-                restorePositionOnce()
+            guard force || bounds.size != lastFitSize else {
+                applyOpeningPositionIfNeeded()
                 return
             }
             lastFitSize = bounds.size
-            fitWidth()
+            fitWidth(for: openingTargetPage())
         case .actual:
             guard lastFitSize == .zero else {
-                restorePositionOnce()
+                applyOpeningPositionIfNeeded()
                 return
             }
             lastFitSize = bounds.size
@@ -348,7 +356,7 @@ final class PDFContainerViewController: NSViewController {
             suppressScaleSave = false
         case .custom:
             guard lastFitSize == .zero else {
-                restorePositionOnce()
+                applyOpeningPositionIfNeeded()
                 return
             }
             lastFitSize = bounds.size
@@ -358,17 +366,19 @@ final class PDFContainerViewController: NSViewController {
             pdfView.scaleFactor = scale
             suppressScaleSave = false
         }
-        // A deep link is applied after the scale change. Snapping back to the
-        // pre-scale destination would put a vault link on the saved page.
-        if stickJump == nil, let anchored {
+        if let anchored {
             suppressScaleSave = true
             pdfView.go(to: anchored)
             suppressScaleSave = false
         }
-        restorePositionOnce()
-        if let stickJump {
-            showJump(stickJump, flash: false)
-        }
+        applyOpeningPositionIfNeeded()
+    }
+
+    private func openingTargetPage() -> PDFPage? {
+        guard !didFinishOpeningLayout, let document = pdfView.document else { return nil }
+        let pageNumber = session.pendingMarkReveal?.page ?? pendingOpeningRestore?.page ?? session.page
+        let index = min(max(pageNumber - 1, 0), max(document.pageCount - 1, 0))
+        return document.page(at: index)
     }
 
     override func viewWillDisappear() {
@@ -446,8 +456,12 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func fitWidth() {
+        fitWidth(for: nil)
+    }
+
+    func fitWidth(for targetPage: PDFPage?) {
         pdfView.autoScales = false
-        guard let page = pdfView.currentPage else { return }
+        guard let page = targetPage ?? pdfView.currentPage else { return }
         let width = page.bounds(for: pdfView.displayBox).width
         let available = pdfView.bounds.width - 24
         guard width > 1, available > 80 else { return }
@@ -600,6 +614,7 @@ final class PDFContainerViewController: NSViewController {
         // already written onto the session so the subtitle does not flash the
         // document's initial page.
         if session.pendingMarkReveal != nil { return }
+        if !didFinishOpeningLayout && (session.viewRestorePending || pendingOpeningRestore != nil) { return }
         guard let page = pdfView.currentPage, let document = pdfView.document else { return }
         let index = document.index(for: page)
         guard index != NSNotFound else { return }
@@ -621,7 +636,9 @@ final class PDFContainerViewController: NSViewController {
     }
 
     @objc private func scrolled() {
-        if publishesPosition { session.rememberScroll(currentPosition()) }
+        if publishesPosition, didFinishOpeningLayout || !session.viewRestorePending {
+            session.rememberScroll(currentPosition())
+        }
         overlay.needsLayout = true
         dismissSelectionBar()
         ttsOverlay.needsDisplay = true
@@ -634,6 +651,7 @@ final class PDFContainerViewController: NSViewController {
 
     /// Trackpad and wheel gestures are always the user's, even inside the bridge's own scroll window.
     @objc func userBeganScrolling() {
+        cancelPendingOpeningRestore()
         noteUserNavigation()
     }
 

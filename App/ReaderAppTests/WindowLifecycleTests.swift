@@ -573,4 +573,321 @@ final class WindowLifecycleTests: XCTestCase {
         doc.close()
         try staged.hashGuard.verify()
     }
+
+    // MARK: - Reading Position Reopen Restoration
+
+    func testReopenPDFRestoresSavedPageAndScrollInSidecarMode() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "reopen-pdf-sidecar")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        // 1. Open, navigate to page 5 mid-page at fitWidth, and close.
+        let seq1 = AppEnvironment.current.signals.latestSeq
+        let (doc1, wc1) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session1 = try XCTUnwrap(doc1.session)
+        let pdf1 = try XCTUnwrap(wc1.pdfController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { pdf1.didFinishOpeningLayout && !session1.viewRestorePending })
+
+        wc1.fitWidth(nil)
+        wc1.reveal(ReadingPosition(page: 5, scrollY: 0.45))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            pdf1.displayedPageNumber() == 5 && session1.page == 5
+        }, "PDF must navigate to page 5 before closing")
+        let expectedScroll = pdf1.currentPosition().scrollY ?? 0.45
+
+        wc1.window?.close()
+        doc1.close()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { NSDocumentController.shared.documents.isEmpty })
+
+        let stateURL = staged.bookFileURL.deletingPathExtension().appendingPathExtension("reader").appendingPathComponent("state.json")
+        let savedBeforeReopen = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: stateURL))
+        XCTAssertEqual(savedBeforeReopen.page, 5, "Closing PDF must persist page 5 to state.json")
+        XCTAssertEqual(savedBeforeReopen.fitMode, .fitWidth)
+        XCTAssertEqual(savedBeforeReopen.scrollY ?? -1, expectedScroll, accuracy: 0.08)
+
+        // 2. Reopen and confirm the PDF lands on page 5 with the saved scroll and never overwrites state.json with page 1.
+        let seq2 = AppEnvironment.current.signals.latestSeq
+        let (doc2, wc2) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session2 = try XCTUnwrap(doc2.session)
+        let pdf2 = try XCTUnwrap(wc2.pdfController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            pdf2.didFinishOpeningLayout && !session2.viewRestorePending && pdf2.displayedPageNumber() == 5
+        }, "Reopened PDF must restore page 5 (got session.page=\(session2.page), displayed=\(pdf2.displayedPageNumber()))")
+        XCTAssertEqual(session2.page, 5)
+        XCTAssertEqual(session2.fitMode, .fitWidth)
+        let restoredScroll = pdf2.currentPosition().scrollY ?? 0
+        XCTAssertEqual(restoredScroll, expectedScroll, accuracy: 0.15, "Reopened PDF must restore scroll offset within page 5")
+
+        // Let any debounced view-state timers settle and verify disk state stays on page 5.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let stateAfterSettle = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: stateURL))
+        XCTAssertEqual(stateAfterSettle.page, 5, "Opening layout must not overwrite state.json back to page 1")
+
+        wc2.window?.close()
+        doc2.close()
+        try staged.hashGuard.verify()
+    }
+
+    func testReopenPDFInVaultModeRestoresPageAndViewSettings() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.book(id: "pdf-text-10p"))
+        let staged = try AppTestHarness.stageBook(book, mode: .vault, paths: paths, caseName: "reopen-pdf-vault")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let seq1 = AppEnvironment.current.signals.latestSeq
+        let (doc1, wc1) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session1 = try XCTUnwrap(doc1.session)
+        let pdf1 = try XCTUnwrap(wc1.pdfController)
+        XCTAssertTrue(session1.usesVault)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { pdf1.didFinishOpeningLayout && !session1.viewRestorePending })
+
+        session1.setContinuous(false)
+        pdf1.applyDisplayMode()
+        session1.setSidebar(.tableOfContents)
+        wc1.reveal(ReadingPosition(page: 6))
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            pdf1.displayedPageNumber() == 6 && session1.page == 6
+        })
+
+        wc1.window?.close()
+        doc1.close()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { NSDocumentController.shared.documents.isEmpty })
+
+        let seq2 = AppEnvironment.current.signals.latestSeq
+        let (doc2, wc2) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: staged.bookFileURL.path, timeout: 20)
+        )
+        let session2 = try XCTUnwrap(doc2.session)
+        let pdf2 = try XCTUnwrap(wc2.pdfController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            pdf2.didFinishOpeningLayout && !session2.viewRestorePending && pdf2.displayedPageNumber() == 6
+        }, "Reopened vault PDF must restore page 6 (got session.page=\(session2.page), displayed=\(pdf2.displayedPageNumber()))")
+        XCTAssertEqual(session2.page, 6)
+        XCTAssertFalse(session2.continuous, "Reopened vault book must restore continuous mode")
+        XCTAssertEqual(session2.sidebar, .tableOfContents, "Reopened vault book must restore sidebar mode")
+
+        wc2.window?.close()
+        doc2.close()
+        try staged.hashGuard.verify()
+    }
+
+    private func buildTestEPUB(at destination: URL, entries: [(String, String)]) throws {
+        let fm = FileManager.default
+        let staging = destination.deletingLastPathComponent().appendingPathComponent("epub-src-\(UUID().uuidString.prefix(6))", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        for (relPath, content) in entries {
+            let fileURL = staging.appendingPathComponent(relPath)
+            try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(content.utf8).write(to: fileURL)
+        }
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = staging
+        zip.arguments = ["-q", "-X", "-r", destination.path] + entries.map(\.0)
+        try zip.run()
+        zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0, "zip must succeed creating test EPUB")
+    }
+
+    func testReopenEPUBRestoresChapterAndScrollPosition() throws {
+        let env = AppEnvironment.current
+        let caseDir = try AppTestHarness.scratchRoot()
+            .appendingPathComponent("cases", isDirectory: true)
+            .appendingPathComponent("reopen-epub-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: caseDir, withIntermediateDirectories: true)
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            try? FileManager.default.removeItem(at: caseDir)
+        }
+
+        let longBody = (1...80).map { "<p>Paragraph \($0) of chapter text to ensure the viewport scrolls well past one screen height.</p>" }.joined(separator: "\n")
+        let epubURL = caseDir.appendingPathComponent("scrollable.epub")
+        try buildTestEPUB(at: epubURL, entries: [
+            ("mimetype", "application/epub+zip"),
+            ("META-INF/container.xml", """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+              <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+            </container>
+            """),
+            ("OEBPS/content.opf", """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" version="3.0">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:identifier id="uid">urn:uuid:reopen-epub-test</dc:identifier>
+                <dc:title>Scrollable Test EPUB</dc:title>
+                <dc:language>en</dc:language>
+              </metadata>
+              <manifest>
+                <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+              </manifest>
+              <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+            </package>
+            """),
+            ("OEBPS/ch1.xhtml", "<html><body><h1>Chapter One</h1>\(longBody)</body></html>"),
+            ("OEBPS/ch2.xhtml", "<html><body><h1>Chapter Two</h1>\(longBody)</body></html>"),
+        ])
+        let hashGuard = try BookHashGuard.snapshot(books: [epubURL], root: caseDir)
+
+        let seq1 = env.signals.latestSeq
+        let (doc1, wc1) = try AppTestHarness.openDocument(at: epubURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: epubURL.path, timeout: 20)
+        )
+        let session1 = try XCTUnwrap(doc1.session)
+        let web1 = try XCTUnwrap(wc1.webController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            web1.spineLoaded && web1.acceptSpineReports && !session1.viewRestorePending
+        })
+
+        var targetPixelY: Double = 0
+        web1.webView?.evaluateJavaScript("""
+        (function() {
+          const el = document.querySelector('section[data-index="1"]');
+          if (!el) return 0;
+          const y = el.offsetTop + Math.round(el.offsetHeight * 0.45);
+          window.scrollTo(0, y);
+          return y;
+        })();
+        """) { result, _ in
+            targetPixelY = (result as? NSNumber)?.doubleValue ?? 0
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { targetPixelY > 200 })
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            session1.page == 2 && (session1.package.state.scrollY ?? 0) > 0.2
+        }, "Scrolling EPUB must update session chapter and scrollY (page=\(session1.page), scrollY=\(String(describing: session1.package.state.scrollY)))")
+        let savedScroll = try XCTUnwrap(session1.package.state.scrollY)
+
+        wc1.window?.close()
+        doc1.close()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { NSDocumentController.shared.documents.isEmpty })
+
+        let stateURL = epubURL.deletingPathExtension().appendingPathExtension("reader").appendingPathComponent("state.json")
+        let savedState = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: stateURL))
+        XCTAssertEqual(savedState.page, 2)
+        XCTAssertEqual(savedState.scrollY ?? -1, savedScroll, accuracy: 0.05)
+
+        let seq2 = env.signals.latestSeq
+        let (doc2, wc2) = try AppTestHarness.openDocument(at: epubURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: epubURL.path, timeout: 20)
+        )
+        let session2 = try XCTUnwrap(doc2.session)
+        let web2 = try XCTUnwrap(wc2.webController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            web2.spineLoaded && web2.acceptSpineReports && !session2.viewRestorePending
+        })
+        XCTAssertEqual(session2.page, 2, "Reopened EPUB must restore saved chapter")
+        XCTAssertEqual(session2.package.state.scrollY ?? -1, savedScroll, accuracy: 0.1)
+
+        var restoredY: Double = -1
+        web2.webView?.evaluateJavaScript("window.scrollY") { result, _ in
+            restoredY = (result as? NSNumber)?.doubleValue ?? 0
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { restoredY >= 0 })
+        XCTAssertEqual(restoredY, targetPixelY, accuracy: 80, "Reopened EPUB WKWebView must restore saved scrollY")
+
+        wc2.window?.close()
+        doc2.close()
+        try hashGuard.verify()
+    }
+
+    func testReopenMarkdownRestoresSectionAndScrollPosition() throws {
+        let env = AppEnvironment.current
+        let caseDir = try AppTestHarness.scratchRoot()
+            .appendingPathComponent("cases", isDirectory: true)
+            .appendingPathComponent("reopen-md-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: caseDir, withIntermediateDirectories: true)
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            try? FileManager.default.removeItem(at: caseDir)
+        }
+
+        let filler = (1...60).map { "Paragraph \($0) with enough text to make this Markdown section taller than the reading viewport." }.joined(separator: "\n\n")
+        let markdownText = "# Long Notes\n\n\(filler)\n\n## Second Section\n\n\(filler)\n"
+        let mdURL = caseDir.appendingPathComponent("scrollable.md")
+        try markdownText.write(to: mdURL, atomically: true, encoding: .utf8)
+        let hashGuard = try BookHashGuard.snapshot(books: [mdURL], root: caseDir)
+
+        let seq1 = env.signals.latestSeq
+        let (doc1, wc1) = try AppTestHarness.openDocument(at: mdURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq1, documentPath: mdURL.path, timeout: 20)
+        )
+        let session1 = try XCTUnwrap(doc1.session)
+        let web1 = try XCTUnwrap(wc1.webController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            web1.spineLoaded && web1.acceptSpineReports && !session1.viewRestorePending
+        })
+
+        var targetPixelY: Double = 0
+        web1.webView?.evaluateJavaScript("""
+        (function() {
+          const el = document.querySelector('section[data-tts-section="1"]');
+          if (!el) return 0;
+          const y = el.offsetTop + Math.round(el.offsetHeight * 0.4);
+          window.scrollTo(0, y);
+          return y;
+        })();
+        """) { result, _ in
+            targetPixelY = (result as? NSNumber)?.doubleValue ?? 0
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { targetPixelY > 200 })
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            session1.page == 2 && (session1.package.state.scrollY ?? 0) > 0.15
+        }, "Scrolling Markdown must update session section and scrollY (page=\(session1.page), scrollY=\(String(describing: session1.package.state.scrollY)))")
+        let savedScroll = try XCTUnwrap(session1.package.state.scrollY)
+
+        wc1.window?.close()
+        doc1.close()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { NSDocumentController.shared.documents.isEmpty })
+
+        let stateURL = mdURL.deletingPathExtension().appendingPathExtension("reader").appendingPathComponent("state.json")
+        let savedState = try JSONDecoder().decode(ViewState.self, from: Data(contentsOf: stateURL))
+        XCTAssertEqual(savedState.page, 2)
+        XCTAssertEqual(savedState.scrollY ?? -1, savedScroll, accuracy: 0.05)
+
+        let seq2 = env.signals.latestSeq
+        let (doc2, wc2) = try AppTestHarness.openDocument(at: mdURL, timeout: 20)
+        XCTAssertNotNil(
+            AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq2, documentPath: mdURL.path, timeout: 20)
+        )
+        let session2 = try XCTUnwrap(doc2.session)
+        let web2 = try XCTUnwrap(wc2.webController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            web2.spineLoaded && web2.acceptSpineReports && !session2.viewRestorePending
+        })
+        XCTAssertEqual(session2.page, 2, "Reopened Markdown must restore saved section")
+        XCTAssertEqual(session2.package.state.scrollY ?? -1, savedScroll, accuracy: 0.1)
+
+        var restoredY: Double = -1
+        web2.webView?.evaluateJavaScript("window.scrollY") { result, _ in
+            restoredY = (result as? NSNumber)?.doubleValue ?? 0
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { restoredY >= 0 })
+        XCTAssertEqual(restoredY, targetPixelY, accuracy: 80, "Reopened Markdown WKWebView must restore saved scrollY")
+
+        wc2.window?.close()
+        doc2.close()
+        try hashGuard.verify()
+    }
 }

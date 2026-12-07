@@ -5,6 +5,7 @@ import { AppState, BackHandler } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
+import { parseProgress, progressKey, serializeProgress } from "../library/progress";
 import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../shared/shelf";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import type { LocalShelfPatch } from "../sync/engine";
@@ -785,6 +786,46 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       } finally {
         applySpy.mockRestore();
       }
+    });
+
+    it("restores saved local page on reopen and ignores transient page-1 location messages", async () => {
+      seed({});
+      mockStorage.set(
+        progressKey(book.fingerprint),
+        serializeProgress({ page: 6, pageCount: 10, updatedAt: 1234 }),
+      );
+      const rendered = await openReader();
+      // Transient page-1 location before the viewer reaches page 6 must not clobber saved progress.
+      await act(async () => {
+        webOnMessage?.({
+          nativeEvent: {
+            data: JSON.stringify({ type: "location", format: "pdf", page: 1, pageCount: 10 }),
+          },
+        });
+      });
+      await settle();
+
+      const sentGoto = injectedScripts.some((script) => script.includes('\\"type\\":\\"goto\\"') && script.includes('\\"page\\":6'));
+      expect(sentGoto).toBe(true);
+      const savedAfterOpen = parseProgress(mockStorage.get(progressKey(book.fingerprint)) ?? null);
+      expect(savedAfterOpen?.page).toBe(6);
+
+      // Once the viewer arrives at page 6, subsequent navigation persists normally.
+      await act(async () => {
+        webOnMessage?.({
+          nativeEvent: {
+            data: JSON.stringify({ type: "location", format: "pdf", page: 6, pageCount: 10 }),
+          },
+        });
+        webOnMessage?.({
+          nativeEvent: {
+            data: JSON.stringify({ type: "location", format: "pdf", page: 7, pageCount: 10 }),
+          },
+        });
+      });
+      await settle();
+      expect(parseProgress(mockStorage.get(progressKey(book.fingerprint)) ?? null)?.page).toBe(7);
+      await rendered.unmount();
     });
   });
 });

@@ -39,23 +39,38 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         }
         let voiceOwnsView = resumeTTSAfterLoad()
         guardTTSProgrammaticScroll()
+        let opening = !didRestoreOpeningPosition && publishesPosition ? session.openingPosition : nil
+        didRestoreOpeningPosition = true
         if let pending = session.pendingMarkReveal {
             session.pendingMarkReveal = nil
-            pendingChapterScroll = pending.scrollY
+            let fraction = pending.scrollY ?? 0
+            pendingChapterScroll = nil
             if let cfi = pending.cfi, let parsed = EPUBCFI(value: cfi), let spine = parsed.spineIndex {
                 chapterIndex = spine
             } else if let page = pending.page {
                 chapterIndex = max(page - 1, 0)
             }
+            chapterScroll = fraction
+            applySection(chapterIndex)
+            restoreWebScroll(sectionIndex: chapterIndex, fraction: fraction)
         } else if session.pendingReaderLink != nil || session.pendingAnchor != nil {
             consumePendingJump()
-        } else if pendingChapterScroll == nil, !voiceOwnsView {
-            scrollToCurrentSection()
+        } else if !voiceOwnsView {
+            if let fraction = pendingChapterScroll {
+                pendingChapterScroll = nil
+                chapterScroll = fraction
+                restoreWebScroll(sectionIndex: chapterIndex, fraction: fraction)
+            } else if let opening {
+                let targetIndex = min(max((opening.page ?? session.page) - 1, 0), max(session.pageCount - 1, 0))
+                chapterIndex = targetIndex
+                chapterScroll = opening.scrollY ?? 0
+                applySection(targetIndex)
+                restoreWebScroll(sectionIndex: targetIndex, fraction: chapterScroll)
+            } else {
+                scrollToCurrentSection()
+            }
         }
         healthMonitor.didFinishNavigation()
-        if pendingChapterScroll != nil, let epub = session.epub, epub.spine.indices.contains(chapterIndex) {
-            scrollToSpine(epub.spine[chapterIndex].id)
-        }
         if let fragment = pendingFragment {
             pendingFragment = nil
             if loadedSpineIndices.contains(fragment.index) { scrollToFragment(fragment.id, inSpine: fragment.index) }
@@ -212,8 +227,18 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             session.lastAnnotationHit = id
             session.openAnnotation(id)
         case .scroll(let scrollY, let index):
+            guard acceptSpineReports else { return }
             if let scrollY { chapterScroll = scrollY }
-            if let index { chapterIndex = index }
+            if let index {
+                if index != displayedSpineIndex {
+                    applySection(index)
+                } else {
+                    chapterIndex = index
+                }
+            }
+            if publishesPosition, !session.viewRestorePending {
+                session.rememberScroll(ReadingPosition(page: chapterIndex + 1, scrollY: chapterScroll))
+            }
         case .contextHighlight(let id):
             webView?.contextHighlightID = id
         case .spine(let index):
@@ -336,10 +361,19 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     // MARK: - Section Navigation
 
     func reveal(_ position: ReadingPosition) {
+        session.finishViewRestoreNow()
         userNavigatedDuringTTS()
         if session.isMarkdown, let anchor = position.cfi.flatMap({ MarkdownAnchor(value: $0) }) {
+            chapterScroll = position.scrollY ?? 0
             applySection(anchor.sectionIndex)
-            scrollToAnchor(anchor.anchorID)
+            if let scrollY = position.scrollY {
+                restoreWebScroll(sectionIndex: anchor.sectionIndex, fraction: scrollY)
+            } else {
+                scrollToAnchor(anchor.anchorID)
+            }
+            if publishesPosition {
+                session.rememberScroll(ReadingPosition(page: anchor.sectionIndex + 1, scrollY: chapterScroll))
+            }
             if let quote = position.quote, !quote.isEmpty { flash(quote) }
             return
         }
@@ -363,6 +397,14 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     func publishCurrentPosition() {
         guard publishesPosition else { return }
         applySection(displayedSpineIndex)
+        if !session.viewRestorePending {
+            session.rememberScroll(ReadingPosition(page: chapterIndex + 1, scrollY: chapterScroll))
+        }
+    }
+
+    func capturePositionForSave() {
+        guard publishesPosition, spineLoaded, acceptSpineReports, !session.viewRestorePending else { return }
+        session.rememberScroll(ReadingPosition(page: chapterIndex + 1, scrollY: chapterScroll))
     }
 
     func consumePendingJump() {
@@ -406,17 +448,44 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
 
     func showSection(index: Int) {
         guard index >= 0, index < session.pageCount else { return }
+        let targetScroll = pendingChapterScroll ?? 0
+        chapterScroll = targetScroll
         applySection(index)
+        if publishesPosition, !session.viewRestorePending {
+            session.rememberScroll(ReadingPosition(page: index + 1, scrollY: targetScroll))
+        }
         guard hasLoadedDocument else { return }
         if let markdown = session.markdown {
             guard markdown.sections.indices.contains(index) else { return }
-            scrollToAnchor(markdown.sections[index].anchorID)
+            if let fraction = pendingChapterScroll {
+                pendingChapterScroll = nil
+                restoreWebScroll(sectionIndex: index, fraction: fraction)
+            } else {
+                scrollToAnchor(markdown.sections[index].anchorID)
+            }
         } else if let epub = session.epub, epub.spine.indices.contains(index) {
             if session.continuous && spineLoaded {
                 scrollToSpine(epub.spine[index].id)
+            } else if spineLoaded, loadedSpineIndices.contains(index), let fraction = pendingChapterScroll {
+                pendingChapterScroll = nil
+                restoreWebScroll(sectionIndex: index, fraction: fraction)
             } else {
                 loadDocument()
             }
+        }
+    }
+
+    func restoreWebScroll(sectionIndex: Int, fraction: Double) {
+        acceptSpineReports = false
+        let clamped = min(max(fraction, 0), 1)
+        call("window.readerRestoreScroll && window.readerRestoreScroll(index, fraction)", [
+            "index": sectionIndex,
+            "fraction": clamped,
+        ])
+        let generation = healthMonitor.loadGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, generation == self.healthMonitor.loadGeneration, self.spineLoaded else { return }
+            self.acceptSpineReports = true
         }
     }
 

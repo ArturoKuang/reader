@@ -24,6 +24,7 @@ final class WebDocumentContainerViewController: NSViewController {
     private(set) var watcher: MarkdownFileWatcher?
     private var keyMonitor: Any?
     var acceptSpineReports = false
+    var didRestoreOpeningPosition = false
     var chapterIndex = 0
     var chapterScroll: Double = 0
     var pendingChapterScroll: Double?
@@ -146,7 +147,10 @@ final class WebDocumentContainerViewController: NSViewController {
             ring.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         fontScale = session.zoom
-        chapterIndex = max(session.page - 1, 0)
+        let opening = publishesPosition ? session.openingPosition : nil
+        chapterIndex = max((opening?.page ?? session.page) - 1, 0)
+        chapterScroll = opening?.scrollY ?? session.package.state.scrollY ?? 0
+        displayedSpineIndex = chapterIndex
         installWebView()
         session.watchAnnotations(self) { [weak self] in
             guard let self else { return }
@@ -205,6 +209,11 @@ final class WebDocumentContainerViewController: NSViewController {
         } else {
             healthMonitor.ensureHealthAfterReveal(delay: 0.35)
         }
+    }
+
+    override func viewWillDisappear() {
+        capturePositionForSave()
+        super.viewWillDisappear()
     }
 
     override func viewDidDisappear() {
@@ -285,6 +294,9 @@ final class WebDocumentContainerViewController: NSViewController {
         if hasLoadedDocument, loadedLayout != pageLayout {
             healthMonitor.resetRecoveryAttempts()
             aimTTSReloadAtVoice()
+            if ttsPendingScroll == nil, pendingChapterScroll == nil {
+                pendingChapterScroll = chapterScroll
+            }
             loadDocument()
         }
         applyLiveStyle()
@@ -381,12 +393,14 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     func nextPage() {
+        session.finishViewRestoreNow()
         userNavigatedDuringTTS()
         let target = min(session.page, max(session.pageCount - 1, 0))
         showSection(index: target)
     }
 
     func previousPage() {
+        session.finishViewRestoreNow()
         userNavigatedDuringTTS()
         let target = max(session.page - 2, 0)
         showSection(index: target)

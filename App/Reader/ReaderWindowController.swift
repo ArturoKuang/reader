@@ -445,7 +445,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     /// Saves the open note, view state, and anything still scheduled, before returning.
     func flushPendingEdits() {
-        pdfController?.capturePositionForSave()
+        for pane in readingPanes {
+            pane.controller.capturePositionForSave()
+        }
         notePopover.closeIfShown()
         session?.flushAllPendingEdits()
         let host = document
