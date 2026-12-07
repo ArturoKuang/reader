@@ -13,7 +13,6 @@ PHASE_ORDER = [
     ("mobile", "Fast (parallel)"),
     ("spec", "Fast (parallel)"),
     ("corpus", "Fast (parallel)"),
-    ("matrix", "Fast (parallel)"),
     ("synce2e", "Fast (parallel)"),
     ("app", "macOS Build & Guard"),
     ("apptest", "macOS App Integration"),

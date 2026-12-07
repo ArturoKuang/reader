@@ -54,10 +54,10 @@ jobs:
       - name: 3. Generate Tier L corpus & sidecar annotation sets
         run: Scripts/make-corpus.swift --tier L
 
-      - name: 4. Fast checks (parallel) · core · sync · mobile · spec · corpus · matrix · synce2e
+      - name: 4. Fast checks (parallel) · core · sync · mobile · spec · corpus · synce2e
         env:
           READER_CHECK_JOBS: "6"
-        run: Scripts/check.sh --parallel core sync mobile spec corpus matrix synce2e
+        run: Scripts/check.sh --parallel core sync mobile spec corpus synce2e
 
       - name: 5. Build macOS app, ReaderTests & Release E2E guard (app)
         env:

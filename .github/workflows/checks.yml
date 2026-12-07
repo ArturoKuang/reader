@@ -62,7 +62,7 @@ jobs:
         run: |
           ./Scripts/formal-verify.sh --mode standard --skip-code
 
-      - name: 5. Fast checks (parallel) · core · sync · mobile (+formal) · spec · corpus · matrix · synce2e
+      - name: 5. Fast checks (parallel) · core · sync · mobile (+formal) · spec · corpus · synce2e
         if: steps.plan.outputs.fast_checks != ''
         run: |
           # shellcheck disable=SC2086

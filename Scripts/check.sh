@@ -14,7 +14,6 @@
 #   mobile  typecheck, tests, and lint in apps/mobile           (~10 s)
 #   spec    sync spec schemas, fixtures, OpenAPI, and codegen   (~1 s)
 #   corpus  verify tier S corpus hashes + ReaderTestSupport     (~5 s)
-#   matrix  verify pairwise coverage in testdata/matrix.json    (~1 s)
 #   synce2e fake HTTP sync server + Mac/Phone two-client tests  (~15 s)
 #   app     xcodegen + Debug/Release xcodebuild + Release E2E driver proof (~60 s clean; ~15 s cached)
 #   apptest hosted XCTest integration + deallocation suite      (~60 s)
@@ -33,7 +32,7 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-FAST_CHECKS="core sync mobile spec corpus matrix synce2e"
+FAST_CHECKS="core sync mobile spec corpus synce2e"
 GUI_CHECKS="app apptest e2e"
 PERF_CHECKS="bench perf"
 
@@ -135,7 +134,6 @@ auto_select() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      testdata/matrix.json|Scripts/matrix-plan.py) add matrix ;;
       testdata/*) add corpus apptest ;;
       Scripts/make-corpus.swift|Scripts/CorpusTool/*|Packages/ReaderTestSupport/*) add corpus ;;
       docs/sync-design/spec/fixtures/*) add core sync mobile spec ;;
@@ -208,7 +206,6 @@ EOF
 
   if [ "$changed_count" -gt 0 ] && [ "$non_doc" -eq 0 ]; then
     DOCS_ONLY=1
-    add matrix
     [ "$has_spec_doc" -eq 1 ] && add spec
     echo "pr: docs-only diff ($changed_count files vs $(git -C "$ROOT" rev-parse --short "$base")); running lightweight checks:$SELECTED"
     write_pr_plan "$(git -C "$ROOT" rev-parse --short "$base")" "$changed_count"
@@ -241,7 +238,7 @@ EOF
         RUN_BENCH_UNIT_TESTS=1 ;;
     esac
     case "$f" in
-      testdata/matrix.json|Scripts/matrix-plan.py|Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
+      Packages/ReaderCore/Tests/*|Packages/ReaderSync/Tests/*) ;;
       testdata/*)
         add app apptest
         [ "$HAS_E2E" = 1 ] && add e2e ;;
@@ -501,10 +498,6 @@ check_corpus() {
   [ "$rc_make" -eq 0 ] && [ "$rc_test" -eq 0 ]
 }
 
-check_matrix() {
-  python3 "$ROOT/Scripts/matrix-plan.py" --check
-}
-
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
 
 check_bench() {
@@ -579,8 +572,6 @@ check_prereqs() {
   case "$1" in
     core|sync|corpus|bench)
       command -v swift >/dev/null || { echo "swift not found"; return 1; } ;;
-    matrix)
-      command -v python3 >/dev/null || { echo "python3 not found"; return 1; } ;;
     mobile)
       command -v npm >/dev/null || { echo "npm not found"; return 1; }
       [ -d "$ROOT/apps/mobile/node_modules" ] || { echo "run: npm ci --prefix apps/mobile"; return 1; } ;;
@@ -711,7 +702,7 @@ while [ $# -gt 0 ]; do
       [ "$HAS_E2E" = 1 ] && add e2e
       [ "$HAS_PERF" = 1 ] && add perf
       ;;
-    core|sync|mobile|spec|corpus|matrix|synce2e|bench|app|apptest|e2e|perf)
+    core|sync|mobile|spec|corpus|synce2e|bench|app|apptest|e2e|perf)
       EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac

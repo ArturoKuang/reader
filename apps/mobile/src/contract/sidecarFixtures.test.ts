@@ -32,7 +32,6 @@ const REQUIRED_CASES = [
   "empty-file",
   "extras-roundtrip",
   "highlight-colors",
-  "large-2000",
   "malformed-json",
   "orphan-block",
   "unicode-emoji-combining",

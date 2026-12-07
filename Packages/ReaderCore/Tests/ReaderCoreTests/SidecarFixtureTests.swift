@@ -10,7 +10,6 @@ final class SidecarFixtureTests: XCTestCase {
         "empty-file",
         "extras-roundtrip",
         "highlight-colors",
-        "large-2000",
         "malformed-json",
         "orphan-block",
         "unicode-emoji-combining",
@@ -370,5 +369,39 @@ final class SidecarFixtureTests: XCTestCase {
             )
         }
         return MarksDocument(frontMatter: fm, marks: marks, warnings: decodeWarnings(object))
+    }
+
+    func testLarge2000HighlightsRoundTripAndSortingStability() {
+        let fm = FrontMatter(
+            kind: "highlights",
+            version: 1,
+            document: "LargeBook.pdf",
+            fingerprint: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            pdfID: "deadbeef"
+        )
+        let entries: [HighlightEntry] = (0..<2000).map { i in
+            let page = (i / 10) + 1
+            let chapter = (i / 100) + 1
+            return HighlightEntry(
+                id: String(format: "h_%04d", i),
+                color: (i % 6) + 1,
+                page: page,
+                quote: String(format: "Passage %04d on page %d", i, page),
+                prefix: "pre ",
+                suffix: " suf",
+                section: "Ch. \(chapter)",
+                rects: i % 5 == 0 ? [[72, 100.25 + Double(i % 20) * 0.5, 480.5, 116.75 + Double(i % 20) * 0.5]] : [],
+                extras: i % 50 == 0 ? ["batch": .number(Double(i / 50))] : [:]
+            )
+        }
+        let doc = HighlightsDocument(frontMatter: fm, highlights: entries)
+        let canonical = doc.render()
+        let parsed = HighlightsDocument.parse(canonical)
+        XCTAssertEqual(parsed.warnings, [])
+        XCTAssertEqual(parsed.highlights, entries)
+        XCTAssertEqual(parsed.render(), canonical)
+        var reversed = doc
+        reversed.highlights.reverse()
+        XCTAssertEqual(reversed.render(), canonical)
     }
 }
