@@ -147,13 +147,22 @@ public enum AudiobookTextAligner {
             if let exact = audioChapters.first(where: { normalizeChapterTitle($0.title) == docTitle }) {
                 return exact
             }
-            // 2. Chapter number match ("Chapter 4: Creation" -> 4)
+            // 2. Chapter number match ("Chapter 4: Creation" or "4 Creation" -> 4)
             if let docNum = extractChapterNumber(chapters[chapterIndex].title) {
                 if let byNum = audioChapters.first(where: { extractChapterNumber($0.title) == docNum }) {
                     return byNum
                 }
             }
-            // 3. Containment match
+            // 3. Introduction/Prologue match (tolerating typos like "Introduciton/Chapter 1")
+            if docTitle.hasPrefix("intro") || docTitle.hasPrefix("prologue") {
+                if let intro = audioChapters.first(where: {
+                    let t = normalizeChapterTitle($0.title)
+                    return t.contains("intro") || t.contains("prologue")
+                }) {
+                    return intro
+                }
+            }
+            // 4. Containment match
             if docTitle.count >= 5 {
                 if let contains = audioChapters.first(where: {
                     let t = normalizeChapterTitle($0.title)
@@ -519,12 +528,20 @@ public enum AudiobookTextAligner {
     }
 
     private static func extractChapterNumber(_ title: String) -> Int? {
-        let low = title.lowercased()
-        guard let regex = try? NSRegularExpression(pattern: #"\b(?:chapter|part|book|ch\.?)\s+(\d+)\b"#),
-              let match = regex.firstMatch(in: low, range: NSRange(low.startIndex..., in: low)),
-              let range = Range(match.range(at: 1), in: low) else {
-            return nil
+        let low = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if let regex = try? NSRegularExpression(pattern: #"\b(?:chapter|part|book|ch\.?)\s+(\d+)\b"#),
+           let match = regex.firstMatch(in: low, range: NSRange(low.startIndex..., in: low)),
+           let range = Range(match.range(at: 1), in: low),
+           let num = Int(low[range]) {
+            return num
         }
-        return Int(low[range])
+        // Match bare leading chapter numbers such as "1 The Reach of Explanations" or "18. The Beginning".
+        if let regex = try? NSRegularExpression(pattern: #"^(\d{1,3})(?:[\.\:\-\)]\s*|\s+)[a-z]"#),
+           let match = regex.firstMatch(in: low, range: NSRange(low.startIndex..., in: low)),
+           let range = Range(match.range(at: 1), in: low),
+           let num = Int(low[range]) {
+            return num
+        }
+        return nil
     }
 }

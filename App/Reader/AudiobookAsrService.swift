@@ -112,10 +112,19 @@ actor AudiobookAsrService {
 
 /// AVFoundation helpers for reading `.m4b`/`.mp3` duration, embedded chapters, and 16 kHz PCM slices.
 enum AudiobookMediaReader {
-    static func loadMetadata(url: URL) async -> (duration: TimeInterval, chapters: [AudiobookChapterMarker]) {
-        let asset = AVURLAsset(url: url)
+    struct LoadedMetadata: Sendable {
+        let isPlayable: Bool
+        let duration: TimeInterval
+        let chapters: [AudiobookChapterMarker]
+    }
+
+    static func loadMetadata(asset: AVURLAsset) async -> LoadedMetadata {
+        let isPlayable = (try? await asset.load(.isPlayable)) ?? false
         let durationCM = (try? await asset.load(.duration)) ?? .zero
         let duration = durationCM.isNumeric ? max(0, CMTimeGetSeconds(durationCM)) : 0
+        guard isPlayable, duration > 0 else {
+            return LoadedMetadata(isPlayable: false, duration: 0, chapters: [])
+        }
 
         var markers: [AudiobookChapterMarker] = []
         if let locales = try? await asset.load(.availableChapterLocales), let firstLocale = locales.first {
@@ -137,7 +146,7 @@ enum AudiobookMediaReader {
                 }
             }
         }
-        return (duration, markers)
+        return LoadedMetadata(isPlayable: true, duration: duration, chapters: markers)
     }
 
     /// Decodes a bounded `[startSec, startSec + durationSec]` audio slice directly to 16 kHz mono Float32 PCM

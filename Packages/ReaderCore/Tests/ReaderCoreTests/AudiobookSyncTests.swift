@@ -243,4 +243,30 @@ final class AudiobookSyncTests: XCTestCase {
         let index = AudiobookTextAligner.alignBook(syncMap: syncMap, chapters: [ch0])
         XCTAssertLessThan(index.documentCoverage, 0.2)
     }
+
+    func testBareNumberedPDFChaptersMatchAudioChapters() {
+        let chapters = [
+            makePlan(chapterIndex: 0, title: "Cover Page", sentences: ["The Beginning of Infinity."]),
+            makePlan(chapterIndex: 1, title: "Introduction", sentences: ["Introduction text."]),
+            makePlan(chapterIndex: 2, title: "1 The Reach of Explanations", sentences: ["Progress that is rapid."]),
+            makePlan(chapterIndex: 3, title: "18 The Beginning", sentences: ["The beginning of infinity."]),
+        ]
+        let audioChapters = [
+            AudiobookChapterMarker(index: 0, title: "Introduciton/Chapter 1", startSec: 0, endSec: 5446),
+            AudiobookChapterMarker(index: 1, title: "Chapter 18", startSec: 69170, endSec: 72027),
+        ]
+
+        XCTAssertEqual(
+            AudiobookTextAligner.matchAudioChapter(forDocumentChapter: 1, in: chapters, audioChapters: audioChapters)?.index,
+            0
+        )
+        XCTAssertEqual(
+            AudiobookTextAligner.matchAudioChapter(forDocumentChapter: 2, in: chapters, audioChapters: audioChapters)?.index,
+            0
+        )
+        XCTAssertEqual(
+            AudiobookTextAligner.matchAudioChapter(forDocumentChapter: 3, in: chapters, audioChapters: audioChapters)?.index,
+            1
+        )
+    }
 }

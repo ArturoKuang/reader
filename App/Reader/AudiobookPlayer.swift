@@ -1,12 +1,15 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import os
 import ReaderCore
 
 /// Drives real audiobook playback (`AVPlayer`) with pre-computed `.sync.json` alignment (#1+#2)
 /// and automatic rolling 30-second Parakeet window alignment fallback (#3).
 @MainActor
 final class AudiobookSessionController {
+    private static let log = Logger(subsystem: "com.reader.Reader", category: "audiobook")
+
     enum SyncSource: Equatable {
         case precomputed
         case rollingLive
@@ -15,6 +18,7 @@ final class AudiobookSessionController {
 
     var onReachedEnd: (() -> Void)?
     var onStatusDetailChange: ((String?) -> Void)?
+    var onPlaybackFailed: ((String) -> Void)?
 
     private(set) var media: AudiobookMedia?
     private(set) var duration: TimeInterval = 0
@@ -26,7 +30,11 @@ final class AudiobookSessionController {
     private let volume: Float
     private var rate: Double = 1.0
     private var player: AVPlayer?
+    private var playerItem: AVPlayerItem?
+    private var itemStatusObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
+    private var pendingSeek: (seconds: TimeInterval, play: Bool)?
     private var chapters: [TTSChapterPlan] = []
     private var totalDocWords = 0
     private var syncMap: AudiobookSyncMap?
@@ -45,13 +53,16 @@ final class AudiobookSessionController {
 
     deinit {
         rollingTask?.cancel()
+        itemStatusObservation?.invalidate()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
         player?.pause()
     }
 
-    /// Prepares the AVPlayer, loads embedded `.m4b` chapters, and loads any `.sync.json`
-    /// (pre-computed sibling sidecar first, then incremental local rolling cache).
-    func prepare(media: AudiobookMedia, chapters: [TTSChapterPlan]) async {
+    /// Prepares the AVPlayer, loads embedded `.m4b` chapters, and loads any `.sync.json`.
+    /// Returns `false` if the audio file cannot be played (e.g. unsynced placeholder or corrupt file).
+    @discardableResult
+    func prepare(media: AudiobookMedia, chapters: [TTSChapterPlan]) async -> Bool {
         stop()
         sessionGeneration &+= 1
         let gen = sessionGeneration
@@ -61,12 +72,47 @@ final class AudiobookSessionController {
         self.alignedBuckets = []
 
         let url = URL(fileURLWithPath: media.audioPath)
-        let item = AVPlayerItem(url: url)
+        let asset = AVURLAsset(url: url)
+        let meta = await AudiobookMediaReader.loadMetadata(asset: asset)
+        guard sessionGeneration == gen else { return false }
+        guard meta.isPlayable, meta.duration > 0 else {
+            Self.log.error("Audiobook not playable: \(media.audioPath, privacy: .public) (playable=\(meta.isPlayable), duration=\(meta.duration))")
+            return false
+        }
+
+        let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .timeDomain
         let avPlayer = AVPlayer(playerItem: item)
         avPlayer.volume = volume
-        avPlayer.automaticallyWaitsToMinimizeStalling = false
+        self.playerItem = item
         self.player = avPlayer
+        self.duration = meta.duration
+        self.audioChapters = meta.chapters
+        self.localCachePath = Self.cachePath(forAudioPath: media.audioPath)
+
+        itemStatusObservation = item.observe(\.status, options: [.new, .initial]) { [weak self] observed, _ in
+            let status = observed.status
+            let errText = observed.error?.localizedDescription
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionGeneration == gen else { return }
+                switch status {
+                case .readyToPlay:
+                    if let pending = self.pendingSeek {
+                        self.pendingSeek = nil
+                        self.performSeek(to: pending.seconds, play: pending.play)
+                    }
+                case .failed:
+                    let msg = errText ?? "Audiobook playback failed"
+                    Self.log.error("AVPlayerItem failed: \(msg, privacy: .public)")
+                    self.isPlaying = false
+                    self.onPlaybackFailed?(msg)
+                case .unknown:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
 
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
@@ -79,12 +125,18 @@ final class AudiobookSessionController {
                 self.onReachedEnd?()
             }
         }
-
-        let meta = await AudiobookMediaReader.loadMetadata(url: url)
-        guard sessionGeneration == gen else { return }
-        self.duration = meta.duration
-        self.audioChapters = meta.chapters
-        self.localCachePath = Self.cachePath(forAudioPath: media.audioPath)
+        failObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] note in
+            let err = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+            MainActor.assumeIsolated {
+                guard let self, self.sessionGeneration == gen else { return }
+                self.isPlaying = false
+                self.onPlaybackFailed?(err ?? "Audiobook playback interrupted")
+            }
+        }
 
         // Primary path (#1 + #2): pre-computed CTC forced-alignment `.sync.json` next to the audiobook.
         let fs = AppEnvironment.current.fs
@@ -94,16 +146,13 @@ final class AudiobookSessionController {
             if self.audioChapters.isEmpty, !loaded.chapters.isEmpty {
                 self.audioChapters = loaded.chapters
             }
-            if self.duration <= 0, loaded.audioDurationSec > 0 {
-                self.duration = loaded.audioDurationSec
-            }
             let built = await Task.detached(priority: .userInitiated) {
                 AudiobookTextAligner.alignBook(syncMap: loaded, chapters: chapters)
             }.value
-            guard sessionGeneration == gen else { return }
+            guard sessionGeneration == gen else { return false }
             self.alignmentIndex = built
             self.syncSource = built.isEmpty ? .audioOnly : .precomputed
-            return
+            return true
         }
 
         // Secondary cache: previously persisted rolling windows (#3).
@@ -114,13 +163,13 @@ final class AudiobookSessionController {
             let built = await Task.detached(priority: .userInitiated) {
                 AudiobookTextAligner.alignBook(syncMap: cachedMap, chapters: chapters)
             }.value
-            guard sessionGeneration == gen else { return }
+            guard sessionGeneration == gen else { return false }
             self.alignmentIndex = built
             for w in cachedMap.words {
                 alignedBuckets.insert(Self.bucketIndex(for: w.startSec))
             }
-            self.syncSource = built.isEmpty ? .rollingLive : .rollingLive
-            return
+            self.syncSource = .rollingLive
+            return true
         }
 
         self.syncMap = AudiobookSyncMap(
@@ -132,6 +181,7 @@ final class AudiobookSessionController {
         )
         self.alignmentIndex = AudiobookAlignmentIndex(words: [], documentWordCount: totalDocWords)
         self.syncSource = AudiobookAsrService.isEnabledInCurrentEnvironment ? .rollingLive : .audioOnly
+        return true
     }
 
     func seekAndPlay(chapter: Int, segment: Int, utf16Offset: Int, play: Bool, rate: Double) {
@@ -233,12 +283,20 @@ final class AudiobookSessionController {
         sessionGeneration &+= 1
         rollingTask?.cancel()
         rollingTask = nil
+        pendingSeek = nil
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
             self.endObserver = nil
         }
+        if let failObserver {
+            NotificationCenter.default.removeObserver(failObserver)
+            self.failObserver = nil
+        }
         player?.pause()
         player = nil
+        playerItem = nil
         isPlaying = false
         onStatusDetailChange?(nil)
     }
@@ -254,6 +312,11 @@ final class AudiobookSessionController {
     }
 
     func chapterElapsedAndDuration(forChapter chapterIndex: Int) -> (elapsed: TimeInterval, duration: TimeInterval) {
+        let now = currentTime()
+        if alignmentIndex.word(atAudioTime: now) == nil,
+           let activeAudioChapter = audioChapters.first(where: { now >= $0.startSec && now < $0.endSec }) {
+            return (max(0, now - activeAudioChapter.startSec), activeAudioChapter.durationSec)
+        }
         let range = alignmentIndex.chapterTimeRange(
             forChapter: chapterIndex,
             in: chapters,
@@ -261,7 +324,7 @@ final class AudiobookSessionController {
             totalDuration: duration
         )
         let chapterDur = max(0, range.end - range.start)
-        let elapsed = min(max(currentTime() - range.start, 0), chapterDur)
+        let elapsed = min(max(now - range.start, 0), chapterDur)
         return (elapsed, chapterDur)
     }
 
@@ -297,15 +360,38 @@ final class AudiobookSessionController {
     // MARK: - Private
 
     private func seekPlayer(to seconds: TimeInterval, play: Bool) {
-        guard let player else { return }
-        let cm = CMTime(seconds: max(0, seconds), preferredTimescale: 1000)
-        player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
-        if play {
-            isPlaying = true
-            player.playImmediately(atRate: Float(rate))
-        } else {
+        guard let player, let item = playerItem else { return }
+        let clamped = duration > 0 ? min(max(seconds, 0), duration) : max(0, seconds)
+        isPlaying = play
+        if item.status == .readyToPlay {
+            pendingSeek = nil
+            performSeek(to: clamped, play: play)
+        } else if item.status == .failed {
             isPlaying = false
-            player.pause()
+            onPlaybackFailed?(item.error?.localizedDescription ?? "Audiobook playback failed")
+        } else {
+            pendingSeek = (clamped, play)
+            if play {
+                player.playImmediately(atRate: Float(rate))
+            } else {
+                player.pause()
+            }
+        }
+    }
+
+    private func performSeek(to seconds: TimeInterval, play: Bool) {
+        guard let player else { return }
+        let gen = sessionGeneration
+        let cm = CMTime(seconds: max(0, seconds), preferredTimescale: 1000)
+        player.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionGeneration == gen else { return }
+                if play && self.isPlaying {
+                    self.player?.playImmediately(atRate: Float(self.rate))
+                } else {
+                    self.player?.pause()
+                }
+            }
         }
     }
 
