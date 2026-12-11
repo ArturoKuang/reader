@@ -67,8 +67,8 @@ export function epubIdFromBytes(bytes: Uint8Array): string | undefined {
 
 /**
  * The sync `docId` Reader on the Mac registers for this file:
- * `pdfID` for PDFs, `epubID` for EPUBs (SYNC_SPEC §1.1, §3.3). Undefined when
- * the file has none; the server then matches on SHA-256 only.
+ * `pdfID` for PDFs, `epubID` for EPUBs (SYNC_SPEC §1.1, §3.3). Undefined for
+ * Markdown or when the file has none; the server then matches on SHA-256 only.
  */
 export function docIdForBook(format: BookFileFormat, bytes: Uint8Array): string | undefined {
   if (format === "pdf") return scanPdfId(bytes);
@@ -76,14 +76,23 @@ export function docIdForBook(format: BookFileFormat, bytes: Uint8Array): string 
   return undefined;
 }
 
-/** PDF, EPUB, and Markdown by their bytes and name. Anything else is not a book. */
+export function isMarkdownFilename(name: string | undefined): boolean {
+  const lower = (name ?? "").trim().toLowerCase();
+  return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdown");
+}
+
+function hasNulByte(bytes: Uint8Array): boolean {
+  return bytes.includes(0);
+}
+
+/** PDF, EPUB, and Markdown by magic bytes and filename. Anything else is not a book. */
 export function sniffBookFormat(bytes: Uint8Array, name?: string): BookFileFormat | null {
   const head = String.fromCharCode(...bytes.subarray(0, 64));
   if (head.includes("%PDF-")) return "pdf";
   if (head.startsWith("PK\u0003\u0004") && head.includes("mimetypeapplication/epub+zip")) return "epub";
-  const lower = (name ?? "").toLowerCase();
+  const lower = (name ?? "").trim().toLowerCase();
   if (lower.endsWith(".pdf") && head.includes("%PDF")) return "pdf";
   if (lower.endsWith(".epub") && head.startsWith("PK")) return "epub";
-  if ((lower.endsWith(".md") || lower.endsWith(".markdown")) && isValidUtf8(bytes)) return "markdown";
+  if (isMarkdownFilename(lower) && !hasNulByte(bytes) && isValidUtf8(bytes)) return "markdown";
   return null;
 }

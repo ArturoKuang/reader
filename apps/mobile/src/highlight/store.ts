@@ -175,14 +175,27 @@ export function primaryHintResolves(
 }
 
 function cfiSameSpine(stored: string, computed: string): boolean {
-  const stepOf = (cfi: string): number | null => {
+  const epubStepOf = (cfi: string): number | null => {
     const match = /epubcfi\(\/6\/(\d+)/.exec(cfi);
     return match ? Number(match[1]) : null;
   };
-  const storedStep = stepOf(stored);
-  const computedStep = stepOf(computed);
-  if (storedStep == null || computedStep == null) return stored === computed;
-  return storedStep === computedStep;
+  const storedStep = epubStepOf(stored);
+  const computedStep = epubStepOf(computed);
+  if (storedStep != null && computedStep != null) return storedStep === computedStep;
+  const mdSectionOf = (cfi: string): string | null => {
+    const match = /^mdloc\(([^)]+)\)/.exec(cfi);
+    if (!match) return null;
+    const fields: Record<string, string> = {};
+    for (const part of match[1].split(",")) {
+      const eq = part.indexOf("=");
+      if (eq > 0) fields[part.slice(0, eq)] = part.slice(eq + 1);
+    }
+    return fields.s !== undefined && fields.a !== undefined ? `${fields.s}:${fields.a}` : null;
+  };
+  const storedMd = mdSectionOf(stored);
+  const computedMd = mdSectionOf(computed);
+  if (storedMd != null && computedMd != null) return storedMd === computedMd;
+  return stored === computed;
 }
 
 export interface LocatedAnchor {

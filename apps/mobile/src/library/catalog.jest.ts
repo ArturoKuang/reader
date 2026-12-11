@@ -79,28 +79,40 @@ describe("buildLibrary", () => {
     expect(librarySubtitle(downloaded)).toBe("On Mac mini · PDF · 48 MB · Tap to download");
   });
 
-  it("parses supported formats and ignores unsupported future remote formats instead of misclassifying them as pdf", () => {
+  it("supports markdown and ignores unsupported future remote formats instead of misclassifying them as pdf", () => {
     expect(parseBookFormat("PDF")).toBe("pdf");
     expect(parseBookFormat("epub")).toBe("epub");
     expect(parseBookFormat("markdown")).toBe("markdown");
     expect(parseBookFormat("md")).toBe("markdown");
     expect(parseBookFormat("djvu")).toBeNull();
+    const mdSha = "ef".repeat(32);
     const books = buildLibrary({
       samples,
       remote: [
         remote({
+          bookId: `sha256:${mdSha}`,
+          sha256: mdSha,
+          title: "Field Notes",
+          filename: "note.md",
+          format: "markdown",
+          size: 2048,
+        }),
+        remote({
           bookId: `sha256:${OTHER}`,
           sha256: OTHER,
-          title: "Future Archive",
-          filename: "archive.djvu",
+          title: "Future Scan",
+          filename: "scan.djvu",
           format: "djvu",
         }),
       ],
       pausedBookIds: [],
       counts: {},
       progress: {},
-      cachedSha: new Set(),
+      cachedSha: new Set([mdSha]),
     });
+    const mdBook = books.find((book) => book.id === `sha256:${mdSha}`);
+    expect(mdBook?.format).toBe("markdown");
+    expect(librarySubtitle(mdBook!)).toBe("0 highlights · MD");
     expect(books.map((book) => book.id)).not.toContain(`sha256:${OTHER}`);
   });
 });

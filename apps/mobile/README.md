@@ -1,10 +1,10 @@
 # Reader for iPhone and Android
 
-Expo companion app for reading PDF, EPUB, and Markdown on iPhone, iPad, and Android—with full desktop feature parity adapted for mobile ergonomics under the **Quiet Editorial Utility** design system (`DESIGN.md`).
+Expo companion app for reading PDF, EPUB, and Markdown (`.md`, `.markdown`, `.mdown`) on iPhone, iPad, and Android—with full desktop feature parity adapted for mobile ergonomics under the **Quiet Editorial Utility** design system (`DESIGN.md`). The shared sync schemas live in `docs/sync-design/spec/`, and the phone keeps its own hand-written copy of the record and anchor types.
 
 ## Features
 
-- **Formats:** PDF (PDF.js), EPUB (foliate-js), and Markdown (`.md`/`.markdown`, offline GFM tables, task lists, code blocks, math, wikilinks, TOC, and Mermaid blocks with Source toggle). Zero CDN dependencies.
+- **Formats:** PDF (PDF.js), EPUB (foliate-js), and Markdown (`.md`, `.markdown`, `.mdown`; offline CommonMark + GFM tables, task lists, footnotes, YAML frontmatter cards, Obsidian callouts, wikilinks, syntax highlighting, native MathML math, TOC, and bundled Mermaid diagrams with Source toggle). Zero CDN dependencies.
 - **Highlights & Notes:** Long-press to highlight in 6 shared colors (`spec/tokens.json`), attach passage notes or standalone page notes, 8-second Undo on delete, automatic re-anchoring by quote/prefix/suffix.
 - **Word Lookup & Vocabulary:** Look up selected words in context (dictionary + optional AI gloss), automatic word saving with Undo Save, Learned toggle, per-book Words tab, global **All Words Browser**, and Markdown/CSV export.
 - **Ask AI (Editorial Margin Scholar):** Flat typographic marginalia with 2pt margin rules, passage focus pin/unpin, quick prompts (`Explain`, `Summarize`, `Key claims`, `Quiz me`), OpenAI & Anthropic providers (API keys stored in `expo-secure-store`), and Save Answer as Note.

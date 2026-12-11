@@ -64,6 +64,11 @@ export function parseBookFormat(value: string): KnownBookFormat | null {
   return null;
 }
 
+export function bookFormatLabel(format: KnownBookFormat): string {
+  if (format === "markdown") return "MD";
+  return format.toUpperCase();
+}
+
 function shaOf(fingerprintOrSha: string): string {
   return fingerprintOrSha.startsWith("sha256:") ? fingerprintOrSha.slice("sha256:".length) : fingerprintOrSha;
 }
@@ -181,7 +186,7 @@ export function buildLibrary(input: BuildLibraryInput): LibraryBook[] {
 }
 
 export function librarySubtitle(book: LibraryBook): string {
-  const format = book.format === "markdown" ? "MD" : book.format.toUpperCase();
+  const format = bookFormatLabel(book.format);
   if (book.upload === "paused") return `${format} · On this phone only · Mac mini is full`;
   if (book.upload === "queued") return `${format} · On this phone · uploads when you're connected`;
   if (book.upload === "uploading") return `${format} · Adding to Mac mini…`;

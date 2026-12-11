@@ -14,9 +14,14 @@ function addedRoot(): Directory {
   return root;
 }
 
+function bookExtension(format: BookFileFormat): string {
+  if (format === "epub") return "epub";
+  if (format === "markdown") return "md";
+  return "pdf";
+}
+
 function bookName(sha256: string, format: BookFileFormat): string {
-  const ext = format === "epub" ? "epub" : format === "markdown" ? "md" : "pdf";
-  return `${sha256}.${ext}`;
+  return `${sha256}.${bookExtension(format)}`;
 }
 
 export function cachedBookFile(sha256: string, format: BookFileFormat): File {

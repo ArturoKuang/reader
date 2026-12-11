@@ -98,4 +98,29 @@ describe("cross-device position toast", () => {
     expect(planned.jump).toEqual({ format: "epub", cfi, progression: 0.42 });
     expect(planned.toast).toBeNull();
   });
+
+  it("restores saved local and remote Markdown anchors", () => {
+    const anchor = "mdloc(s=2,a=architecture)";
+    const raw = serializeProgress({ anchor, progression: 0.65, updatedAt: 100 });
+    const parsed = parseProgress(raw);
+    expect(parsed?.anchor).toBe(anchor);
+    const prior = priorLocator("markdown", parsed);
+    expect(prior).toEqual({ format: "markdown", anchor, progression: 0.65 });
+    expect(localResumeLocator("markdown", parsed)).toEqual({ format: "markdown", anchor, progression: 0.65 });
+    expect(applyResume(null, prior)).toEqual({
+      jump: { format: "markdown", anchor, progression: 0.65 },
+      toast: null,
+    });
+
+    const remoteMd = offer({
+      locator: { format: "markdown", anchor: "mdloc(s=4,a=summary)", progression: 0.9 },
+      toast: "Opened where you left off on your Mac · Back",
+      toastLead: "Opened where you left off on your Mac",
+      toastAction: "Back",
+    });
+    const remotePlanned = applyResume(remoteMd, prior);
+    expect(remotePlanned.jump).toEqual({ format: "markdown", anchor: "mdloc(s=4,a=summary)", progression: 0.9 });
+    expect(remotePlanned.toast?.action).toBe("Back");
+    expect(remotePlanned.toast?.locator).toEqual(prior);
+  });
 });

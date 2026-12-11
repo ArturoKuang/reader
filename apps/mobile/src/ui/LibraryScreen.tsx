@@ -81,12 +81,10 @@ export function LibraryScreen({
     }
     const cached = cachedShaSet([
       ...sampleBooks.map((sample) => ({ sha256: sample.sha256, format: sample.format })),
-      ...remote
-        .map((item) => {
-          const fmt = parseBookFormat(item.format);
-          return fmt ? { sha256: item.sha256, format: fmt } : null;
-        })
-        .filter((entry): entry is { sha256: string; format: "pdf" | "epub" | "markdown" } => entry !== null),
+      ...remote.flatMap((item) => {
+        const format = parseBookFormat(item.format);
+        return format ? [{ sha256: item.sha256, format }] : [];
+      }),
     ]);
     for (const sample of sampleBooks) cached.add(sample.sha256);
     return buildLibrary({
@@ -156,7 +154,7 @@ export function LibraryScreen({
 
   async function pickBook() {
     const result = await DocumentPicker.getDocumentAsync({
-      type: ["application/pdf", "application/epub+zip", "text/markdown", "text/plain"],
+      type: ["application/pdf", "application/epub+zip", "text/markdown", "text/x-markdown", "text/plain"],
       copyToCacheDirectory: true,
       multiple: false,
     });

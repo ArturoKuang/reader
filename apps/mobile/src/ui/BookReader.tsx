@@ -32,7 +32,9 @@ import type { BookShelf } from "../shared/shelf";
 import { makeId } from "../reader/ids";
 import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
 import type { LibraryBook } from "../library/catalog";
-import { epubChapterKey, type LocalShelfPatch } from "../sync/engine";
+import { strFromU8 } from "fflate";
+import { parseMarkdown, renderMarkdownArticle } from "../markdown";
+import { epubChapterKey, markdownSectionKey, type LocalShelfPatch } from "../sync/engine";
 import { canonicalJson } from "../sync/canonical";
 import { useNoteDraft } from "./hooks/useNoteDraft";
 import { useSync } from "./sync/SyncProvider";
@@ -44,7 +46,6 @@ import { tokens } from "./tokens";
 import type { JumpTo } from "./navigation";
 import { PositionToast } from "./ResumeToast";
 import { applyResume as planResume, priorLocator, type PositionToastView } from "./resumeOffer";
-import { renderMarkdownDocument } from "../shared/markdown";
 import {
   DEFAULT_SETTINGS,
   parseSettings,
@@ -104,11 +105,14 @@ function byteLengthFromBase64(base64: string): number {
   return Math.floor((base64.length * 3) / 4) - padding;
 }
 
-function decodeBase64Utf8(base64: string): string {
-  const binary = atob(base64);
+function decodeUtf8Base64(base64: string): string {
+  const clean = base64.replace(/\s+/g, "");
+  const binary = globalThis.atob(clean);
   const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return strFromU8(bytes);
 }
 
 function sectionIndex(section: string | undefined): number {
@@ -219,6 +223,7 @@ export function BookReader({
     pageCount?: number;
     section?: string;
     cfi?: string;
+    anchor?: string;
     progression?: number;
     scrollFraction?: number;
   }>({});
@@ -236,6 +241,7 @@ export function BookReader({
     pageCount?: number;
     section?: string;
     cfi?: string;
+    anchor?: string;
     scrollFraction?: number;
   }>({});
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -271,7 +277,6 @@ export function BookReader({
   const [ttsRate, setTtsRate] = useState(DEFAULT_SETTINGS.ttsRate);
   const [ttsFollow, setTtsFollow] = useState(DEFAULT_SETTINGS.ttsFollowAlong);
   const [ttsError, setTtsError] = useState<string | null>(null);
-
   const status = sync?.status ?? unpairedStatus;
 
   function send(message: HostToViewer) {
@@ -287,8 +292,8 @@ export function BookReader({
     if (book.format === "epub" && loc.cfi) {
       return { format: "epub", cfi: loc.cfi, progression: loc.progression };
     }
-    if (book.format === "markdown") {
-      return { format: "markdown", section: loc.section, scrollFraction: loc.scrollFraction };
+    if (book.format === "markdown" && loc.anchor) {
+      return { format: "markdown", anchor: loc.anchor, progression: loc.progression };
     }
     return null;
   }
@@ -299,7 +304,7 @@ export function BookReader({
     }
     if (target.format === "pdf") send({ type: "goto", page: target.page });
     else if (target.format === "epub") send({ type: "goto", cfi: target.cfi });
-    else if (typeof target.scrollFraction === "number") send({ type: "goto", scrollFraction: target.scrollFraction });
+    else send({ type: "goto", anchor: target.anchor, progression: target.progression });
   }
 
   function gotoLocator(locator: Locator) {
@@ -435,9 +440,9 @@ export function BookReader({
         setShelf(saved);
         setBase64(encoded);
         setWorkerSource(worker);
-        const htmlName =
-          book.format === "pdf" ? "pdf.html" : book.format === "markdown" ? "markdown.html" : "epub.html";
-        setUri(fileUri(root.uri, htmlName));
+        const viewerFile =
+          book.format === "pdf" ? "pdf.html" : book.format === "epub" ? "epub.html" : "markdown.html";
+        setUri(fileUri(root.uri, viewerFile));
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
       }
@@ -527,6 +532,7 @@ export function BookReader({
       ? shelfRef.current.highlights.find((item) => item.id === target.highlightId)
       : undefined;
     if (highlight?.page) send({ type: "goto", page: highlight.page });
+    else if (highlight?.cfi && book.format === "markdown") send({ type: "goto", anchor: highlight.cfi });
     else if (highlight?.cfi) send({ type: "goto", cfi: highlight.cfi });
     else if (target.locator) gotoLocator(target.locator);
     if (highlight) openSheet(highlight.id);
@@ -551,7 +557,9 @@ export function BookReader({
     const here =
       book.format === "pdf"
         ? { page: saved?.page }
-        : { chapterKey: saved?.chapterKey };
+        : book.format === "epub"
+          ? { chapterKey: saved?.chapterKey }
+          : { anchor: saved?.anchor };
     const offer = controller ? await controller.openBook(book.fingerprint, here) : null;
     const planned = planResume(offer, prior);
     resumeSettledRef.current = true;
@@ -561,10 +569,15 @@ export function BookReader({
       if (offer) {
         if (planned.jump.format === "pdf") {
           void persistProgress({ page: planned.jump.page });
-        } else {
+        } else if (planned.jump.format === "epub") {
           void persistProgress({
             chapterKey: epubChapterKey(planned.jump.cfi),
             cfi: planned.jump.cfi,
+            progression: planned.jump.progression,
+          });
+        } else {
+          void persistProgress({
+            anchor: markdownSectionKey(planned.jump.anchor),
             progression: planned.jump.progression,
           });
         }
@@ -917,6 +930,7 @@ export function BookReader({
       label,
       page: location.page,
       cfi: location.cfi,
+      anchor: location.anchor,
       section: location.section,
       scrollFraction: location.scrollFraction,
       created: new Date().toISOString(),
@@ -940,6 +954,7 @@ export function BookReader({
       ...(label ? { label } : {}),
       ...(typeof location.page === "number" ? { page: location.page } : {}),
       ...(location.cfi ? { cfi: location.cfi } : {}),
+      ...(location.anchor ? { anchor: location.anchor } : {}),
       ...(location.section ? { section: location.section } : {}),
       ...(typeof location.scrollFraction === "number" ? { scrollFraction: location.scrollFraction } : {}),
       updated: new Date().toISOString(),
@@ -963,6 +978,7 @@ export function BookReader({
     setHistory((prev) => recordJump(prev, currentReadingLocator()));
     if (typeof mark.page === "number") send({ type: "goto", page: mark.page });
     else if (mark.cfi) send({ type: "goto", cfi: mark.cfi });
+    else if (mark.anchor) send({ type: "goto", anchor: mark.anchor, progression: mark.scrollFraction });
     else if (typeof mark.scrollFraction === "number") send({ type: "goto", scrollFraction: mark.scrollFraction });
     flashNotice(`Jumped to mark ${mark.key}`);
   }
@@ -1000,18 +1016,25 @@ export function BookReader({
       if (book.format === "pdf") {
         if (!workerSource) return;
         send({ type: "open-pdf", base64, workerSource });
-      } else if (book.format === "markdown") {
-        const rendered = renderMarkdownDocument(decodeBase64Utf8(base64));
-        setToc(rendered.toc);
-        send({
-          type: "open-markdown",
-          html: rendered.html,
-          plainText: rendered.plainText,
-          toc: rendered.toc,
-          scrollFraction: progressRef.current?.progression,
-        });
-      } else {
+      } else if (book.format === "epub") {
         send({ type: "open-epub", base64 });
+      } else {
+        try {
+          const source = decodeUtf8Base64(base64);
+          const model = parseMarkdown(source, book.filename);
+          const html = renderMarkdownArticle(model);
+          setToc(
+            model.headings.map((heading) => ({
+              id: heading.id,
+              label: heading.title,
+              level: heading.level,
+              anchorId: heading.id,
+            })),
+          );
+          send({ type: "open-markdown", html, title: model.title || book.title });
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+        }
       }
       send({ type: "set-appearance", appearance: settings.appearance });
       if (book.format === "pdf" && shelfRef.current.rotations) {
@@ -1104,9 +1127,12 @@ export function BookReader({
         const arrived =
           held.format === "pdf"
             ? message.format === "pdf" && message.page === held.page
-            : message.format === "epub" &&
-              (message.cfi === held.cfi ||
-                (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)));
+            : held.format === "epub"
+              ? message.format === "epub" &&
+                (message.cfi === held.cfi ||
+                  (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)))
+              : message.format === "markdown" &&
+                markdownSectionKey(message.anchor) === markdownSectionKey(held.anchor);
         if (!arrived) return;
         backLocatorRef.current = null;
       }
@@ -1132,18 +1158,7 @@ export function BookReader({
           { page: message.page, pageCount: message.pageCount },
           { format: "pdf", page: message.page },
         );
-      } else if (message.format === "markdown") {
-        lastLocationRef.current = {
-          format: "markdown",
-          section: message.section,
-          scrollFraction: message.scrollFraction,
-        };
-        setLocation({
-          section: message.section,
-          scrollFraction: message.scrollFraction,
-        });
-        void persistProgress({ progression: message.scrollFraction });
-      } else {
+      } else if (message.format === "epub") {
         if (
           prevLocation.format === "epub" &&
           prevLocation.section === message.section &&
@@ -1168,6 +1183,32 @@ export function BookReader({
             { format: "epub", cfi: message.cfi, progression: message.progression },
           );
         }
+      } else {
+        const normalizedAnchor = markdownSectionKey(message.anchor);
+        if (
+          prevLocation.format === "markdown" &&
+          prevLocation.section === message.section &&
+          prevLocation.anchor === normalizedAnchor &&
+          prevLocation.progression === message.progression
+        ) {
+          return;
+        }
+        lastLocationRef.current = {
+          format: "markdown",
+          section: message.section,
+          anchor: normalizedAnchor,
+          progression: message.progression,
+          scrollFraction: message.progression,
+        };
+        setLocation({
+          section: message.section,
+          anchor: normalizedAnchor,
+          scrollFraction: message.progression,
+        });
+        void persistProgress(
+          { anchor: normalizedAnchor, progression: message.progression },
+          { format: "markdown", anchor: normalizedAnchor, progression: message.progression },
+        );
       }
       return;
     }
@@ -1303,9 +1344,8 @@ export function BookReader({
       ? location.pageCount
         ? `p. ${location.page} of ${location.pageCount}`
         : `p. ${location.page}`
-      : book.format === "markdown"
-        ? location.section || "Markdown"
-        : location.section || (book.format === "epub" ? "EPUB" : book.format.toUpperCase());
+      : location.section ||
+        (book.format === "epub" ? "EPUB" : book.format === "markdown" ? "Markdown" : book.format.toUpperCase());
 
   const currentRotation = location.page ? shelf.rotations?.[String(location.page)] ?? 0 : 0;
 
@@ -1414,11 +1454,18 @@ export function BookReader({
               if (prior.format === "pdf") {
                 setLocation((current) => ({ ...current, page: prior.page }));
                 void persistProgress({ page: prior.page }, prior);
-              } else {
+              } else if (prior.format === "epub") {
                 setLocation((current) => ({ ...current, cfi: prior.cfi }));
                 void persistProgress(
-                  { chapterKey: epubChapterKey(prior.cfi), progression: prior.progression },
+                  { chapterKey: epubChapterKey(prior.cfi), cfi: prior.cfi, progression: prior.progression },
                   prior,
+                );
+              } else {
+                const normalized = markdownSectionKey(prior.anchor);
+                setLocation((current) => ({ ...current, anchor: normalized }));
+                void persistProgress(
+                  { anchor: normalized, progression: prior.progression },
+                  { format: "markdown", anchor: normalized, progression: prior.progression },
                 );
               }
             }}
@@ -1630,6 +1677,7 @@ export function BookReader({
               setHistory((prev) => recordJump(prev, currentReadingLocator()));
               if (typeof bm.page === "number") send({ type: "goto", page: bm.page });
               else if (bm.cfi) send({ type: "goto", cfi: bm.cfi });
+              else if (bm.anchor) send({ type: "goto", anchor: bm.anchor, progression: bm.scrollFraction });
               else if (typeof bm.scrollFraction === "number") send({ type: "goto", scrollFraction: bm.scrollFraction });
             }}
             onDeleteBookmark={handleDeleteBookmark}

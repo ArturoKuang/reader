@@ -844,7 +844,16 @@ export class MockSyncServer {
       }
       return null;
     }
-    return "locator.format must be pdf or epub";
+    if (locator.format === "markdown") {
+      if (typeof locator.anchor !== "string" || locator.anchor.length === 0) return "markdown locator needs an anchor";
+      if (locator.progression !== undefined) {
+        if (typeof locator.progression !== "number" || locator.progression < 0 || locator.progression > 1) {
+          return "markdown progression must be between 0 and 1";
+        }
+      }
+      return null;
+    }
+    return "locator.format must be pdf, epub, or markdown";
   }
 
   private validatePayload(change: ParsedChange): string | null {

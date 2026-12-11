@@ -64,7 +64,7 @@ lookup = schema("lookup", "Lookup payload", "LookupEntry minus id (md comment ke
   ["wordId", "quote", "prefix", "suffix", "sentence", "date", "extras"])
 
 book = schema("book", "Book payload (server-written)", "Written only by POST /v1/books. bookId (envelope id) = first-registered fingerprint and never changes.",
-  {"title": {"type": "string"}, "filename": {"type": "string"}, "format": {"enum": ["pdf", "epub"]},
+  {"title": {"type": "string"}, "filename": {"type": "string"}, "format": {"enum": ["pdf", "epub", "markdown"]},
    "docId": {"type": ["string", "null"], "description": "pdfID (PDF trailer /ID, first entry, lowercase hex) or epubID (dc:identifier)."},
    "files": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": False,
              "properties": {"sha256": C("sha256"), "size": {"type": "integer", "minimum": 0}, "addedAt": C("isoTime")},
@@ -80,8 +80,11 @@ pdf_loc = {"type": "object", "additionalProperties": False, "required": ["format
 epub_loc = {"type": "object", "additionalProperties": False, "required": ["format", "cfi"],
   "properties": {"format": {"const": "epub"}, "cfi": {"type": "string", "minLength": 1},
                  "progression": {"type": "number", "minimum": 0, "maximum": 1}}}
+md_loc = {"type": "object", "additionalProperties": False, "required": ["format", "anchor"],
+  "properties": {"format": {"const": "markdown"}, "anchor": {"type": "string", "minLength": 1},
+                 "progression": {"type": "number", "minimum": 0, "maximum": 1}}}
 position = schema("position", "Reading position payload", "One per (book, device); id = 'p_' + bookId + '_' + deviceId. Only that device writes it. Newest = highest server seq, never device clock.",
-  {"bookId": C("fingerprint"), "deviceId": C("deviceId"), "locator": {"oneOf": [pdf_loc, epub_loc]}, "extras": C("extras")},
+  {"bookId": C("fingerprint"), "deviceId": C("deviceId"), "locator": {"oneOf": [pdf_loc, epub_loc, md_loc]}, "extras": C("extras")},
   ["bookId", "deviceId", "locator", "extras"])
 
 kinds = ["book", "highlight", "note", "word", "lookup", "position"]

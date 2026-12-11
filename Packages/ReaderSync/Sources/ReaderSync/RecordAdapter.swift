@@ -94,6 +94,9 @@ public enum RecordAdapter {
             normalized = .pdf(page: max(page, 1), point: point)
         case .epub(let cfi, _):
             normalized = .epub(cfi: EPUBPosition.chapterStart(cfi: cfi), progression: nil)
+        case .markdown(let anchor, let progression):
+            let clamped = progression.map { min(max($0, 0), 1) }
+            normalized = .markdown(anchor: MarkdownPosition.sectionAnchor(anchor), progression: clamped)
         case .other(let format, let raw):
             normalized = .other(format: format, raw: raw)
         }
@@ -203,5 +206,26 @@ public enum EPUBPosition {
               let right = rhs.flatMap(EPUBCFI.init(value:)),
               let a = left.spineIndex, let b = right.spineIndex else { return false }
         return a == b
+    }
+}
+
+public enum MarkdownPosition {
+    /// Normalizes a Markdown anchor to its section-level `mdloc(s=<index>,a=<anchorID>)`.
+    public static func sectionAnchor(_ anchor: String?) -> String {
+        guard let anchor, !anchor.isEmpty else {
+            return MarkdownAnchor.make(sectionIndex: 0, anchorID: "md-preamble").rawValue
+        }
+        if let parsed = MarkdownAnchor(value: anchor) {
+            return MarkdownAnchor.make(sectionIndex: parsed.sectionIndex, anchorID: parsed.anchorID).rawValue
+        }
+        return anchor
+    }
+
+    public static func sameSection(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let left = lhs.flatMap(MarkdownAnchor.init(value:)),
+              let right = rhs.flatMap(MarkdownAnchor.init(value:)) else {
+            return lhs != nil && lhs == rhs
+        }
+        return left.sectionIndex == right.sectionIndex && left.anchorID == right.anchorID
     }
 }

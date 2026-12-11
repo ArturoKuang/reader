@@ -163,15 +163,17 @@ export interface EpubLocator {
   progression?: number;
 }
 
-export type Locator = PdfLocator | EpubLocator;
-
 export interface MarkdownLocator {
   format: "markdown";
-  section?: string;
-  scrollFraction?: number;
+  /** Section anchor, e.g. `mdloc(s=2,a=architecture)`. */
+  anchor: string;
+  /** 0 through 1, when the reader has one. */
+  progression?: number;
 }
 
-export type ReadingLocator = Locator | MarkdownLocator;
+export type Locator = PdfLocator | EpubLocator | MarkdownLocator;
+
+export type ReadingLocator = Locator;
 
 export interface BookmarkRecord {
   id: string;
@@ -179,6 +181,7 @@ export interface BookmarkRecord {
   page?: number;
   cfi?: string;
   section?: string;
+  anchor?: string;
   scrollFraction?: number;
   created: string;
 }
@@ -193,6 +196,7 @@ export interface MarkRecord {
   page?: number;
   cfi?: string;
   section?: string;
+  anchor?: string;
   scrollFraction?: number;
   updated: string;
 }

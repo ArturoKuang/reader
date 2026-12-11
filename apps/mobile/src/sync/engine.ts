@@ -94,6 +94,8 @@ export interface ReadingPlace {
   page?: number;
   /** EPUB chapter key, `epubChapterKey(cfi)`. */
   chapterKey?: string;
+  /** Markdown section key, `markdownSectionKey(anchor)`. */
+  anchor?: string;
 }
 
 export interface ResumeOffer {
@@ -124,6 +126,21 @@ export function epubChapterKey(cfi: string): string {
   return bang >= 0 ? inner.slice(0, bang) : inner;
 }
 
+/** Section-level key of a Markdown anchor (`mdloc(s=2,a=intro)`). Strips intra-section offsets. */
+export function markdownSectionKey(anchor: string): string {
+  const match = /^mdloc\(([^)]+)\)/.exec(anchor);
+  if (!match) return anchor;
+  const fields: Record<string, string> = {};
+  for (const part of match[1].split(",")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) fields[part.slice(0, eq)] = part.slice(eq + 1);
+  }
+  if (fields.s !== undefined && fields.a !== undefined) {
+    return `mdloc(s=${fields.s},a=${fields.a})`;
+  }
+  return anchor;
+}
+
 function isRetryable(error: unknown): boolean {
   if (error instanceof SyncNetworkError) return true;
   if (error instanceof SyncApiError && (error.status === 503 || error.status >= 500)) return true;
@@ -133,7 +150,14 @@ function isRetryable(error: unknown): boolean {
 function locatorOf(payload: JsonObject): Locator | null {
   const locator = payload.locator;
   if (!locator || typeof locator !== "object" || Array.isArray(locator)) return null;
-  const record = locator as { format?: string; page?: number; cfi?: string; progression?: number; point?: { x: number; y: number } };
+  const record = locator as {
+    format?: string;
+    page?: number;
+    cfi?: string;
+    anchor?: string;
+    progression?: number;
+    point?: { x: number; y: number };
+  };
   if (record.format === "pdf" && typeof record.page === "number") {
     return { format: "pdf", page: record.page, point: record.point };
   }
@@ -141,6 +165,13 @@ function locatorOf(payload: JsonObject): Locator | null {
     return {
       format: "epub",
       cfi: record.cfi,
+      progression: typeof record.progression === "number" ? record.progression : undefined,
+    };
+  }
+  if (record.format === "markdown" && typeof record.anchor === "string" && record.anchor.length > 0) {
+    return {
+      format: "markdown",
+      anchor: record.anchor,
       progression: typeof record.progression === "number" ? record.progression : undefined,
     };
   }
@@ -1182,10 +1213,14 @@ export class SyncEngine {
     if (locator.format === "pdf") {
       action = `Back to p. ${locator.page}`;
       if (here?.page !== undefined && Math.abs(here.page - locator.page) <= 1) near = true;
-    } else {
+    } else if (locator.format === "epub") {
       const chapter = epubChapterKey(locator.cfi);
       action = `Back to ${chapter}`;
       if (here?.chapterKey !== undefined && here.chapterKey === chapter) near = true;
+    } else {
+      const section = markdownSectionKey(locator.anchor);
+      action = "Back";
+      if (here?.anchor !== undefined && markdownSectionKey(here.anchor) === section) near = true;
     }
     const lead = `Opened where you left off on ${deviceName}`;
     const show = !own && !near;

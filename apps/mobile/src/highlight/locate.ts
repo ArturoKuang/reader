@@ -11,6 +11,8 @@ export const ANCHOR_CONTEXT = 80;
 export interface TextSlice {
   page?: number;
   spineIndex?: number;
+  markdownSection?: number;
+  anchorID?: string;
   section?: string;
   text: string;
 }
@@ -18,6 +20,8 @@ export interface TextSlice {
 export interface AnchorHit {
   page?: number;
   spineIndex?: number;
+  markdownSection?: number;
+  anchorID?: string;
   section?: string;
   prefix: string;
   suffix: string;
@@ -32,6 +36,14 @@ export interface AnchorHit {
 export function epubCfi(spineIndex: number, start: number, end: number): string {
   const step = (spineIndex + 1) * 2;
   return `epubcfi(/6/${step}!/4,/1:${start},/1:${end})`;
+}
+
+/** `mdloc(s={sectionIndex},a={anchorID},o={start},e={end})` matching `MarkdownAnchor` in ReaderCore. */
+export function markdownAnchor(sectionIndex: number, anchorID: string, start?: number, end?: number): string {
+  let raw = `mdloc(s=${sectionIndex},a=${anchorID}`;
+  if (start !== undefined) raw += `,o=${start}`;
+  if (end !== undefined) raw += `,e=${end}`;
+  return `${raw})`;
 }
 
 export function locate(
@@ -106,13 +118,18 @@ function hit(
   confidence: AnchorHit["confidence"],
 ): AnchorHit {
   const start = graphemeClusters(before).length;
+  const end = start + graphemeClusters(quote).length;
   const cfi =
-    slice.spineIndex === undefined
-      ? undefined
-      : epubCfi(slice.spineIndex, start, start + graphemeClusters(quote).length);
+    slice.markdownSection !== undefined && slice.anchorID !== undefined
+      ? markdownAnchor(slice.markdownSection, slice.anchorID, start, end)
+      : slice.spineIndex === undefined
+        ? undefined
+        : epubCfi(slice.spineIndex, start, end);
   return {
     page: slice.page,
     spineIndex: slice.spineIndex,
+    markdownSection: slice.markdownSection,
+    anchorID: slice.anchorID,
     section: slice.section,
     prefix: takeLastGraphemes(before, ANCHOR_CONTEXT),
     suffix: takeFirstGraphemes(after, ANCHOR_CONTEXT),

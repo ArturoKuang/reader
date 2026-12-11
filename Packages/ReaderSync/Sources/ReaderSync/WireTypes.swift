@@ -48,12 +48,14 @@ public struct PDFPoint: Equatable, Sendable {
 public enum SyncLocator: Equatable, Sendable {
     case pdf(page: Int, point: PDFPoint? = nil)
     case epub(cfi: String, progression: Double? = nil)
+    case markdown(anchor: String, progression: Double? = nil)
     case other(format: String, raw: JSONObject)
 
     public var format: String {
         switch self {
         case .pdf: return "pdf"
         case .epub: return "epub"
+        case .markdown: return "markdown"
         case .other(let format, _): return format
         }
     }
@@ -81,6 +83,15 @@ public enum SyncLocator: Equatable, Sendable {
                 object["progression"] = .number(progression)
             }
             return object
+        case .markdown(let anchor, let progression):
+            var object: JSONObject = [
+                "format": .string("markdown"),
+                "anchor": .string(anchor),
+            ]
+            if let progression {
+                object["progression"] = .number(progression)
+            }
+            return object
         case .other(let format, var raw):
             raw["format"] = .string(format)
             return raw
@@ -102,6 +113,9 @@ public enum SyncLocator: Equatable, Sendable {
         case "epub":
             guard let cfi = object.string("cfi") else { return nil }
             return .epub(cfi: cfi, progression: object.double("progression"))
+        case "markdown":
+            guard let anchor = object.string("anchor"), !anchor.isEmpty else { return nil }
+            return .markdown(anchor: anchor, progression: object.double("progression"))
         default:
             return .other(format: format, raw: object)
         }
