@@ -144,6 +144,7 @@ public enum TTSTextPlanner {
                 for slice in slices {
                     let pieces = split(slice.text, maxUTF16Length: defaultMaxUTF16Length, lineBreaks: .soft)
                     for piece in pieces {
+                        let wrapHyphens = TTSSpeechTextSanitizer.pdfLineBreakHyphenOffsets(in: piece.text)
                         // Same UTF-16 length, so offsets into the page stay valid.
                         let spoken = String(String.UnicodeScalarView(piece.text.unicodeScalars.map {
                             CharacterSet.newlines.contains($0) ? " " : $0
@@ -156,7 +157,8 @@ public enum TTSTextPlanner {
                             sentenceIndex: sentenceBase + piece.sentence,
                             text: spoken,
                             wordRanges: piece.words,
-                            locator: .pdf(pageIndex: page.pageIndex, utf16Range: pageRange)
+                            locator: .pdf(pageIndex: page.pageIndex, utf16Range: pageRange),
+                            lineBreakHyphenOffsets: wrapHyphens
                         ))
                     }
                     sentenceBase += (pieces.last?.sentence).map { $0 + 1 } ?? 0

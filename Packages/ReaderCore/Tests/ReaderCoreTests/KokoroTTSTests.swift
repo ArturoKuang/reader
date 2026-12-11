@@ -25,19 +25,30 @@ final class KokoroTTSTests: XCTestCase {
         XCTAssertEqual(slow.timePitchRate, 1.0, accuracy: 0.0001)
         XCTAssertFalse(slow.needsTimePitch)
 
+        let normal = KokoroSpeedPlan(rate: 1.25)
+        XCTAssertEqual(normal.kokoroSpeed, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(normal.timePitchRate, 1.0, accuracy: 0.0001)
+        XCTAssertFalse(normal.needsTimePitch)
+
+        let oneAndHalf = KokoroSpeedPlan(rate: 1.5)
+        XCTAssertEqual(oneAndHalf.kokoroSpeed, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(oneAndHalf.timePitchRate, 1.2, accuracy: 0.0001)
+        XCTAssertTrue(oneAndHalf.needsTimePitch)
+
         let double = KokoroSpeedPlan(rate: 2.0)
-        XCTAssertEqual(double.kokoroSpeed, 2.0, accuracy: 0.0001)
-        XCTAssertEqual(double.timePitchRate, 1.0, accuracy: 0.0001)
-        XCTAssertFalse(double.needsTimePitch)
+        XCTAssertEqual(double.kokoroSpeed, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(double.timePitchRate, 1.6, accuracy: 0.0001)
+        XCTAssertTrue(double.needsTimePitch)
 
         let fast = KokoroSpeedPlan(rate: 2.5)
-        XCTAssertEqual(fast.kokoroSpeed, 2.0, accuracy: 0.0001)
-        XCTAssertEqual(fast.timePitchRate, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(fast.kokoroSpeed, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(fast.timePitchRate, 2.0, accuracy: 0.0001)
         XCTAssertTrue(fast.needsTimePitch)
 
         let triple = KokoroSpeedPlan(rate: 3.0)
-        XCTAssertEqual(triple.kokoroSpeed, 2.0, accuracy: 0.0001)
-        XCTAssertEqual(triple.timePitchRate, 1.5, accuracy: 0.0001)
+        XCTAssertEqual(triple.kokoroSpeed, 1.25, accuracy: 0.0001)
+        XCTAssertEqual(triple.timePitchRate, 2.4, accuracy: 0.0001)
+        XCTAssertTrue(triple.needsTimePitch)
     }
 
     func testShortClipPaddingReusesUniqueTrailingPunctuationWithoutAddingTokens() {
@@ -260,5 +271,50 @@ final class KokoroTTSTests: XCTestCase {
         XCTAssertEqual(KokoroWordAligner.activeWordIndex(at: 0.0, in: timings, leadSeconds: 0), 0)
         XCTAssertEqual(KokoroWordAligner.activeWordIndex(at: 0.39, in: timings, leadSeconds: 0.02), 1)
         XCTAssertEqual(KokoroWordAligner.activeWordIndex(at: 1.35, in: timings, leadSeconds: 0), 1)
+    }
+
+    func testAlignerMatchesSanitizedLigaturesDiacriticsAndWrappedHyphens() {
+        // Display text has PDF ligatures, accented letters, and a line-wrapped hyphenated word.
+        // Spoken text has 5 words ("The", "first", "cafe", "communication", "works") while display has 6.
+        let display = "The \u{FB01}rst caf\u{00E9} commu- nication works."
+        let spoken = "The first cafe communication works."
+        let ids: [Int32] = [0, 50, 16, 51, 16, 52, 16, 53, 16, 54, 4, 0]
+        let durs: [Int32] = [0, 10, 0, 10, 0, 10, 0, 20, 0, 10, 0, 0] // total 60 frames = 6.0s
+        let timings = KokoroWordAligner.align(
+            sliceText: display,
+            sliceUTF16Offset: 0,
+            rawAudioDuration: 6.0,
+            inputIds: ids,
+            predictedDurations: durs,
+            normalizedText: spoken
+        )
+
+        XCTAssertEqual(timings.count, 6)
+        // "The" -> 0..1, "ﬁrst" -> 1..2, "café" -> 2..3 (exact anchor matches!),
+        // "commu" + "nication" span 3..5 proportionally, "works" -> 5..6.
+        XCTAssertEqual(timings[0].startTime, 0.0, accuracy: 0.001)
+        XCTAssertEqual(timings[1].startTime, 1.0, accuracy: 0.001)
+        XCTAssertEqual(timings[1].endTime, 2.0, accuracy: 0.001)
+        XCTAssertEqual(timings[2].startTime, 2.0, accuracy: 0.001)
+        XCTAssertEqual(timings[2].endTime, 3.0, accuracy: 0.001)
+        XCTAssertEqual(timings[3].startTime, 3.0, accuracy: 0.001)
+        XCTAssertEqual(timings[4].endTime, 5.0, accuracy: 0.001)
+        XCTAssertEqual(timings[5].startTime, 5.0, accuracy: 0.001)
+        XCTAssertEqual(timings[5].endTime, 6.0, accuracy: 0.001)
+    }
+
+    func testShortClipPaddingDefaultTailPreservesFiveFrames() {
+        let ids: [Int32] = [0, 50, 16, 10, 0]
+        let durs: [Int32] = [2, 8, 1, 22, 1] // total 34 frames, lastSpeechEnd = 10
+        let samples = [Float](repeating: 0.5, count: 34 * 600)
+        let trimmed = KokoroShortClipPadding.trimTrailingPause(
+            samples: samples,
+            sampleRate: 24_000,
+            inputIds: ids,
+            predictedDurations: durs
+        )
+        // Default keeps 5 tail frames after speech: 10 + 5 = 15 frames = 9000 samples.
+        XCTAssertEqual(trimmed.count, 15 * 600)
+        XCTAssertEqual(trimmed.last ?? 1.0, 0.0, accuracy: 0.0001)
     }
 }

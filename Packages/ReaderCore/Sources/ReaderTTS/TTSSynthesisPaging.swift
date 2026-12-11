@@ -52,6 +52,8 @@ public struct TTSSynthesisPage: Equatable, Hashable, Sendable {
     public let text: String
     /// Non-empty, with contiguous ascending segment indices.
     public let spans: [Span]
+    /// UTF-16 offsets within `text` of hyphens that preceded a PDF line break.
+    public let lineBreakHyphenOffsets: [Int]
 
     public var chapterIndex: Int { id.chapterIndex }
     public var lastSegmentIndex: Int { id.endSegmentIndex - 1 }
@@ -120,6 +122,9 @@ public enum TTSSynthesisPager {
             segmentStartOffset: startOffset,
             pageRange: TTSUTF16Range(location: 0, length: text.utf16.count)
         )]
+        var lineBreakHyphens = first.lineBreakHyphenOffsets.compactMap {
+            $0 >= startOffset ? ($0 - startOffset) : nil
+        }
         var baseSeconds = TTSTimeEstimator.baseDuration(for: text)
         var previous = first
 
@@ -139,6 +144,7 @@ public enum TTSSynthesisPager {
                 segmentStartOffset: 0,
                 pageRange: TTSUTF16Range(location: location, length: next.utf16Length)
             ))
+            lineBreakHyphens.append(contentsOf: next.lineBreakHyphenOffsets.map { location + $0 })
             baseSeconds += next.estimatedDurationSec
             previous = next
         }
@@ -149,7 +155,12 @@ public enum TTSSynthesisPager {
             startOffset: startOffset,
             endSegmentIndex: previous.segmentIndex + 1
         )
-        return TTSSynthesisPage(id: id, text: text, spans: spans)
+        return TTSSynthesisPage(
+            id: id,
+            text: text,
+            spans: spans,
+            lineBreakHyphenOffsets: lineBreakHyphens
+        )
     }
 
     private static let clauseEndings: Set<Character> = [",", ";", ":", "—", "–"]

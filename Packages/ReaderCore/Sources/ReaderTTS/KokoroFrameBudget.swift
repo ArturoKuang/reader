@@ -29,7 +29,7 @@ public struct KokoroFrameBudget: Equatable, Sendable {
         self.framesPerBaseSecond = framesPerBaseSecond
     }
 
-    /// `speed` is the native Kokoro speed (at most 2.0), not the user's playback rate.
+    /// `speed` is the native Kokoro speed (at most `KokoroSpeedPlan.maxNativeKokoroSpeed`), not the user's playback rate.
     public func estimatedFrames(baseSeconds: TimeInterval, speed: Float) -> Int {
         guard baseSeconds.isFinite, baseSeconds > 0, speed > 0 else { return 0 }
         return Int((baseSeconds * framesPerBaseSecond / Double(speed)).rounded(.up))

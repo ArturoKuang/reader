@@ -247,6 +247,7 @@ actor KokoroEngineService {
                 version: .v3
             )
             try await mgr.initialize(preloadVoices: [resolvedVoice])
+            await mgr.setChunkPolicy(.packed)
             return mgr
         }
         initTask = task
@@ -274,11 +275,12 @@ actor KokoroEngineService {
         }
     }
 
-    /// Synthesizes `text` with Kokoro-82M and aligns its predicted durations back onto
-    /// UTF-16 word ranges in `text`. `allowShortClipPadding` permits the silent-pause
-    /// retry, which drops the normalized text the aligner needs on multi-segment text.
+    /// Synthesizes `spokenText` with Kokoro-82M and aligns its predicted durations back onto
+    /// UTF-16 word ranges in `displayText`. `allowShortClipPadding` permits the silent-pause
+    /// retry for ultra-short clips that fall below the fast vocoder's minimum frame count.
     func synthesize(
-        text: String,
+        displayText: String,
+        spokenText: String,
         voiceID: String,
         rate: Double,
         allowShortClipPadding: Bool
@@ -292,6 +294,9 @@ actor KokoroEngineService {
         let mgr = try await ensureReady(voiceID: resolvedVoice)
         try Task.checkCancellation()
 
+        let effectiveSpoken = spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? displayText
+            : spokenText
         let speedPlan = KokoroSpeedPlan(rate: rate)
         await acquireSynthesisTurn()
         defer { releaseSynthesisTurn() }
@@ -303,13 +308,19 @@ actor KokoroEngineService {
         let primaryFailure: String
         do {
             let result = try await mgr.synthesizeDetailed(
-                text: text,
+                text: effectiveSpoken,
                 voice: resolvedVoice,
                 speed: speedPlan.kokoroSpeed
             )
             try Task.checkCancellation()
-            let clip = buildClip(from: result, text: text, speedPlan: speedPlan, wasPadded: false)
-            logSynthesized(clip, textLength: text.utf16.count, since: started)
+            let clip = buildClip(
+                from: result,
+                displayText: displayText,
+                spokenText: effectiveSpoken,
+                speedPlan: speedPlan,
+                wasPadded: false
+            )
+            logSynthesized(clip, textLength: displayText.utf16.count, since: started)
             return clip
         } catch is CancellationError {
             throw CancellationError()
@@ -332,7 +343,7 @@ actor KokoroEngineService {
         // so KokoroSourceGenerator accepts short clips without switching to time-stretching.
         synthesesSinceLoad += 1
         do {
-            let basePhonemes = try await mgr.phonemes(for: text)
+            let basePhonemes = try await mgr.phonemes(for: effectiveSpoken)
             try Task.checkCancellation()
             guard let padPlan = KokoroShortClipPadding.plan(forPhonemes: basePhonemes) else {
                 throw KokoroServiceError.synthesisFailed(primaryFailure)
@@ -351,8 +362,14 @@ actor KokoroEngineService {
             }
             await mgr.setPunctuationPauses([:])
             try Task.checkCancellation()
-            let clip = buildClip(from: paddedResult, text: text, speedPlan: speedPlan, wasPadded: true)
-            logSynthesized(clip, textLength: text.utf16.count, since: started)
+            let clip = buildClip(
+                from: paddedResult,
+                displayText: displayText,
+                spokenText: effectiveSpoken,
+                speedPlan: speedPlan,
+                wasPadded: true
+            )
+            logSynthesized(clip, textLength: displayText.utf16.count, since: started)
             return clip
         } catch is CancellationError {
             throw CancellationError()
@@ -371,44 +388,38 @@ actor KokoroEngineService {
 
     private func buildClip(
         from result: KokoroAneSynthesisResult,
-        text: String,
+        displayText: String,
+        spokenText: String,
         speedPlan: KokoroSpeedPlan,
         wasPadded: Bool
     ) -> KokoroSynthesizedClip {
         let rawTimings = KokoroWordAligner.align(
-            sliceText: text,
+            sliceText: displayText,
             sliceUTF16Offset: 0,
             rawAudioDuration: result.durationSeconds,
             inputIds: result.inputIds,
             predictedDurations: result.predictedDurations,
-            normalizedText: result.normalizedText
+            normalizedText: result.normalizedText ?? spokenText
         )
-        let trimmedSamples: [Float]
+        let samples: [Float]
         let timings: [KokoroWordTiming]
         if wasPadded {
-            trimmedSamples = KokoroShortClipPadding.trimTrailingPause(
+            samples = KokoroShortClipPadding.trimTrailingPause(
                 samples: result.samples,
                 sampleRate: result.sampleRate,
                 inputIds: result.inputIds,
                 predictedDurations: result.predictedDurations
             )
             let trimmedDuration = result.sampleRate > 0
-                ? Double(trimmedSamples.count) / Double(result.sampleRate)
+                ? Double(samples.count) / Double(result.sampleRate)
                 : 0
             timings = KokoroShortClipPadding.clampedTimings(rawTimings, toDuration: trimmedDuration)
         } else {
-            trimmedSamples = result.samples
+            samples = result.samples
             timings = rawTimings
         }
-        // FluidAudio ANE-v3 fast vocoder (<=200 frames) renders ~3.5 dB hotter than the base chain.
-        // Attenuate fast-vocoder clips by -3.5 dB so short and long sentences play at uniform volume.
-        let samples: [Float]
-        if result.usedFastVocoder {
-            let gain: Float = 0.6683439
-            samples = trimmedSamples.map { $0 * gain }
-        } else {
-            samples = trimmedSamples
-        }
+        // FluidAudio 0.18.5+ natively applies the 2/3 COLA correction to the ANE-v3 fast
+        // generator so fast and base vocoder clips match at the reference level.
         return KokoroSynthesizedClip(
             samples: samples,
             sampleRate: result.sampleRate,

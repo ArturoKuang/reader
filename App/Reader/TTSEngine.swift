@@ -749,6 +749,7 @@ final class TTSEngine {
 
         // 2. Join already-running prefetch for this exact key instead of discarding partial work.
         let joinedTask = prefetch.takeInFlightTask(for: key)
+        let spokenText = joinedTask == nil ? TTSSpeechTextPreparation.spokenText(for: page) : ""
         let svc = service
 
         activeSynthesisTask = Task { [weak self] in
@@ -774,7 +775,8 @@ final class TTSEngine {
                     }
                 } else {
                     clip = try await svc.synthesize(
-                        text: page.text,
+                        displayText: page.text,
+                        spokenText: spokenText,
                         voiceID: voiceID,
                         rate: rate,
                         allowShortClipPadding: page.spans.count == 1

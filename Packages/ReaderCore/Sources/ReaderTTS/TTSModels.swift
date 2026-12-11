@@ -59,6 +59,9 @@ public struct TTSDocumentSegment: Equatable, Sendable, Identifiable {
     public let text: String
     /// Word ranges relative to `text`.
     public let wordRanges: [TTSUTF16Range]
+    /// UTF-16 offsets within `text` of hyphens that immediately preceded a PDF line break
+    /// (e.g. `commu-\nnication` stored as `commu- nication`). Empty for non-PDF documents.
+    public let lineBreakHyphenOffsets: [Int]
     public let locator: TTSSegmentLocator
     /// Range of `text` inside `TTSChapterPlan.fullText`.
     public internal(set) var utf16RangeWithinChapter: TTSUTF16Range
@@ -70,10 +73,17 @@ public struct TTSDocumentSegment: Equatable, Sendable, Identifiable {
     public var utf16Length: Int { text.utf16.count }
     public var wordCount: Int { wordRanges.count }
 
-    public init(sentenceIndex: Int, text: String, wordRanges: [TTSUTF16Range], locator: TTSSegmentLocator) {
+    public init(
+        sentenceIndex: Int,
+        text: String,
+        wordRanges: [TTSUTF16Range],
+        locator: TTSSegmentLocator,
+        lineBreakHyphenOffsets: [Int] = []
+    ) {
         self.sentenceIndex = sentenceIndex
         self.text = text
         self.wordRanges = wordRanges
+        self.lineBreakHyphenOffsets = lineBreakHyphenOffsets
         self.locator = locator
         utf16RangeWithinChapter = TTSUTF16Range(location: 0, length: text.utf16.count)
         estimatedDurationSec = TTSTimeEstimator.baseDuration(for: text)

@@ -1,5 +1,44 @@
+import AppKit
 import Foundation
 import ReaderCore
+
+/// Main-actor helper preparing clean spoken text for Kokoro synthesis while preserving
+/// display-text UTF-16 offsets for word highlighting.
+@MainActor
+enum TTSSpeechTextPreparation {
+    private static let maxCacheEntries = 2_048
+    private static var knownWordCache: [String: Bool] = [:]
+
+    static func spokenText(for page: TTSSynthesisPage) -> String {
+        let lookup: ((String) -> Bool)? = page.lineBreakHyphenOffsets.isEmpty ? nil : { isKnownEnglishWord($0) }
+        return TTSSpeechTextSanitizer.sanitize(
+            page.text,
+            lineBreakHyphenOffsets: page.lineBreakHyphenOffsets,
+            isKnownWord: lookup
+        )
+    }
+
+    private static func isKnownEnglishWord(_ word: String) -> Bool {
+        let key = word.lowercased()
+        if let cached = knownWordCache[key] {
+            return cached
+        }
+        let misspelled = NSSpellChecker.shared.checkSpelling(
+            of: key,
+            startingAt: 0,
+            language: "en_US",
+            wrap: false,
+            inSpellDocumentWithTag: 0,
+            wordCount: nil
+        )
+        let known = misspelled.location == NSNotFound
+        if knownWordCache.count >= maxCacheEntries {
+            knownWordCache.removeAll(keepingCapacity: true)
+        }
+        knownWordCache[key] = known
+        return known
+    }
+}
 
 /// Manages lookahead synthesis and bounded clip caching for upcoming TTS pages so
 /// playback transitions remain gapless without blocking or wasting in-flight work.
@@ -134,9 +173,11 @@ final class TTSPrefetchController {
                 }
                 if alreadyCached { continue }
 
+                let spokenText = await MainActor.run { TTSSpeechTextPreparation.spokenText(for: target.page) }
                 let synthTask = Task<KokoroSynthesizedClip, Error> {
                     try await service.synthesize(
-                        text: target.page.text,
+                        displayText: target.page.text,
+                        spokenText: spokenText,
                         voiceID: voiceID,
                         rate: rate,
                         allowShortClipPadding: target.page.spans.count == 1

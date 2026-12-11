@@ -6,6 +6,14 @@ import ReaderCore
 /// buffer scheduling, route-change invalidation, and latency-compensated playback clock.
 @MainActor
 final class TTSAudioPlayer {
+    /// Trailing silence (in output seconds) appended when `AVAudioUnitTimePitch` is active.
+    /// `AVAudioPlayerNode`'s completion callback fires ~100–204 ms before `AVAudioUnitTimePitch`
+    /// finishes draining its internal overlap-add buffer; appending this silent tail prevents
+    /// `stopBuffer()` from chopping off the end of the final word.
+    static let timePitchDrainOutputSeconds: TimeInterval = 0.22
+    /// Fallback latency used when `AVAudioUnitTimePitch.latency` reports `0.0` on macOS.
+    static let fallbackTimePitchLatencySeconds: TimeInterval = 0.08
+
     var onConfigurationChange: (() -> Void)?
 
     private(set) var hasScheduledBuffer = false
@@ -43,29 +51,42 @@ final class TTSAudioPlayer {
 
     func play(clip: KokoroSynthesizedClip, onBufferComplete: @escaping () -> Void) throws {
         let format = try ensureAudioGraph(sampleRate: clip.sampleRate)
+        let drainSamples: Int
+        if clip.speedPlan.needsTimePitch {
+            drainSamples = Int(ceil(Self.timePitchDrainOutputSeconds * Double(clip.sampleRate) * Double(clip.speedPlan.timePitchRate)))
+        } else {
+            drainSamples = 0
+        }
+        let totalFrames = clip.samples.count + drainSamples
         guard let buffer = AVAudioPCMBuffer(
             pcmFormat: format,
-            frameCapacity: AVAudioFrameCount(clip.samples.count)
+            frameCapacity: AVAudioFrameCount(totalFrames)
         ) else {
             throw KokoroServiceError.synthesisFailed("Could not allocate audio buffer")
         }
-        buffer.frameLength = AVAudioFrameCount(clip.samples.count)
+        buffer.frameLength = AVAudioFrameCount(totalFrames)
         if let channel = buffer.floatChannelData?[0] {
             clip.samples.withUnsafeBufferPointer { source in
                 if let base = source.baseAddress {
                     channel.update(from: base, count: source.count)
                 }
             }
+            if drainSamples > 0 {
+                for index in clip.samples.count..<totalFrames {
+                    channel[index] = 0
+                }
+            }
         }
+
+        playbackToken &+= 1
+        let token = playbackToken
+        playerNode.stop()
+        timePitch.reset()
 
         timePitch.pitch = 0
         timePitch.rate = clip.speedPlan.timePitchRate
         timePitch.bypass = !clip.speedPlan.needsTimePitch
         playerNode.volume = volume
-
-        playbackToken &+= 1
-        let token = playbackToken
-        playerNode.stop()
 
         hasScheduledBuffer = true
         isBufferPaused = false
@@ -95,6 +116,7 @@ final class TTSAudioPlayer {
     func stopBuffer() {
         playbackToken &+= 1
         playerNode.stop()
+        timePitch.reset()
         hasScheduledBuffer = false
         isBufferPaused = false
     }
@@ -106,6 +128,7 @@ final class TTSAudioPlayer {
 
     func invalidateForRouteChange() {
         playbackToken &+= 1
+        timePitch.reset()
         hasScheduledBuffer = false
         isBufferPaused = false
     }
@@ -124,7 +147,8 @@ final class TTSAudioPlayer {
               playerTime.sampleRate > 0 else { return nil }
         let rawSec = Double(playerTime.sampleTime) / playerTime.sampleRate
         let outputLatency = max(0, audioEngine.outputNode.presentationLatency)
-        let pitchLatency = timePitch.bypass ? 0 : max(0, timePitch.latency)
+        let reportedPitchLatency = max(0, timePitch.latency)
+        let pitchLatency = timePitch.bypass ? 0 : (reportedPitchLatency > 0 ? reportedPitchLatency : Self.fallbackTimePitchLatencySeconds)
         let rateScale = timePitch.bypass ? 1.0 : Double(timePitch.rate)
         return max(0, rawSec - (outputLatency + pitchLatency) * rateScale)
     }

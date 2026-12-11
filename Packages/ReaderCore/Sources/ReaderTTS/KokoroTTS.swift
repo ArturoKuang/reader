@@ -116,10 +116,16 @@ public enum KokoroVoiceCatalog {
 }
 
 /// Splits a user playback speed multiplier (0.5x...3.0x) into Kokoro's native
-/// duration-predictor speed (0.5x...2.0x) and pitch-preserving time stretch for
-/// rates above 2.0x, so `kokoroSpeed * timePitchRate` is always the user's rate.
+/// duration-predictor speed (0.5x...1.25x) and pitch-preserving time stretch for
+/// rates above 1.25x, so `kokoroSpeed * timePitchRate` is always the user's rate.
+///
+/// Kokoro's duration predictor quantizes phoneme durations to integer 25 ms acoustic
+/// frames (`max(1, round(dur / speed))`). Above ~1.30x, 64–86% of phonemes snap down
+/// to a single 25 ms frame, causing slurred words and swallowed syllables. Capping
+/// native synthesis at 1.25x keeps articulation crisp while `AVAudioUnitTimePitch`
+/// smoothly handles faster playback rates.
 public struct KokoroSpeedPlan: Equatable, Sendable {
-    public static let maxNativeKokoroSpeed: Double = 2.0
+    public static let maxNativeKokoroSpeed: Double = 1.25
 
     public let userRate: Double
     public let kokoroSpeed: Float
@@ -338,7 +344,8 @@ public enum KokoroWordAligner {
     }
 
     private static func normalizeWord(_ word: String) -> String {
-        word.lowercased()
+        TTSSpeechTextSanitizer.foldForAlignment(word)
+            .lowercased()
             .replacingOccurrences(of: "\u{2019}", with: "'")
             .replacingOccurrences(of: "\u{2018}", with: "'")
             .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
