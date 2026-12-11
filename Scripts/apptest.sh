@@ -28,7 +28,8 @@ fi
 XCODE_PKG_ARGS=()
 if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
   XCODE_PKG_ARGS=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
-  if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ]; then
+  if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ] && \
+     [ -f "$ROOT/Reader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" ]; then
     XCODE_PKG_ARGS+=(-onlyUsePackageVersionsFromResolvedFile)
   fi
 fi
