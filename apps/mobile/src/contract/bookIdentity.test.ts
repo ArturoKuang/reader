@@ -32,4 +32,11 @@ test("format comes from the bytes; other files are not books", () => {
   }
   assert.equal(sniffBookFormat(new TextEncoder().encode("hello"), "notes.txt"), null);
   assert.equal(sniffBookFormat(new TextEncoder().encode("PK\u0003\u0004other"), "a.zip"), null);
+  assert.equal(sniffBookFormat(new TextEncoder().encode("# Notes\nHello café"), "notes.md"), "markdown");
+  assert.equal(sniffBookFormat(new TextEncoder().encode("# Title"), "Guide.MARKDOWN"), "markdown");
+  assert.equal(sniffBookFormat(new TextEncoder().encode("# Title"), "draft.mdown"), "markdown");
+  assert.equal(sniffBookFormat(new Uint8Array([0xef, 0xbb, 0xbf, 0x23, 0x20, 0x48, 0x69]), "bom.md"), "markdown");
+  assert.equal(sniffBookFormat(new Uint8Array([0x00, 0x01, 0x02]), "binary.md"), null);
+  assert.equal(sniffBookFormat(new Uint8Array([0xff, 0xfe]), "invalid-utf8.md"), null);
+  assert.equal(docIdForBook("markdown", new TextEncoder().encode("# Notes")), undefined);
 });

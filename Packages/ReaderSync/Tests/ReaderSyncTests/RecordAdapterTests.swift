@@ -52,6 +52,25 @@ final class RecordAdapterTests: XCTestCase {
         XCTAssertEqual(SyncLocator.parse(fromPositionPayload: payload), .pdf(page: 12, point: PDFPoint(x: 10, y: 20)))
     }
 
+    func testMarkdownPositionNormalizesAnchorAndClampsProgression() {
+        let anchor = MarkdownAnchor.make(sectionIndex: 2, anchorID: "architecture", start: 14, end: 52).rawValue
+        let payload = RecordAdapter.positionPayload(
+            bookId: "sha256:ff",
+            deviceId: "dev1",
+            locator: .markdown(anchor: anchor, progression: 1.5)
+        )
+        let locator = payload.object("locator")
+        XCTAssertEqual(locator?.string("format"), "markdown")
+        XCTAssertEqual(locator?.string("anchor"), "mdloc(s=2,a=architecture)")
+        XCTAssertEqual(locator?.double("progression"), 1.0)
+        XCTAssertEqual(
+            SyncLocator.parse(fromPositionPayload: payload),
+            .markdown(anchor: "mdloc(s=2,a=architecture)", progression: 1.0)
+        )
+        XCTAssertTrue(MarkdownPosition.sameSection(anchor, "mdloc(s=2,a=architecture)"))
+        XCTAssertFalse(MarkdownPosition.sameSection(anchor, "mdloc(s=1,a=intro)"))
+    }
+
     func testHighlightRoundTripRects() {
         let entry = HighlightEntry(id: "h_1", color: 3, page: 4, quote: "q", prefix: "p", suffix: "s", rects: [[1, 2, 3, 4]])
         let payload = RecordAdapter.highlightPayload(entry)

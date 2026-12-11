@@ -20,8 +20,18 @@ export interface BookRecords {
   words: readonly WordRecord[];
 }
 
-function jumpFor(book: LibraryBook, page: number | undefined, highlightId?: string): JumpTo | undefined {
-  const locator = book.format === "pdf" && typeof page === "number" && page > 0 ? ({ format: "pdf", page } as const) : undefined;
+function jumpFor(
+  book: LibraryBook,
+  page: number | undefined,
+  cfi: string | undefined,
+  highlightId?: string,
+): JumpTo | undefined {
+  const locator =
+    book.format === "pdf" && typeof page === "number" && page > 0
+      ? ({ format: "pdf", page } as const)
+      : book.format === "markdown" && typeof cfi === "string" && cfi.startsWith("mdloc(")
+        ? ({ format: "markdown", anchor: cfi } as const)
+        : undefined;
   if (highlightId) return locator ? { highlightId, locator } : { highlightId };
   return locator ? { locator } : undefined;
 }
@@ -40,7 +50,7 @@ export function searchEntries({ book, highlights, notes, words }: BookRecords): 
       order,
       color: highlight.color,
       location: locationLabel(highlight),
-      jumpTo: jumpFor(book, highlight.page, highlight.id),
+      jumpTo: jumpFor(book, highlight.page, highlight.cfi, highlight.id),
     });
   });
   notes.forEach((note, order) => {
@@ -55,7 +65,7 @@ export function searchEntries({ book, highlights, notes, words }: BookRecords): 
       ...(at ? { at } : {}),
       color: colors.get(note.id),
       location: locationLabel(note),
-      jumpTo: jumpFor(book, note.page, note.id),
+      jumpTo: jumpFor(book, note.page, note.cfi, note.id),
     });
   });
   words.forEach((word, order) => {
@@ -68,7 +78,7 @@ export function searchEntries({ book, highlights, notes, words }: BookRecords): 
       order,
       ...(latest?.date ? { at: latest.date } : {}),
       location: latest ? locationLabel(latest) : "",
-      jumpTo: jumpFor(book, latest?.page),
+      jumpTo: jumpFor(book, latest?.page, latest?.cfi),
     });
   });
   return entries;

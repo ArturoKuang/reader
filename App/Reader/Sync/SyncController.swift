@@ -201,7 +201,7 @@ final class SyncController: ObservableObject {
         }
         let pending = sessions.compactMapValues { pendingIngest(for: $0, engine: engine) }
         var preSyncBaselines: [ObjectIdentifier: SessionSyncBaseline] = [:]
-        for session in liveSessions() where !session.isMarkdown {
+        for session in liveSessions() {
             let fingerprint = session.fingerprint
             let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
             let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
@@ -358,16 +358,28 @@ final class SyncController: ObservableObject {
         return result
     }
 
-    /// Nil for books that do not sync. Never reads the file's bytes.
+    /// Never reads the file's bytes.
     private func snapshot(from session: ReaderSession) -> BookSyncSnapshot? {
-        guard !session.isMarkdown else { return nil }
         let url = session.bookURL
-        let format = session.isPDF ? "pdf" : "epub"
-        let docId = session.isPDF ? session.package.notes.frontMatter.pdfID : session.package.notes.frontMatter.epubID
+        let format = session.bookKind.rawValue
+        let docId = session.isPDF
+            ? session.package.notes.frontMatter.pdfID
+            : (session.isEPUB ? session.package.notes.frontMatter.epubID : nil)
         let fileSize = session.bookData.count
-        let locator: SyncLocator = session.isPDF
-            ? .pdf(page: session.package.state.page)
-            : .epub(cfi: EPUBPosition.chapterStart(cfi: session.currentEPUBCFI()))
+        let locator: SyncLocator
+        if session.isPDF {
+            locator = .pdf(page: session.package.state.page)
+        } else if session.isEPUB {
+            locator = .epub(cfi: EPUBPosition.chapterStart(cfi: session.currentEPUBCFI()))
+        } else {
+            let progression = session.pageCount > 1
+                ? Double(min(max(session.page - 1, 0), session.pageCount - 1)) / Double(session.pageCount - 1)
+                : nil
+            locator = .markdown(
+                anchor: MarkdownPosition.sectionAnchor(session.currentLocation()),
+                progression: progression
+            )
+        }
         return BookSyncSnapshot(
             fileURL: url,
             sha256: session.fingerprint,
@@ -383,7 +395,7 @@ final class SyncController: ObservableObject {
     }
 
     private func stageDeferredMutationsOnClose(for session: ReaderSession) -> Bool {
-        guard let engine, !session.isMarkdown else { return false }
+        guard let engine else { return false }
         session.flushNoteBodies()
         let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
@@ -400,7 +412,7 @@ final class SyncController: ObservableObject {
     }
 
     private func retryDeferredProjectionAfterNoteEditClosed(for session: ReaderSession) async {
-        guard !isSyncing, let engine, !session.isMarkdown else { return }
+        guard !isSyncing, let engine else { return }
         let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
@@ -411,7 +423,7 @@ final class SyncController: ObservableObject {
     }
 
     private func applyPulledRecords(to session: ReaderSession, baseline: SessionSyncBaseline? = nil) async {
-        guard let engine, !session.isMarkdown else { return }
+        guard let engine else { return }
         let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
@@ -460,7 +472,7 @@ final class SyncController: ObservableObject {
 
     func applyOpeningPosition(to session: ReaderSession) {
         // Positions apply only when a book is opened, never mid-session.
-        guard let engine, !session.isMarkdown else { return }
+        guard let engine else { return }
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
@@ -486,7 +498,14 @@ final class SyncController: ObservableObject {
                 session.setOpeningPosition(ReadingPosition(page: targetPage, scrollY: nil, zoom: nil))
                 session.showToast("Opened where you left off on \(deviceLabel)")
             }
-        case .pdf, .epub, .other:
+        case .markdown(let anchor, _) where session.isMarkdown:
+            if !MarkdownPosition.sameSection(anchor, session.currentLocation()),
+               let parsed = MarkdownAnchor(value: anchor) {
+                let targetPage = min(max(parsed.sectionIndex + 1, 1), session.pageCount)
+                session.setOpeningPosition(ReadingPosition(page: targetPage, scrollY: nil, zoom: nil, cfi: anchor))
+                session.showToast("Opened where you left off on \(deviceLabel)")
+            }
+        case .pdf, .epub, .markdown, .other:
             break
         }
     }

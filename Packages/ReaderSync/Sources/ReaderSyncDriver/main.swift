@@ -200,6 +200,10 @@ struct ReaderSyncDriver {
         let locator: SyncLocator
         if let locObj = obj.object("locator"), let parsed = SyncLocator.parse(from: locObj) {
             locator = parsed
+        } else if format == "markdown" {
+            locator = .markdown(anchor: "mdloc(s=0,a=md-preamble)", progression: nil)
+        } else if format == "epub" {
+            locator = .epub(cfi: "epubcfi(/6/2!)", progression: nil)
         } else {
             locator = .pdf(page: 1, point: nil)
         }

@@ -46,8 +46,13 @@ book = {
     "title": "T", "filename": "T.pdf", "format": "pdf", "docId": "4b1e77c0",
     "files": [{"sha256": H, "size": 10, "addedAt": "2026-11-22T08:00:00Z"}], "currentSha256": H, "extras": {},
 }
+book_md = {
+    "title": "Notes", "filename": "notes.md", "format": "markdown", "docId": None,
+    "files": [{"sha256": H, "size": 10, "addedAt": "2026-11-22T08:00:00Z"}], "currentSha256": H, "extras": {},
+}
 pos_pdf = {"bookId": FP, "deviceId": "dev_a", "locator": {"format": "pdf", "page": 12, "point": {"x": 72.0, "y": 640.5}}, "extras": {}}
 pos_epub = {"bookId": FP, "deviceId": "dev_a", "locator": {"format": "epub", "cfi": "epubcfi(/6/4!/4/2/1:0)", "progression": 0.42}, "extras": {}}
+pos_md = {"bookId": FP, "deviceId": "dev_a", "locator": {"format": "markdown", "anchor": "mdloc(s=2,a=architecture)", "progression": 0.42}, "extras": {}}
 PID = "p_" + FP + "_dev_a"
 
 
@@ -69,12 +74,16 @@ conf = {
 }
 
 good = [
-    ("highlight", hl), ("note", note), ("word", word), ("lookup", lookup), ("book", book), ("conflict", conf),
+    ("highlight", hl), ("note", note), ("word", word), ("lookup", lookup), ("book", book), ("book", book_md), ("conflict", conf),
     ("envelope", env("highlight", "h_1", hl)), ("envelope", env("word", "w_café", word)),
     ("envelope", env("note", "h_1", None, deleted=True)), ("envelope", env("book", FP, book)),
+    ("envelope", env("book", FP, book_md)),
     ("envelope", env("note", "n_1", note, conflict=conf)),
-    ("position", pos_pdf), ("position", pos_epub), ("position", {**pos_pdf, "locator": {"format": "pdf", "page": 1}}),
+    ("position", pos_pdf), ("position", pos_epub), ("position", pos_md),
+    ("position", {**pos_pdf, "locator": {"format": "pdf", "page": 1}}),
+    ("position", {**pos_md, "locator": {"format": "markdown", "anchor": "mdloc(s=0,a=md-preamble)"}}),
     ("envelope", env("position", PID, pos_pdf)), ("envelope", env("position", PID, pos_epub)),
+    ("envelope", env("position", PID, pos_md)),
 ]
 bad = [
     ("highlight", {**hl, "color": 9}), ("highlight", {**hl, "unknownTop": 1}), ("word", {**word, "lookups": []}),
@@ -86,6 +95,9 @@ bad = [
     ("position", {**pos_pdf, "locator": {"format": "pdf", "cfi": "epubcfi(/6/4!/4/2/1:0)"}}),
     ("position", {**pos_pdf, "locator": {"format": "pdf", "page": 3, "cfi": "epubcfi(/6/4)"}}),
     ("position", {**pos_epub, "locator": {**pos_epub["locator"], "progression": 1.2}}),
+    ("position", {**pos_md, "locator": {"format": "markdown", "anchor": ""}}),
+    ("position", {**pos_md, "locator": {**pos_md["locator"], "progression": -0.1}}),
+    ("position", {**pos_md, "locator": {"format": "markdown", "cfi": "mdloc(s=0,a=a)"}}),
     ("position", {**pos_pdf, "locator": {"format": "pdf", "page": 0}}),
     ("position", {**pos_pdf, "scroll": 0.5}),
     ("position", {k: v for k, v in pos_pdf.items() if k != "extras"}),

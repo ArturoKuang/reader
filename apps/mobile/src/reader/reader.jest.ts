@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseViewerMessage } from "./bridge";
-import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
+import { epubViewerHtml, markdownViewerHtml, pdfViewerHtml } from "./viewerHtml";
 import { locate } from "../highlight/locate";
 import { emptyShelf, parseShelf, serializeShelf } from "../shared/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
@@ -28,6 +28,21 @@ describe("viewer bridge", () => {
     expect(
       parseViewerMessage(JSON.stringify({ type: "located", id: "h1", found: false, prefix: "", suffix: "", rects: [] })),
     ).toMatchObject({ type: "located", id: "h1", found: false });
+    expect(parseViewerMessage(JSON.stringify({ type: "ready", format: "markdown" }))).toEqual({
+      type: "ready",
+      format: "markdown",
+    });
+    expect(
+      parseViewerMessage(
+        JSON.stringify({ type: "location", format: "markdown", anchor: "mdloc(s=1,a=intro)", section: "Intro", progression: 0.25 }),
+      ),
+    ).toEqual({
+      type: "location",
+      format: "markdown",
+      anchor: "mdloc(s=1,a=intro)",
+      section: "Intro",
+      progression: 0.25,
+    });
   });
 });
 
@@ -69,6 +84,26 @@ describe("re-anchor when the hint is wrong", () => {
     ]);
     expect(moved.highlights[0]?.cfi?.startsWith("epubcfi(/6/4!")).toBe(true);
     expect(moved.highlights[0]?.cfi).not.toBe(highlight.cfi);
+  });
+
+  test("a stale Markdown mdloc hint is replaced from the quote", () => {
+    const highlight: HighlightRecord = {
+      id: "h-md",
+      color: 1,
+      quote,
+      prefix,
+      suffix,
+      cfi: "mdloc(s=99,a=missing,o=0,e=1)",
+      rects: [],
+      extras: {},
+    };
+    const moved = reanchorRecords([highlight], [], [
+      { markdownSection: 0, anchorID: "intro", section: "Intro", text: "Call me Ishmael." },
+      { markdownSection: 1, anchorID: "spleen", section: "Spleen", text: "It is a way I have of driving off the spleen." },
+    ]);
+    expect(moved.unresolvedIDs).toEqual([]);
+    expect(moved.highlights[0]?.cfi).toBe("mdloc(s=1,a=spleen,o=22,e=44)");
+    expect(moved.highlights[0]?.section).toBe("Spleen");
   });
 });
 
@@ -148,7 +183,7 @@ describe("epub viewer HTML", () => {
   });
 
   test("findQuoteSpan trims whitespace in parity with highlight/locate without overshooting", () => {
-    for (const html of [pdfViewerHtml(), epubViewerHtml()]) {
+    for (const html of [pdfViewerHtml(), epubViewerHtml(), markdownViewerHtml()]) {
       const startMarker = "function findQuoteOccurrences(";
       const endMarker = "function isWordChar(";
       const from = html.indexOf(startMarker);

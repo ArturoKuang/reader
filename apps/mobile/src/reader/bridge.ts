@@ -19,7 +19,7 @@ export interface ViewerHighlight {
 export type HostToViewer =
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
-  | { type: "open-markdown"; html: string; plainText: string; toc: TocItem[]; scrollFraction?: number }
+  | { type: "open-markdown"; html: string; title: string; anchor?: string; progression?: number }
   | { type: "restore"; highlights: ViewerHighlight[] }
   | { type: "paint"; highlight: ViewerHighlight }
   | { type: "remove"; id: string }
@@ -36,6 +36,7 @@ export type HostToViewer =
   | { type: "goto"; href: string }
   | { type: "goto"; anchorId: string }
   | { type: "goto"; scrollFraction: number }
+  | { type: "goto"; anchor: string; progression?: number }
   | { type: "set-appearance"; appearance: ReadingAppearance }
   | { type: "set-rotations"; rotations: Record<string, number> }
   | { type: "find"; query: string }
@@ -84,8 +85,9 @@ export type ViewerLocationMessage =
   | {
       type: "location";
       format: "markdown";
+      anchor: string;
       section?: string;
-      scrollFraction?: number;
+      progression?: number;
     };
 
 export type ViewerPerfMessage = {
@@ -255,14 +257,20 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         };
       }
       if (value.format === "markdown") {
-        if (!isOptionalString(value.section) || !isOptionalNumber(value.scrollFraction)) {
+        if (
+          typeof value.anchor !== "string" ||
+          value.anchor.length === 0 ||
+          !isOptionalString(value.section) ||
+          !isOptionalNumber(value.progression)
+        ) {
           return null;
         }
         return {
           type: "location",
           format: "markdown",
+          anchor: value.anchor,
           section: value.section,
-          scrollFraction: value.scrollFraction,
+          progression: value.progression,
         };
       }
       return null;

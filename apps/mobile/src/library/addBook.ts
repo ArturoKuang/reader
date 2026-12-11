@@ -1,4 +1,4 @@
-import { docIdForBook, sniffBookFormat, type BookFileFormat } from "../contract/bookIdentity";
+import { docIdForBook, isMarkdownFilename, sniffBookFormat, type BookFileFormat } from "../contract/bookIdentity";
 import { sha256Hex } from "../sync/blobs";
 import type { RegisterBookRequest } from "../sync/wire";
 
@@ -35,9 +35,8 @@ export function bookFilename(name: string | null | undefined, uri: string, forma
   const base = raw.replace(/[/\\]/g, "_");
   const ext = format === "markdown" ? ".md" : `.${format}`;
   if (base.length === 0) return `Untitled${ext}`;
-  const lower = base.toLowerCase();
-  if (format === "markdown" && (lower.endsWith(".md") || lower.endsWith(".markdown"))) return base;
-  return lower.endsWith(ext) ? base : `${base}${ext}`;
+  if (format === "markdown" && isMarkdownFilename(base)) return base;
+  return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
 }
 
 /** Title the way Reader on the Mac sets it: the filename without its extension. */

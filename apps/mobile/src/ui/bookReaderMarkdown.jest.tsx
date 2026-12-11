@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { act, render, screen, waitFor } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import type { LibraryBook } from "../library/catalog";
+import type { HostToViewer } from "../reader/bridge";
+import { resetShelfWritesForTests } from "../reader/shelfWrites";
+import type { Locator } from "../sync/wire";
+import { BookReader } from "./BookReader";
+
+const mockInjectedScripts: string[] = [];
+let mockLastWebUri: string | null = null;
+let mockWebOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
+const mockStorage = new Map<string, string>();
+const updatedPositions: Locator[] = [];
+const stagedHighlights: string[] = [];
+
+function parsedMessages(): HostToViewer[] {
+  const out: HostToViewer[] = [];
+  for (const script of mockInjectedScripts) {
+    const match = /window\.__hostMessage\((".*")\);/.exec(script);
+    if (!match) continue;
+    const innerJson = JSON.parse(match[1]) as string;
+    out.push(JSON.parse(innerJson) as HostToViewer);
+  }
+  return out;
+}
+
+jest.mock("react-native-webview", () => {
+  const React = jest.requireActual<typeof import("react")>("react");
+  const { View } = jest.requireActual<typeof import("react-native")>("react-native");
+  const MockWebView = React.forwardRef(function MockWebView(
+    props: { testID?: string; source?: { uri?: string }; onMessage?: (event: { nativeEvent: { data: string } }) => void },
+    ref: React.ForwardedRef<{ injectJavaScript: (script: string) => void }>,
+  ) {
+    mockLastWebUri = props.source?.uri ?? null;
+    mockWebOnMessage = props.onMessage ?? null;
+    React.useImperativeHandle(ref, () => ({
+      injectJavaScript: (script: string) => {
+        mockInjectedScripts.push(script);
+      },
+    }));
+    return React.createElement(View, { testID: props.testID });
+  });
+  return { __esModule: true, default: MockWebView };
+});
+
+jest.mock("expo-crypto", () => ({
+  getRandomBytes: (count: number) => new Uint8Array(count).fill(9),
+}));
+
+jest.mock("expo-file-system", () => ({
+  File: class MockFile {
+    async text() {
+      return "";
+    }
+  },
+}));
+
+jest.mock("../reader/installViewer", () => ({
+  viewerRoot: async () => ({ uri: "file:///mock/viewer/" }),
+}));
+
+jest.mock("@react-native-async-storage/async-storage", () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async (key: string) => mockStorage.get(key) ?? null),
+    setItem: jest.fn(async (key: string, value: string) => {
+      mockStorage.set(key, value);
+    }),
+  },
+}));
+
+const mockSync = {
+  status: {
+    state: "synced" as const,
+    pendingCount: 0,
+    conflictCount: 0,
+    pausedBookIds: [] as string[],
+    lastSyncedAt: null,
+  },
+  isPaired: true,
+  mergeShelf: <T,>(shelf: T) => shelf,
+  applyLocalShelf: async (_bookId: string, _book: unknown, patch: { putHighlights?: { id: string }[] }) => {
+    for (const h of patch.putHighlights ?? []) stagedHighlights.push(h.id);
+  },
+  openBook: jest.fn(async () => null),
+  updatePosition: (_bookId: string, locator: Locator) => {
+    updatedPositions.push(locator);
+  },
+};
+
+jest.mock("./sync/SyncProvider", () => ({
+  useSync: () => mockSync,
+}));
+
+const markdownBook: LibraryBook = {
+  id: "sha256:" + "ab".repeat(32),
+  title: "Architecture",
+  format: "markdown",
+  fingerprint: "sha256:" + "ab".repeat(32),
+  sha256: "ab".repeat(32),
+  size: 120,
+  filename: "architecture.md",
+  source: "synced",
+  cached: true,
+  waitingForSpace: false,
+  highlightCount: 0,
+  noteCount: 0,
+  progress: null,
+  lastReadAt: 0,
+};
+
+const SAMPLE_MD = [
+  "---",
+  "title: Café Architecture",
+  "---",
+  "# Overview",
+  "Offline Mermaid and $E = mc^2$ work smoothly.",
+  "",
+  "```mermaid",
+  "graph TD",
+  "  A --> B",
+  "```",
+].join("\n");
+
+const SAMPLE_MD_BASE64 = Buffer.from(SAMPLE_MD, "utf8").toString("base64");
+
+function wrap(node: ReactElement) {
+  return (
+    <SafeAreaProvider
+      initialMetrics={{
+        frame: { x: 0, y: 0, width: 390, height: 844 },
+        insets: { top: 47, left: 0, right: 0, bottom: 34 },
+      }}
+    >
+      {node}
+    </SafeAreaProvider>
+  );
+}
+
+async function sendViewer(payload: object) {
+  await act(async () => {
+    mockWebOnMessage?.({ nativeEvent: { data: JSON.stringify(payload) } });
+  });
+}
+
+describe("BookReader Markdown support", () => {
+  beforeEach(() => {
+    mockInjectedScripts.length = 0;
+    updatedPositions.length = 0;
+    stagedHighlights.length = 0;
+    mockLastWebUri = null;
+    mockWebOnMessage = null;
+    mockStorage.clear();
+    resetShelfWritesForTests();
+    mockSync.openBook.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("loads markdown.html, renders UTF-8 Markdown on ready, and handles selection + location sync", async () => {
+    await render(
+      wrap(
+        <BookReader
+          book={markdownBook}
+          loadBase64={async () => SAMPLE_MD_BASE64}
+          onBack={() => undefined}
+          onOpenNotebook={() => undefined}
+        />,
+      ),
+    );
+
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    expect(mockLastWebUri).toBe("file:///mock/viewer/markdown.html");
+
+    await sendViewer({ type: "ready", format: "markdown" });
+    const open = parsedMessages().find((msg) => msg.type === "open-markdown");
+    expect(open?.type).toBe("open-markdown");
+    if (open?.type === "open-markdown") {
+      expect(open.title).toBe("Café Architecture");
+      expect(open.html).toContain('class="md-frontmatter"');
+      expect(open.html).toContain('class="md-mermaid"');
+      expect(open.html).toContain("<math ");
+      expect(open.html).toContain('data-anchor="overview"');
+    }
+
+    await sendViewer({
+      type: "corpus",
+      slices: [{ markdownSection: 0, anchorID: "overview", section: "Overview", text: "Overview Offline Mermaid" }],
+    });
+    await sendViewer({
+      type: "location",
+      format: "markdown",
+      anchor: "mdloc(s=0,a=overview)",
+      section: "Overview",
+      progression: 0.5,
+    });
+
+    await waitFor(() => expect(screen.getByTestId("reader-position").props.children).toBe("Overview"));
+    expect(updatedPositions).toContainEqual({
+      format: "markdown",
+      anchor: "mdloc(s=0,a=overview)",
+      progression: 0.5,
+    });
+
+    await sendViewer({
+      type: "selection",
+      quote: "Mermaid",
+      before: "Overview Offline ",
+      after: " and",
+      cfi: "mdloc(s=0,a=overview,o=17,e=24)",
+      section: "Overview",
+      rects: [],
+    });
+
+    await waitFor(() => expect(stagedHighlights).toHaveLength(1));
+    expect(parsedMessages().some((msg) => msg.type === "paint")).toBe(true);
+  });
+});

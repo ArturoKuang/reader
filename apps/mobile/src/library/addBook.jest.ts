@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "@jest/globals";
-import { prepareBook } from "./addBook";
+import { bookFilename, prepareBook } from "./addBook";
 import { sha256Hex } from "../sync/blobs";
 import { FakeClock } from "../sync/clock";
 import { MemoryCredentialStore } from "../sync/credentials";
@@ -291,5 +291,53 @@ describe("adding a book on the phone", () => {
       [first.prepared.sha256, true],
       [edited.prepared.sha256, true],
     ]);
+  });
+
+  it("imports, uploads, registers, and syncs highlights and position for a Markdown file", async () => {
+    await pair(env);
+    const mdBytes = new TextEncoder().encode("# Field Notes\n\nSyncing markdown works across Mac and phone.\n");
+    expect(bookFilename("Notes.md", "file:///picked/Notes.md", "markdown")).toBe("Notes.md");
+    expect(bookFilename("Guide.markdown", "file:///picked/Guide.markdown", "markdown")).toBe("Guide.markdown");
+    expect(bookFilename("Draft", "file:///picked/Draft", "markdown")).toBe("Draft.md");
+
+    const { prepared, bookId, existing } = await add(env, mdBytes, "Field Notes.md");
+    expect(existing).toBe(false);
+    expect(prepared.format).toBe("markdown");
+    expect(prepared.docId).toBeUndefined();
+    expect(prepared.filename).toBe("Field Notes.md");
+    expect(prepared.title).toBe("Field Notes");
+
+    await env.engine.flush();
+    expect(env.engine.uploadState(bookId)).toBeNull();
+
+    await env.engine.putHighlight(bookId, {
+      id: "h_md_1",
+      color: 2,
+      cfi: "mdloc(s=0,a=field-notes,o=0,e=16)",
+      section: "Field Notes",
+      quote: "Syncing markdown",
+      prefix: "",
+      suffix: " works",
+      rects: [],
+      extras: {},
+    });
+    env.engine.updatePosition(bookId, {
+      format: "markdown",
+      anchor: "mdloc(s=0,a=field-notes)",
+      progression: 0.35,
+    });
+    await env.clock.advance(2_500);
+    await env.engine.flush();
+
+    const booksRes = await env.server.fetch(`${BASE}/v1/books`, {
+      headers: { authorization: `Bearer ${env.session.credential}` },
+    });
+    const booksBody = (await booksRes.json()) as {
+      books: { bookId: string; format: string; files: { sha256: string; hasBlob: boolean }[] }[];
+    };
+    const listed = booksBody.books.find((item) => item.bookId === bookId);
+    expect(listed?.format).toBe("markdown");
+    expect(listed?.files[0]?.hasBlob).toBe(true);
+    expect(env.server.appliedChanges.some((change) => change.bookId === bookId && change.kind === "position")).toBe(true);
   });
 });

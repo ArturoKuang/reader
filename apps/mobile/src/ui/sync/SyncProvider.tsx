@@ -3,6 +3,7 @@ import { AppState, Linking, Platform } from "react-native";
 import type { HighlightRecord, LookupRecord, NoteRecord, WordRecord } from "../../contract/types";
 import type { BookShelf } from "../../shared/shelf";
 import { readLocalBookBytes } from "../../reader/bookCache";
+import { parseBookFormat } from "../../library/catalog";
 import { isPairingDeepLink } from "../../sync/pairing";
 import { createSecureCredentialStore } from "../../sync/credentials";
 import {
@@ -140,11 +141,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         const { engine } = createLiveEngine({
           credentials,
-          readBookFile: (book) =>
-            readLocalBookBytes(
-              book.sha256,
-              book.format === "epub" ? "epub" : book.format === "markdown" ? "markdown" : "pdf",
-            ),
+          readBookFile: (book) => {
+            const format = parseBookFormat(book.format);
+            return format ? readLocalBookBytes(book.sha256, format) : Promise.resolve(null);
+          },
           device: {
             deviceId,
             name: "Reader phone",

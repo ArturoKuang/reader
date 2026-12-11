@@ -43,13 +43,16 @@ export function serializeGlobalMarks(marks: readonly MarkRecord[]): string {
 
 export function findBookmarkAt(
   bookmarks: readonly BookmarkRecord[],
-  location: { page?: number; cfi?: string; section?: string },
+  location: { page?: number; cfi?: string; anchor?: string; section?: string },
 ): BookmarkRecord | undefined {
   if (typeof location.page === "number" && location.page > 0) {
     return bookmarks.find((bm) => bm.page === location.page);
   }
   if (location.cfi) {
     return bookmarks.find((bm) => bm.cfi === location.cfi);
+  }
+  if (location.anchor) {
+    return bookmarks.find((bm) => bm.anchor === location.anchor);
   }
   if (location.section) {
     return bookmarks.find((bm) => bm.section === location.section);
@@ -64,6 +67,7 @@ export function toggleBookmark(
     label: string;
     page?: number;
     cfi?: string;
+    anchor?: string;
     section?: string;
     scrollFraction?: number;
     created: string;
@@ -81,6 +85,7 @@ export function toggleBookmark(
     label: input.label,
     ...(typeof input.page === "number" ? { page: input.page } : {}),
     ...(input.cfi ? { cfi: input.cfi } : {}),
+    ...(input.anchor ? { anchor: input.anchor } : {}),
     ...(input.section ? { section: input.section } : {}),
     ...(typeof input.scrollFraction === "number" ? { scrollFraction: input.scrollFraction } : {}),
     created: input.created,
@@ -109,7 +114,7 @@ function sameLocator(a: ReadingLocator, b: ReadingLocator): boolean {
   if (a.format === "pdf" && b.format === "pdf") return a.page === b.page;
   if (a.format === "epub" && b.format === "epub") return a.cfi === b.cfi;
   if (a.format === "markdown" && b.format === "markdown") {
-    return a.section === b.section && Math.abs((a.scrollFraction ?? 0) - (b.scrollFraction ?? 0)) < 0.02;
+    return a.anchor === b.anchor && Math.abs((a.progression ?? 0) - (b.progression ?? 0)) < 0.02;
   }
   return false;
 }

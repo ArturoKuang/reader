@@ -11,11 +11,12 @@ import type {
   EpubLocator,
   JsonValue,
   Locator,
+  MarkdownLocator,
   PassageAnchor,
   PdfLocator,
   PdfPoint,
 } from "../contract/types";
-export type { EpubLocator, Locator, PdfLocator, PdfPoint };
+export type { EpubLocator, Locator, MarkdownLocator, PdfLocator, PdfPoint };
 
 export const PROTOCOL_VERSION = 1 as const;
 
