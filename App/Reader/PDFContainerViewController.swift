@@ -173,6 +173,9 @@ final class PDFContainerViewController: NSViewController {
             self.session.lastAnnotationHit = id
             self.session.openAnnotation(id)
         }
+        pdfView.onClickImageAt = { [weak self] point in
+            self?.openImageIfPresent(atViewPoint: point) ?? false
+        }
         pdfView.session = session
         pdfView.prepareSelection = { [weak self] in self?.captureSelection(showBar: false) }
         pdfView.onReadAloud = { [weak self] point in self?.readAloud(at: point) }
