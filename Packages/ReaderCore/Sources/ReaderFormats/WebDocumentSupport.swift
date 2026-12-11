@@ -341,3 +341,39 @@ public enum WebBridgeMessage: Equatable, Sendable {
         return WebCSSRect(x: x, y: y, width: width, height: height)
     }
 }
+
+/// Pure reflow-zoom math for EPUB and Markdown web documents.
+public enum WebZoom {
+    public static let minScale: Double = 0.6
+    public static let maxScale: Double = 2.4
+    public static let defaultScale: Double = 1.0
+    public static let smartZoomScale: Double = 1.25
+
+    public static func clamp(_ scale: Double) -> Double {
+        guard scale.isFinite else { return defaultScale }
+        return min(max(scale, minScale), maxScale)
+    }
+
+    /// Applies a multiplicative zoom step (e.g. ⌘+ / ⌘−).
+    public static func stepped(from scale: Double, factor: Double) -> Double {
+        guard factor.isFinite, factor > 0 else { return clamp(scale) }
+        return clamp(scale * factor)
+    }
+
+    /// Applies a macOS trackpad `NSEvent.magnification` delta smoothly and symmetrically.
+    public static func magnified(from scale: Double, delta: Double) -> Double {
+        guard delta.isFinite else { return clamp(scale) }
+        let bounded = min(max(delta, -4), 4)
+        return clamp(clamp(scale) * exp(bounded))
+    }
+
+    /// Target scale for a two-finger double-tap smart magnify gesture.
+    public static func smartToggled(from scale: Double) -> Double {
+        abs(clamp(scale) - defaultScale) > 0.05 ? defaultScale : smartZoomScale
+    }
+
+    /// User-facing percentage label, e.g. `"115%"`.
+    public static func percentageLabel(for scale: Double) -> String {
+        "\(Int((clamp(scale) * 100).rounded()))%"
+    }
+}

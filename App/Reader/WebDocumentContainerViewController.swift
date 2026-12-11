@@ -16,6 +16,8 @@ final class WebDocumentContainerViewController: NSViewController {
     private var findBar: NSSearchField { titleStrip.findField }
     private var stripTop: NSLayoutConstraint?
     var fontScale: Double = 1
+    var isPinching = false
+    var lastPinchToastPercent: Int?
     private var contactHost: NSHostingController<WebContactSheet>?
     var spineLoaded = false
     var didEmitFirstDrawn = false
@@ -148,7 +150,7 @@ final class WebDocumentContainerViewController: NSViewController {
             ring.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ring.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        fontScale = session.zoom
+        fontScale = WebZoom.clamp(session.zoom)
         let opening = publishesPosition ? session.openingPosition : nil
         chapterIndex = max((opening?.page ?? session.page) - 1, 0)
         chapterScroll = opening?.scrollY ?? session.package.state.scrollY ?? 0
@@ -229,6 +231,10 @@ final class WebDocumentContainerViewController: NSViewController {
         NSLayoutConstraint.deactivate(webViewConstraints)
         webViewConstraints = []
         if let webView {
+            webView.onReadAloudFromHere = nil
+            webView.onMagnify = nil
+            webView.onSmartMagnify = nil
+            webView.session = nil
             webView.stopLoading()
             webView.navigationDelegate = nil
             webView.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
@@ -248,6 +254,8 @@ final class WebDocumentContainerViewController: NSViewController {
         let webView = ReaderWebView(frame: initialFrame, configuration: configuration)
         webView.navigationDelegate = self
         webView.onReadAloudFromHere = { [weak self] point in self?.readAloudFromContextMenu(at: point) }
+        webView.onMagnify = { [weak self] event in self?.handleMagnify(event) }
+        webView.onSmartMagnify = { [weak self] in self?.handleSmartMagnify() }
         webView.session = session
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.setAccessibilityIdentifier(AccessibilityID.readerSurface)
@@ -329,20 +337,6 @@ final class WebDocumentContainerViewController: NSViewController {
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         contactHost = host
-    }
-
-    func actualSize() { fontScale = 1; storeZoom(1, fit: .actual); applyLiveStyle() }
-    func zoomToFit() { fontScale = 1.15; storeZoom(fontScale, fit: .fitPage); applyLiveStyle() }
-    func fitWidth() { fontScale = 1.15; storeZoom(fontScale, fit: .fitWidth); applyLiveStyle() }
-    func zoom(by factor: Double) {
-        fontScale = min(max(fontScale * factor, 0.6), 2.4)
-        storeZoom(fontScale, fit: .custom)
-        applyLiveStyle()
-    }
-
-    private func storeZoom(_ scale: Double, fit: FitMode) {
-        guard publishesPosition else { return }
-        session.rememberZoom(scale, fit: fit)
     }
 
     /// Restyles the page in place. A page still loading is styled by `didFinish`.

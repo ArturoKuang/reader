@@ -2,10 +2,12 @@ import AppKit
 import ReaderCore
 import WebKit
 
-/// A web view that adds "Read Aloud from Here" to its context menu.
+/// A web view that adds "Read Aloud from Here" to its context menu and forwards pinch zoom.
 final class ReaderWebView: WKWebView {
     /// Gets the click point in CSS pixels.
     var onReadAloudFromHere: ((CGPoint) -> Void)?
+    var onMagnify: ((NSEvent) -> Void)?
+    var onSmartMagnify: (() -> Void)?
     weak var session: ReaderSession? {
         didSet { highlightMenu.session = session }
     }
@@ -14,6 +16,22 @@ final class ReaderWebView: WKWebView {
     private let highlightMenu = HighlightContextMenuBuilder()
     private var contextPoint = CGPoint.zero
     static let readAloudTitle = "Read Aloud from Here"
+
+    override func magnify(with event: NSEvent) {
+        if let onMagnify {
+            onMagnify(event)
+            return
+        }
+        super.magnify(with: event)
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        if let onSmartMagnify {
+            onSmartMagnify()
+            return
+        }
+        super.smartMagnify(with: event)
+    }
 
     override func rightMouseDown(with event: NSEvent) {
         // The page reports the target again; an old answer must not outlive its click.

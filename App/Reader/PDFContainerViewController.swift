@@ -74,8 +74,6 @@ final class PDFContainerViewController: NSViewController {
         pdfView.displaysPageBreaks = true
         pdfView.displayBox = .mediaBox
         pdfView.backgroundColor = .windowBackgroundColor
-        pdfView.minScaleFactor = 0.1
-        pdfView.maxScaleFactor = 8
         pdfView.setAccessibilityIdentifier(AccessibilityID.readerSurface)
         pdfView.setAccessibilityLabel("Document content")
         // Each pane owns a document. A shared PDFDocument only redraws annotations in one PDFView.
@@ -84,6 +82,10 @@ final class PDFContainerViewController: NSViewController {
             _ = doc?.unlock(withPassword: password)
         }
         pdfView.document = doc
+        // Set scale bounds after assigning `document` so PDFKit does not reset
+        // the inner scroll view's maxMagnification back to 100.
+        pdfView.minScaleFactor = 0.1
+        pdfView.maxScaleFactor = 8
         applyDisplayedRotations()
         view.addSubview(pdfView)
         // Below the note overlay so glyphs and cards stay on top of the spoken sentence.
@@ -294,13 +296,18 @@ final class PDFContainerViewController: NSViewController {
             center.removeObserver(self, name: NSView.boundsDidChangeNotification, object: old)
             if let scroll = old.enclosingScrollView {
                 center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+                center.removeObserver(self, name: NSScrollView.willStartLiveMagnifyNotification, object: scroll)
             }
         }
         observedClip = clip
         clip.postsBoundsChangedNotifications = true
         center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
         if let scroll = clip.enclosingScrollView {
+            if pdfView.document != nil {
+                scroll.allowsMagnification = true
+            }
             center.addObserver(self, selector: #selector(userBeganScrolling), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            center.addObserver(self, selector: #selector(userBeganMagnifying), name: NSScrollView.willStartLiveMagnifyNotification, object: scroll)
         }
     }
 
@@ -369,7 +376,7 @@ final class PDFContainerViewController: NSViewController {
             lastFitSize = bounds.size
             suppressScaleSave = true
             pdfView.autoScales = false
-            let scale = min(max(lockedZoom ?? session.zoom, 0.25), pdfView.maxScaleFactor)
+            let scale = min(max(lockedZoom ?? session.zoom, pdfView.minScaleFactor), pdfView.maxScaleFactor)
             pdfView.scaleFactor = scale
             suppressScaleSave = false
         }
@@ -663,6 +670,11 @@ final class PDFContainerViewController: NSViewController {
         noteUserNavigation()
     }
 
+    @objc private func userBeganMagnifying() {
+        dismissSelectionBar()
+        if ttsSessionActive { beginTTSProgrammaticScroll(0.5) }
+    }
+
     @objc private func scaleChanged() {
         ttsOverlay.needsDisplay = true
         overlay.needsLayout = true
@@ -673,8 +685,6 @@ final class PDFContainerViewController: NSViewController {
         guard scale.isFinite, scale > 0.05 else { return }
         if pdfView.autoScales {
             storeZoom(scale, fit: .fitPage)
-        } else if (lockedFit ?? session.fitMode) == .fitWidth {
-            storeZoom(scale, fit: .fitWidth)
         } else if abs(scale - 1) < 0.001 && (lockedFit ?? session.fitMode) == .actual {
             storeZoom(1, fit: .actual)
         } else {

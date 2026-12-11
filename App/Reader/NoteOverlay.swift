@@ -175,6 +175,22 @@ final class MarginRailView: NSView {
     override func scrollWheel(with event: NSEvent) {
         PDFScrollForwarder.forward(event, to: pdfView)
     }
+
+    override func magnify(with event: NSEvent) {
+        if let pdfView {
+            pdfView.magnify(with: event)
+            return
+        }
+        super.magnify(with: event)
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        if let pdfView {
+            pdfView.smartMagnify(with: event)
+            return
+        }
+        super.smartMagnify(with: event)
+    }
 }
 
 /// Flat editorial marginalia entry ("Editorial Margin Scholar"):
@@ -418,6 +434,22 @@ final class NoteOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self ? nil : hit
+    }
+
+    override func magnify(with event: NSEvent) {
+        if let pdfView {
+            pdfView.magnify(with: event)
+            return
+        }
+        super.magnify(with: event)
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        if let pdfView {
+            pdfView.smartMagnify(with: event)
+            return
+        }
+        super.smartMagnify(with: event)
     }
 
     override func layout() {
