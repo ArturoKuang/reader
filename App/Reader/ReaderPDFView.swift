@@ -14,6 +14,7 @@ final class ReaderPDFView: PDFView {
     private var mouseDownPoint: NSPoint?
     private let highlightMenu = HighlightContextMenuBuilder()
     var onOpenHighlight: ((String, Bool) -> Void)?
+    var onClickImageAt: ((NSPoint) -> Bool)?
     var prepareSelection: (() -> Void)?
     /// "Read Aloud from Here", with the clicked point in view coordinates.
     var onReadAloud: ((NSPoint) -> Void)?
@@ -28,6 +29,8 @@ final class ReaderPDFView: PDFView {
     /// Recorded on mouse down, because following a link changes what is under the pointer.
     private var pressedOnLink = false
     private var forwardingMagnify = false
+    /// Recorded on mouse down so clicking to clear an existing selection does not enlarge an image.
+    private var hadSelectionAtMouseDown = false
 
     override func goBack(_ sender: Any?) {
         if sender as AnyObject? === self {
@@ -57,6 +60,7 @@ final class ReaderPDFView: PDFView {
         let point = convert(event.locationInWindow, from: nil)
         mouseDownPoint = point
         pressedOnLink = areaOfInterest(for: point).contains(.linkArea)
+        hadSelectionAtMouseDown = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if isTTSActive?() == true {
             // First, so the page cannot scroll underneath the pointer.
             onTTSMouseDown?()
@@ -96,6 +100,11 @@ final class ReaderPDFView: PDFView {
         let selecting = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if !dragged, !selecting, let id = highlightIDAt?(point) {
             onOpenHighlight?(id, event.modifierFlags.contains(.option))
+            return
+        }
+        let plainClick = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if !dragged, !selecting, !hadSelectionAtMouseDown, !pressedOnLink, plainClick, event.clickCount == 1,
+           onClickImageAt?(point) == true {
             return
         }
         onMouseUp?()

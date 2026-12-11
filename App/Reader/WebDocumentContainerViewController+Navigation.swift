@@ -229,6 +229,11 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             }
             session.lastAnnotationHit = id
             session.openAnnotation(id)
+        case .openImage(let payload):
+            let allowedRoots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? []) + (session.epubRoot.map { [$0.path] } ?? [])
+            if let content = ImageLightboxLoader.load(from: payload, allowedRoots: allowedRoots) {
+                (view.window?.windowController as? ReaderWindowController)?.presentImageLightbox(content)
+            }
         case .scroll(let scrollY, let index):
             guard acceptSpineReports else { return }
             if let scrollY { chapterScroll = scrollY }
@@ -345,7 +350,8 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             twoPages: session.twoPages,
             continuous: session.continuous,
             annotationCSS: WebAnnotationScript.css,
-            script: readerScript()
+            script: readerScript(),
+            epubRootPath: session.epubRoot?.path
         )
         if isViewVisibleOnScreen {
             healthMonitor.scheduleLoadTimeout(generation: generation, delay: 6.0, allowProgressGrace: true)

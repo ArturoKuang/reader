@@ -96,7 +96,7 @@ h2 { font-size: 1.42em; padding-bottom: 0.25em; border-bottom: 1px solid var(--b
 h3 { font-size: 1.18em; }
 blockquote { margin: 1em 0; padding: 0.15em 0 0.15em 14px; border-left: 3px solid var(--border); color: var(--fg-muted); }
 hr { border: 0; border-top: 1px solid var(--border); margin: 1.8em 0; }
-img { max-width: 100%; height: auto; border-radius: 6px; }
+img { max-width: 100%; height: auto; border-radius: 6px; cursor: zoom-in; }
 
 /* 1. Collapsible YAML Frontmatter Card */
 details.md-frontmatter {
@@ -210,7 +210,7 @@ figure.md-mermaid > pre.md-mermaid-source { margin: 0; }
 figure.md-mermaid [hidden] { display: none !important; }
 figure.md-mermaid.is-source-shown > pre.md-mermaid-source { margin-top: 0.6em; }
 .md-mermaid-diagram {
-  overflow-x: auto; overflow-y: hidden; padding: 14px 0; border-radius: 8px;
+  overflow-x: auto; overflow-y: hidden; padding: 14px 0; border-radius: 8px; cursor: zoom-in;
   -webkit-user-select: none; user-select: none;
 }
 .md-mermaid-tools { position: absolute; top: 4px; right: 4px; z-index: 1; opacity: 0; transition: opacity 0.15s; }

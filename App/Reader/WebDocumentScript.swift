@@ -274,6 +274,60 @@ enum WebDocumentScript {
             window.webkit.messageHandlers.reader.postMessage({kind: "open-highlight", id: painted.dataset.annotationId, option: !!event.altKey});
             return;
           }
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          if (selection && !selection.isCollapsed) return;
+          const target = event.target && event.target.nodeType === 1 ? event.target : event.target && event.target.parentElement;
+          if (!target || !window.webkit || !window.webkit.messageHandlers.reader) return;
+          if (target.closest("a[href], button, summary, input, textarea, select")) return;
+          const postImage = payload => window.webkit.messageHandlers.reader.postMessage(Object.assign({kind: "open-image"}, payload));
+          const img = target.closest("img");
+          if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const rect = img.getBoundingClientRect();
+            if (Math.max(rect.width, rect.height) >= 24) {
+              const figCaption = img.closest("figure") && img.closest("figure").querySelector("figcaption");
+              const alt = (img.alt || img.title || (figCaption ? figCaption.textContent : "") || "").trim();
+              postImage({src: img.currentSrc || img.src, alt, width: img.naturalWidth, height: img.naturalHeight});
+              event.preventDefault();
+              return;
+            }
+          }
+          const mermaidHost = target.closest("figure.md-mermaid[data-mermaid='rendered'] > .md-mermaid-diagram");
+          if (mermaidHost && mermaidHost.shadowRoot) {
+            const svg = mermaidHost.shadowRoot.querySelector("svg");
+            if (svg) {
+              const box = svg.viewBox && svg.viewBox.baseVal;
+              const rect = svg.getBoundingClientRect();
+              const width = (box && box.width > 0) ? box.width : rect.width;
+              const height = (box && box.height > 0) ? box.height : rect.height;
+              const bodyStyle = getComputedStyle(document.body);
+              const bg = bodyStyle.getPropertyValue("--bg").trim() || bodyStyle.backgroundColor || "";
+              postImage({svg: new XMLSerializer().serializeToString(svg), alt: "Diagram", width, height, background: bg});
+              event.preventDefault();
+              return;
+            }
+          }
+          const inlineSVG = target.closest("svg");
+          if (inlineSVG) {
+            const rect = inlineSVG.getBoundingClientRect();
+            if (rect.width >= 48 && rect.height >= 48) {
+              const wrappedImages = inlineSVG.querySelectorAll("image");
+              const shapes = inlineSVG.querySelectorAll("path, rect, circle, ellipse, polygon, polyline, line, text");
+              if (wrappedImages.length === 1 && shapes.length === 0) {
+                const href = wrappedImages[0].getAttribute("href") || wrappedImages[0].getAttribute("xlink:href") || wrappedImages[0].getAttributeNS("http://www.w3.org/1999/xlink", "href");
+                if (href) {
+                  postImage({src: href, alt: (inlineSVG.getAttribute("aria-label") || "").trim(), width: rect.width, height: rect.height});
+                  event.preventDefault();
+                  return;
+                }
+              }
+              const box = inlineSVG.viewBox && inlineSVG.viewBox.baseVal;
+              const width = (box && box.width > 0) ? box.width : rect.width;
+              const height = (box && box.height > 0) ? box.height : rect.height;
+              postImage({svg: new XMLSerializer().serializeToString(inlineSVG), alt: (inlineSVG.getAttribute("aria-label") || "").trim(), width, height});
+              event.preventDefault();
+              return;
+            }
+          }
         });
         """
     }

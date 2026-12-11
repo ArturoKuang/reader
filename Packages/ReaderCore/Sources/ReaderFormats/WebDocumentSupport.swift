@@ -122,8 +122,11 @@ public enum WebHTMLBuilder {
     }
 
     /// What goes inside a spine item's `<section>`: a heading when the chapter has none, then its body.
-    public static func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook) -> String {
-        let html = epub.xhtml(for: item.href) ?? "<p>Missing \(MarkdownHTMLRenderer.escape(item.href))</p>"
+    /// When `epubRootPath` is given, relative `<img src>` and `<image href/xlink:href>` attributes are
+    /// rewritten to `reader-local://` URLs under the extracted archive so WebKit can render them.
+    public static func spineSectionHTML(_ item: EPUBSpineItem, in epub: EPUBBook, epubRootPath: String? = nil) -> String {
+        let rawHTML = epub.xhtml(for: item.href) ?? "<p>Missing \(MarkdownHTMLRenderer.escape(item.href))</p>"
+        let html = epubRootPath.map { rewriteEPUBImageSources(in: rawHTML, itemHref: item.href, epubPrefix: epub.root, epubRootPath: $0) } ?? rawHTML
         guard !EPUBHeading.hasHeading(xhtml: html) else { return html }
         // A cover or illustration page, or a file the contents never name, gets a heading to
         // look at that Read Aloud skips.
@@ -131,6 +134,79 @@ public enum WebHTMLBuilder {
         let visualOnly = item.title.isEmpty || item.title == item.href || XHTMLText.plain(content).isEmpty
         let exclusion = visualOnly ? " data-tts-exclude=\"true\"" : ""
         return "<h2\(exclusion)>\(MarkdownHTMLRenderer.escape(item.title))</h2>" + html
+    }
+
+    private static let imgTagRegex = try? NSRegularExpression(pattern: #"<(?:img|image)\b[^>]*>"#, options: [.caseInsensitive])
+    private static let imageSourceAttrRegex = try? NSRegularExpression(pattern: #"(\b(?:src|xlink:href|href)\s*=\s*)(["'])([^"']+)\2"#, options: [.caseInsensitive])
+
+    /// Rewrites relative image references in an EPUB spine item to `reader-local://file/...` URLs
+    /// verified to stay inside `epubRootPath`.
+    public static func rewriteEPUBImageSources(
+        in html: String,
+        itemHref: String,
+        epubPrefix: String,
+        epubRootPath: String
+    ) -> String {
+        guard let tagRegex = imgTagRegex, let attrRegex = imageSourceAttrRegex, !epubRootPath.isEmpty else {
+            return html
+        }
+        let itemFullPath = epubPrefix.isEmpty ? itemHref : epubPrefix + itemHref
+        let itemDir = Paths.parent(itemFullPath)
+        let baseDir = (itemDir == "." || itemDir == "/" || itemDir.isEmpty) ? epubRootPath : Paths.join(epubRootPath, itemDir)
+        let nsHTML = html as NSString
+        let matches = tagRegex.matches(in: html, range: NSRange(location: 0, length: nsHTML.length))
+        guard !matches.isEmpty else { return html }
+
+        var result = html
+        for match in matches.reversed() {
+            guard let tagRange = Range(match.range, in: result) else { continue }
+            let tag = String(result[tagRange])
+            let isSVGImage = tag.lowercased().hasPrefix("<image")
+            let nsTag = tag as NSString
+            let attrMatches = attrRegex.matches(in: tag, range: NSRange(location: 0, length: nsTag.length))
+            var rewrittenTag = tag
+            for attrMatch in attrMatches.reversed() {
+                guard attrMatch.numberOfRanges == 4,
+                      let fullRange = Range(attrMatch.range, in: rewrittenTag),
+                      let prefixRange = Range(attrMatch.range(at: 1), in: rewrittenTag),
+                      let quoteRange = Range(attrMatch.range(at: 2), in: rewrittenTag),
+                      let valueRange = Range(attrMatch.range(at: 3), in: rewrittenTag) else { continue }
+                let attrPrefix = String(rewrittenTag[prefixRange])
+                let attrLower = attrPrefix.lowercased()
+                if isSVGImage {
+                    guard attrLower.contains("href") else { continue }
+                } else {
+                    guard attrLower.hasPrefix("src") else { continue }
+                }
+                let rawValue = XML.decode(String(rewrittenTag[valueRange]))
+                guard let resolved = resolveEPUBLocalImageURL(rawValue, baseDir: baseDir, epubRootPath: epubRootPath) else { continue }
+                let quote = String(rewrittenTag[quoteRange])
+                rewrittenTag.replaceSubrange(fullRange, with: "\(attrPrefix)\(quote)\(MarkdownHTMLRenderer.escape(resolved))\(quote)")
+            }
+            if rewrittenTag != tag {
+                result.replaceSubrange(tagRange, with: rewrittenTag)
+            }
+        }
+        return result
+    }
+
+    private static func resolveEPUBLocalImageURL(_ raw: String, baseDir: String, epubRootPath: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("//") else { return nil }
+        if let colon = trimmed.firstIndex(of: ":") {
+            let slash = trimmed.firstIndex(of: "/")
+            if slash == nil || colon < slash! { return nil }
+        }
+        let pathOnly = trimmed.split(whereSeparator: { $0 == "#" || $0 == "?" }).first.map(String.init) ?? trimmed
+        let decoded = pathOnly.removingPercentEncoding ?? pathOnly
+        let candidate = decoded.hasPrefix("/")
+            ? Paths.normalize(Paths.join(epubRootPath, String(decoded.dropFirst())))
+            : Paths.normalize(Paths.join(baseDir, decoded))
+        guard MarkdownWikiLinkResolver.isInside(candidate, epubRootPath) else { return nil }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~/")
+        guard let encoded = candidate.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return "reader-local://file" + encoded
     }
 
     public static func epubDocumentHTML(
@@ -142,7 +218,8 @@ public enum WebHTMLBuilder {
         twoPages: Bool,
         continuous: Bool,
         annotationCSS: String,
-        script: String
+        script: String,
+        epubRootPath: String? = nil
     ) -> String {
         let columns = twoPages && !continuous ? "column-count: 2; column-gap: 32px; height: 100vh;" : ""
         let spineIndexByID = Dictionary(
@@ -153,11 +230,12 @@ public enum WebHTMLBuilder {
         for item in items {
             let index = spineIndexByID[item.id] ?? 0
             let chapter = placements.indices.contains(index) ? placements[index].chapter : nil
-            body += "<section id=\"spine-\(MarkdownHTMLRenderer.escape(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub))</section>"
+            body += "<section id=\"spine-\(MarkdownHTMLRenderer.escape(item.id))\" data-index=\"\(index)\" data-chapter=\"\(chapter.map(String.init) ?? "")\">\(spineSectionHTML(item, in: epub, epubRootPath: epubRootPath))</section>"
         }
         let family = appearance.fontCSS.isEmpty ? "inherit" : appearance.fontCSS
         let css = """
         body { font: \(16 * fontScale)px \(family); line-height: \(appearance.lineHeight); margin: \(appearance.marginPx)px auto; max-width: \(twoPages ? 920 : 680)px; \(columns) background: \(appearance.background); color: \(appearance.foreground); text-align: \(appearance.align); }
+        img { max-width: 100%; height: auto; cursor: zoom-in; }
         \(HighlightAppearance.css(dark: false))
         @media (prefers-color-scheme: dark) {
         \(HighlightAppearance.css(dark: true))
@@ -236,6 +314,32 @@ public struct WebTTSHit: Equatable, Sendable {
     }
 }
 
+/// An image or diagram clicked inside an EPUB or Markdown web view.
+public struct WebImagePayload: Equatable, Sendable {
+    public var src: String?
+    public var svgMarkup: String?
+    public var alt: String
+    public var naturalWidth: Double
+    public var naturalHeight: Double
+    public var backgroundColor: String?
+
+    public init(
+        src: String? = nil,
+        svgMarkup: String? = nil,
+        alt: String = "",
+        naturalWidth: Double = 0,
+        naturalHeight: Double = 0,
+        backgroundColor: String? = nil
+    ) {
+        self.src = src
+        self.svgMarkup = svgMarkup
+        self.alt = alt
+        self.naturalWidth = naturalWidth
+        self.naturalHeight = naturalHeight
+        self.backgroundColor = backgroundColor
+    }
+}
+
 /// Typed representation of messages posted from the web view via `webkit.messageHandlers.reader`.
 public enum WebBridgeMessage: Equatable, Sendable {
     case ttsManualScroll
@@ -248,6 +352,7 @@ public enum WebBridgeMessage: Equatable, Sendable {
     case dismissBar
     case copy(code: String)
     case openAnnotation(id: String, option: Bool)
+    case openImage(WebImagePayload)
     case scroll(scrollY: Double?, index: Int?)
     case contextHighlight(id: String?)
     case spine(index: Int)
@@ -272,6 +377,9 @@ public enum WebBridgeMessage: Equatable, Sendable {
             case "note", "open-highlight":
                 guard let id = bridgeString(body["id"]) else { return nil }
                 return .openAnnotation(id: id, option: body["option"] as? Bool == true)
+            case "open-image":
+                guard let payload = parseImage(body) else { return nil }
+                return .openImage(payload)
             case "scroll":
                 return .scroll(scrollY: body["scrollY"] as? Double, index: parseInt(body["index"]))
             case "context-highlight":
@@ -285,6 +393,32 @@ public enum WebBridgeMessage: Equatable, Sendable {
         }
         guard let payload = parseSelection(body) else { return nil }
         return .selection(payload)
+    }
+
+    public static func parseImage(_ object: [String: Any]) -> WebImagePayload? {
+        let src = (object["src"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let svg = (object["svg"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSrc = (src?.isEmpty == false) ? src : nil
+        let cleanSVG = (svg?.isEmpty == false) ? svg : nil
+        guard cleanSrc != nil || cleanSVG != nil else { return nil }
+        let width = parseDouble(object["width"]) ?? 0
+        let height = parseDouble(object["height"]) ?? 0
+        let alt = (object["alt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let bg = (object["background"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return WebImagePayload(
+            src: cleanSrc,
+            svgMarkup: cleanSVG,
+            alt: alt,
+            naturalWidth: width.isFinite ? max(width, 0) : 0,
+            naturalHeight: height.isFinite ? max(height, 0) : 0,
+            backgroundColor: (bg?.isEmpty == false) ? bg : nil
+        )
+    }
+
+    public static func parseDouble(_ value: Any?) -> Double? {
+        if let number = value as? Double { return number }
+        if let number = value as? NSNumber { return number.doubleValue }
+        return nil
     }
 
     public static func parseSelection(_ object: [String: Any]) -> WebSelectionPayload? {

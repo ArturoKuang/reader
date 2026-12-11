@@ -151,6 +151,13 @@ enum AccessibilityID {
     static let wordsSearchField = "words-search-field"
     static let wordsList = "words-list"
 
+    // MARK: - Image Lightbox
+    static let imageLightbox = "image-lightbox"
+    static let imageLightboxClose = "image-lightbox-close"
+    static let imageLightboxZoomIn = "image-lightbox-zoom-in"
+    static let imageLightboxZoomOut = "image-lightbox-zoom-out"
+    static let imageLightboxZoomReset = "image-lightbox-zoom-reset"
+
     /// Static list of required accessibility identifiers verified by `ReaderAppTests` (C4).
     static let required: [String] = [
         readerSurface,

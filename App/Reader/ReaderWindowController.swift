@@ -69,6 +69,8 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     var slideshowTimer: Timer?
     var markPause: Timer?
     var markOverlay: NSHostingController<MarkJumpOverlay>?
+    var imageLightbox: ImageLightboxViewController?
+    var isImageLightboxPresented: Bool { imageLightbox != nil }
     var reappliedSavedFrame = false
     let notePopover = NotePopoverController()
     let selectionBar = SelectionBarController()
@@ -235,7 +237,15 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
             guard let self, event.window === self.window, let session = self.session else { return event }
             if event.type == .leftMouseDown {
-                self.focusPane(at: event.locationInWindow)
+                if !self.isImageLightboxPresented {
+                    self.focusPane(at: event.locationInWindow)
+                }
+                return event
+            }
+            if let lightbox = self.imageLightbox {
+                if lightbox.handleKeyEvent(event) { return nil }
+                // Absorb plain navigation/mark keys while viewing an enlarged image.
+                if event.modifierFlags.isDisjoint(with: [.command, .option, .control]) { return nil }
                 return event
             }
             if self.handlePaneChord(event) { return nil }
@@ -341,6 +351,39 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         reveal(mark.position)
     }
 
+    func presentImageLightbox(_ content: LightboxImageContent) {
+        guard let host = window?.contentView else { return }
+        dismissSelectionBar()
+        activePaneController?.dismissLookupIfShown()
+        dismissImageLightbox()
+
+        let controller = ImageLightboxViewController(content: content) { [weak self] in
+            self?.dismissImageLightbox()
+        }
+        controller.view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(controller.view, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            controller.view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            controller.view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            controller.view.topAnchor.constraint(equalTo: host.topAnchor),
+            controller.view.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        imageLightbox = controller
+        window?.makeFirstResponder(controller.view)
+    }
+
+    func dismissImageLightbox() {
+        guard let controller = imageLightbox else { return }
+        imageLightbox = nil
+        controller.tearDown()
+        controller.view.removeFromSuperview()
+        if let webView = webController?.webView {
+            window?.makeFirstResponder(webView)
+        } else if let pdfView = pdfController?.pdfView {
+            window?.makeFirstResponder(pdfView)
+        }
+    }
+
     private func hideMarkOverlay() {
         markPause?.invalidate()
         markPause = nil
@@ -415,6 +458,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         tts.onStateChange = nil
         tts.bridge = nil
         dismissSelectionBar()
+        dismissImageLightbox()
         hideMarkOverlay()
         storeWindowFrame()
         flushPendingEdits()

@@ -60,15 +60,23 @@ extension ReaderWindowController {
         applyChrome()
     }
 
-    @objc func actualSize(_ sender: Any?) { activePaneController?.actualSize() }
-    @objc func zoomToFit(_ sender: Any?) { activePaneController?.zoomToFit() }
+    @objc func actualSize(_ sender: Any?) {
+        if let lightbox = imageLightbox { lightbox.resetZoom(); return }
+        activePaneController?.actualSize()
+    }
+    @objc func zoomToFit(_ sender: Any?) {
+        if let lightbox = imageLightbox { lightbox.resetZoom(); return }
+        activePaneController?.zoomToFit()
+    }
     @objc func fitWidth(_ sender: Any?) { activePaneController?.fitWidth() }
     @objc func zoomIn(_ sender: Any?) {
+        if let lightbox = imageLightbox { lightbox.zoomIn(); return }
         guard let session else { return }
         activePaneController?.zoomIn()
         session.showToast("\(Int((session.zoom * 100).rounded()))%")
     }
     @objc func zoomOut(_ sender: Any?) {
+        if let lightbox = imageLightbox { lightbox.zoomOut(); return }
         guard let session else { return }
         activePaneController?.zoomOut()
         session.showToast("\(Int((session.zoom * 100).rounded()))%")
