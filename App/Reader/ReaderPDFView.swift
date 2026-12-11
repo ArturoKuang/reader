@@ -27,6 +27,7 @@ final class ReaderPDFView: PDFView {
     private static let ttsClickSlop: CGFloat = 6
     /// Recorded on mouse down, because following a link changes what is under the pointer.
     private var pressedOnLink = false
+    private var forwardingMagnify = false
 
     override func goBack(_ sender: Any?) {
         if sender as AnyObject? === self {
@@ -190,5 +191,28 @@ final class ReaderPDFView: PDFView {
         if document != nil, !visiblePages.isEmpty {
             onPageDrawn?()
         }
+    }
+    private var innerScrollView: NSScrollView? {
+        subviews.first { $0 is NSScrollView } as? NSScrollView
+    }
+
+    override func magnify(with event: NSEvent) {
+        guard !forwardingMagnify, let scroll = innerScrollView, scroll.allowsMagnification else {
+            super.magnify(with: event)
+            return
+        }
+        forwardingMagnify = true
+        defer { forwardingMagnify = false }
+        scroll.magnify(with: event)
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        guard !forwardingMagnify, let scroll = innerScrollView, scroll.allowsMagnification else {
+            super.smartMagnify(with: event)
+            return
+        }
+        forwardingMagnify = true
+        defer { forwardingMagnify = false }
+        scroll.smartMagnify(with: event)
     }
 }

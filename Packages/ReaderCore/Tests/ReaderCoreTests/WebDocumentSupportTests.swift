@@ -326,4 +326,30 @@ final class WebDocumentSupportTests: XCTestCase {
         XCTAssertFalse(isBridgedCocoaString(storedBody))
     }
     #endif
+
+    func testWebZoomMagnifiesInOutSymmetricallyAndClamps() {
+        let zoomedIn = WebZoom.magnified(from: 1.0, delta: 0.25)
+        XCTAssertGreaterThan(zoomedIn, 1.0)
+        XCTAssertEqual(zoomedIn, exp(0.25), accuracy: 0.0001)
+
+        // Pinching out by +d and back in by -d returns to the exact starting scale.
+        let roundTrip = WebZoom.magnified(from: zoomedIn, delta: -0.25)
+        XCTAssertEqual(roundTrip, 1.0, accuracy: 0.0001)
+
+        // Pinching in zooms below 100% down to the minimum floor, never zero or negative.
+        let zoomedOut = WebZoom.magnified(from: 1.0, delta: -0.3)
+        XCTAssertLessThan(zoomedOut, 1.0)
+        XCTAssertGreaterThanOrEqual(zoomedOut, WebZoom.minScale)
+        XCTAssertEqual(WebZoom.magnified(from: 1.0, delta: -10.0), WebZoom.minScale)
+        XCTAssertEqual(WebZoom.magnified(from: 1.0, delta: 10.0), WebZoom.maxScale)
+
+        // Non-finite inputs stay safely clamped.
+        XCTAssertEqual(WebZoom.clamp(.nan), WebZoom.defaultScale)
+        XCTAssertEqual(WebZoom.magnified(from: 1.2, delta: .nan), 1.2, accuracy: 0.0001)
+        XCTAssertEqual(WebZoom.stepped(from: 1.2, factor: -1), 1.2, accuracy: 0.0001)
+        XCTAssertEqual(WebZoom.stepped(from: 1.0, factor: 1.15), 1.15, accuracy: 0.0001)
+        XCTAssertEqual(WebZoom.smartToggled(from: 1.0), WebZoom.smartZoomScale)
+        XCTAssertEqual(WebZoom.smartToggled(from: 1.6), WebZoom.defaultScale)
+        XCTAssertEqual(WebZoom.percentageLabel(for: 1.15), "115%")
+    }
 }
