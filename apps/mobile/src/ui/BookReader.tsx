@@ -7,6 +7,7 @@ import {
   Linking,
   Platform,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -14,7 +15,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WebView, { type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
-import type { HighlightRecord, NoteRecord } from "../contract/types";
+import type { HighlightRecord, MarkRecord, NoteRecord, ReadingLocator, TocItem } from "../contract/types";
 import { captureAnchor } from "../highlight/selection";
 import { normalizeEpubSection } from "../highlight/epubSection";
 import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHighlight, saveNote } from "../highlight/store";
@@ -38,14 +39,76 @@ import { useSync } from "./sync/SyncProvider";
 import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
 import type { Locator, RegisterBookRequest } from "../sync/wire";
+import { useTheme } from "./ThemeProvider";
 import { tokens } from "./tokens";
 import type { JumpTo } from "./navigation";
 import { PositionToast } from "./ResumeToast";
 import { applyResume as planResume, priorLocator, type PositionToastView } from "./resumeOffer";
+import { renderMarkdownDocument } from "../shared/markdown";
+import {
+  DEFAULT_SETTINGS,
+  parseSettings,
+  serializeSettings,
+  SETTINGS_STORAGE_KEY,
+  type AIProviderId,
+  type AppSettings,
+  type ReadingAppearance,
+} from "../shared/settings";
+import {
+  emptyHistory,
+  findBookmarkAt,
+  GLOBAL_MARKS_STORAGE_KEY,
+  isGlobalMarkKey,
+  parseGlobalMarks,
+  recordJump,
+  removeBookmark,
+  removeMark,
+  rotatePage,
+  serializeGlobalMarks,
+  stepBack,
+  stepForward,
+  toggleBookmark,
+  upsertMark,
+  type NavigationHistory,
+} from "../shared/marks";
+import {
+  buildTtsPlan,
+  elapsedPlanSeconds,
+  firstChunkForPage,
+  nextSpeedPreset,
+  skipBySeconds,
+  totalPlanSeconds,
+  type TtsChunk,
+} from "../shared/ttsPlanner";
+import {
+  recordWordLookup,
+  toggleWordLearned,
+  undoWordLookup,
+  updateWordExplanation,
+  type WordUndoSnapshot,
+} from "../shared/words";
+import type { AskTurn, BookContextSlice } from "../shared/aiPrompts";
+import { askBookAI, explainWordInContext } from "../reader/aiClient";
+import { getConfiguredProviders } from "../reader/aiKeys";
+import { extractLookupTerm, lookupDictionaryWord } from "../reader/dictionary";
+import { FindBar } from "./reader/FindBar";
+import { AppearanceSheet } from "./reader/AppearanceSheet";
+import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
+import { LookupSheet, type LookupViewState } from "./reader/LookupSheet";
+import { AskAISheet, type AskAIViewState } from "./reader/AskAISheet";
+import { TTSPlayerBar } from "./reader/TTSPlayerBar";
+import { PageNoteSheet } from "./reader/PageNoteSheet";
 
 function byteLengthFromBase64(base64: string): number {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   return Math.floor((base64.length * 3) / 4) - padding;
+}
+
+function decodeBase64Utf8(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
 function sectionIndex(section: string | undefined): number {
@@ -86,6 +149,14 @@ interface RemovedHighlight {
   noteIndex: number;
 }
 
+type ActiveModal =
+  | { kind: "none" }
+  | { kind: "navigation"; tab: NavigationTab }
+  | { kind: "appearance" }
+  | { kind: "lookup" }
+  | { kind: "ask-ai"; initialPrompt?: string }
+  | { kind: "page-note" };
+
 function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
   const next = [...items];
   next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
@@ -105,15 +176,20 @@ export function BookReader({
   loadBase64,
   onBack,
   onOpenNotebook,
+  onOpenSettings,
+  onJumpGlobalMark,
   jumpTo,
 }: {
   book: LibraryBook;
   loadBase64: () => Promise<string>;
   onBack: () => void;
   onOpenNotebook: () => void;
+  onOpenSettings?: () => void;
+  onJumpGlobalMark?: (mark: MarkRecord) => void;
   jumpTo?: JumpTo;
 }) {
   const sync = useSync();
+  const { palette } = useTheme();
   const syncRef = useRef(sync);
   const insets = useSafeAreaInsets();
   const webRef = useRef<ReaderWebHandle>(null);
@@ -130,6 +206,13 @@ export function BookReader({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
+  const corpusSlicesRef = useRef<BookContextSlice[]>([]);
+  const ttsChunksRef = useRef<TtsChunk[]>([]);
+  const ttsPlayingRef = useRef(false);
+  const ttsIndexRef = useRef(0);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const lookupUndoRef = useRef<WordUndoSnapshot | null>(null);
+  const lookupSourceRef = useRef<{ quote: string; sentence: string; prefix: string; suffix: string; page?: number; cfi?: string; section?: string } | null>(null);
   const lastLocationRef = useRef<{
     format?: string;
     page?: number;
@@ -137,7 +220,9 @@ export function BookReader({
     section?: string;
     cfi?: string;
     progression?: number;
+    scrollFraction?: number;
   }>({});
+
   const [shelf, setShelf] = useState<BookShelf>(emptyShelf());
   const [uri, setUri] = useState<string | null>(null);
   const [base64, setBase64] = useState<string | null>(null);
@@ -146,8 +231,47 @@ export function BookReader({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
-  const [location, setLocation] = useState<{ page?: number; pageCount?: number; section?: string; cfi?: string }>({});
-  const activeNote = shelf.notes.find((note) => note.id === active?.id);
+  const [location, setLocation] = useState<{
+    page?: number;
+    pageCount?: number;
+    section?: string;
+    cfi?: string;
+    scrollFraction?: number;
+  }>({});
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const [toc, setToc] = useState<TocItem[]>([]);
+  const [globalMarks, setGlobalMarks] = useState<MarkRecord[]>([]);
+  const [history, setHistory] = useState<NavigationHistory>(emptyHistory);
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
+
+  // Find bar state
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findMatches, setFindMatches] = useState({ total: 0, active: 0 });
+
+  // Lookup state
+  const [lookupState, setLookupState] = useState<LookupViewState | null>(null);
+
+  // Ask AI state
+  const [askProvider, setAskProvider] = useState<AIProviderId>(DEFAULT_SETTINGS.aiProvider);
+  const [configuredProviders, setConfiguredProviders] = useState<Record<AIProviderId, boolean>>({
+    openai: false,
+    anthropic: false,
+  });
+  const [askFocusQuote, setAskFocusQuote] = useState<string | undefined>(undefined);
+  const [askTurns, setAskTurns] = useState<AskTurn[]>([]);
+  const [askState, setAskState] = useState<AskAIViewState>({ status: "idle" });
+
+  // Read Aloud (TTS) state
+  const [ttsChunks, setTtsChunks] = useState<TtsChunk[]>([]);
+  const [ttsVisible, setTtsVisible] = useState(false);
+  const [ttsPlaying, setTtsPlaying] = useState(false);
+  const [ttsIndex, setTtsIndex] = useState(0);
+  const [ttsRate, setTtsRate] = useState(DEFAULT_SETTINGS.ttsRate);
+  const [ttsFollow, setTtsFollow] = useState(DEFAULT_SETTINGS.ttsFollowAlong);
+  const [ttsError, setTtsError] = useState<string | null>(null);
+
   const status = sync?.status ?? unpairedStatus;
 
   function send(message: HostToViewer) {
@@ -155,9 +279,31 @@ export function BookReader({
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
   }
 
+  function currentReadingLocator(): ReadingLocator | null {
+    const loc = lastLocationRef.current;
+    if (book.format === "pdf" && typeof loc.page === "number") {
+      return { format: "pdf", page: loc.page };
+    }
+    if (book.format === "epub" && loc.cfi) {
+      return { format: "epub", cfi: loc.cfi, progression: loc.progression };
+    }
+    if (book.format === "markdown") {
+      return { format: "markdown", section: loc.section, scrollFraction: loc.scrollFraction };
+    }
+    return null;
+  }
+
+  function gotoReadingLocator(target: ReadingLocator, pushHistory = false) {
+    if (pushHistory) {
+      setHistory((prev) => recordJump(prev, currentReadingLocator()));
+    }
+    if (target.format === "pdf") send({ type: "goto", page: target.page });
+    else if (target.format === "epub") send({ type: "goto", cfi: target.cfi });
+    else if (typeof target.scrollFraction === "number") send({ type: "goto", scrollFraction: target.scrollFraction });
+  }
+
   function gotoLocator(locator: Locator) {
-    if (locator.format === "pdf") send({ type: "goto", page: locator.page });
-    else send({ type: "goto", cfi: locator.cfi });
+    gotoReadingLocator(locator, false);
   }
 
   /** The sync intent of going from `previous` to `next`, or null when nothing syncable changed. */
@@ -237,13 +383,39 @@ export function BookReader({
     loadBase64Ref.current = loadBase64;
   }, [loadBase64]);
 
+  // Load persisted settings, global marks, and AI provider availability
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
+      .then((raw) => {
+        if (cancelled) return;
+        const parsed = parseSettings(raw);
+        setSettings(parsed);
+        setAskProvider(parsed.aiProvider);
+        setTtsRate(parsed.ttsRate);
+        setTtsFollow(parsed.ttsFollowAlong);
+      })
+      .catch(() => {});
+    void AsyncStorage.getItem(GLOBAL_MARKS_STORAGE_KEY)
+      .then((raw) => {
+        if (!cancelled) setGlobalMarks(parseGlobalMarks(raw));
+      })
+      .catch(() => {});
+    void getConfiguredProviders()
+      .then((map) => {
+        if (!cancelled) setConfiguredProviders(map);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        // A save from an earlier visit may still be queued; the overlay wins over stale disk state.
         const loaded = await readShelf(book.fingerprint);
-        // Dirty records in the engine stay protected while unrelated remote records merge in.
         const saved = syncRef.current ? syncRef.current.mergeShelf(loaded, book.fingerprint) : loaded;
         const progress = parseProgress(await AsyncStorage.getItem(progressKey(book.fingerprint)));
         const root = await viewerRoot();
@@ -263,7 +435,9 @@ export function BookReader({
         setShelf(saved);
         setBase64(encoded);
         setWorkerSource(worker);
-        setUri(fileUri(root.uri, book.format === "pdf" ? "pdf.html" : "epub.html"));
+        const htmlName =
+          book.format === "pdf" ? "pdf.html" : book.format === "markdown" ? "markdown.html" : "epub.html";
+        setUri(fileUri(root.uri, htmlName));
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
       }
@@ -277,7 +451,6 @@ export function BookReader({
   useEffect(() => {
     const controller = syncRef.current;
     if (!controller) return;
-    // Before the shelf loads, merging into the empty placeholder would write only remote records.
     if (!loadedRef.current) return;
     const merged = controller.mergeShelf(shelfRef.current, book.fingerprint);
     const serialized = serializeShelf(merged);
@@ -301,11 +474,13 @@ export function BookReader({
   } = useNoteDraft({ shelfRef, commit, onNotice: setNotice, onBack });
 
   const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
+  const activeNote = shelf.notes.find((note) => note.id === active?.id);
 
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
       if (undoTimer.current) clearTimeout(undoTimer.current);
+      aiAbortRef.current?.abort();
     };
   }, []);
 
@@ -331,10 +506,19 @@ export function BookReader({
     return () => subscription.remove();
   }, []);
 
+  function openExclusiveModal(next: ActiveModal) {
+    if (active) dismissSheet();
+    setModal(next);
+  }
+
   function showToast(view: PositionToastView) {
     setToast(view);
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), view.durationMs);
+  }
+
+  function flashNotice(text: string) {
+    setNotice(text);
   }
 
   function applyJump(target: JumpTo | undefined) {
@@ -357,9 +541,13 @@ export function BookReader({
       applyJump(target);
       return;
     }
+    if (book.format === "markdown") {
+      resumeSettledRef.current = true;
+      return;
+    }
     const controller = syncRef.current;
     const saved = progressRef.current;
-    const prior = priorLocator(book.format, saved);
+    const prior = priorLocator(book.format === "pdf" ? "pdf" : "epub", saved);
     const here =
       book.format === "pdf"
         ? { page: saved?.page }
@@ -385,6 +573,425 @@ export function BookReader({
     if (planned.toast) showToast(planned.toast);
   }
 
+  function updateAppearance(next: ReadingAppearance) {
+    const updated: AppSettings = { ...settings, appearance: next };
+    setSettings(updated);
+    send({ type: "set-appearance", appearance: next });
+    void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(updated)).catch(() => {});
+  }
+
+  function rotateCurrentPdfPage(delta: 90 | -90) {
+    const pageNum = location.page ?? 1;
+    const nextRotations = rotatePage(shelfRef.current.rotations, pageNum, delta);
+    const nextShelf: BookShelf = {
+      ...shelfRef.current,
+      rotations: Object.keys(nextRotations).length > 0 ? nextRotations : undefined,
+    };
+    void commit(nextShelf, { skipSync: true });
+    send({ type: "set-rotations", rotations: nextRotations });
+  }
+
+  // --- Read Aloud controls ---
+  function speakChunkAt(index: number, rateOverride?: number, followOverride?: boolean) {
+    const chunks = ttsChunksRef.current;
+    if (chunks.length === 0) {
+      setTtsError("No readable text available yet.");
+      return;
+    }
+    const clamped = Math.max(0, Math.min(chunks.length - 1, index));
+    const chunk = chunks[clamped]!;
+    ttsIndexRef.current = clamped;
+    ttsPlayingRef.current = true;
+    setTtsIndex(clamped);
+    setTtsPlaying(true);
+    setTtsError(null);
+    send({
+      type: "tts-speak",
+      text: chunk.text,
+      rate: rateOverride ?? ttsRate,
+      followAlong: followOverride ?? ttsFollow,
+      page: chunk.page,
+      chunkIndex: clamped,
+    });
+  }
+
+  function startReadAloud() {
+    setTtsVisible(true);
+    const startAt =
+      book.format === "pdf" && typeof location.page === "number"
+        ? firstChunkForPage(ttsChunksRef.current, location.page)
+        : ttsIndexRef.current;
+    speakChunkAt(startAt);
+  }
+
+  function togglePlayPause() {
+    if (ttsPlayingRef.current) {
+      ttsPlayingRef.current = false;
+      setTtsPlaying(false);
+      send({ type: "tts-stop" });
+    } else {
+      speakChunkAt(ttsIndexRef.current);
+    }
+  }
+
+  function skipTts(deltaSeconds: number) {
+    const nextIdx = skipBySeconds(ttsChunksRef.current, ttsIndexRef.current, deltaSeconds, ttsRate);
+    ttsIndexRef.current = nextIdx;
+    setTtsIndex(nextIdx);
+    if (ttsPlayingRef.current) speakChunkAt(nextIdx);
+  }
+
+  function cycleTtsSpeed() {
+    const nextRate = nextSpeedPreset(ttsRate);
+    setTtsRate(nextRate);
+    const updated: AppSettings = { ...settings, ttsRate: nextRate };
+    setSettings(updated);
+    void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(updated)).catch(() => {});
+    if (ttsPlayingRef.current) speakChunkAt(ttsIndexRef.current, nextRate);
+  }
+
+  function closeReadAloud() {
+    ttsPlayingRef.current = false;
+    setTtsPlaying(false);
+    setTtsVisible(false);
+    send({ type: "tts-stop" });
+  }
+
+  // --- Word Lookup ---
+  async function startWordLookup(source: {
+    quote: string;
+    sentence: string;
+    prefix: string;
+    suffix: string;
+    page?: number;
+    cfi?: string;
+    section?: string;
+  }, forceRefresh = false) {
+    const term = extractLookupTerm(source.quote);
+    if (!term) return;
+    lookupSourceRef.current = source;
+    const locLabel = source.page ? `p. ${source.page}` : source.section || "";
+    const existing = (shelfRef.current.words ?? []).find((w) => w.word.toLowerCase() === term.toLowerCase());
+
+    let wordEntry = existing;
+    if (!forceRefresh) {
+      const occurrence = {
+        id: makeId("l"),
+        quote: term,
+        prefix: source.prefix,
+        suffix: source.suffix,
+        ...(typeof source.page === "number" ? { page: source.page } : {}),
+        ...(source.cfi ? { cfi: source.cfi } : {}),
+        ...(source.section ? { section: source.section } : {}),
+        sentence: source.sentence || source.quote,
+        date: new Date().toISOString(),
+        extras: {},
+      };
+      const recorded = recordWordLookup(shelfRef.current.words ?? [], {
+        word: term,
+        definition: existing?.definition ?? "",
+        explanation: existing?.explanation,
+        explanationProvider: existing?.explanationProvider,
+        pronunciation: existing?.pronunciation,
+        partOfSpeech: existing?.partOfSpeech,
+        occurrence,
+      });
+      lookupUndoRef.current = recorded.undo;
+      wordEntry = recorded.entry;
+      void commit({ ...shelfRef.current, words: recorded.words }, { skipSync: true });
+      void syncRef.current?.putWord?.(book.fingerprint, recorded.entry);
+      void syncRef.current?.putLookup?.(book.fingerprint, recorded.entry.id, occurrence);
+    }
+
+    const wordId = wordEntry?.id ?? `w_${term.toLowerCase()}`;
+    const lookupCount = wordEntry?.lookups.length ?? 1;
+    const learned = wordEntry?.learned ?? false;
+
+    setLookupState({
+      status: "loading",
+      word: term,
+      wordId,
+      sentence: source.sentence || source.quote,
+      locationLabel: locLabel,
+      lookupCount,
+      learned,
+      canUndo: lookupUndoRef.current !== null,
+    });
+    openExclusiveModal({ kind: "lookup" });
+
+    const dict = await lookupDictionaryWord(term);
+    let definition = dict.definition || existing?.definition || "";
+    let explanation = forceRefresh ? undefined : existing?.explanation;
+    let explanationProvider = forceRefresh ? undefined : existing?.explanationProvider;
+
+    const aiExplain = await explainWordInContext({
+      word: term,
+      sentence: source.sentence || source.quote,
+      bookTitle: book.title,
+      locationLabel: locLabel,
+      settings,
+    }).catch(() => null);
+
+    if (aiExplain) {
+      explanation = aiExplain.explanation;
+      explanationProvider = aiExplain.provider === "anthropic" ? "Claude" : "OpenAI";
+    }
+
+    if (definition || explanation) {
+      const updatedWords = updateWordExplanation(shelfRef.current.words ?? [], wordId, {
+        definition,
+        explanation,
+        explanationProvider,
+        pronunciation: dict.pronunciation,
+        partOfSpeech: dict.partOfSpeech,
+      });
+      void commit({ ...shelfRef.current, words: updatedWords }, { skipSync: true });
+      const latestWord = updatedWords.find((w) => w.id === wordId);
+      if (latestWord) void syncRef.current?.putWord?.(book.fingerprint, latestWord);
+      setLookupState({
+        status: "ready",
+        word: dict.word || term,
+        wordId,
+        pronunciation: dict.pronunciation,
+        partOfSpeech: dict.partOfSpeech,
+        definition,
+        explanation,
+        explanationProvider,
+        sentence: source.sentence || source.quote,
+        locationLabel: locLabel,
+        lookupCount,
+        learned,
+        canUndo: lookupUndoRef.current !== null,
+      });
+    } else {
+      setLookupState({
+        status: "fallback",
+        word: term,
+        wordId,
+        sentence: source.sentence || source.quote,
+        locationLabel: locLabel,
+        lookupCount,
+        learned,
+        canUndo: lookupUndoRef.current !== null,
+      });
+    }
+  }
+
+  function undoLookupSave() {
+    const undo = lookupUndoRef.current;
+    if (!undo) return;
+    lookupUndoRef.current = null;
+    const restored = undoWordLookup(shelfRef.current.words ?? [], undo);
+    void commit({ ...shelfRef.current, words: restored }, { skipSync: true });
+    if (!undo.previous) void syncRef.current?.deleteWord?.(book.fingerprint, undo.wordId);
+    else void syncRef.current?.putWord?.(book.fingerprint, undo.previous);
+    setModal({ kind: "none" });
+    setLookupState(null);
+    flashNotice("Lookup undone");
+  }
+
+  function toggleLookupLearned() {
+    if (!lookupState) return;
+    const updated = toggleWordLearned(shelfRef.current.words ?? [], lookupState.wordId);
+    void commit({ ...shelfRef.current, words: updated }, { skipSync: true });
+    const latest = updated.find((w) => w.id === lookupState.wordId);
+    if (latest) void syncRef.current?.putWord?.(book.fingerprint, latest);
+    setLookupState({ ...lookupState, learned: !lookupState.learned });
+  }
+
+  // --- Ask AI ---
+  async function openAskAI(focus?: string, initialPrompt?: string) {
+    setAskFocusQuote(focus);
+    const readyMap = await getConfiguredProviders().catch(() => configuredProviders);
+    setConfiguredProviders(readyMap);
+    const hasCurrent = readyMap[askProvider];
+    const other: AIProviderId = askProvider === "openai" ? "anthropic" : "openai";
+    const chosenProvider = hasCurrent ? askProvider : readyMap[other] ? other : askProvider;
+    setAskProvider(chosenProvider);
+    setAskState(readyMap.openai || readyMap.anthropic ? { status: "idle" } : { status: "unconfigured" });
+    openExclusiveModal({ kind: "ask-ai", initialPrompt });
+  }
+
+  async function submitAskAI(question: string) {
+    aiAbortRef.current?.abort();
+    const abort = new AbortController();
+    aiAbortRef.current = abort;
+    setAskState({ status: "asking", question });
+    try {
+      const result = await askBookAI({
+        bookTitle: book.title,
+        slices: corpusSlicesRef.current,
+        currentPage: location.page,
+        currentSection: location.section,
+        question,
+        focusQuote: askFocusQuote,
+        locationLabel: pageLabel,
+        history: askTurns,
+        settings,
+        providerOverride: askProvider,
+        signal: abort.signal,
+      });
+      const turn: AskTurn = {
+        id: makeId("ai"),
+        question,
+        answer: result.answer,
+        provider: result.provider,
+        model: result.model,
+        contextNote: result.contextNote,
+        focusQuote: askFocusQuote,
+        locationLabel: pageLabel,
+        createdAt: new Date().toISOString(),
+      };
+      setAskTurns((prev) => [...prev, turn]);
+      setAskState({ status: "idle" });
+    } catch (cause) {
+      if (abort.signal.aborted) {
+        setAskState({ status: "idle" });
+        return;
+      }
+      setAskState({
+        status: "error",
+        message: cause instanceof Error ? cause.message : String(cause),
+        lastQuestion: question,
+      });
+    }
+  }
+
+  function saveAskTurnAsNote(turn: AskTurn) {
+    const noteId = makeId("n");
+    const now = new Date().toISOString();
+    const note: NoteRecord = {
+      id: noteId,
+      quote: turn.focusQuote || turn.question,
+      prefix: "",
+      suffix: "",
+      ...(typeof location.page === "number" ? { page: location.page } : {}),
+      ...(location.cfi ? { cfi: location.cfi } : {}),
+      ...(location.section ? { section: location.section } : {}),
+      created: now,
+      updated: now,
+      ai: true,
+      provider: turn.provider === "anthropic" ? "Claude" : "OpenAI",
+      scope: turn.focusQuote ? "passage" : "book",
+      body: `Q: ${turn.question}\n\n${turn.answer}`,
+      extras: {},
+    };
+    void commit({ ...shelfRef.current, notes: [note, ...shelfRef.current.notes] });
+    setAskTurns((prev) => prev.map((item) => (item.id === turn.id ? { ...item, savedNoteId: noteId } : item)));
+    flashNotice("AI answer saved to notes");
+  }
+
+  function saveStandalonePageNote(body: string) {
+    const now = new Date().toISOString();
+    const note: NoteRecord = {
+      id: makeId("n"),
+      quote: "",
+      prefix: "",
+      suffix: "",
+      ...(typeof location.page === "number" ? { page: location.page } : {}),
+      ...(location.cfi ? { cfi: location.cfi } : {}),
+      ...(location.section ? { section: location.section } : {}),
+      created: now,
+      updated: now,
+      ai: false,
+      scope: "page",
+      body,
+      extras: {},
+    };
+    void commit({ ...shelfRef.current, notes: [note, ...shelfRef.current.notes] });
+    flashNotice("Page note saved");
+  }
+
+  // --- Bookmarks & Marks ---
+  const currentBookmarks = shelf.bookmarks ?? [];
+  const currentLocalMarks = shelf.marks ?? [];
+  const isBookmarked = !!findBookmarkAt(currentBookmarks, location);
+
+  function handleToggleBookmark() {
+    const label =
+      book.format === "pdf" && location.page
+        ? `Page ${location.page}`
+        : location.section || pageLabel || "Bookmark";
+    const result = toggleBookmark(shelfRef.current.bookmarks ?? [], {
+      id: makeId("bm"),
+      label,
+      page: location.page,
+      cfi: location.cfi,
+      section: location.section,
+      scrollFraction: location.scrollFraction,
+      created: new Date().toISOString(),
+    });
+    void commit({ ...shelfRef.current, bookmarks: result.bookmarks }, { skipSync: true });
+    flashNotice(result.added ? `Bookmarked ${label}` : "Bookmark removed");
+  }
+
+  function handleDeleteBookmark(id: string) {
+    const next = removeBookmark(shelfRef.current.bookmarks ?? [], id);
+    void commit({ ...shelfRef.current, bookmarks: next }, { skipSync: true });
+  }
+
+  function handleSetMark(key: string, label?: string) {
+    const isGlobal = isGlobalMarkKey(key);
+    const mark: MarkRecord = {
+      key,
+      isGlobal,
+      bookId: book.fingerprint,
+      bookTitle: book.title,
+      ...(label ? { label } : {}),
+      ...(typeof location.page === "number" ? { page: location.page } : {}),
+      ...(location.cfi ? { cfi: location.cfi } : {}),
+      ...(location.section ? { section: location.section } : {}),
+      ...(typeof location.scrollFraction === "number" ? { scrollFraction: location.scrollFraction } : {}),
+      updated: new Date().toISOString(),
+    };
+    if (isGlobal) {
+      const nextGlobal = upsertMark(globalMarks, mark);
+      setGlobalMarks(nextGlobal);
+      void AsyncStorage.setItem(GLOBAL_MARKS_STORAGE_KEY, serializeGlobalMarks(nextGlobal)).catch(() => {});
+    } else {
+      const nextLocal = upsertMark(shelfRef.current.marks ?? [], mark);
+      void commit({ ...shelfRef.current, marks: nextLocal }, { skipSync: true });
+    }
+    flashNotice(`Mark ${key} set`);
+  }
+
+  function handleJumpMark(mark: MarkRecord) {
+    if (mark.isGlobal && mark.bookId !== book.fingerprint) {
+      onJumpGlobalMark?.(mark);
+      return;
+    }
+    setHistory((prev) => recordJump(prev, currentReadingLocator()));
+    if (typeof mark.page === "number") send({ type: "goto", page: mark.page });
+    else if (mark.cfi) send({ type: "goto", cfi: mark.cfi });
+    else if (typeof mark.scrollFraction === "number") send({ type: "goto", scrollFraction: mark.scrollFraction });
+    flashNotice(`Jumped to mark ${mark.key}`);
+  }
+
+  function handleDeleteMark(mark: MarkRecord) {
+    if (mark.isGlobal) {
+      const next = removeMark(globalMarks, mark.key);
+      setGlobalMarks(next);
+      void AsyncStorage.setItem(GLOBAL_MARKS_STORAGE_KEY, serializeGlobalMarks(next)).catch(() => {});
+    } else {
+      const next = removeMark(shelfRef.current.marks ?? [], mark.key);
+      void commit({ ...shelfRef.current, marks: next }, { skipSync: true });
+    }
+  }
+
+  function handleStepBack() {
+    const stepped = stepBack(history, currentReadingLocator());
+    if (!stepped.target) return;
+    setHistory(stepped.history);
+    gotoReadingLocator(stepped.target, false);
+  }
+
+  function handleStepForward() {
+    const stepped = stepForward(history, currentReadingLocator());
+    if (!stepped.target) return;
+    setHistory(stepped.history);
+    gotoReadingLocator(stepped.target, false);
+  }
+
   function onViewerMessage(raw: string) {
     const message = parseViewerMessage(raw);
     if (!message) return;
@@ -393,8 +1000,52 @@ export function BookReader({
       if (book.format === "pdf") {
         if (!workerSource) return;
         send({ type: "open-pdf", base64, workerSource });
+      } else if (book.format === "markdown") {
+        const rendered = renderMarkdownDocument(decodeBase64Utf8(base64));
+        setToc(rendered.toc);
+        send({
+          type: "open-markdown",
+          html: rendered.html,
+          plainText: rendered.plainText,
+          toc: rendered.toc,
+          scrollFraction: progressRef.current?.progression,
+        });
       } else {
         send({ type: "open-epub", base64 });
+      }
+      send({ type: "set-appearance", appearance: settings.appearance });
+      if (book.format === "pdf" && shelfRef.current.rotations) {
+        send({ type: "set-rotations", rotations: shelfRef.current.rotations });
+      }
+      return;
+    }
+    if (message.type === "toc") {
+      setToc(message.items);
+      return;
+    }
+    if (message.type === "find-result") {
+      setFindMatches({ total: message.total, active: message.active });
+      return;
+    }
+    if (message.type === "tts-event") {
+      if (message.state === "ended" && ttsPlayingRef.current) {
+        const nextIdx = message.chunkIndex + 1;
+        if (nextIdx < ttsChunksRef.current.length) {
+          speakChunkAt(nextIdx);
+        } else {
+          ttsPlayingRef.current = false;
+          setTtsPlaying(false);
+        }
+      } else if (message.state === "error") {
+        ttsPlayingRef.current = false;
+        setTtsPlaying(false);
+        setTtsError(message.message ?? "Read Aloud unavailable");
+      }
+      return;
+    }
+    if (message.type === "tap-center") {
+      if (modal.kind === "none" && !active && !findOpen) {
+        setChromeVisible((prev) => !prev);
       }
       return;
     }
@@ -412,6 +1063,14 @@ export function BookReader({
     }
     if (message.type === "corpus") {
       corpusReadyRef.current = true;
+      corpusSlicesRef.current = message.slices.map((s, idx) => ({
+        label: s.section || (s.page ? `Page ${s.page}` : `Section ${idx + 1}`),
+        text: s.text,
+        page: s.page,
+      }));
+      const plannedChunks = buildTtsPlan(message.slices);
+      ttsChunksRef.current = plannedChunks;
+      setTtsChunks(plannedChunks);
       const current = shelfRef.current;
       const restored = autoReanchorOnOpen(current.highlights, current.notes, message.slices);
       const next =
@@ -421,6 +1080,9 @@ export function BookReader({
       // SYNC_SPEC §3.2: automatic re-anchors on open stay local until the user edits the record.
       if (restored.reanchoredIds.length > 0) void commit(next, { skipSync: true });
       send({ type: "restore", highlights: next.highlights.map(toViewer) });
+      if (book.format === "pdf" && next.rotations) {
+        send({ type: "set-rotations", rotations: next.rotations });
+      }
       void applyResume();
       const pendingSelect = pendingTestSelectRef.current;
       if (pendingSelect && isTestSelectEnabled()) {
@@ -470,6 +1132,17 @@ export function BookReader({
           { page: message.page, pageCount: message.pageCount },
           { format: "pdf", page: message.page },
         );
+      } else if (message.format === "markdown") {
+        lastLocationRef.current = {
+          format: "markdown",
+          section: message.section,
+          scrollFraction: message.scrollFraction,
+        };
+        setLocation({
+          section: message.section,
+          scrollFraction: message.scrollFraction,
+        });
+        void persistProgress({ progression: message.scrollFraction });
       } else {
         if (
           prevLocation.format === "epub" &&
@@ -522,6 +1195,7 @@ export function BookReader({
       void commit(next);
       if (added.entry) {
         send({ type: "paint", highlight: toViewer(added.entry) });
+        setModal({ kind: "none" });
         openSheet(added.entry.id);
         setNotice(null);
       }
@@ -529,6 +1203,7 @@ export function BookReader({
     }
     if (message.type === "open-highlight") {
       if (shelfRef.current.highlights.some((highlight) => highlight.id === message.id)) {
+        setModal({ kind: "none" });
         openSheet(message.id);
         setNotice(null);
       }
@@ -584,16 +1259,15 @@ export function BookReader({
   function removeActive() {
     const targetId = active?.id;
     if (!targetId) return;
-    // Removal takes the note with it; fold an unsaved draft in first so Undo brings it back too.
     flushDraft();
     const latest = shelfRef.current;
     const highlightIndex = latest.highlights.findIndex((highlight) => highlight.id === targetId);
     if (highlightIndex < 0) return;
     const noteIndex = latest.notes.findIndex((note) => note.id === targetId);
     const snapshot: RemovedHighlight = {
-      highlight: latest.highlights[highlightIndex],
+      highlight: latest.highlights[highlightIndex]!,
       highlightIndex,
-      note: noteIndex >= 0 ? latest.notes[noteIndex] : null,
+      note: noteIndex >= 0 ? latest.notes[noteIndex]! : null,
       noteIndex,
     };
     const next = removeHighlight(latest.highlights, latest.notes, targetId);
@@ -629,25 +1303,70 @@ export function BookReader({
       ? location.pageCount
         ? `p. ${location.page} of ${location.pageCount}`
         : `p. ${location.page}`
-      : location.section || (book.format === "epub" ? "EPUB" : book.format.toUpperCase());
+      : book.format === "markdown"
+        ? location.section || "Markdown"
+        : location.section || (book.format === "epub" ? "EPUB" : book.format.toUpperCase());
+
+  const currentRotation = location.page ? shelf.rotations?.[String(location.page)] ?? 0 : 0;
 
   return (
-    <View style={styles.reader}>
-      <View style={styles.header}>
-        <Pressable testID="reader-library" accessibilityLabel="Library" onPress={() => leaveReader(onBack)} style={styles.back}>
-          <Text style={styles.buttonLabelDark}>‹</Text>
-        </Pressable>
-        <Text testID="reader-title" style={styles.readerTitle} numberOfLines={1}>
-          {book.title}
+    <View style={[styles.reader, { backgroundColor: palette.canvas }]}>
+      {chromeVisible ? (
+        <View style={[styles.header, { backgroundColor: palette.canvas, borderBottomColor: palette.line }]}>
+          <Pressable
+            testID="reader-library"
+            accessibilityLabel="Library"
+            onPress={() => {
+              closeReadAloud();
+              leaveReader(onBack);
+            }}
+            style={styles.back}
+          >
+            <Text style={[styles.buttonLabelDark, { color: palette.ink }]}>‹</Text>
+          </Pressable>
+          <Text testID="reader-title" style={[styles.readerTitle, { color: palette.ink }]} numberOfLines={1}>
+            {book.title}
+          </Text>
+          <Pressable
+            testID="reader-notebook"
+            accessibilityLabel="Notebook"
+            onPress={() => leaveReader(onOpenNotebook)}
+            style={styles.back}
+          >
+            <Text style={[styles.notebookLabel, { color: palette.accent }]}>Notebook</Text>
+          </Pressable>
+          <SyncStatusChip status={status} />
+        </View>
+      ) : null}
+
+      {findOpen ? (
+        <FindBar
+          query={findQuery}
+          total={findMatches.total}
+          active={findMatches.active}
+          onChangeQuery={(value) => {
+            setFindQuery(value);
+            send({ type: "find", query: value });
+          }}
+          onPrev={() => send({ type: "find-step", direction: "prev" })}
+          onNext={() => send({ type: "find-step", direction: "next" })}
+          onClose={() => {
+            setFindOpen(false);
+            setFindQuery("");
+            setFindMatches({ total: 0, active: 0 });
+            send({ type: "find-clear" });
+          }}
+        />
+      ) : null}
+
+      {error ? (
+        <Text testID="reader-error" style={[styles.error, { color: palette.statusError }]}>
+          {error}
         </Text>
-        <Pressable testID="reader-notebook" accessibilityLabel="Notebook" onPress={() => leaveReader(onOpenNotebook)} style={styles.back}>
-          <Text style={styles.notebookLabel}>Notebook</Text>
-        </Pressable>
-        <SyncStatusChip status={status} />
-      </View>
-      {error ? <Text testID="reader-error" style={styles.error}>{error}</Text> : null}
+      ) : null}
+
       <View style={styles.surface}>
-        {uri && base64 && (book.format === "epub" || workerSource) ? (
+        {uri && base64 && (book.format !== "pdf" || workerSource) ? (
           <ReaderWeb
             testID="reader-surface"
             style={styles.web}
@@ -661,12 +1380,27 @@ export function BookReader({
             ref={webRef}
           />
         ) : (
-          <ActivityIndicator style={styles.spinner} />
+          <ActivityIndicator style={styles.spinner} color={palette.accent} />
         )}
-        {notice ? <Text testID="reader-notice" style={styles.notice}>{notice}</Text> : null}
-        <Text style={[styles.pageLabel, { bottom: insets.bottom + 8 }]} testID="reader-position">
-          {pageLabel}
-        </Text>
+
+        {notice ? (
+          <Text
+            testID="reader-notice"
+            style={[styles.notice, { backgroundColor: palette.ink, color: palette.paper }]}
+          >
+            {notice}
+          </Text>
+        ) : null}
+
+        {!chromeVisible ? (
+          <Text
+            style={[styles.pageLabel, { bottom: insets.bottom + 8, color: palette.muted }]}
+            testID="reader-position"
+          >
+            {pageLabel}
+          </Text>
+        ) : null}
+
         {toast ? (
           <PositionToast
             toast={toast}
@@ -691,9 +1425,13 @@ export function BookReader({
             onDismiss={() => setToast(null)}
           />
         ) : null}
+
         {removed ? (
-          <View testID="undo-remove-toast" style={[styles.undoToast, { bottom: insets.bottom + 32 }]}>
-            <Text style={styles.undoLead}>
+          <View
+            testID="undo-remove-toast"
+            style={[styles.undoToast, { bottom: insets.bottom + 72, backgroundColor: palette.ink }]}
+          >
+            <Text style={[styles.undoLead, { color: palette.paper }]}>
               {removed.note ? "Highlight and note removed" : "Highlight removed"}
             </Text>
             <Pressable
@@ -703,10 +1441,38 @@ export function BookReader({
               onPress={undoRemove}
               style={styles.undoButton}
             >
-              <Text style={styles.undoAction}>Undo</Text>
+              <Text style={[styles.undoAction, { color: palette.paper }]}>Undo</Text>
             </Pressable>
           </View>
         ) : null}
+
+        {/* Read Aloud Floating Bar */}
+        {ttsVisible ? (
+          <View style={styles.ttsAnchor} pointerEvents="box-none">
+            <TTSPlayerBar
+              state={{
+                visible: ttsVisible,
+                playing: ttsPlaying,
+                chunkIndex: ttsIndex,
+                totalChunks: ttsChunks.length,
+                elapsedSeconds: elapsedPlanSeconds(ttsChunks, ttsIndex, ttsRate),
+                totalSeconds: totalPlanSeconds(ttsChunks, ttsRate),
+                rate: ttsRate,
+                followAlong: ttsFollow,
+                previewText: ttsChunks[ttsIndex]?.text ?? "",
+                error: ttsError,
+              }}
+              onPlayPause={togglePlayPause}
+              onSkipBack={() => skipTts(-15)}
+              onSkipForward={() => skipTts(15)}
+              onCycleSpeed={cycleTtsSpeed}
+              onToggleFollow={() => setTtsFollow((prev) => !prev)}
+              onClose={closeReadAloud}
+            />
+          </View>
+        ) : null}
+
+        {/* Highlight & Selection Sheet */}
         {active ? (
           <KeyboardAvoidingView
             style={styles.sheetOverlay}
@@ -717,20 +1483,76 @@ export function BookReader({
               testID="highlight-sheet-backdrop"
               accessibilityLabel="Dismiss highlight sheet"
               onPress={dismissSheet}
-              style={styles.backdrop}
+              style={[styles.backdrop, { backgroundColor: palette.backdrop }]}
             />
-            <View testID="highlight-sheet" style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+            <View
+              testID="highlight-sheet"
+              style={[
+                styles.sheet,
+                { backgroundColor: palette.paper, borderTopColor: palette.line, paddingBottom: insets.bottom + 12 },
+              ]}
+            >
               <Pressable onPress={() => Keyboard.dismiss()} accessibilityLabel="Dismiss handle">
-                <View style={styles.handle} />
+                <View style={[styles.handle, { backgroundColor: palette.line }]} />
               </Pressable>
               <Pressable onPress={() => Keyboard.dismiss()} accessibilityRole="button" accessibilityLabel="Highlight heading">
-                <Text style={styles.cardHeading}>Highlight</Text>
+                <Text style={[styles.cardHeading, { color: palette.ink }]}>Highlight</Text>
               </Pressable>
-              <Text style={styles.quote}>“{active.quote}”</Text>
-              <Text style={styles.sheetCaption}>
+              <Text style={[styles.quote, { color: palette.ink }]} numberOfLines={3}>
+                “{active.quote}”
+              </Text>
+              <Text style={[styles.sheetCaption, { color: palette.muted }]}>
                 {active.page ? `Page ${active.page}` : active.section ? active.section : "No location hint"}
                 {activeNote ? " · note attached" : ""}
               </Text>
+
+              {/* Selection Bar Quick Actions (Look Up, Ask AI, Copy) */}
+              <View style={[styles.selectionQuickRow, { borderColor: palette.line }]}>
+                <Pressable
+                  testID="highlight-lookup"
+                  accessibilityRole="button"
+                  accessibilityLabel="Look up word"
+                  onPress={() => {
+                    const target = active;
+                    dismissSheet();
+                    void startWordLookup({
+                      quote: target.quote,
+                      sentence: `${target.prefix}${target.quote}${target.suffix}`.trim(),
+                      prefix: target.prefix,
+                      suffix: target.suffix,
+                      page: target.page,
+                      cfi: target.cfi,
+                      section: target.section,
+                    });
+                  }}
+                  style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
+                >
+                  <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Look Up</Text>
+                </Pressable>
+                <Pressable
+                  testID="highlight-ask-ai"
+                  accessibilityRole="button"
+                  accessibilityLabel="Ask AI about this passage"
+                  onPress={() => {
+                    const quote = active.quote;
+                    dismissSheet();
+                    void openAskAI(quote);
+                  }}
+                  style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
+                >
+                  <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Ask AI</Text>
+                </Pressable>
+                <Pressable
+                  testID="highlight-share-quote"
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy or share quote"
+                  onPress={() => void Share.share({ message: `“${active.quote}” — ${book.title}` })}
+                  style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
+                >
+                  <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Share</Text>
+                </Pressable>
+              </View>
+
               <View style={styles.swatches}>
                 {tokens.highlight.palette.map((swatch) => (
                   <Pressable
@@ -741,7 +1563,7 @@ export function BookReader({
                     style={[
                       styles.swatch,
                       { backgroundColor: swatch.hex },
-                      active.color === swatch.id ? styles.swatchOn : null,
+                      active.color === swatch.id ? [styles.swatchOn, { borderColor: palette.ink }] : null,
                     ]}
                   />
                 ))}
@@ -752,7 +1574,8 @@ export function BookReader({
                 multiline
                 onChangeText={setDraft}
                 placeholder="Write a note…"
-                style={styles.input}
+                placeholderTextColor={palette.muted}
+                style={[styles.input, { backgroundColor: palette.subtle, color: palette.ink, borderColor: palette.line }]}
                 value={draft}
               />
               <View style={styles.actions}>
@@ -760,9 +1583,9 @@ export function BookReader({
                   testID="save-note"
                   accessibilityLabel={draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
                   onPress={saveActiveNote}
-                  style={styles.button}
+                  style={[styles.button, { backgroundColor: palette.accent }]}
                 >
-                  <Text style={styles.buttonLabel}>
+                  <Text style={[styles.buttonLabel, { color: palette.accentInk }]}>
                     {draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
                   </Text>
                 </Pressable>
@@ -770,15 +1593,262 @@ export function BookReader({
                   testID="remove-highlight"
                   accessibilityLabel="Remove highlight"
                   onPress={removeActive}
-                  style={styles.buttonSecondary}
+                  style={[styles.buttonSecondary, { backgroundColor: palette.subtle }]}
                 >
-                  <Text style={styles.buttonLabelDark}>Remove highlight</Text>
+                  <Text style={[styles.buttonLabelDark, { color: palette.ink }]}>Remove highlight</Text>
                 </Pressable>
               </View>
             </View>
           </KeyboardAvoidingView>
         ) : null}
+
+        {/* Navigation Sheet (TOC, Bookmarks, Marks, Go to Page) */}
+        {modal.kind === "navigation" ? (
+          <NavigationSheet
+            initialTab={modal.tab}
+            format={book.format}
+            page={location.page}
+            pageCount={location.pageCount}
+            toc={toc}
+            bookmarks={currentBookmarks}
+            localMarks={currentLocalMarks}
+            globalMarks={globalMarks}
+            isCurrentBookmarked={isBookmarked}
+            onJumpToc={(item) => {
+              setHistory((prev) => recordJump(prev, currentReadingLocator()));
+              if (typeof item.page === "number") send({ type: "goto", page: item.page });
+              else if (item.cfi) send({ type: "goto", cfi: item.cfi });
+              else if (item.href) send({ type: "goto", href: item.href });
+              else if (item.anchorId) send({ type: "goto", anchorId: item.anchorId });
+            }}
+            onJumpPage={(pageNum) => {
+              setHistory((prev) => recordJump(prev, currentReadingLocator()));
+              send({ type: "goto", page: pageNum });
+            }}
+            onToggleBookmark={handleToggleBookmark}
+            onJumpBookmark={(bm) => {
+              setHistory((prev) => recordJump(prev, currentReadingLocator()));
+              if (typeof bm.page === "number") send({ type: "goto", page: bm.page });
+              else if (bm.cfi) send({ type: "goto", cfi: bm.cfi });
+              else if (typeof bm.scrollFraction === "number") send({ type: "goto", scrollFraction: bm.scrollFraction });
+            }}
+            onDeleteBookmark={handleDeleteBookmark}
+            onSetMark={handleSetMark}
+            onJumpMark={handleJumpMark}
+            onDeleteMark={handleDeleteMark}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        ) : null}
+
+        {/* Appearance Sheet (Themes, Fonts, Size, Spacing, Margins, Justify, PDF Layout/Zoom/Rotation) */}
+        {modal.kind === "appearance" ? (
+          <AppearanceSheet
+            format={book.format}
+            appearance={settings.appearance}
+            currentRotation={currentRotation}
+            onChange={updateAppearance}
+            onRotatePdf={book.format === "pdf" ? rotateCurrentPdfPage : undefined}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        ) : null}
+
+        {/* Word Lookup Sheet */}
+        {modal.kind === "lookup" && lookupState ? (
+          <LookupSheet
+            state={lookupState}
+            onRefresh={() => {
+              if (lookupSourceRef.current) void startWordLookup(lookupSourceRef.current, true);
+            }}
+            onUndoSave={undoLookupSave}
+            onToggleLearned={toggleLookupLearned}
+            onAskAI={() => {
+              const word = lookupState.word;
+              const sentence = lookupState.sentence;
+              setModal({ kind: "none" });
+              void openAskAI(sentence || word, `How is “${word}” used in this passage?`);
+            }}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        ) : null}
+
+        {/* Ask AI Sheet (Editorial Margin Scholar) */}
+        {modal.kind === "ask-ai" ? (
+          <AskAISheet
+            state={askState}
+            provider={askProvider}
+            configuredProviders={configuredProviders}
+            modelLabel={askProvider === "anthropic" ? settings.anthropicModel : settings.openaiModel}
+            focusQuote={askFocusQuote}
+            locationLabel={pageLabel}
+            turns={askTurns}
+            initialPrompt={modal.initialPrompt}
+            onSelectProvider={(p) => {
+              setAskProvider(p);
+              if (configuredProviders[p]) setAskState({ status: "idle" });
+              else if (!configuredProviders.openai && !configuredProviders.anthropic) setAskState({ status: "unconfigured" });
+            }}
+            onUnpinFocus={() => setAskFocusQuote(undefined)}
+            onAsk={(q) => void submitAskAI(q)}
+            onStop={() => aiAbortRef.current?.abort()}
+            onClear={() => setAskTurns([])}
+            onSaveAsNote={saveAskTurnAsNote}
+            onOpenSettings={() => {
+              setModal({ kind: "none" });
+              if (onOpenSettings) leaveReader(onOpenSettings);
+            }}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        ) : null}
+
+        {/* Standalone Page Note Sheet */}
+        {modal.kind === "page-note" ? (
+          <PageNoteSheet
+            locationLabel={pageLabel}
+            onSave={saveStandalonePageNote}
+            onClose={() => setModal({ kind: "none" })}
+          />
+        ) : null}
       </View>
+
+      {/* Mobile-Friendly Thumb-Zone Bottom Reading Toolbar */}
+      {chromeVisible ? (
+        <View
+          testID="reader-bottom-bar"
+          style={[
+            styles.bottomBar,
+            {
+              backgroundColor: palette.canvas,
+              borderTopColor: palette.line,
+              paddingBottom: Math.max(insets.bottom, 6),
+            },
+          ]}
+        >
+          <View style={styles.bottomStatusRow}>
+            {history.back.length > 0 || history.forward.length > 0 ? (
+              <View style={styles.historyRow}>
+                <Pressable
+                  testID="reader-history-back"
+                  accessibilityRole="button"
+                  accessibilityLabel="Jump back"
+                  disabled={history.back.length === 0}
+                  onPress={handleStepBack}
+                  style={[styles.historyBtn, history.back.length === 0 && styles.dimmed]}
+                >
+                  <Text style={[styles.historyLabel, { color: palette.accent }]}>← Back</Text>
+                </Pressable>
+                {history.forward.length > 0 ? (
+                  <Pressable
+                    testID="reader-history-forward"
+                    accessibilityRole="button"
+                    accessibilityLabel="Jump forward"
+                    onPress={handleStepForward}
+                    style={styles.historyBtn}
+                  >
+                    <Text style={[styles.historyLabel, { color: palette.accent }]}>Forward →</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : (
+              <View />
+            )}
+            <Text style={[styles.footerPosition, { color: palette.inkSecondary }]} testID="reader-position">
+              {pageLabel}
+            </Text>
+          </View>
+
+          <View style={styles.toolbarRow}>
+            <Pressable
+              testID="reader-tool-contents"
+              accessibilityRole="button"
+              accessibilityLabel="Contents, bookmarks and marks"
+              onPress={() => openExclusiveModal({ kind: "navigation", tab: "contents" })}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: palette.ink }]}>☰</Text>
+              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Contents</Text>
+            </Pressable>
+
+            <Pressable
+              testID="reader-tool-bookmark"
+              accessibilityRole="button"
+              accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark page"}
+              accessibilityState={{ selected: isBookmarked }}
+              onPress={handleToggleBookmark}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: isBookmarked ? palette.accent : palette.ink }]}>
+                {isBookmarked ? "★" : "☆"}
+              </Text>
+              <Text style={[styles.toolLabel, { color: isBookmarked ? palette.accent : palette.inkSecondary }]}>
+                Mark
+              </Text>
+            </Pressable>
+
+            <Pressable
+              testID="reader-tool-find"
+              accessibilityRole="button"
+              accessibilityLabel="Find in book"
+              onPress={() => {
+                setModal({ kind: "none" });
+                setFindOpen((prev) => !prev);
+              }}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: findOpen ? palette.accent : palette.ink }]}>⌕</Text>
+              <Text style={[styles.toolLabel, { color: findOpen ? palette.accent : palette.inkSecondary }]}>Find</Text>
+            </Pressable>
+
+            <Pressable
+              testID="reader-tool-appearance"
+              accessibilityRole="button"
+              accessibilityLabel="Reading appearance"
+              onPress={() => openExclusiveModal({ kind: "appearance" })}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: palette.ink }]}>Aa</Text>
+              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Style</Text>
+            </Pressable>
+
+            <Pressable
+              testID="reader-tool-tts"
+              accessibilityRole="button"
+              accessibilityLabel="Read Aloud"
+              onPress={() => {
+                if (ttsVisible) closeReadAloud();
+                else startReadAloud();
+              }}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: ttsVisible ? palette.accent : palette.ink }]}>▶</Text>
+              <Text style={[styles.toolLabel, { color: ttsVisible ? palette.accent : palette.inkSecondary }]}>
+                Listen
+              </Text>
+            </Pressable>
+
+            <Pressable
+              testID="reader-tool-page-note"
+              accessibilityRole="button"
+              accessibilityLabel="Add page note"
+              onPress={() => openExclusiveModal({ kind: "page-note" })}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: palette.ink }]}>✎</Text>
+              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Note</Text>
+            </Pressable>
+
+            <Pressable
+              testID="reader-tool-ask-ai"
+              accessibilityRole="button"
+              accessibilityLabel="Ask AI"
+              onPress={() => void openAskAI(undefined)}
+              style={styles.toolBtn}
+            >
+              <Text style={[styles.toolGlyph, { color: palette.accent }]}>?</Text>
+              <Text style={[styles.toolLabel, { color: palette.accent }]}>Ask AI</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -788,129 +1858,159 @@ type ReaderWebHandle = { injectJavaScript: (script: string) => void };
 const ReaderWeb = WebView as unknown as ComponentType<WebViewProps & { ref?: Ref<ReaderWebHandle> }>;
 
 const styles = StyleSheet.create({
-  reader: { flex: 1, backgroundColor: tokens.canvas },
+  reader: { flex: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: tokens.line,
   },
-  readerTitle: {
-    flex: 1,
-    minWidth: 0,
-    color: tokens.ink,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  notebookLabel: { color: tokens.ink, fontSize: 13, fontWeight: "600" },
-  cardHeading: {
-    color: tokens.ink,
-    fontSize: tokens.type.heading.size,
-    fontWeight: tokens.type.heading.weight,
-    lineHeight: tokens.type.heading.lineHeight,
-  },
-  quote: { color: tokens.ink, fontSize: tokens.type.quote.size, lineHeight: tokens.type.quote.lineHeight },
-  web: { flex: 1, backgroundColor: tokens.canvas },
-  spinner: { marginTop: tokens.space[5] },
-  error: { color: "#EB5757", paddingHorizontal: tokens.space[3] },
-  surface: { flex: 1 },
+  back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
+  readerTitle: { flex: 1, fontSize: 15, fontWeight: "600" },
+  notebookLabel: { fontSize: 14, fontWeight: "600" },
+  surface: { flex: 1, position: "relative" },
+  web: { flex: 1, backgroundColor: "transparent" },
+  spinner: { marginTop: 48 },
+  error: { paddingHorizontal: 14, paddingVertical: 8, fontSize: 14 },
   notice: {
-    color: "#636366",
-    fontSize: tokens.type.caption.size,
-    lineHeight: tokens.type.caption.lineHeight,
-    paddingHorizontal: tokens.space[3],
+    position: "absolute",
+    top: 12,
+    alignSelf: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    fontSize: 13,
+    fontWeight: "500",
+    overflow: "hidden",
+    zIndex: 15,
   },
   pageLabel: {
     position: "absolute",
+    alignSelf: "center",
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  ttsAnchor: {
+    position: "absolute",
     left: 0,
     right: 0,
-    textAlign: "center",
-    fontSize: 12,
-    color: "#8E8E93",
+    bottom: 6,
+    zIndex: 12,
   },
   undoToast: {
     position: "absolute",
     left: 14,
     right: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: tokens.radius.card,
-    backgroundColor: tokens.ink,
+    borderRadius: 12,
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 4,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
+    zIndex: 16,
   },
-  undoLead: { flex: 1, fontSize: 13, color: tokens.paper },
-  undoButton: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
-  undoAction: { color: tokens.paper, fontWeight: "700", fontSize: 14 },
-  sheetOverlay: {
-    ...StyleSheet.absoluteFill,
-    justifyContent: "flex-end",
-  },
-  backdrop: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.2)" },
-  sheet: {
-    backgroundColor: tokens.paper,
-    borderTopLeftRadius: tokens.radius.sheet,
-    borderTopRightRadius: tokens.radius.sheet,
-    padding: tokens.space[3],
-    gap: tokens.space[2],
-  },
-  handle: {
-    alignSelf: "center",
-    width: 36,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: tokens.line,
-    marginBottom: tokens.space[1],
-  },
-  sheetCaption: {
-    color: "#636366",
-    fontSize: tokens.type.caption.size,
-    lineHeight: tokens.type.caption.lineHeight,
-    textAlign: "left",
-  },
-  swatches: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space[2] },
-  swatch: { width: tokens.touchTarget, height: tokens.touchTarget, borderRadius: tokens.touchTarget / 2 },
-  swatchOn: { borderWidth: 3, borderColor: tokens.ink },
-  input: {
-    minHeight: 72,
-    borderWidth: 1,
-    borderColor: tokens.line,
-    borderRadius: tokens.radius.card,
-    padding: tokens.space[2],
-    color: tokens.ink,
-    fontSize: tokens.type.body.size,
-    textAlignVertical: "top",
-  },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space[2] },
-  button: {
+  undoLead: { fontSize: 14, flexShrink: 1 },
+  undoButton: {
+    minWidth: tokens.touchTarget,
     minHeight: tokens.touchTarget,
-    paddingHorizontal: tokens.space[3],
-    borderRadius: tokens.radius.card,
-    backgroundColor: tokens.ink,
+    paddingHorizontal: 12,
     alignItems: "center",
     justifyContent: "center",
+  },
+  undoAction: { fontSize: 14, fontWeight: "700" },
+  sheetOverlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "flex-end", zIndex: 20 },
+  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+  sheet: {
+    borderTopLeftRadius: tokens.radius.sheet,
+    borderTopRightRadius: tokens.radius.sheet,
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 10,
+  },
+  handle: { width: 36, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 4 },
+  cardHeading: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
+  quote: { fontFamily: "serif", fontSize: tokens.type.quote.size, lineHeight: tokens.type.quote.lineHeight },
+  sheetCaption: { fontSize: 12 },
+  selectionQuickRow: { flexDirection: "row", gap: 8 },
+  quickToolBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  },
+  quickToolLabel: { fontSize: 13, fontWeight: "600" },
+  swatches: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  swatch: {
+    flex: 1,
+    height: tokens.touchTarget,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: "transparent",
+  },
+  swatchOn: { borderWidth: 2.5 },
+  input: {
+    minHeight: 72,
+    maxHeight: 140,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    textAlignVertical: "top",
+  },
+  actions: { flexDirection: "row", gap: 10 },
+  button: {
+    flex: 1,
+    minHeight: tokens.touchTarget,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
   },
   buttonSecondary: {
     minHeight: tokens.touchTarget,
-    paddingHorizontal: tokens.space[3],
-    borderRadius: tokens.radius.card,
-    backgroundColor: tokens.paper,
-    borderWidth: 1,
-    borderColor: tokens.line,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 14,
   },
-  buttonLabel: { color: tokens.paper, fontSize: tokens.type.body.size, fontWeight: "600" },
-  buttonLabelDark: { color: tokens.ink, fontSize: 18, fontWeight: "600" },
-  back: {
+  buttonLabel: { fontSize: 15, fontWeight: "600" },
+  buttonLabelDark: { fontSize: 15, fontWeight: "600" },
+  bottomBar: {
+    borderTopWidth: 1,
+    paddingTop: 4,
+    paddingHorizontal: 6,
+  },
+  bottomStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 8,
+    paddingBottom: 2,
+  },
+  historyRow: { flexDirection: "row", gap: 10 },
+  historyBtn: { minHeight: 28, justifyContent: "center" },
+  historyLabel: { fontSize: 12, fontWeight: "600" },
+  dimmed: { opacity: 0.4 },
+  footerPosition: { fontSize: 12, fontVariant: ["tabular-nums"] },
+  toolbarRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  toolBtn: {
+    flex: 1,
     minHeight: tokens.touchTarget,
-    minWidth: tokens.touchTarget,
-    justifyContent: "center",
     alignItems: "center",
+    justifyContent: "center",
+    gap: 1,
   },
+  toolGlyph: { fontSize: 16, fontWeight: "600" },
+  toolLabel: { fontSize: 11, fontWeight: "500" },
 });

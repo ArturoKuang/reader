@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
+import type { MarkRecord } from "../contract/types";
 import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
 import { epubModule, pdfModule } from "../reader/samples";
@@ -11,14 +12,28 @@ import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
 import { SearchScreen } from "./SearchScreen";
-import { backFrom, libraryRoute, notebookRoute, readerRoute, searchRoute, type AppRoute, type JumpTo } from "./navigation";
-import { tokens } from "./tokens";
+import { WordsBrowserScreen } from "./WordsBrowserScreen";
+import { SettingsScreen } from "./SettingsScreen";
+import {
+  backFrom,
+  libraryRoute,
+  notebookRoute,
+  readerRoute,
+  searchRoute,
+  settingsRoute,
+  wordsRoute,
+  type AppRoute,
+  type JumpTo,
+} from "./navigation";
+import { useTheme } from "./ThemeProvider";
 
 const NOT_READY = "This book is still uploading to your Mac mini. It will be ready after the next sync.";
 
 export function AppShell() {
   const sync = useSync();
+  const { palette } = useTheme();
   const syncRef = useRef(sync);
+  const lastBooksRef = useRef<readonly LibraryBook[]>([]);
   const [route, setRoute] = useState<AppRoute>(libraryRoute);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -75,7 +90,6 @@ export function AppShell() {
         await writeCachedBook(downloaded.sha256, book.format, downloaded.bytes);
         setRoute(readerRoute({ ...book, cached: true, size: downloaded.size }, jumpTo));
       } catch (cause) {
-        // 404: the file is still uploading from another device. Not an error; the next sync lists it ready.
         const notReady = cause instanceof SyncApiError && cause.status === 404;
         setDownloadError(notReady ? NOT_READY : cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -86,9 +100,29 @@ export function AppShell() {
     setRoute(readerRoute(book, jumpTo));
   }
 
+  function handleJumpGlobalMark(mark: MarkRecord) {
+    const target = lastBooksRef.current.find(
+      (b) => b.fingerprint === mark.bookId || b.id === mark.bookId,
+    );
+    if (!target) {
+      setDownloadError(`Couldn't find “${mark.bookTitle || "book"}” for global mark ${mark.key}.`);
+      setRoute(libraryRoute);
+      return;
+    }
+    const locator =
+      target.format === "pdf" && typeof mark.page === "number"
+        ? ({ format: "pdf", page: mark.page } as const)
+        : target.format === "epub" && mark.cfi
+          ? ({ format: "epub", cfi: mark.cfi } as const)
+          : undefined;
+    void openBook(target, locator ? { locator } : undefined);
+  }
+
   return (
-    <View style={styles.root}>
-      {downloadError && route.name === "library" ? <Text style={styles.error}>{downloadError}</Text> : null}
+    <View style={[styles.root, { backgroundColor: palette.canvas }]}>
+      {downloadError && route.name === "library" ? (
+        <Text style={[styles.error, { color: palette.statusError }]}>{downloadError}</Text>
+      ) : null}
       {route.name === "library" ? (
         <LibraryScreen
           downloadingId={downloadingId}
@@ -99,8 +133,19 @@ export function AppShell() {
           }}
           onOpenConflict={(_conflict, book) => setRoute(notebookRoute(book))}
           onOpenSearch={(books) => {
+            lastBooksRef.current = books;
             setDownloadError(null);
             setRoute(searchRoute(books));
+          }}
+          onOpenWords={(books) => {
+            lastBooksRef.current = books;
+            setDownloadError(null);
+            setRoute(wordsRoute(books));
+          }}
+          onOpenSettings={(books) => {
+            lastBooksRef.current = books;
+            setDownloadError(null);
+            setRoute(settingsRoute(books));
           }}
         />
       ) : null}
@@ -115,6 +160,21 @@ export function AppShell() {
           }}
         />
       ) : null}
+      {route.name === "words" ? (
+        <WordsBrowserScreen
+          books={route.books}
+          onBack={() => setRoute(libraryRoute)}
+          onJumpToBook={(book, jumpTo) => {
+            void openBook(book, jumpTo);
+          }}
+        />
+      ) : null}
+      {route.name === "settings" ? (
+        <SettingsScreen
+          books={route.books}
+          onBack={() => setRoute(backFrom(route))}
+        />
+      ) : null}
       {route.name === "reader" ? (
         <BookReader
           key={route.book.id + (route.jumpTo?.highlightId ?? "")}
@@ -123,6 +183,8 @@ export function AppShell() {
           loadBase64={loadOpenBookBase64}
           onBack={() => setRoute(libraryRoute)}
           onOpenNotebook={() => setRoute(notebookRoute(route.book))}
+          onOpenSettings={() => setRoute(settingsRoute(lastBooksRef.current, route.book))}
+          onJumpGlobalMark={handleJumpGlobalMark}
         />
       ) : null}
       {route.name === "notebook" ? (
@@ -137,6 +199,6 @@ export function AppShell() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: tokens.canvas },
-  error: { color: "#EB5757", paddingHorizontal: 14, paddingTop: 8 },
+  root: { flex: 1 },
+  error: { paddingHorizontal: 14, paddingTop: 8 },
 });

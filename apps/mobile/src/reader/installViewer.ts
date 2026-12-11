@@ -1,7 +1,7 @@
 import { Asset } from "expo-asset";
 import { Directory, File, Paths } from "expo-file-system";
 import { viewerAssets } from "./vendorManifest";
-import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
+import { epubViewerHtml, markdownViewerHtml, pdfViewerHtml } from "./viewerHtml";
 
 let installing: Promise<Directory> | null = null;
 
@@ -29,6 +29,7 @@ async function install(): Promise<Directory> {
   }
   await write(new File(root, "pdf.html"), pdfViewerHtml());
   await write(new File(root, "epub.html"), epubViewerHtml());
+  await write(new File(root, "markdown.html"), markdownViewerHtml());
   return root;
 }
 

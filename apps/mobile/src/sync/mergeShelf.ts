@@ -32,6 +32,7 @@ export function mergeSyncRecords(shelf: BookShelf, records: readonly LocalRecord
     }
   }
   return {
+    ...shelf,
     lastColor: shelf.lastColor,
     highlights: [...highlights.values()],
     notes: [...notes.values()],

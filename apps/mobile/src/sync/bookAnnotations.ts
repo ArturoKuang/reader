@@ -43,11 +43,21 @@ export function resolveBookAnnotations(
   const words = new Map<string, WordRecord>();
   const lookups = new Map<string, LookupRecord[]>();
 
+  for (const localWord of shelf.words ?? []) {
+    words.set(localWord.id, { ...localWord, lookups: [...localWord.lookups] });
+  }
+
   for (const record of syncRecords) {
-    if (record.deleted) continue;
+    if (record.deleted) {
+      if (record.kind === "word") words.delete(record.id);
+      continue;
+    }
     if (record.kind === "word") {
       const word = wordFromPayload(record.id, record.payload);
-      if (word) words.set(word.id, word);
+      if (word) {
+        const existing = words.get(word.id);
+        words.set(word.id, existing ? { ...existing, ...word, lookups: existing.lookups } : word);
+      }
     } else if (record.kind === "lookup") {
       const parsed = lookupFromPayload(record.id, record.payload);
       if (parsed) {
@@ -58,7 +68,12 @@ export function resolveBookAnnotations(
     }
   }
   for (const word of words.values()) {
-    word.lookups = lookups.get(word.id) ?? [];
+    const remoteLookups = lookups.get(word.id) ?? [];
+    if (remoteLookups.length > 0) {
+      const byId = new Map(word.lookups.map((item) => [item.id, item]));
+      for (const l of remoteLookups) byId.set(l.id, l);
+      word.lookups = [...byId.values()];
+    }
   }
 
   return {

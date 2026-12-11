@@ -60,6 +60,7 @@ export function parseBookFormat(value: string): KnownBookFormat | null {
   const normalized = value.trim().toLowerCase();
   if (normalized === "pdf") return "pdf";
   if (normalized === "epub") return "epub";
+  if (normalized === "markdown" || normalized === "md") return "markdown";
   return null;
 }
 
@@ -180,7 +181,7 @@ export function buildLibrary(input: BuildLibraryInput): LibraryBook[] {
 }
 
 export function librarySubtitle(book: LibraryBook): string {
-  const format = book.format.toUpperCase();
+  const format = book.format === "markdown" ? "MD" : book.format.toUpperCase();
   if (book.upload === "paused") return `${format} · On this phone only · Mac mini is full`;
   if (book.upload === "queued") return `${format} · On this phone · uploads when you're connected`;
   if (book.upload === "uploading") return `${format} · Adding to Mac mini…`;

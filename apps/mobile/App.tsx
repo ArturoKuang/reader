@@ -3,24 +3,33 @@ import { StyleSheet } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { installCryptoPolyfill } from "./src/sync/cryptoPolyfill";
 import { SyncProvider } from "./src/ui/sync/SyncProvider";
+import { ThemeProvider, useTheme } from "./src/ui/ThemeProvider";
 import { AppShell } from "./src/ui/AppShell";
-import { tokens } from "./src/ui/tokens";
 
 installCryptoPolyfill();
+
+function AppRoot() {
+  const { isDark, palette } = useTheme();
+  return (
+    <SafeAreaView style={[styles.root, { backgroundColor: palette.canvas }]} edges={["top", "left", "right"]}>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <SyncProvider>
+        <AppShell />
+      </SyncProvider>
+    </SafeAreaView>
+  );
+}
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-        <StatusBar style="dark" />
-        <SyncProvider>
-          <AppShell />
-        </SyncProvider>
-      </SafeAreaView>
+      <ThemeProvider>
+        <AppRoot />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: tokens.canvas },
+  root: { flex: 1 },
 });
