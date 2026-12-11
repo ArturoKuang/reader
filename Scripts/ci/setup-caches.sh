@@ -57,6 +57,17 @@ if [ "$SKIP_SWIFT" = 0 ]; then
   SOURCE_PKGS_DIR="$CACHE_ROOT/source-packages"
   SWIFTPM_DIR="$CACHE_ROOT/swiftpm"
   mkdir -p "$DERIVED_DIR" "$RELEASE_DERIVED_DIR" "$SOURCE_PKGS_DIR" "$SWIFTPM_DIR"
+  SWIFT_DEPS_KEY="$(cat \
+    "$ROOT/Packages/ReaderCore/Package.swift" \
+    "$ROOT/Packages/ReaderSync/Package.swift" \
+    "$ROOT/Packages/ReaderKokoro/Package.swift" \
+    "$ROOT/Packages/ReaderTestSupport/Package.swift" 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+  SWIFT_DEPS_STAMP="$SOURCE_PKGS_DIR/.reader-swift-deps-key"
+  if [ ! -f "$SWIFT_DEPS_STAMP" ] || [ "$(cat "$SWIFT_DEPS_STAMP" 2>/dev/null || true)" != "$SWIFT_DEPS_KEY" ]; then
+    echo "cache[swift]:  deps changed ($SWIFT_DEPS_KEY) -> clearing stale source-packages checkouts"
+    rm -rf "$SOURCE_PKGS_DIR/checkouts" "$SOURCE_PKGS_DIR/workspace-state.json"
+    printf '%s\n' "$SWIFT_DEPS_KEY" > "$SWIFT_DEPS_STAMP"
+  fi
   emit_env "READER_BUILD_DIR" "$DERIVED_DIR"
   emit_env "READER_RELEASE_DERIVED_DIR" "$RELEASE_DERIVED_DIR"
   emit_env "READER_SOURCE_PACKAGES_DIR" "$SOURCE_PKGS_DIR"

@@ -83,8 +83,8 @@ public enum KokoroShortClipPadding {
         sampleRate: Int,
         inputIds: [Int32],
         predictedDurations: [Int32],
-        tailFramesAfterSpeech: Int = 3,
-        fadeOutMilliseconds: Double = 10.0,
+        tailFramesAfterSpeech: Int = 5,
+        fadeOutMilliseconds: Double = 15.0,
         spaceTokenID: Int32 = KokoroWordAligner.defaultSpaceTokenID,
         bosEosTokenID: Int32 = KokoroWordAligner.defaultBosEosTokenID,
         punctuationTokenIDs: Set<Int32> = KokoroWordAligner.defaultPunctuationTokenIDs

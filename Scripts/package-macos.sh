@@ -48,7 +48,8 @@ trap cleanup EXIT
 "$repo_root/Scripts/ci/ensure-xcodeproj.sh"
 
 if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
-    if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ]; then
+    if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ] && \
+       [ -f "$repo_root/Reader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" ]; then
         xcodebuild \
             -project Reader.xcodeproj \
             -scheme Reader \

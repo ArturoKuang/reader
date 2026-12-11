@@ -316,12 +316,15 @@ check_mobile() {
 
 check_app() {
   local derived="${READER_BUILD_DIR:-$ROOT/build}"
+  "$ROOT/Scripts/ci/ensure-xcodeproj.sh" || return 1
   local pkg_args=()
   if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
     pkg_args=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
-    [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ] && pkg_args+=(-onlyUsePackageVersionsFromResolvedFile)
+    if [ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" ] && \
+       [ -f "$ROOT/Reader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" ]; then
+      pkg_args+=(-onlyUsePackageVersionsFromResolvedFile)
+    fi
   fi
-  "$ROOT/Scripts/ci/ensure-xcodeproj.sh" || return 1
   if [ "${READER_APP_BUILD_FOR_TESTING:-0}" = "1" ]; then
     xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme ReaderTests -configuration Debug \
       -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" \
