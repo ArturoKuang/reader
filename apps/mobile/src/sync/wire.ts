@@ -36,7 +36,7 @@ export type KnownDeviceKind = "mac" | "phone";
 /** Open device kind preserving autocomplete while allowing future devices (e.g. "ipad"). */
 export type DeviceKind = KnownDeviceKind | (string & {});
 
-export type KnownBookFormat = "pdf" | "epub";
+export type KnownBookFormat = "pdf" | "epub" | "markdown";
 /** Open wire book format so future formats synced by Mac do not break deserialization. */
 export type WireBookFormat = KnownBookFormat | (string & {});
 

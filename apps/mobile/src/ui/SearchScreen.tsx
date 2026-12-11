@@ -17,6 +17,7 @@ import {
 import { loadSearchCorpus } from "../search/loadCorpus";
 import { groupByBook, queryTerms, search, type MatchRange, type SearchMatch } from "../search/match";
 import { useSync } from "./sync/SyncProvider";
+import { useTheme } from "./ThemeProvider";
 import { tokens } from "./tokens";
 
 const DEBOUNCE_MS = 120;
@@ -69,6 +70,7 @@ export function SearchScreen({
   onOpen: (book: LibraryBook, entry: SearchEntry) => void;
 }) {
   const sync = useSync();
+  const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
@@ -146,8 +148,8 @@ export function SearchScreen({
   const downloading = downloadingId ? books.find((book) => book.id === downloadingId) : undefined;
 
   return (
-    <View style={styles.screen} testID="search-screen">
-      <View style={styles.bar}>
+    <View style={[styles.screen, { backgroundColor: palette.canvas }]} testID="search-screen">
+      <View style={[styles.bar, { borderBottomColor: palette.line }]}>
         <TextInput
           ref={inputRef}
           testID="search-input"
@@ -159,12 +161,12 @@ export function SearchScreen({
           clearButtonMode="while-editing"
           returnKeyType="search"
           placeholder="Search highlights, notes and words"
-          placeholderTextColor="#8E8E93"
+          placeholderTextColor={palette.muted}
           accessibilityLabel="Search highlights, notes and words"
-          style={styles.input}
+          style={[styles.input, { backgroundColor: palette.subtle, color: palette.ink }]}
         />
         <Pressable testID="search-cancel" onPress={onCancel} style={styles.cancel} accessibilityRole="button">
-          <Text style={styles.cancelLabel}>Cancel</Text>
+          <Text style={[styles.cancelLabel, { color: palette.accent }]}>Cancel</Text>
         </Pressable>
       </View>
       {searching ? (

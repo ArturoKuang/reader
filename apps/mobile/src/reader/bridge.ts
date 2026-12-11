@@ -1,4 +1,6 @@
+import type { TocItem } from "../contract/types";
 import type { TextSlice } from "../highlight/locate";
+import type { ReadingAppearance } from "../shared/settings";
 
 export interface ViewerHighlight {
   id: string;
@@ -17,6 +19,7 @@ export interface ViewerHighlight {
 export type HostToViewer =
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
+  | { type: "open-markdown"; html: string; plainText: string; toc: TocItem[]; scrollFraction?: number }
   | { type: "restore"; highlights: ViewerHighlight[] }
   | { type: "paint"; highlight: ViewerHighlight }
   | { type: "remove"; id: string }
@@ -29,7 +32,17 @@ export type HostToViewer =
       suffix?: string;
     }
   | { type: "goto"; page: number }
-  | { type: "goto"; cfi: string };
+  | { type: "goto"; cfi: string }
+  | { type: "goto"; href: string }
+  | { type: "goto"; anchorId: string }
+  | { type: "goto"; scrollFraction: number }
+  | { type: "set-appearance"; appearance: ReadingAppearance }
+  | { type: "set-rotations"; rotations: Record<string, number> }
+  | { type: "find"; query: string }
+  | { type: "find-step"; direction: "next" | "prev" }
+  | { type: "find-clear" }
+  | { type: "tts-speak"; text: string; rate: number; followAlong: boolean; page?: number; chunkIndex: number }
+  | { type: "tts-stop" };
 
 export type ViewerLocatedMessage =
   | {
@@ -67,19 +80,25 @@ export type ViewerLocationMessage =
       cfi?: string;
       section?: string;
       progression?: number;
+    }
+  | {
+      type: "location";
+      format: "markdown";
+      section?: string;
+      scrollFraction?: number;
     };
 
 export type ViewerPerfMessage = {
   type: "perf";
   mark: "open-to-first-render";
-  format: "pdf" | "epub";
+  format: "pdf" | "epub" | "markdown";
   durationMs: number;
   pageCount?: number;
   sectionCount?: number;
 };
 
 export type ViewerToHost =
-  | { type: "ready"; format: "pdf" | "epub" }
+  | { type: "ready"; format: "pdf" | "epub" | "markdown" }
   | {
       type: "selection";
       quote: string;
@@ -95,7 +114,11 @@ export type ViewerToHost =
   | { type: "open-highlight"; id: string }
   | { type: "error"; message: string }
   | ViewerLocationMessage
-  | ViewerPerfMessage;
+  | ViewerPerfMessage
+  | { type: "toc"; items: TocItem[] }
+  | { type: "find-result"; query: string; total: number; active: number }
+  | { type: "tts-event"; state: "started" | "ended" | "error"; chunkIndex: number; message?: string }
+  | { type: "tap-center" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -120,6 +143,19 @@ function isReason(value: unknown): value is "restore" | "request" | undefined {
   return value === undefined || value === "restore" || value === "request";
 }
 
+function isTocItems(value: unknown): value is TocItem[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        isRecord(item) &&
+        typeof item.id === "string" &&
+        typeof item.label === "string" &&
+        typeof item.level === "number",
+    )
+  );
+}
+
 export function parseViewerMessage(raw: string): ViewerToHost | null {
   let value: unknown;
   try {
@@ -130,7 +166,7 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
   if (!isRecord(value) || typeof value.type !== "string") return null;
   switch (value.type) {
     case "ready":
-      if (value.format !== "pdf" && value.format !== "epub") return null;
+      if (value.format !== "pdf" && value.format !== "epub" && value.format !== "markdown") return null;
       return { type: "ready", format: value.format };
     case "selection":
       if (
@@ -218,11 +254,22 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
           progression: value.progression,
         };
       }
+      if (value.format === "markdown") {
+        if (!isOptionalString(value.section) || !isOptionalNumber(value.scrollFraction)) {
+          return null;
+        }
+        return {
+          type: "location",
+          format: "markdown",
+          section: value.section,
+          scrollFraction: value.scrollFraction,
+        };
+      }
       return null;
     case "perf":
       if (
         value.mark !== "open-to-first-render" ||
-        (value.format !== "pdf" && value.format !== "epub") ||
+        (value.format !== "pdf" && value.format !== "epub" && value.format !== "markdown") ||
         typeof value.durationMs !== "number" ||
         !Number.isFinite(value.durationMs) ||
         value.durationMs < 0 ||
@@ -239,6 +286,34 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         pageCount: value.pageCount,
         sectionCount: value.sectionCount,
       };
+    case "toc":
+      if (!isTocItems(value.items)) return null;
+      return { type: "toc", items: value.items };
+    case "find-result":
+      if (
+        typeof value.query !== "string" ||
+        typeof value.total !== "number" ||
+        typeof value.active !== "number"
+      ) {
+        return null;
+      }
+      return { type: "find-result", query: value.query, total: value.total, active: value.active };
+    case "tts-event":
+      if (
+        (value.state !== "started" && value.state !== "ended" && value.state !== "error") ||
+        typeof value.chunkIndex !== "number" ||
+        !isOptionalString(value.message)
+      ) {
+        return null;
+      }
+      return {
+        type: "tts-event",
+        state: value.state,
+        chunkIndex: value.chunkIndex,
+        ...(value.message ? { message: value.message } : {}),
+      };
+    case "tap-center":
+      return { type: "tap-center" };
     default:
       return null;
   }

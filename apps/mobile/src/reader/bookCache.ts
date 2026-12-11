@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from "expo-file-system";
+import type { BookFileFormat } from "../contract/bookIdentity";
 
 function booksRoot(): Directory {
   const root = new Directory(Paths.cache, "reader-books");
@@ -13,40 +14,41 @@ function addedRoot(): Directory {
   return root;
 }
 
-function bookName(sha256: string, format: "pdf" | "epub"): string {
-  return `${sha256}.${format === "epub" ? "epub" : "pdf"}`;
+function bookName(sha256: string, format: BookFileFormat): string {
+  const ext = format === "epub" ? "epub" : format === "markdown" ? "md" : "pdf";
+  return `${sha256}.${ext}`;
 }
 
-export function cachedBookFile(sha256: string, format: "pdf" | "epub"): File {
+export function cachedBookFile(sha256: string, format: BookFileFormat): File {
   return new File(booksRoot(), bookName(sha256, format));
 }
 
-export function addedBookFile(sha256: string, format: "pdf" | "epub"): File {
+export function addedBookFile(sha256: string, format: BookFileFormat): File {
   return new File(addedRoot(), bookName(sha256, format));
 }
 
 /** The added copy first, then the download cache. */
-function localBookFile(sha256: string, format: "pdf" | "epub"): File | null {
+function localBookFile(sha256: string, format: BookFileFormat): File | null {
   const added = addedBookFile(sha256, format);
   if (added.exists) return added;
   const cached = cachedBookFile(sha256, format);
   return cached.exists ? cached : null;
 }
 
-export function isBookCached(sha256: string, format: "pdf" | "epub"): boolean {
+export function isBookCached(sha256: string, format: BookFileFormat): boolean {
   return localBookFile(sha256, format) !== null;
 }
 
-export async function readCachedBookBase64(sha256: string, format: "pdf" | "epub"): Promise<string | null> {
+export async function readCachedBookBase64(sha256: string, format: BookFileFormat): Promise<string | null> {
   return localBookFile(sha256, format)?.base64() ?? null;
 }
 
-export async function readLocalBookBytes(sha256: string, format: "pdf" | "epub"): Promise<Uint8Array | null> {
+export async function readLocalBookBytes(sha256: string, format: BookFileFormat): Promise<Uint8Array | null> {
   return localBookFile(sha256, format)?.bytes() ?? null;
 }
 
 /** Keep a book added on this phone. Same hash, same file: a second add writes nothing. */
-export async function writeAddedBook(sha256: string, format: "pdf" | "epub", bytes: Uint8Array): Promise<void> {
+export async function writeAddedBook(sha256: string, format: BookFileFormat, bytes: Uint8Array): Promise<void> {
   const file = addedBookFile(sha256, format);
   if (file.exists && file.size === bytes.byteLength) return;
   if (file.exists) file.delete();
@@ -54,7 +56,7 @@ export async function writeAddedBook(sha256: string, format: "pdf" | "epub", byt
   await file.write(bytes);
 }
 
-export async function writeCachedBook(sha256: string, format: "pdf" | "epub", bytes: Uint8Array): Promise<File> {
+export async function writeCachedBook(sha256: string, format: BookFileFormat, bytes: Uint8Array): Promise<File> {
   const file = cachedBookFile(sha256, format);
   if (file.exists) file.delete();
   file.create();
@@ -62,7 +64,7 @@ export async function writeCachedBook(sha256: string, format: "pdf" | "epub", by
   return file;
 }
 
-export function cachedShaSet(books: readonly { sha256: string; format: "pdf" | "epub" }[]): Set<string> {
+export function cachedShaSet(books: readonly { sha256: string; format: BookFileFormat }[]): Set<string> {
   const cached = new Set<string>();
   for (const book of books) {
     if (isBookCached(book.sha256, book.format)) cached.add(book.sha256);

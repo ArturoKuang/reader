@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+import { Share } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import type { LibraryBook } from "../library/catalog";
+import { resetShelfWritesForTests } from "../reader/shelfWrites";
+import { shelfKey } from "../shared/shelf";
+import { BookReader } from "./BookReader";
+import { WordsBrowserScreen } from "./WordsBrowserScreen";
+import { SettingsScreen } from "./SettingsScreen";
+import { ThemeProvider } from "./ThemeProvider";
+
+const mockStorage = new Map<string, string>();
+const mockSecure = new Map<string, string>();
+const injectedScripts: string[] = [];
+let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
+
+jest.mock("@react-native-async-storage/async-storage", () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async (key: string) => mockStorage.get(key) ?? null),
+    setItem: jest.fn(async (key: string, value: string) => {
+      mockStorage.set(key, value);
+    }),
+  },
+}));
+
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: jest.fn(async (key: string) => mockSecure.get(key) ?? null),
+  setItemAsync: jest.fn(async (key: string, value: string) => {
+    mockSecure.set(key, value);
+  }),
+  deleteItemAsync: jest.fn(async (key: string) => {
+    mockSecure.delete(key);
+  }),
+}));
+
+jest.mock("./sync/SyncProvider", () => ({
+  useSync: () => null,
+}));
+
+jest.mock("../reader/installViewer", () => ({
+  viewerRoot: async () => ({ uri: "file:///cache/reader-viewer/" }),
+}));
+
+jest.mock("expo-file-system", () => ({
+  File: class MockFile {
+    async text() {
+      return "// pdf worker";
+    }
+  },
+}));
+
+jest.mock("react-native-webview", () => {
+  const ReactActual = jest.requireActual<typeof import("react")>("react");
+  const { View: RNView } = jest.requireActual<typeof import("react-native")>("react-native");
+  const MockWebView = ReactActual.forwardRef(function MockWebView(
+    props: { testID?: string; onMessage?: (event: { nativeEvent: { data: string } }) => void },
+    ref: React.ForwardedRef<{ injectJavaScript: (script: string) => void }>,
+  ) {
+    webOnMessage = props.onMessage ?? null;
+    ReactActual.useImperativeHandle(ref, () => ({
+      injectJavaScript: (script: string) => {
+        injectedScripts.push(script);
+      },
+    }));
+    return ReactActual.createElement(RNView, { testID: props.testID });
+  });
+  return { __esModule: true, default: MockWebView };
+});
+
+const pdfBook: LibraryBook = {
+  id: "sha256:pdf1",
+  title: "Moby-Dick",
+  format: "pdf",
+  fingerprint: "sha256:pdf1",
+  sha256: "pdf1",
+  size: 1000,
+  filename: "moby.pdf",
+  source: "sample",
+  cached: true,
+  waitingForSpace: false,
+  highlightCount: 0,
+  noteCount: 0,
+  progress: null,
+  lastReadAt: 0,
+};
+
+function wrap(node: ReactElement) {
+  return (
+    <SafeAreaProvider
+      initialMetrics={{
+        frame: { x: 0, y: 0, width: 390, height: 844 },
+        insets: { top: 47, left: 0, right: 0, bottom: 34 },
+      }}
+    >
+      <ThemeProvider>{node}</ThemeProvider>
+    </SafeAreaProvider>
+  );
+}
+
+async function sendViewer(message: unknown) {
+  await act(async () => {
+    webOnMessage?.({ nativeEvent: { data: JSON.stringify(message) } });
+  });
+}
+
+describe("Mobile desktop-parity features", () => {
+  beforeEach(() => {
+    mockStorage.clear();
+    mockSecure.clear();
+    injectedScripts.length = 0;
+    webOnMessage = null;
+    resetShelfWritesForTests();
+    jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("supports Find, Appearance & PDF rotation, Navigation (TOC/Bookmarks/Marks), Page Notes, Read Aloud, and Ask AI in BookReader", async () => {
+    await render(
+      wrap(
+        <BookReader
+          book={pdfBook}
+          loadBase64={async () => "JVBERi0xLjQ="}
+          onBack={() => undefined}
+          onOpenNotebook={() => undefined}
+          onOpenSettings={() => undefined}
+        />,
+      ),
+    );
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+
+    await sendViewer({ type: "ready", format: "pdf" });
+    await sendViewer({
+      type: "toc",
+      items: [{ id: "c1", label: "Chapter 1: Loomings", level: 1, page: 1 }],
+    });
+    await sendViewer({
+      type: "corpus",
+      slices: [{ page: 1, section: "Page 1", text: "Call me Ishmael. Some years ago never mind how long precisely." }],
+    });
+    await sendViewer({ type: "location", format: "pdf", page: 1, pageCount: 10 });
+
+    // 1. Find bar
+    await fireEvent.press(screen.getByTestId("reader-tool-find"));
+    expect(screen.getByTestId("reader-find-bar")).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId("reader-find-input"), "Ishmael");
+    await sendViewer({ type: "find-result", query: "Ishmael", total: 3, active: 1 });
+    expect(screen.getByTestId("reader-find-count").props.children).toBe("1 / 3");
+    await fireEvent.press(screen.getByTestId("reader-find-close"));
+    expect(screen.queryByTestId("reader-find-bar")).toBeNull();
+
+    // 2. Appearance & PDF rotation
+    await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
+    expect(screen.getByTestId("appearance-sheet")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("appearance-theme-paper"));
+    await fireEvent.press(screen.getByTestId("appearance-rotate-right"));
+    expect(injectedScripts.some((s) => s.includes("set-rotations") && s.includes("90"))).toBe(true);
+    await fireEvent.press(screen.getByTestId("appearance-sheet-backdrop"));
+
+    // 3. Bookmark toggle + Navigation Sheet (TOC / Bookmarks / Marks)
+    await fireEvent.press(screen.getByTestId("reader-tool-bookmark"));
+    await fireEvent.press(screen.getByTestId("reader-tool-contents"));
+    expect(screen.getByTestId("nav-sheet")).toBeTruthy();
+    expect(screen.getByText("Chapter 1: Loomings")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("nav-tab-marks"));
+    await fireEvent.press(screen.getByTestId("nav-mark-set"));
+    expect(screen.getByTestId("nav-mark-jump-a")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("nav-sheet-backdrop"));
+
+    // 4. Standalone Page Note
+    await fireEvent.press(screen.getByTestId("reader-tool-page-note"));
+    await fireEvent.changeText(screen.getByTestId("page-note-input"), "Key thesis introduced on page 1.");
+    await fireEvent.press(screen.getByTestId("page-note-save"));
+    expect(screen.queryByTestId("page-note-sheet")).toBeNull();
+
+    // 5. Read Aloud player bar
+    await fireEvent.press(screen.getByTestId("reader-tool-tts"));
+    expect(screen.getByTestId("tts-player-bar")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("tts-speed"));
+    expect(screen.getByText("1.25×")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("tts-close"));
+    expect(screen.queryByTestId("tts-player-bar")).toBeNull();
+
+    // 6. Ask AI unconfigured CTA
+    await fireEvent.press(screen.getByTestId("reader-tool-ask-ai"));
+    await waitFor(() => expect(screen.getByTestId("ask-ai-unconfigured")).toBeTruthy());
+    await fireEvent.press(screen.getByTestId("ask-ai-close"));
+  });
+
+  it("renders WordsBrowserScreen with search, learned toggle, and Markdown/CSV export", async () => {
+    mockStorage.set(
+      shelfKey(pdfBook.fingerprint),
+      JSON.stringify({
+        lastColor: 1,
+        highlights: [],
+        notes: [],
+        words: [
+          {
+            id: "w_spleen",
+            word: "spleen",
+            definition: "Melancholy or bad temper.",
+            partOfSpeech: "noun",
+            learned: false,
+            lookups: [
+              {
+                id: "l_1",
+                quote: "spleen",
+                prefix: "",
+                suffix: "",
+                page: 1,
+                sentence: "Driving off the spleen.",
+                date: "2026-01-01T00:00:00Z",
+                extras: {},
+              },
+            ],
+            extras: {},
+          },
+        ],
+      }),
+    );
+
+    await render(
+      wrap(
+        <WordsBrowserScreen
+          books={[pdfBook]}
+          onBack={() => undefined}
+          onJumpToBook={() => undefined}
+        />,
+      ),
+    );
+    await waitFor(() => expect(screen.getByTestId("words-row-w_spleen")).toBeTruthy());
+    await fireEvent.press(screen.getByTestId("words-export-md"));
+    expect(Share.share).toHaveBeenCalled();
+  });
+
+  it("saves and removes AI API keys securely in SettingsScreen and switches themes", async () => {
+    await render(wrap(<SettingsScreen books={[pdfBook]} onBack={() => undefined} />));
+    await waitFor(() => expect(screen.getByTestId("settings-screen")).toBeTruthy());
+
+    await fireEvent.changeText(screen.getByTestId("settings-openai-key"), "sk-test-12345");
+    await fireEvent.press(screen.getByTestId("settings-openai-save"));
+    await waitFor(() => expect(mockSecure.get("reader.ai.openai")).toBe("sk-test-12345"));
+
+    await fireEvent.press(screen.getByTestId("settings-theme-dark"));
+    await waitFor(() => expect(mockStorage.get("reader.ui.themeMode")).toBe("dark"));
+  });
+});

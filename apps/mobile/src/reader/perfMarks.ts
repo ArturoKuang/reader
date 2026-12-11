@@ -4,7 +4,7 @@ export type ViewerPerfMarkName = "open-to-first-render";
 
 export interface ViewerPerfRecord {
   readonly mark: ViewerPerfMarkName;
-  readonly format: "pdf" | "epub";
+  readonly format: "pdf" | "epub" | "markdown";
   readonly bookId: string;
   readonly durationMs: number;
   readonly pageCount?: number;

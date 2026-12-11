@@ -164,3 +164,45 @@ export interface EpubLocator {
 }
 
 export type Locator = PdfLocator | EpubLocator;
+
+export interface MarkdownLocator {
+  format: "markdown";
+  section?: string;
+  scrollFraction?: number;
+}
+
+export type ReadingLocator = Locator | MarkdownLocator;
+
+export interface BookmarkRecord {
+  id: string;
+  label: string;
+  page?: number;
+  cfi?: string;
+  section?: string;
+  scrollFraction?: number;
+  created: string;
+}
+
+export interface MarkRecord {
+  /** Single key: a-z / 0-9 for book-local marks, A-Z for global cross-book marks. */
+  key: string;
+  isGlobal: boolean;
+  bookId: string;
+  bookTitle?: string;
+  label?: string;
+  page?: number;
+  cfi?: string;
+  section?: string;
+  scrollFraction?: number;
+  updated: string;
+}
+
+export interface TocItem {
+  id: string;
+  label: string;
+  level: number;
+  page?: number;
+  href?: string;
+  cfi?: string;
+  anchorId?: string;
+}

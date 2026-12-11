@@ -277,6 +277,57 @@ function rgba(hex) {
   const value = parseInt(hex.slice(1), 16);
   return "rgba(" + ((value >> 16) & 255) + "," + ((value >> 8) & 255) + "," + (value & 255) + "," + OPACITY + ")";
 }
+const READING_THEMES = {
+  original: { bg: "#FFFFFF", ink: "#1C1C1E", secondary: "#525258", line: "#E5E3DF", codeBg: "#F4F3EF", link: "#1D63D8", canvas: "#F6F5F3" },
+  paper: { bg: "#F8F2E4", ink: "#2B2118", secondary: "#6B5B4B", line: "#E2D7C3", codeBg: "#EFE6D5", link: "#8B4513", canvas: "#EFE7D6" },
+  quiet: { bg: "#1F2329", ink: "#D5DAE0", secondary: "#8E97A4", line: "#323842", codeBg: "#282D35", link: "#60A5FA", canvas: "#181B20" },
+  night: { bg: "#121214", ink: "#E6E6EA", secondary: "#9898A2", line: "#2C2C32", codeBg: "#1E1E24", link: "#60A5FA", canvas: "#0C0C0E" },
+};
+const FONT_STACKS = {
+  original: "",
+  serif: "Georgia, 'New York', 'Iowan Old Style', 'Times New Roman', serif",
+  sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif",
+  charter: "Charter, 'Bitstream Charter', Georgia, serif",
+  mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
+};
+const LINE_HEIGHTS = { tight: 1.38, comfortable: 1.62, loose: 1.88 };
+const MARGINS_PX = { narrow: 14, normal: 22, wide: 34 };
+let activeTtsChunk = -1;
+function stopTtsSpeech() {
+  activeTtsChunk = -1;
+  try {
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+  } catch (e) {}
+}
+function speakTtsChunk(message) {
+  stopTtsSpeech();
+  const idx = message.chunkIndex;
+  activeTtsChunk = idx;
+  if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") {
+    emit({ type: "tts-event", state: "error", chunkIndex: idx, message: "Read Aloud speech synthesis is unavailable on this device." });
+    return;
+  }
+  try {
+    const utter = new SpeechSynthesisUtterance(String(message.text || ""));
+    utter.rate = typeof message.rate === "number" ? message.rate : 1.0;
+    utter.onstart = () => {
+      if (activeTtsChunk === idx) emit({ type: "tts-event", state: "started", chunkIndex: idx });
+    };
+    utter.onend = () => {
+      if (activeTtsChunk === idx) emit({ type: "tts-event", state: "ended", chunkIndex: idx });
+    };
+    utter.onerror = (ev) => {
+      if (activeTtsChunk === idx) {
+        emit({ type: "tts-event", state: "error", chunkIndex: idx, message: (ev && ev.error) || "Speech error" });
+      }
+    };
+    window.speechSynthesis.speak(utter);
+  } catch (err) {
+    emit({ type: "tts-event", state: "error", chunkIndex: idx, message: String(err && err.message || err) });
+  }
+}
 `;
 
 export function pdfViewerHtml(): string {
@@ -295,6 +346,10 @@ export function pdfViewerHtml(): string {
   .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; transform-origin: 0% 0%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
   .mark { position: absolute; border-radius: 2px; }
+  .find-mark { position: absolute; border-radius: 2px; background: rgba(242, 201, 76, 0.52); }
+  .find-mark.active { background: rgba(29, 99, 216, 0.42); outline: 2px solid #1D63D8; }
+  body.pdf-single .page { display: none; }
+  body.pdf-single .page.pdf-active-page { display: block; }
 </style>
 </head>
 <body>
@@ -512,6 +567,38 @@ async function openPdf(base64, workerSource, startPage) {
   pages.length = 0;
   const slices = [];
   const width = Math.max(document.documentElement.clientWidth - 24, 280);
+  // Extract PDF outline (TOC) when available.
+  try {
+    const outline = await pdf.getOutline();
+    if (Array.isArray(outline) && outline.length > 0) {
+      const tocItems = [];
+      let counter = 0;
+      async function walkOutline(nodes, level) {
+        for (const node of nodes) {
+          let pageNum;
+          try {
+            let dest = node.dest;
+            if (typeof dest === "string") dest = await pdf.getDestination(dest);
+            if (Array.isArray(dest) && dest[0]) {
+              const refIdx = await pdf.getPageIndex(dest[0]);
+              if (typeof refIdx === "number") pageNum = refIdx + 1;
+            }
+          } catch (e) {}
+          tocItems.push({
+            id: "pdf-toc-" + (counter++),
+            label: String(node.title || "Untitled").trim(),
+            level,
+            page: pageNum,
+          });
+          if (Array.isArray(node.items) && node.items.length > 0) {
+            await walkOutline(node.items, Math.min(level + 1, 4));
+          }
+        }
+      }
+      await walkOutline(outline, 1);
+      emit({ type: "toc", items: tocItems });
+    }
+  } catch (e) {}
   let firstRenderReported = false;
   for (let number = 1; number <= pdf.numPages; number += 1) {
     const pdfPage = await pdf.getPage(number);
@@ -560,12 +647,106 @@ async function openPdf(base64, workerSource, startPage) {
     pdfListenersBound = true;
     watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
       const id = highlightIdAtPoint(clientX, clientY);
-      if (id) emit({ type: "open-highlight", id });
+      if (id) {
+        emit({ type: "open-highlight", id });
+      } else {
+        emit({ type: "tap-center" });
+      }
     });
     window.addEventListener("scroll", onPdfScroll, { passive: true });
   }
   if (startPage) gotoPdf(startPage);
   else emitPdfLocation(true);
+}
+let pdfFindMatches = [];
+let pdfFindIndex = -1;
+let pdfCurrentPage = 1;
+let pdfAppearance = null;
+function clearPdfFind() {
+  for (const page of pages) {
+    page.element.querySelectorAll(".find-mark").forEach((n) => n.remove());
+  }
+  pdfFindMatches = [];
+  pdfFindIndex = -1;
+}
+function focusPdfFind(index) {
+  if (!pdfFindMatches.length) return;
+  pdfFindIndex = ((index % pdfFindMatches.length) + pdfFindMatches.length) % pdfFindMatches.length;
+  pdfFindMatches.forEach((m, i) => {
+    m.elements.forEach((el) => el.classList.toggle("active", i === pdfFindIndex));
+  });
+  const active = pdfFindMatches[pdfFindIndex];
+  if (active) {
+    showPdfSinglePage(active.pageNumber);
+    const targetEl = active.elements[0] || pages[active.pageNumber - 1]?.element;
+    if (targetEl) targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  emit({ type: "find-result", query: active?.query || "", total: pdfFindMatches.length, active: pdfFindIndex + 1 });
+}
+function runPdfFind(query) {
+  clearPdfFind();
+  const needle = String(query || "").trim();
+  if (!needle) {
+    emit({ type: "find-result", query: "", total: 0, active: 0 });
+    return;
+  }
+  const lower = needle.toLowerCase();
+  for (const page of pages) {
+    const hay = page.text.toLowerCase();
+    let pos = 0;
+    const host = page.element.querySelector(".marks");
+    const box = page.element.getBoundingClientRect();
+    while (pos < hay.length) {
+      const idx = hay.indexOf(lower, pos);
+      if (idx < 0) break;
+      const range = rangeFromIndexes(page.textLayer, idx, idx + needle.length);
+      if (range && host) {
+        const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+        const els = rects.map((r) => {
+          const el = document.createElement("div");
+          el.className = "find-mark";
+          el.style.left = (r.left - box.left) + "px";
+          el.style.top = (r.top - box.top) + "px";
+          el.style.width = r.width + "px";
+          el.style.height = r.height + "px";
+          host.append(el);
+          return el;
+        });
+        if (els.length) pdfFindMatches.push({ query: needle, pageNumber: page.pageNumber, elements: els });
+      }
+      pos = idx + Math.max(1, needle.length);
+    }
+  }
+  if (pdfFindMatches.length > 0) focusPdfFind(0);
+  else emit({ type: "find-result", query: needle, total: 0, active: 0 });
+}
+function showPdfSinglePage(pageNum) {
+  pdfCurrentPage = Math.max(1, Math.min(pages.length || 1, pageNum || 1));
+  if (!document.body.classList.contains("pdf-single")) return;
+  pages.forEach((p) => p.element.classList.toggle("pdf-active-page", p.pageNumber === pdfCurrentPage));
+}
+function applyPdfAppearance(app) {
+  pdfAppearance = app;
+  const theme = READING_THEMES[app.theme] || READING_THEMES.original;
+  document.documentElement.style.background = theme.canvas;
+  document.body.style.background = theme.canvas;
+  const isSingle = app.pdfLayout === "single";
+  document.body.classList.toggle("pdf-single", isSingle);
+  const zoom = typeof app.pdfZoom === "number" ? Math.max(0.75, Math.min(2.5, app.pdfZoom)) : 1.0;
+  const host = document.getElementById("pages");
+  if (host) {
+    host.style.transformOrigin = "top center";
+    host.style.transform = zoom === 1 ? "" : "scale(" + zoom + ")";
+  }
+  if (isSingle) showPdfSinglePage(lastEmittedPdfPage || pdfCurrentPage || 1);
+}
+function applyPdfRotations(rotations) {
+  for (const page of pages) {
+    const deg = rotations && typeof rotations[String(page.pageNumber)] === "number" ? rotations[String(page.pageNumber)] : 0;
+    page.element.style.transform = deg ? "rotate(" + deg + "deg)" : "";
+    page.element.style.marginTop = deg === 90 || deg === 270 ? "32px" : "";
+    page.element.style.marginBottom = deg === 90 || deg === 270 ? "48px" : "16px";
+  }
 }
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
@@ -576,7 +757,23 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "remove") removeHighlight(message.id);
     else if (message.type === "locate") emit(locate(Object.assign({ reason: "request" }, message)));
     else if (message.type === "select-quote") selectQuotePdf(message);
-    else if (message.type === "goto" && message.page) gotoPdf(message.page);
+    else if (message.type === "goto" && message.page) {
+      showPdfSinglePage(message.page);
+      gotoPdf(message.page);
+    }
+    else if (message.type === "set-appearance") applyPdfAppearance(message.appearance);
+    else if (message.type === "set-rotations") applyPdfRotations(message.rotations || {});
+    else if (message.type === "find") runPdfFind(message.query);
+    else if (message.type === "find-step") focusPdfFind(pdfFindIndex + (message.direction === "prev" ? -1 : 1));
+    else if (message.type === "find-clear") clearPdfFind();
+    else if (message.type === "tts-speak") {
+      if (message.followAlong && message.page) {
+        showPdfSinglePage(message.page);
+        gotoPdf(message.page);
+      }
+      speakTtsChunk(message);
+    }
+    else if (message.type === "tts-stop") stopTtsSpeech();
   } catch (error) {
     emit({ type: "error", message: String(error && error.message || error) });
   }
@@ -608,6 +805,79 @@ document.body.append(view);
 const highlights = new Map();
 let sections = [];
 let epubRelocateBound = false;
+let epubAppearance = null;
+let epubFindResults = [];
+let epubFindIndex = -1;
+const epubLoadedDocs = new Set();
+
+function applyEpubCssToDoc(doc) {
+  if (!doc || !doc.head || !epubAppearance) return;
+  let style = doc.getElementById("__reader-appearance");
+  if (!style) {
+    style = doc.createElement("style");
+    style.id = "__reader-appearance";
+    doc.head.append(style);
+  }
+  const theme = READING_THEMES[epubAppearance.theme] || READING_THEMES.original;
+  const font = FONT_STACKS[epubAppearance.font] || "";
+  const scale = typeof epubAppearance.fontScale === "number" ? epubAppearance.fontScale : 1.0;
+  const lh = LINE_HEIGHTS[epubAppearance.lineSpacing] || 1.62;
+  const margin = MARGINS_PX[epubAppearance.margins] || 22;
+  const align = epubAppearance.justify ? "justify" : "left";
+  style.textContent =
+    "html, body { background: " + theme.bg + " !important; color: " + theme.ink + " !important; " +
+    (font ? "font-family: " + font + " !important; " : "") +
+    "font-size: " + Math.round(scale * 100) + "% !important; " +
+    "line-height: " + lh + " !important; " +
+    "padding-left: " + margin + "px !important; padding-right: " + margin + "px !important; " +
+    "text-align: " + align + " !important; } " +
+    "a { color: " + theme.link + " !important; } " +
+    "pre, code { background: " + theme.codeBg + " !important; }";
+}
+
+function applyEpubAppearance(app) {
+  epubAppearance = app;
+  const theme = READING_THEMES[app.theme] || READING_THEMES.original;
+  document.documentElement.style.background = theme.bg;
+  document.body.style.background = theme.bg;
+  for (const doc of epubLoadedDocs) applyEpubCssToDoc(doc);
+}
+
+async function runEpubFind(query) {
+  const needle = String(query || "").trim();
+  epubFindResults = [];
+  epubFindIndex = -1;
+  if (!needle) {
+    emit({ type: "find-result", query: "", total: 0, active: 0 });
+    return;
+  }
+  const docs = sections.length ? sections : await sectionDocs();
+  const lower = needle.toLowerCase();
+  for (const item of docs) {
+    const hay = item.text.toLowerCase();
+    let pos = 0;
+    while (pos < hay.length) {
+      const idx = hay.indexOf(lower, pos);
+      if (idx < 0) break;
+      const range = rangeFromIndexes(item.doc.body, idx, idx + needle.length);
+      const cfi = range ? view.getCFI(item.index, range) : undefined;
+      if (cfi) epubFindResults.push({ query: needle, cfi });
+      pos = idx + Math.max(1, needle.length);
+    }
+  }
+  if (epubFindResults.length > 0) await stepEpubFind(0);
+  else emit({ type: "find-result", query: needle, total: 0, active: 0 });
+}
+
+async function stepEpubFind(nextIndex) {
+  if (!epubFindResults.length) return;
+  epubFindIndex = ((nextIndex % epubFindResults.length) + epubFindResults.length) % epubFindResults.length;
+  const hit = epubFindResults[epubFindIndex];
+  if (hit && hit.cfi && typeof view.goTo === "function") {
+    try { await view.goTo(hit.cfi); } catch (e) {}
+  }
+  emit({ type: "find-result", query: hit ? hit.query : "", total: epubFindResults.length, active: epubFindIndex + 1 });
+}
 function epubCfiSpineIndex(cfi) {
   const match = /epubcfi\\(\\/6\\/(\\d+)/.exec(cfi || "");
   if (!match) return null;
@@ -714,6 +984,8 @@ async function locate(request) {
 }
 view.addEventListener("load", (event) => {
   const { doc, index } = event.detail;
+  epubLoadedDocs.add(doc);
+  applyEpubCssToDoc(doc);
   const known = sections.find((item) => item.index === index);
   const text = known ? known.text : plainText(doc.body);
   watchLongPress(doc, (range) => {
@@ -730,6 +1002,8 @@ view.addEventListener("load", (event) => {
       section: known ? known.section : epubSectionLabel("", index, doc),
       rects: [],
     });
+  }, () => {
+    emit({ type: "tap-center" });
   });
 });
 view.addEventListener("show-annotation", (event) => {
@@ -818,6 +1092,27 @@ async function openEpub(base64, startCfi) {
     sectionCount: view.book && view.book.sections ? view.book.sections.length : undefined,
   });
   sections = await sectionDocs();
+  // Emit EPUB Table of Contents
+  try {
+    const rawToc = view.book && Array.isArray(view.book.toc) ? view.book.toc : [];
+    const tocItems = [];
+    let counter = 0;
+    function walkToc(nodes, level) {
+      for (const node of nodes) {
+        tocItems.push({
+          id: "epub-toc-" + (counter++),
+          label: String(node.label || "Untitled").trim(),
+          level,
+          href: typeof node.href === "string" ? node.href : undefined,
+        });
+        if (Array.isArray(node.subitems) && node.subitems.length > 0) {
+          walkToc(node.subitems, Math.min(level + 1, 4));
+        }
+      }
+    }
+    walkToc(rawToc, 1);
+    if (tocItems.length > 0) emit({ type: "toc", items: tocItems });
+  } catch (e) {}
   emit({
     type: "corpus",
     slices: sections.map((item) => ({ spineIndex: item.index, section: item.section, text: item.text })),
@@ -839,11 +1134,381 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "locate") emit(await locate(Object.assign({ reason: "request" }, message)));
     else if (message.type === "select-quote") await selectQuoteEpub(message);
     else if (message.type === "goto" && message.cfi) await gotoEpub(message.cfi);
+    else if (message.type === "goto" && message.href) await gotoEpub(message.href);
+    else if (message.type === "set-appearance") applyEpubAppearance(message.appearance);
+    else if (message.type === "find") await runEpubFind(message.query);
+    else if (message.type === "find-step") await stepEpubFind(epubFindIndex + (message.direction === "prev" ? -1 : 1));
+    else if (message.type === "find-clear") {
+      epubFindResults = [];
+      epubFindIndex = -1;
+      emit({ type: "find-result", query: "", total: 0, active: 0 });
+    }
+    else if (message.type === "tts-speak") speakTtsChunk(message);
+    else if (message.type === "tts-stop") stopTtsSpeech();
   } catch (error) {
     emit({ type: "error", message: String(error && error.message || error) });
   }
 };
 emit({ type: "ready", format: "epub" });
+</script>
+</body>
+</html>`;
+}
+
+export function markdownViewerHtml(): string {
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<style>
+  :root {
+    --md-bg: #FFFFFF;
+    --md-ink: #1C1C1E;
+    --md-secondary: #525258;
+    --md-line: #E5E3DF;
+    --md-code-bg: #F4F3EF;
+    --md-link: #1D63D8;
+    --md-font: Georgia, 'New York', 'Iowan Old Style', serif;
+    --md-scale: 1;
+    --md-lh: 1.62;
+    --md-margin: 22px;
+    --md-align: left;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--md-bg);
+    color: var(--md-ink);
+    font-family: var(--md-font);
+    font-size: calc(17px * var(--md-scale));
+    line-height: var(--md-lh);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  article#doc {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 20px var(--md-margin) 120px;
+    text-align: var(--md-align);
+    overflow-wrap: anywhere;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+    line-height: 1.25;
+    margin-top: 1.6em;
+    margin-bottom: 0.55em;
+    text-wrap: balance;
+  }
+  h1 { font-size: 1.65em; border-bottom: 1px solid var(--md-line); padding-bottom: 0.35em; }
+  h2 { font-size: 1.35em; }
+  h3 { font-size: 1.15em; }
+  p { margin: 0 0 1em; }
+  a { color: var(--md-link); text-decoration: underline; }
+  blockquote {
+    margin: 1em 0;
+    padding: 0.1em 0 0.1em 14px;
+    border-left: 2.5px solid var(--md-line);
+    color: var(--md-secondary);
+    font-style: italic;
+  }
+  code {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.88em;
+    background: var(--md-code-bg);
+    padding: 0.12em 0.35em;
+    border-radius: 4px;
+  }
+  .md-code-block {
+    margin: 1em 0;
+    border: 1px solid var(--md-line);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--md-code-bg);
+  }
+  .md-code-lang {
+    font-family: -apple-system, sans-serif;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--md-secondary);
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--md-line);
+  }
+  .md-code-block pre { margin: 0; padding: 12px; overflow-x: auto; font-size: 0.85em; line-height: 1.45; }
+  .md-code-block code { background: transparent; padding: 0; }
+  .md-mermaid {
+    margin: 1.2em 0;
+    border: 1px solid var(--md-line);
+    border-radius: 8px;
+    background: var(--md-code-bg);
+    overflow: hidden;
+  }
+  .md-mermaid-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--md-line);
+    font-family: -apple-system, sans-serif;
+    font-size: 12px;
+    color: var(--md-secondary);
+  }
+  .md-mermaid-toggle {
+    background: transparent;
+    border: 1px solid var(--md-line);
+    color: var(--md-ink);
+    border-radius: 6px;
+    padding: 4px 10px;
+    min-height: 32px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .md-mermaid-preview, .md-mermaid-source {
+    margin: 0;
+    padding: 12px;
+    overflow-x: auto;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .md-math-inline { font-family: Georgia, serif; font-style: italic; background: var(--md-code-bg); padding: 0.08em 0.3em; border-radius: 4px; }
+  .md-math-block { margin: 1em 0; padding: 12px 16px; background: var(--md-code-bg); border-radius: 8px; text-align: center; font-family: Georgia, serif; font-style: italic; overflow-x: auto; }
+  .md-wikilink { color: var(--md-link); border-bottom: 1px dashed var(--md-link); }
+  .md-table-wrap { overflow-x: auto; margin: 1em 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.92em; }
+  th, td { border: 1px solid var(--md-line); padding: 8px 10px; text-align: left; }
+  th { background: var(--md-code-bg); font-weight: 600; }
+  ul, ol { padding-left: 1.4em; margin: 0 0 1em; }
+  li.md-task { list-style: none; margin-left: -1.2em; }
+  hr { border: none; border-top: 1px solid var(--md-line); margin: 1.6em 0; }
+  mark.reader-hl { color: inherit; border-radius: 2px; padding: 0 1px; cursor: pointer; }
+  mark.reader-find { background: rgba(242, 201, 76, 0.55); color: inherit; border-radius: 2px; }
+  mark.reader-find.active { background: rgba(29, 99, 216, 0.38); outline: 2px solid #1D63D8; }
+</style>
+</head>
+<body>
+<article id="doc"></article>
+<script>
+${shared}
+const docEl = document.getElementById("doc");
+let docText = "";
+let tocList = [];
+const hlMap = new Map();
+let findMarks = [];
+let findIndex = -1;
+let mdBound = false;
+let scrollTimer = null;
+
+function activeSectionTitle() {
+  const headings = docEl.querySelectorAll("h1, h2, h3, h4, h5, h6");
+  let current = "";
+  for (const h of headings) {
+    if (h.getBoundingClientRect().top <= 96) current = h.textContent || "";
+    else break;
+  }
+  return current || (tocList[0] ? tocList[0].label : "Markdown");
+}
+
+function emitMdLocation() {
+  const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+  const fraction = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+  emit({
+    type: "location",
+    format: "markdown",
+    section: activeSectionTitle(),
+    scrollFraction: fraction,
+  });
+}
+
+function unwrapMarks(selector) {
+  docEl.querySelectorAll(selector).forEach((mark) => {
+    const parent = mark.parentNode;
+    if (!parent) return;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    parent.removeChild(mark);
+    parent.normalize();
+  });
+}
+
+function paintHighlight(highlight) {
+  hlMap.set(highlight.id, highlight);
+  unwrapMarks('mark.reader-hl[data-hl-id="' + escapeAttrValue(highlight.id) + '"]');
+  const text = plainText(docEl);
+  const span = findQuoteSpan(text, highlight.quote, highlight.prefix, highlight.suffix);
+  if (!span) return;
+  const range = rangeFromIndexes(docEl, span.start, span.end);
+  if (!range) return;
+  try {
+    const mark = document.createElement("mark");
+    mark.className = "reader-hl";
+    mark.dataset.hlId = highlight.id;
+    mark.style.background = rgba(highlight.hex);
+    range.surroundContents(mark);
+  } catch (e) {}
+}
+
+function applyMdAppearance(app) {
+  const theme = READING_THEMES[app.theme] || READING_THEMES.original;
+  const root = document.documentElement.style;
+  root.setProperty("--md-bg", theme.bg);
+  root.setProperty("--md-ink", theme.ink);
+  root.setProperty("--md-secondary", theme.secondary);
+  root.setProperty("--md-line", theme.line);
+  root.setProperty("--md-code-bg", theme.codeBg);
+  root.setProperty("--md-link", theme.link);
+  root.setProperty("--md-font", FONT_STACKS[app.font] || "Georgia, 'New York', serif");
+  root.setProperty("--md-scale", String(app.fontScale || 1));
+  root.setProperty("--md-lh", String(LINE_HEIGHTS[app.lineSpacing] || 1.62));
+  root.setProperty("--md-margin", (MARGINS_PX[app.margins] || 22) + "px");
+  root.setProperty("--md-align", app.justify ? "justify" : "left");
+}
+
+function clearMdFind() {
+  unwrapMarks("mark.reader-find");
+  findMarks = [];
+  findIndex = -1;
+}
+
+function focusMdFind(nextIdx, query) {
+  if (!findMarks.length) return;
+  findIndex = ((nextIdx % findMarks.length) + findMarks.length) % findMarks.length;
+  findMarks.forEach((m, i) => m.classList.toggle("active", i === findIndex));
+  findMarks[findIndex].scrollIntoView({ behavior: "smooth", block: "center" });
+  emit({ type: "find-result", query: query || "", total: findMarks.length, active: findIndex + 1 });
+}
+
+let lastFindQuery = "";
+function runMdFind(query) {
+  clearMdFind();
+  lastFindQuery = String(query || "").trim();
+  if (!lastFindQuery) {
+    emit({ type: "find-result", query: "", total: 0, active: 0 });
+    return;
+  }
+  const lower = lastFindQuery.toLowerCase();
+  const walker = document.createTreeWalker(docEl, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let n;
+  while ((n = walker.nextNode())) {
+    if (n.parentElement && n.parentElement.closest('[data-md-skip="true"]')) continue;
+    nodes.push(n);
+  }
+  for (const textNode of nodes) {
+    let val = textNode.nodeValue || "";
+    let idx = val.toLowerCase().indexOf(lower);
+    let current = textNode;
+    while (idx >= 0) {
+      const after = current.splitText(idx);
+      const tail = after.splitText(lastFindQuery.length);
+      const mark = document.createElement("mark");
+      mark.className = "reader-find";
+      mark.textContent = after.nodeValue;
+      after.parentNode.replaceChild(mark, after);
+      findMarks.push(mark);
+      current = tail;
+      val = current.nodeValue || "";
+      idx = val.toLowerCase().indexOf(lower);
+    }
+  }
+  if (findMarks.length > 0) focusMdFind(0, lastFindQuery);
+  else emit({ type: "find-result", query: lastFindQuery, total: 0, active: 0 });
+}
+
+function openMarkdown(message) {
+  const started = perfNow();
+  docEl.innerHTML = message.html || "";
+  docText = plainText(docEl);
+  tocList = Array.isArray(message.toc) ? message.toc : [];
+  docEl.querySelectorAll("[data-toggle-source]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const fig = btn.closest(".md-mermaid");
+      if (!fig) return;
+      const src = fig.querySelector(".md-mermaid-source");
+      const prev = fig.querySelector(".md-mermaid-preview");
+      if (!src || !prev) return;
+      const showingSource = !src.hidden;
+      src.hidden = showingSource;
+      prev.hidden = !showingSource;
+      btn.textContent = showingSource ? "Source" : "Diagram";
+    });
+  });
+  if (!mdBound) {
+    mdBound = true;
+    watchLongPress(document, (range) => {
+      const text = plainText(docEl);
+      const start = pointIndex(docEl, range.startContainer, range.startOffset);
+      const end = pointIndex(docEl, range.endContainer, range.endOffset);
+      const quote = text.slice(Math.min(start, end), Math.max(start, end));
+      if (!quote.trim()) return;
+      emit({
+        type: "selection",
+        quote,
+        before: text.slice(0, Math.min(start, end)),
+        after: text.slice(Math.max(start, end)),
+        section: activeSectionTitle(),
+        rects: [],
+      });
+    }, (clientX, clientY) => {
+      const target = document.elementFromPoint(clientX, clientY);
+      const hl = target && target.closest ? target.closest("mark.reader-hl") : null;
+      if (hl && hl.dataset.hlId) {
+        emit({ type: "open-highlight", id: hl.dataset.hlId });
+      } else if (!target || !target.closest || !target.closest("a, button")) {
+        emit({ type: "tap-center" });
+      }
+    });
+    window.addEventListener("scroll", () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(emitMdLocation, 140);
+    }, { passive: true });
+  }
+  if (tocList.length > 0) emit({ type: "toc", items: tocList });
+  emit({ type: "perf", mark: "open-to-first-render", format: "markdown", durationMs: Math.max(0, perfNow() - started) });
+  emit({ type: "corpus", slices: [{ section: activeSectionTitle(), text: docText }] });
+  if (typeof message.scrollFraction === "number" && message.scrollFraction > 0) {
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    window.scrollTo(0, Math.round(message.scrollFraction * maxScroll));
+  }
+  emitMdLocation();
+}
+
+window.__hostMessage = async (raw) => {
+  const message = JSON.parse(raw);
+  try {
+    if (message.type === "open-markdown") openMarkdown(message);
+    else if (message.type === "restore") (message.highlights || []).forEach(paintHighlight);
+    else if (message.type === "paint") paintHighlight(message.highlight);
+    else if (message.type === "remove") {
+      hlMap.delete(message.id);
+      unwrapMarks('mark.reader-hl[data-hl-id="' + escapeAttrValue(message.id) + '"]');
+    }
+    else if (message.type === "goto" && message.anchorId) {
+      const target = document.getElementById(message.anchorId);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      emitMdLocation();
+    }
+    else if (message.type === "goto" && typeof message.scrollFraction === "number") {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      window.scrollTo({ top: Math.round(message.scrollFraction * maxScroll), behavior: "smooth" });
+      emitMdLocation();
+    }
+    else if (message.type === "set-appearance") applyMdAppearance(message.appearance);
+    else if (message.type === "find") runMdFind(message.query);
+    else if (message.type === "find-step") focusMdFind(findIndex + (message.direction === "prev" ? -1 : 1), lastFindQuery);
+    else if (message.type === "find-clear") {
+      clearMdFind();
+      emit({ type: "find-result", query: "", total: 0, active: 0 });
+    }
+    else if (message.type === "tts-speak") speakTtsChunk(message);
+    else if (message.type === "tts-stop") stopTtsSpeech();
+  } catch (error) {
+    emit({ type: "error", message: String(error && error.message || error) });
+  }
+};
+emit({ type: "ready", format: "markdown" });
 </script>
 </body>
 </html>`;

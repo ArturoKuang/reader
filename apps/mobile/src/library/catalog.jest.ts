@@ -79,10 +79,11 @@ describe("buildLibrary", () => {
     expect(librarySubtitle(downloaded)).toBe("On Mac mini · PDF · 48 MB · Tap to download");
   });
 
-  it("ignores unsupported future remote formats instead of misclassifying them as pdf", () => {
+  it("parses supported formats and ignores unsupported future remote formats instead of misclassifying them as pdf", () => {
     expect(parseBookFormat("PDF")).toBe("pdf");
     expect(parseBookFormat("epub")).toBe("epub");
-    expect(parseBookFormat("markdown")).toBeNull();
+    expect(parseBookFormat("markdown")).toBe("markdown");
+    expect(parseBookFormat("md")).toBe("markdown");
     expect(parseBookFormat("djvu")).toBeNull();
     const books = buildLibrary({
       samples,
@@ -90,9 +91,9 @@ describe("buildLibrary", () => {
         remote({
           bookId: `sha256:${OTHER}`,
           sha256: OTHER,
-          title: "Future Note",
-          filename: "note.md",
-          format: "markdown",
+          title: "Future Archive",
+          filename: "archive.djvu",
+          format: "djvu",
         }),
       ],
       pausedBookIds: [],

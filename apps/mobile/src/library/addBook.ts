@@ -15,7 +15,7 @@ export interface PreparedBook extends RegisterBookRequest {
 
 export class NotABookError extends Error {
   constructor() {
-    super("Reader opens PDF and EPUB files");
+    super("Reader opens PDF, EPUB, and Markdown files");
   }
 }
 
@@ -33,9 +33,11 @@ function lastPathPart(uri: string): string {
 export function bookFilename(name: string | null | undefined, uri: string, format: BookFileFormat): string {
   const raw = (name ?? "").trim() || lastPathPart(uri).trim();
   const base = raw.replace(/[/\\]/g, "_");
-  const ext = `.${format}`;
+  const ext = format === "markdown" ? ".md" : `.${format}`;
   if (base.length === 0) return `Untitled${ext}`;
-  return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
+  const lower = base.toLowerCase();
+  if (format === "markdown" && (lower.endsWith(".md") || lower.endsWith(".markdown"))) return base;
+  return lower.endsWith(ext) ? base : `${base}${ext}`;
 }
 
 /** Title the way Reader on the Mac sets it: the filename without its extension. */

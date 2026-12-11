@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Linking, Platform } from "react-native";
-import type { HighlightRecord, NoteRecord } from "../../contract/types";
+import type { HighlightRecord, LookupRecord, NoteRecord, WordRecord } from "../../contract/types";
 import type { BookShelf } from "../../shared/shelf";
 import { readLocalBookBytes } from "../../reader/bookCache";
 import { isPairingDeepLink } from "../../sync/pairing";
@@ -34,6 +34,9 @@ export interface SyncController {
   applyLocalShelf(bookId: string, book: RegisterBookRequest, patch: LocalShelfPatch): Promise<void>;
   putHighlight(bookId: string, highlight: HighlightRecord): Promise<void>;
   putNote(bookId: string, note: NoteRecord): Promise<void>;
+  putWord?(bookId: string, word: WordRecord): Promise<void>;
+  putLookup?(bookId: string, wordId: string, lookup: LookupRecord): Promise<void>;
+  deleteWord?(bookId: string, wordId: string): Promise<void>;
   deleteHighlight(bookId: string, highlightId: string): Promise<void>;
   deleteNote(bookId: string, noteId: string): Promise<void>;
   mergeShelf(shelf: BookShelf, bookId: string): BookShelf;
@@ -137,7 +140,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         const { engine } = createLiveEngine({
           credentials,
-          readBookFile: (book) => readLocalBookBytes(book.sha256, book.format === "epub" ? "epub" : "pdf"),
+          readBookFile: (book) =>
+            readLocalBookBytes(
+              book.sha256,
+              book.format === "epub" ? "epub" : book.format === "markdown" ? "markdown" : "pdf",
+            ),
           device: {
             deviceId,
             name: "Reader phone",
@@ -263,6 +270,18 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       putNote: (bookId, note) =>
         withEngine(async (engine) => {
           await engine.putNote(bookId, note);
+        }),
+      putWord: (bookId, word) =>
+        withEngine(async (engine) => {
+          await engine.putWord(bookId, word);
+        }),
+      putLookup: (bookId, wordId, lookup) =>
+        withEngine(async (engine) => {
+          await engine.putLookup(bookId, wordId, lookup);
+        }),
+      deleteWord: (bookId, wordId) =>
+        withEngine(async (engine) => {
+          await engine.deleteRecord(bookId, "word", wordId);
         }),
       deleteHighlight: (bookId, highlightId) =>
         withEngine(async (engine) => {
