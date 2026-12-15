@@ -59,39 +59,291 @@
         {
           "action": "VIEW",
           "category": [
-            "DEFAULT"
+            "DEFAULT",
+            "BROWSABLE"
           ],
           "data": [
             {
-              "scheme": "content",
+              "scheme": "content"
+            },
+            {
+              "scheme": "file"
+            },
+            {
               "mimeType": "application/pdf"
             },
             {
-              "scheme": "content",
+              "mimeType": "application/x-pdf"
+            },
+            {
               "mimeType": "application/epub+zip"
             },
             {
-              "scheme": "content",
+              "mimeType": "application/epub"
+            },
+            {
               "mimeType": "text/markdown"
             },
             {
-              "scheme": "content",
               "mimeType": "text/x-markdown"
             },
             {
-              "scheme": "content",
-              "host": "*",
-              "pathPattern": ".*\\.md"
+              "mimeType": "text/md"
             },
             {
-              "scheme": "content",
-              "host": "*",
-              "pathPattern": ".*\\.markdown"
+              "mimeType": "application/markdown"
             },
             {
-              "scheme": "content",
-              "host": "*",
-              "pathPattern": ".*\\.mdown"
+              "mimeType": "text/plain"
+            }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content"
+            },
+            {
+              "scheme": "file"
+            },
+            {
+              "host": "*"
+            },
+            {
+              "mimeType": "*/*"
+            },
+            {
+              "pathSuffix": ".pdf"
+            },
+            {
+              "pathSuffix": ".PDF"
+            },
+            {
+              "pathSuffix": ".epub"
+            },
+            {
+              "pathSuffix": ".EPUB"
+            },
+            {
+              "pathSuffix": ".md"
+            },
+            {
+              "pathSuffix": ".MD"
+            },
+            {
+              "pathSuffix": ".markdown"
+            },
+            {
+              "pathSuffix": ".MARKDOWN"
+            },
+            {
+              "pathSuffix": ".mdown"
+            },
+            {
+              "pathSuffix": ".MDOWN"
+            },
+            {
+              "pathPattern": "/.*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.mdown"
+            }
+          ]
+        },
+        {
+          "action": "VIEW",
+          "category": [
+            "DEFAULT",
+            "BROWSABLE"
+          ],
+          "data": [
+            {
+              "scheme": "content"
+            },
+            {
+              "scheme": "file"
+            },
+            {
+              "host": "*"
+            },
+            {
+              "pathSuffix": ".pdf"
+            },
+            {
+              "pathSuffix": ".PDF"
+            },
+            {
+              "pathSuffix": ".epub"
+            },
+            {
+              "pathSuffix": ".EPUB"
+            },
+            {
+              "pathSuffix": ".md"
+            },
+            {
+              "pathSuffix": ".MD"
+            },
+            {
+              "pathSuffix": ".markdown"
+            },
+            {
+              "pathSuffix": ".MARKDOWN"
+            },
+            {
+              "pathSuffix": ".mdown"
+            },
+            {
+              "pathSuffix": ".MDOWN"
+            },
+            {
+              "pathPattern": "/.*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.pdf"
+            },
+            {
+              "pathPattern": "/.*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.epub"
+            },
+            {
+              "pathPattern": "/.*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.md"
+            },
+            {
+              "pathPattern": "/.*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.markdown"
+            },
+            {
+              "pathPattern": "/.*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.mdown"
             }
           ]
         },
@@ -105,13 +357,28 @@
               "mimeType": "application/pdf"
             },
             {
+              "mimeType": "application/x-pdf"
+            },
+            {
               "mimeType": "application/epub+zip"
+            },
+            {
+              "mimeType": "application/epub"
             },
             {
               "mimeType": "text/markdown"
             },
             {
               "mimeType": "text/x-markdown"
+            },
+            {
+              "mimeType": "text/md"
+            },
+            {
+              "mimeType": "application/markdown"
+            },
+            {
+              "mimeType": "application/octet-stream"
             }
           ]
         }

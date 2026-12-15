@@ -122,13 +122,15 @@ export function LibraryScreen({
         if (!known?.cached) await writeAddedBook(prepared.sha256, prepared.format, bytes);
         discardIncomingCopy(file.uri);
         if (known) {
-          setNotice({ text: "Already in your library", error: false, open: known });
+          const target = known.cached ? known : { ...known, cached: true };
+          if (openAfter) onOpenBook(target);
+          else setNotice({ text: "Already in your library", error: false, open: target });
           return;
         }
         const { bookId, existing } = await sync.importBook(prepared);
         const added = addedBook(prepared, bookId, existing ? null : "queued");
-        if (existing) setNotice({ text: "Already in your library", error: false, open: added });
-        else if (openAfter) onOpenBook(added);
+        if (openAfter) onOpenBook(added);
+        else if (existing) setNotice({ text: "Already in your library", error: false, open: added });
         else setNotice({ text: `Added “${prepared.title}”`, error: false });
       } catch (cause) {
         const text =
@@ -412,7 +414,7 @@ function addedBook(prepared: PreparedBook, bookId: string, upload: LibraryBook["
     id: bookId,
     title: prepared.title,
     format: prepared.format,
-    fingerprint: `sha256:${prepared.sha256}`,
+    fingerprint: bookId.startsWith("sha256:") ? bookId : `sha256:${prepared.sha256}`,
     sha256: prepared.sha256,
     size: prepared.size,
     docId: prepared.docId,
