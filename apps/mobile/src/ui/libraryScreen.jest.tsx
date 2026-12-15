@@ -1,7 +1,9 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import type { ReactElement } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { unpairedStatus } from "../sync/controller";
 import { LibraryScreen } from "./LibraryScreen";
 
 const longTitle =
@@ -15,12 +17,35 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
+const mockSyncState: {
+  current: {
+    status: typeof unpairedStatus;
+    isPaired: boolean;
+    books: readonly never[];
+    uploads: Record<string, never>;
+    conflicts: readonly never[];
+    pairingError: null;
+    mergeShelf: (shelf: unknown) => unknown;
+    recordsFor: () => readonly never[];
+    importBook: jest.Mock<
+      (prepared: { sha256: string }) => Promise<{ bookId: string; existing: boolean }>
+    >;
+  } | null;
+} = { current: null };
+
+const mockReadIncomingBytes = jest.fn<(uri: string) => Promise<Uint8Array>>();
+const mockWriteAddedBook = jest.fn<() => Promise<void>>(async () => undefined);
+const mockDiscardIncomingCopy = jest.fn<(uri: string) => void>();
+
 jest.mock("./sync/SyncProvider", () => ({
-  useSync: () => null,
+  useSync: () => mockSyncState.current,
 }));
 
 jest.mock("../reader/bookCache", () => ({
   cachedShaSet: () => new Set(),
+  readIncomingBytes: (uri: string) => mockReadIncomingBytes(uri),
+  writeAddedBook: () => mockWriteAddedBook(),
+  discardIncomingCopy: (uri: string) => mockDiscardIncomingCopy(uri),
 }));
 
 jest.mock("expo-document-picker", () => ({
@@ -83,5 +108,102 @@ describe("library search field", () => {
     await fireEvent.press(screen.getByTestId("library-search"));
     expect(onOpenSearch).toHaveBeenCalledTimes(1);
     expect((onOpenSearch.mock.calls[0]![0] as { id: string }[]).map((book) => book.id)).toHaveLength(1);
+  });
+});
+
+describe("incoming Open-With files", () => {
+  afterEach(() => {
+    mockSyncState.current = null;
+    mockReadIncomingBytes.mockReset();
+    mockWriteAddedBook.mockClear();
+    mockDiscardIncomingCopy.mockClear();
+  });
+
+  function makeSync(existing: boolean) {
+    return {
+      status: unpairedStatus,
+      isPaired: false,
+      books: [],
+      uploads: {},
+      conflicts: [],
+      pairingError: null,
+      mergeShelf: (shelf: unknown) => shelf,
+      recordsFor: () => [],
+      importBook: jest.fn(async (prepared: { sha256: string }) => ({
+        bookId: `sha256:${prepared.sha256}`,
+        existing,
+      })),
+    };
+  }
+
+  it("imports and immediately opens an incoming Markdown file", async () => {
+    const sync = makeSync(false);
+    mockSyncState.current = sync;
+    const mdBytes = new TextEncoder().encode("# Bad Philosophy\n\nPopper and Kuhn.\n");
+    mockReadIncomingBytes.mockResolvedValue(mdBytes);
+
+    const onOpenBook = jest.fn();
+    const onIncomingHandled = jest.fn();
+    const uri = "file:///data/user/0/com.reader/cache/Inbox/12-a-physicists-history-of-bad-philosophy.md";
+
+    await render(
+      wrap(
+        <LibraryScreen
+          incoming={{ uri }}
+          onIncomingHandled={onIncomingHandled}
+          onOpenBook={onOpenBook}
+        />,
+      ),
+    );
+
+    await waitFor(() => expect(onOpenBook).toHaveBeenCalledTimes(1));
+    expect(onIncomingHandled).toHaveBeenCalledTimes(1);
+    expect(mockWriteAddedBook).toHaveBeenCalledTimes(1);
+    expect(mockDiscardIncomingCopy).toHaveBeenCalledWith(uri);
+    expect(onOpenBook.mock.calls[0]![0]).toMatchObject({
+      format: "markdown",
+      title: "12-a-physicists-history-of-bad-philosophy",
+      filename: "12-a-physicists-history-of-bad-philosophy.md",
+      cached: true,
+    });
+  });
+
+  it("immediately opens an incoming file even when it is already in the library", async () => {
+    const sync = makeSync(true);
+    mockSyncState.current = sync;
+    const mdBytes = new TextEncoder().encode("# Already Imported\n");
+    mockReadIncomingBytes.mockResolvedValue(mdBytes);
+
+    const onOpenBook = jest.fn();
+    const uri = "file:///data/user/0/com.reader/cache/Inbox/already-there.md";
+
+    await render(wrap(<LibraryScreen incoming={{ uri }} onOpenBook={onOpenBook} />));
+
+    await waitFor(() => expect(onOpenBook).toHaveBeenCalledTimes(1));
+    expect(onOpenBook.mock.calls[0]![0]).toMatchObject({
+      format: "markdown",
+      title: "already-there",
+      cached: true,
+    });
+  });
+
+  it("still shows 'Already in your library' when picking an existing file via the + button", async () => {
+    const sync = makeSync(true);
+    mockSyncState.current = sync;
+    const mdBytes = new TextEncoder().encode("# Picked Duplicate\n");
+    mockReadIncomingBytes.mockResolvedValue(mdBytes);
+    (DocumentPicker.getDocumentAsync as jest.Mock<typeof DocumentPicker.getDocumentAsync>).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: "file:///cache/DocumentPicker/picked.md", name: "picked.md", lastModified: 0 }],
+    });
+
+    const onOpenBook = jest.fn();
+    await render(wrap(<LibraryScreen onOpenBook={onOpenBook} />));
+    const button = await screen.findByRole("button", { name: "Add book" });
+    await fireEvent.press(button);
+
+    await waitFor(() => expect(screen.getByTestId("library-notice")).toBeTruthy());
+    expect(screen.getByText("Already in your library")).toBeTruthy();
+    expect(onOpenBook).not.toHaveBeenCalled();
   });
 });
