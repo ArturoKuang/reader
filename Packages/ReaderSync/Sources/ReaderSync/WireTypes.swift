@@ -1,10 +1,6 @@
 import Foundation
 import ReaderCore
 
-public enum RecordKind: String, Equatable, Hashable, Sendable, CaseIterable {
-    case book, highlight, note, word, lookup, position
-}
-
 /// Extensible paired device kind. Known roles are typed; future clients (e.g. "ipad", "web")
 /// round-trip safely through `.other(String)`.
 public enum DeviceKind: RawRepresentable, Equatable, Hashable, Sendable, ExpressibleByStringLiteral {
@@ -30,16 +26,6 @@ public enum DeviceKind: RawRepresentable, Equatable, Hashable, Sendable, Express
         case .phone: return "phone"
         case .other(let raw): return raw
         }
-    }
-}
-
-public struct PDFPoint: Equatable, Sendable {
-    public var x: Double
-    public var y: Double
-
-    public init(x: Double, y: Double) {
-        self.x = x
-        self.y = y
     }
 }
 

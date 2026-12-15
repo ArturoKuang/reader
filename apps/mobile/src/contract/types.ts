@@ -1,11 +1,8 @@
 /**
- * Hand-written record and anchor types for the phone spike.
- * These will be generated from spec/ once that folder exists.
- *
- * Derived from Packages/ReaderCore/Sources/ReaderCore/Models.swift and
- * checked against the Mac record-to-markdown mapping. Wire names follow
- * that mapping (pdfId, epubId). Sidecar comment keys that differ are
- * applied in `sidecar.ts`, not by renaming the fields here.
+ * Core record and anchor types for the phone app.
+ * Shared tokens and sync schema wire primitives are generated from
+ * `spec/tokens.json` (`Scripts/gen-tokens.py`) and
+ * `docs/sync-design/tools/make_schemas.py` (`Scripts/gen-contract.py`).
  *
  * A book is `fingerprint` (`sha256:` + lowercase hex of the file bytes)
  * plus its PDF id or EPUB id. A highlight and its note are separate
@@ -13,28 +10,34 @@
  * The highlight record does not carry a note id.
  */
 
-export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | JsonValue[]
-  | { [key: string]: JsonValue };
+import type {
+  EpubLocator,
+  JsonValue,
+  Locator,
+  MarkdownLocator,
+  PassageAnchor,
+  PdfLocator,
+  PdfPoint,
+} from "./schema.generated";
+import { SHARED_HIGHLIGHT_HEX, SHARED_HIGHLIGHT_OPACITY } from "./tokens.generated";
+
+export type {
+  EpubLocator,
+  JsonValue,
+  Locator,
+  MarkdownLocator,
+  PassageAnchor,
+  PdfLocator,
+  PdfPoint,
+};
 
 /**
- * HighlightPalette.hex. Files store the 1-based index, so order is the
- * contract. The phone paints these at HighlightAppearance.opacity (0.38).
+ * Generated from `spec/tokens.json` (`HighlightPalette.hex`). Files store the
+ * 1-based index, so order is the contract.
  */
-export const HIGHLIGHT_PALETTE = [
-  "F2C94C",
-  "6FCF97",
-  "56CCF2",
-  "F28FB1",
-  "BB6BD9",
-  "F2994A",
-] as const;
+export const HIGHLIGHT_PALETTE = SHARED_HIGHLIGHT_HEX;
 
-export const HIGHLIGHT_OPACITY = 0.38;
+export const HIGHLIGHT_OPACITY = SHARED_HIGHLIGHT_OPACITY;
 
 export type HighlightColor = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -51,20 +54,6 @@ export type Fingerprint = `sha256:${string}`;
 
 export function isFingerprint(value: string): value is Fingerprint {
   return /^sha256:[0-9a-f]{64}$/.test(value);
-}
-
-/** Quote + prefix + suffix are the anchor of record. Page, CFI, and rects are hints. */
-export interface PassageAnchor {
-  quote: string;
-  /** At most 80 characters after reanchor. Empty string when unknown. */
-  prefix: string;
-  /** At most 80 characters after reanchor. Empty string when unknown. */
-  suffix: string;
-  /** 1-based PDF page. Hint. */
-  page?: number;
-  /** Raw EPUB CFI, preserved even when this client does not interpret it. Hint. */
-  cfi?: string;
-  section?: string;
 }
 
 /**
@@ -142,36 +131,6 @@ export interface WordRecord {
 }
 
 export type IdentityMatch = "exact" | "stableID" | "different";
-
-export interface PdfPoint {
-  x: number;
-  y: number;
-}
-
-export interface PdfLocator {
-  format: "pdf";
-  /** 1-based. */
-  page: number;
-  point?: PdfPoint;
-}
-
-export interface EpubLocator {
-  format: "epub";
-  /** Full CFI. The phone does not trim this. */
-  cfi: string;
-  /** 0 through 1, when the reader has one. */
-  progression?: number;
-}
-
-export interface MarkdownLocator {
-  format: "markdown";
-  /** Section anchor, e.g. `mdloc(s=2,a=architecture)`. */
-  anchor: string;
-  /** 0 through 1, when the reader has one. */
-  progression?: number;
-}
-
-export type Locator = PdfLocator | EpubLocator | MarkdownLocator;
 
 export type ReadingLocator = Locator;
 

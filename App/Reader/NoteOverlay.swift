@@ -109,7 +109,7 @@ final class MarginRailView: NSView {
         emptyTitle.isEditable = false
         emptyTitle.isSelectable = false
         emptyTitle.isHidden = true
-        emptyTitle.setAccessibilityIdentifier("margin-rail-empty-title")
+        emptyTitle.setAccessibilityIdentifier(AccessibilityID.marginRailEmptyTitle)
         addSubview(emptyTitle)
 
         emptyDetail.font = .systemFont(ofSize: 11)
@@ -222,7 +222,7 @@ final class MarginNoteCardView: NSView {
         layer?.cornerRadius = 4
         layer?.masksToBounds = true
         identifier = NSUserInterfaceItemIdentifier(annotationID)
-        setAccessibilityIdentifier("margin-note-card-\(annotationID)")
+        setAccessibilityIdentifier(AccessibilityID.marginNoteCard(annotationID))
         setAccessibilityRole(.button)
 
         ruleBar.wantsLayer = true

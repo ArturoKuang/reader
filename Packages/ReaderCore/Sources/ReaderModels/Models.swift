@@ -62,10 +62,9 @@ public struct HighlightColor: RawRepresentable, Hashable, Codable, Sendable, Cas
 }
 
 public enum HighlightPalette {
-    public static let count = 6
-    /// Unnamed swatches. Files store colors as 1...6. The hues match the design draft
-    /// so a highlight is recognizable; the UI labels them only by number.
-    public static let hex = ["F2C94C", "6FCF97", "56CCF2", "F28FB1", "BB6BD9", "F2994A"]
+    public static let count = SharedTokens.Highlight.hex.count
+    /// Unnamed swatches generated from `spec/tokens.json`. Files store colors as 1...6.
+    public static let hex = SharedTokens.Highlight.hex
     public static let names = ["Yellow", "Green", "Blue", "Pink", "Purple", "Orange"]
 
     public static func isValid(_ color: Int) -> Bool {

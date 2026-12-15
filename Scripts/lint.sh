@@ -114,6 +114,159 @@ else
   pass "install-hooks.sh script references"
 fi
 
+# 4c. Codegen freshness (tokens + sync contract)
+if python3 "$ROOT/Scripts/gen-tokens.py" --check >/dev/null 2>&1; then
+  pass "token codegen (spec/tokens.json)"
+else
+  python3 "$ROOT/Scripts/gen-tokens.py" --check >&2 || true
+  fail "generated token files are stale (run: python3 Scripts/gen-tokens.py)"
+fi
+
+if python3 "$ROOT/Scripts/gen-contract.py" --check >/dev/null 2>&1; then
+  pass "contract codegen (make_schemas.py)"
+else
+  python3 "$ROOT/Scripts/gen-contract.py" --check >&2 || true
+  fail "generated contract files are stale (run: python3 Scripts/gen-contract.py)"
+fi
+
+# 4d. Typed AccessibilityID guard (no raw string literals under App/Reader/)
+RAW_A11Y="$(grep -rnE '(setAccessibilityIdentifier|\.accessibilityIdentifier)\("' App/Reader/ --exclude='AccessibilityIDs.swift' --exclude-dir='E2E' || true)"
+if [[ -n "$RAW_A11Y" ]]; then
+  printf '%s\n' "$RAW_A11Y" >&2
+  fail "raw string accessibilityIdentifier found in App/Reader/ (add a case to App/Reader/AccessibilityIDs.swift)"
+else
+  pass "typed AccessibilityID usage"
+fi
+
+# 4e. Ban fixed sleeps in hosted app tests (wait on ReaderSignals or AppTestHarness.waitUntil)
+TEST_SLEEPS="$(python3 - "$ROOT/App/ReaderAppTests" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+pat = re.compile(r"\b(?:Thread\.sleep|usleep|sleep|Task\.sleep)\s*\(")
+hits = []
+for sf in sorted(root.rglob("*.swift")):
+    for lineno, line in enumerate(sf.read_text(encoding="utf-8").splitlines(), 1):
+        code = line.split("//", 1)[0]
+        if pat.search(code):
+            hits.append(f"{sf.relative_to(root.parent.parent)}:{lineno}: {line.strip()}")
+print("\n".join(hits))
+PY
+)"
+if [[ -n "$TEST_SLEEPS" ]]; then
+  printf '%s\n' "$TEST_SLEEPS" >&2
+  fail "fixed sleep found in App/ReaderAppTests/ (use ReaderSignals or AppTestHarness.waitUntil)"
+else
+  pass "no fixed sleeps in App/ReaderAppTests"
+fi
+
+# 4f. Android asset stem uniqueness + agent config/skill mirrors + AGENTS.md/GEMINI.md path freshness
+if python3 - "$ROOT" <<'PY'; then
+import pathlib, re, sys
+
+root = pathlib.Path(sys.argv[1])
+errors = []
+
+# Android flattens extensions when generating resource names; duplicate stems break release builds.
+assets_root = root / "apps" / "mobile" / "assets"
+if assets_root.is_dir():
+    by_stem: dict[str, list[str]] = {}
+    for p in sorted(assets_root.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(assets_root)
+        if rel.parts and rel.parts[0] == "vendor":
+            continue
+        stem = p.stem.lower()
+        by_stem.setdefault(stem, []).append(str(p.relative_to(root)))
+    for stem, files in sorted(by_stem.items()):
+        if len(files) > 1:
+            errors.append(
+                f"duplicate Android asset stem '{stem}': {', '.join(files)} "
+                "(Android resource names drop extensions; use distinct basenames)"
+            )
+
+# Agent entrypoint parity (CLAUDE.md and GEMINI.md delegate to @AGENTS.md)
+for pointer in ("CLAUDE.md", "GEMINI.md"):
+    p = root / pointer
+    if not p.is_file():
+        errors.append(f"missing {pointer} (must delegate to @AGENTS.md)")
+    elif "@AGENTS.md" not in p.read_text(encoding="utf-8").splitlines():
+        errors.append(f"{pointer} must include '@AGENTS.md'")
+
+# Skill directory mirror symmetry (.agents/skills, .claude/skills, .cursor/skills)
+skill_dirs = [root / ".agents/skills", root / ".claude/skills", root / ".cursor/skills"]
+skill_sets = {}
+for sd in skill_dirs:
+    names = set()
+    if sd.is_dir():
+        for entry in sorted(sd.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            if entry.is_symlink() and not entry.exists():
+                errors.append(f"broken skill symlink: {entry.relative_to(root)}")
+                continue
+            names.add(entry.name)
+    skill_sets[str(sd.relative_to(root))] = names
+all_skills = set().union(*skill_sets.values()) if skill_sets else set()
+for rel_dir, names in skill_sets.items():
+    missing = sorted(all_skills - names)
+    if missing:
+        errors.append(f"{rel_dir} missing mirrored skill(s): {', '.join(missing)}")
+
+# Backticked repo-relative paths and source filenames in AGENTS.md and GEMINI.md must exist on disk.
+prefixes = (
+    "App/", "Packages/", "Scripts/", "apps/", "docs/", "spec/", "testdata/",
+    ".github/", ".claude/", ".agents/", ".cursor/", ".githooks/",
+    "project.yml", "README.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".swiftlint.yml",
+)
+source_exts = (".swift", ".ts", ".tsx", ".py", ".sh")
+known_basenames = set()
+for search_dir in ("App", "Packages", "Scripts", "apps/mobile/src", "apps/mobile/scripts", "docs/sync-design"):
+    d = root / search_dir
+    if not d.is_dir():
+        continue
+    for p in d.rglob("*"):
+        if p.is_file() and p.suffix in source_exts:
+            known_basenames.add(p.name)
+
+code_span = re.compile(r"`([^`\n]+)`")
+for doc_name in ("AGENTS.md", "GEMINI.md"):
+    doc = root / doc_name
+    if not doc.is_file():
+        continue
+    in_fence = False
+    for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for match in code_span.finditer(line):
+            token = match.group(1).strip()
+            if not token or " " in token:
+                continue
+            if any(ch in token for ch in "*?<>…$"):
+                continue
+            if token == "Reader.xcodeproj" or token.startswith("build/") or token.startswith(".verify-evidence"):
+                continue
+            if token.startswith(prefixes):
+                candidate = root / token.rstrip("/")
+                if not candidate.exists():
+                    errors.append(f"{doc_name}:{lineno}: referenced path does not exist: `{token}`")
+            elif "/" not in token and token.endswith(source_exts):
+                if token not in known_basenames:
+                    errors.append(f"{doc_name}:{lineno}: referenced source file does not exist in repo: `{token}`")
+
+if errors:
+    for err in errors:
+        print(f"  - {err}", file=sys.stderr)
+    sys.exit(1)
+PY
+  pass "assets, agent entrypoints, skill mirrors, and doc paths"
+else
+  fail "assets / agent entrypoints / doc-path freshness check failed"
+fi
+
 # 5. Mobile ESLint (full mode or when mobile files staged)
 RUN_MOBILE=0
 if [[ "$STAGED_ONLY" -eq 0 ]]; then
