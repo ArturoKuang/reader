@@ -1,6 +1,7 @@
 import Foundation
+import ReaderCore
 
-/// Chip states from `spec/tokens.json` v2. Priority is the only order that matters.
+/// Chip states from `spec/tokens.json` v2 (generated in `SharedTokens.SyncStatus`). Priority is the only order that matters.
 public enum SyncChipState: String, Equatable, Sendable, CaseIterable {
     case error
     case storageFull
@@ -9,25 +10,24 @@ public enum SyncChipState: String, Equatable, Sendable, CaseIterable {
     case syncing
     case synced
 
-    public static let priority: [SyncChipState] = [
-        .error, .storageFull, .conflict, .offline, .syncing, .synced,
-    ]
+    public static let priority: [SyncChipState] = SharedTokens.SyncStatus.priority.compactMap(SyncChipState.init(rawValue:))
 
     public var dotHex: String {
         switch self {
-        case .synced: return "27AE60"
-        case .syncing: return "2F80ED"
-        case .offline: return "8E8E93"
-        case .conflict: return "F2994A"
-        case .error, .storageFull: return "EB5757"
+        case .synced: return SharedTokens.SyncStatus.syncedDotHex
+        case .syncing: return SharedTokens.SyncStatus.syncingDotHex
+        case .offline: return SharedTokens.SyncStatus.offlineDotHex
+        case .conflict: return SharedTokens.SyncStatus.conflictDotHex
+        case .error: return SharedTokens.SyncStatus.errorDotHex
+        case .storageFull: return SharedTokens.SyncStatus.storageFullDotHex
         }
     }
 
     public func label(conflictCount: Int = 0, waitingBookCount: Int = 0, serverName: String = SyncClientConfiguration.defaultServerName) -> String {
         switch self {
-        case .synced: return "Synced"
-        case .syncing: return "Syncing…"
-        case .offline: return "Offline, changes saved"
+        case .synced: return SharedTokens.SyncStatus.syncedLabel
+        case .syncing: return SharedTokens.SyncStatus.syncingLabel
+        case .offline: return SharedTokens.SyncStatus.offlineLabel
         case .conflict:
             let n = max(conflictCount, 1)
             return n == 1 ? "1 version to review" : "\(n) versions to review"
@@ -38,24 +38,24 @@ public enum SyncChipState: String, Equatable, Sendable, CaseIterable {
 
     public var detail: String? {
         switch self {
-        case .storageFull: return "Books paused. Highlights and notes still sync."
+        case .storageFull: return SharedTokens.SyncStatus.storageFullDetail
         default: return nil
         }
     }
 
     public var action: String? {
         switch self {
-        case .error: return "Retry"
-        case .storageFull: return "Check again"
+        case .error: return SharedTokens.SyncStatus.errorAction
+        case .storageFull: return SharedTokens.SyncStatus.storageFullAction
         default: return nil
         }
     }
 
     public var bookBadge: String? {
-        self == .storageFull ? "Waiting for space" : nil
+        self == .storageFull ? SharedTokens.SyncStatus.storageFullBookBadge : nil
     }
 
-    public var animates: Bool { self == .syncing }
+    public var animates: Bool { self == .syncing && SharedTokens.SyncStatus.syncingAnimates }
 
     /// Picks the highest-priority active condition. `error` beats `storageFull` beats `conflict`, etc.
     public static func resolve(

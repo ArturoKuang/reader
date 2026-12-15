@@ -87,11 +87,11 @@ final class ImageLightboxAppTests: XCTestCase {
 
             // Verify accessibility IDs exist on the live lightbox view hierarchy.
             let ids = collectAccessibilityIDs(in: lightbox.view)
-            XCTAssertTrue(ids.contains(AccessibilityID.imageLightbox))
-            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxClose))
-            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxZoomIn))
-            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxZoomOut))
-            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxZoomReset))
+            XCTAssertTrue(ids.contains(AccessibilityID.imageLightbox.rawValue))
+            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxClose.rawValue))
+            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxZoomIn.rawValue))
+            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxZoomOut.rawValue))
+            XCTAssertTrue(ids.contains(AccessibilityID.imageLightboxZoomReset.rawValue))
 
             // Simulate trackpad pinch-out and pinch-in.
             lightbox.applyPinchDelta(0.8)

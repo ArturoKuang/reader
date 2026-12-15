@@ -367,7 +367,7 @@ final class PDFReadAloudInteractionTests: XCTestCase {
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { self.windowController?.selectionBar.isShowing == true }, "SelectionBar must show")
         let content = try XCTUnwrap(window.contentView)
         let bar = try XCTUnwrap(
-            descendants(of: content).first { $0.accessibilityIdentifier() == AccessibilityID.selectionBar },
+            descendants(of: content).first { $0.accessibilityIdentifier() == AccessibilityID.selectionBar.rawValue },
             "SelectionBar view not found"
         )
         let barInWindow = content.convert(bar.frame, to: nil)

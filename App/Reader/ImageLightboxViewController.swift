@@ -414,7 +414,7 @@ final class ImageLightboxViewController: NSViewController {
     private func configurePillButton(
         _ button: NSButton,
         symbol: String,
-        accessibilityID: String,
+        accessibilityID: AccessibilityID,
         label: String,
         toolTip: String,
         action: Selector

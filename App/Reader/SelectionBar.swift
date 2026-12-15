@@ -292,7 +292,7 @@ private final class SelectionChrome: NSView {
             views.append(remove)
         }
         views.append(DividerLine(frame: NSRect(x: 0, y: 0, width: size.divider, height: 24)))
-        let actions: [(String, String, String, String, Selector)] = [
+        let actions: [(String, String, String, AccessibilityID, Selector)] = [
             ("note.text", "Note", AppShortcuts.tooltip("Add Note", for: .addNote), AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
             ("character.book.closed", "Look Up", AppShortcuts.tooltip("Look Up Word", for: .lookUp), AccessibilityID.selectionLookupButton, #selector(SelectionBarController.lookUpClicked(_:))),
             ("text.bubble", "Ask AI", AppShortcuts.tooltip("Ask AI about Selection", for: .askAI), AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),

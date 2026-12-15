@@ -61,7 +61,7 @@ public enum HighlightPaint {
 
 public enum HighlightAppearance {
     public static let blendMode = "multiply"
-    public static let opacity = 0.38
+    public static let opacity = SharedTokens.Highlight.opacity
     /// Dark Aqua uses deeper swatches so a multiply blend stays visible on a black page.
     public static let darkHex = ["E0B400", "3DDC84", "3DB7E8", "E86A9A", "C46BE0", "E8873A"]
 

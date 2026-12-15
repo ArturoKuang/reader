@@ -2,119 +2,119 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 # Working in this repo
 
-Reader is a native macOS app for reading PDF, EPUB, and Markdown, with notes, looked-up words, highlights, marks, Read Aloud, and AI questions. Notes are stored as Markdown next to the book (a `.reader` package) or inside an Obsidian vault. A phone companion app (Expo) and a Mac sync client talk to a sync server on the user's Mac mini. The server lives in another repository.
+Reader is a native macOS app for reading PDF, EPUB, and Markdown, with notes, looked-up words, highlights, marks, Read Aloud (Kokoro + audiobooks), and AI questions. Notes are stored as Markdown next to the book (a `.reader` package) or inside an Obsidian vault. A phone companion app (Expo) and a Mac sync client talk to a sync server on the user's Mac mini (separate repository).
 
-`README.md` describes features and the on-disk formats for people. This file is how to change the code safely. Read both before a large change.
+`README.md` describes features and on-disk formats for people. This file is how to change the code safely and fast. Read both before a large change.
 
-## Map
+## Architecture & Map
+
+```text
+ReaderDocument (NSDocument)
+ └─ ReaderSession (+AI/+Annotations/+Lookup/+Marks/+Persistence/+Tutor)
+     ├─ Storage: Sidecar (.reader) | Fallback | VaultCoordinator ──▶ SyncController ──▶ SyncEngine ──▶ SyncStore (SQLite)
+     └─ ReaderWindowController (+Actions/+Panes/+ReadAloud/+Toolbar/+Vault)
+         └─ PaneHostController ──▶ PDFContainerViewController | WebDocumentContainerViewController
+```
 
 | Path | What it is | How it is checked |
 | --- | --- | --- |
-| `App/Reader/` | AppKit + SwiftUI shell: windows, `PDFView`, `WKWebView`, menus, TTS UI, sync UI, updater UI | `Scripts/check.sh app` (compile), `Scripts/check.sh apptest`, `Scripts/smoke-test.sh` |
-| `Packages/ReaderCore/` | Pure Foundation-only logic split into 6 compiler-enforced acyclic targets (`ReaderModels`, `ReaderFormats`, `ReaderStorage`, `ReaderAI`, `ReaderTTS`, `ReaderUpdater`) re-exported via umbrella `ReaderCore` | `Scripts/check.sh core` (~6 s) |
+| `App/Reader/` | AppKit + SwiftUI shell: windows, `PDFView`, `WKWebView`, menus, TTS/audiobook UI, sync UI, updater UI | `Scripts/check.sh app apptest`, `Scripts/smoke-test.sh` |
+| `Packages/ReaderCore/` | Pure Foundation-only logic in 6 compiler-enforced acyclic targets (`ReaderModels`, `ReaderFormats`, `ReaderStorage`, `ReaderAI`, `ReaderTTS`, `ReaderUpdater`) re-exported via `ReaderCore` | `Scripts/check.sh core` (~6 s) |
 | `Packages/ReaderSync/` | Mac sync client (`ReaderSync`: SQLite outbox, TailDrive `/v1/reader` HTTP client, conflict resolution) + standalone `ReaderSecrets` keychain store | `Scripts/check.sh sync` (~5 s; live test skips) |
 | `Packages/ReaderKokoro/` | Re-exports FluidAudio (Kokoro TTS model). No code of its own | Built by `Scripts/check.sh app` |
-| `Packages/ReaderTestSupport/` | Test-only corpus manifest types, path resolution, SHA-256 hashing, and `BookHashGuard`. Foundation + CryptoKit only | `Scripts/check.sh corpus` |
+| `Packages/ReaderTestSupport/` | Test-only corpus manifest types, path resolution, SHA-256 hashing, `BookHashGuard` | `Scripts/check.sh corpus` |
 | `testdata/corpus/` | Deterministic Tier S test books and `manifest.json` | `Scripts/check.sh corpus` |
 | `apps/mobile/` | Expo / React Native phone app with ESLint-enforced acyclic layers (`contract` → `shared` → `highlight` → `sync` → `reader` → `library`/`notebook` → `search` → `ui`) and `test-support/sync-mock/` outside `src/` | `Scripts/check.sh mobile` |
-| `docs/sync-design/` | Sync spec pointers, schema generator (`tools/make_schemas.py`), fixtures, and validator (`tools/validate.py`) | `Scripts/check.sh spec` |
-| `spec/tokens.json` | Design tokens shared by Mac and phone (highlight palette, sync chip) | Parity tests in `core` and `mobile` |
-| `Scripts/` | `check.sh` (all checks), `lint.sh` (gitleaks, shellcheck, swiftlint, import/layer guards), `smoke-test.sh` (isolated launch), packaging, release signing, installer, live sync test | — |
-| `project.yml` | XcodeGen spec (including offline `mermaid.min.js.gz` unpack phase). `Reader.xcodeproj` is generated from it, gitignored, and never hand-edited | — |
+| `docs/sync-design/` | Sync spec pointers, schema source (`docs/sync-design/tools/make_schemas.py`), fixtures, and validator (`docs/sync-design/tools/validate.py`) | `Scripts/check.sh spec` |
+| `spec/tokens.json` | Single source of truth for Mac + phone design tokens (`Scripts/gen-tokens.py`) | `Scripts/check.sh lint spec` |
+| `Scripts/` | `check.sh` (all checks), `lint.sh` (gitleaks, shellcheck, swiftlint, codegen, boundaries), `gen-tokens.py`, `gen-contract.py`, `smoke-test.sh`, packaging, signing, live sync | — |
+| `project.yml` | XcodeGen spec (including `mermaid.min.js.gz` unpack phase). `Reader.xcodeproj` is generated, gitignored, never hand-edited | — |
 
 ### Where to change what
 
-- **Sidecar files** (`notes.md`, `highlights.md`, `words.md`, `marks.md`, `state.json`): `ReaderStorage/Sidecar.swift`, `MarkdownDocuments.swift`, `Annotations.swift`, `ReaderModels/JSONValue.swift` (`ReaderComment`), `Models.swift`.
-- **Anchoring and re-anchoring**: `ReaderStorage/Reanchor.swift`, `ReaderModels/EPUBCFI.swift`. EPUB reading: `ReaderFormats/EPUB.swift`, `ZipArchive.swift`.
-- **Obsidian vault mode**: `ReaderStorage/Vault.swift`, `VaultNotes.swift`, `VaultAnnotationSync.swift`, `OwnedBlocks.swift`, `VocabularyFile.swift`, `Concepts.swift`, `ReaderAI/Tutor.swift`. App side: `App/Reader/VaultCoordinator.swift` (wired via `VaultSessionBridge`).
-- **Words, lookups, export**: `ReaderStorage/Words.swift`. **Marks and Back/Forward**: `ReaderStorage/Marks.swift`. **Find**: `ReaderModels/FindSelection.swift`.
-- **AI providers, prompts, CLI flags**: `ReaderAI/AI.swift`, `Prompt.swift`, `Tutor.swift`, `AIRouter.swift`, `FastLookupRouter.swift`. The exact `claude`/`codex` argument lists are asserted in `CoreTests.swift`.
-- **Markdown as a document**: `ReaderFormats/MarkdownParser.swift`, `MarkdownModel.swift`, `MarkdownHTMLRenderer.swift`, `MarkdownStyles.swift`, `MarkdownWikiLinkResolver.swift`, `SyntaxHighlighter.swift`, `LaTeXMathRenderer.swift`. App side: `WebDocumentContainerViewController.swift`, `LocalAssetSchemeHandler.swift`, `MarkdownFileWatcher.swift`.
-- **Read Aloud**: `ReaderTTS/TTSModels.swift`, `TTSTextPlanner.swift`, `KokoroTTS.swift`. App `TTSEngine.swift`, `TTSPlayerView.swift`, `TTSBridge.swift`, `KokoroEngineService.swift`, `PDFTTSOverlay.swift`, `WebTTSScript.swift`, `*+TTS.swift`.
-- **Window and document**: `ReaderDocument.swift` (`NSDocument`), `ReaderSession.swift` (one open book's state and actions), `ReaderWindowController.swift`, `PDFContainerViewController.swift`, `PaneHostController.swift` (side-by-side panes), `Views.swift` (SwiftUI sidebar, inspector, welcome). Menus and shortcuts: `AppDelegate.buildMenu()`.
-- **Selection UI**: `SelectionBar.swift`, `NotePopover.swift`, `HighlightContextMenu.swift`, `AnnotationBrowser.swift`.
-- **Sync & Secrets**: `Packages/ReaderSync` (`ReaderSync` + `ReaderSecrets`), `App/Reader/Sync/`, phone `apps/mobile/src/sync/`, contract in `docs/sync-design/spec/`.
-- **Updates and releases**: `ReaderUpdater/Updater.swift`, `App/Reader/Updater/`, `Scripts/package-macos.sh`, `Scripts/sign-manifest.swift`, `Scripts/install-macos-app.sh`, `.github/workflows/release-main.yml`.
+- **Sidecar & merge** (`notes.md`, `highlights.md`, `words.md`, `marks.md`, `state.json`): `Sidecar.swift`, `SidecarMerge.swift`, `MarkdownDocuments.swift`, `Annotations.swift`, `JSONValue.swift` (`ReaderComment`), `Models.swift`.
+- **Anchoring & EPUB**: `Reanchor.swift`, `EPUBCFI.swift`, `EPUB.swift`, `ZipArchive.swift`.
+- **Obsidian vault**: `Vault.swift`, `VaultNotes.swift`, `VaultAnnotationSync.swift`, `OwnedBlocks.swift`, `VocabularyFile.swift`, `Concepts.swift`, `Tutor.swift`. App: `VaultCoordinator.swift`, `VaultBookSettingsForm.swift`.
+- **Words, marks, find**: `Words.swift`, `Marks.swift`, `FindSelection.swift`.
+- **AI providers, prompts, CLI flags**: Core `AI.swift`, `AIRouter.swift`, `FastLookupRouter.swift`, `AIDiagnostics.swift`, `CLICommandRunner.swift`, `Prompt.swift`, `Tutor.swift` (CLI argv asserted in `CoreTests.swift`). App `AskAIView.swift`, `AskAITurnView.swift`, `AISettingsTab.swift`, `LookupCardView.swift`, `ReaderSession+AI.swift`.
+- **Markdown, Mermaid & lightbox**: Core `MarkdownParser.swift`, `MarkdownModel.swift`, `MarkdownHTMLRenderer.swift`, `MarkdownStyles.swift`, `MarkdownWikiLinkResolver.swift`, `SyntaxHighlighter.swift`, `LaTeXMathRenderer.swift`, `ImageLightbox.swift`. App `WebDocumentContainerViewController.swift`, `WebDocumentContainerViewController+Zoom.swift`, `WebMermaidScript.swift`, `BundledAssetSchemeHandler.swift`, `LocalAssetSchemeHandler.swift`, `MarkdownFileWatcher.swift`, `ImageLightboxViewController.swift`.
+- **Read Aloud & audiobooks**: Core `TTSModels.swift`, `TTSTextPlanner.swift`, `TTSPDFChromeFilter.swift`, `TTSFollow.swift`, `TTSStart.swift`, `TTSSynthesisPaging.swift`, `TTSSpeechTextSanitizer.swift`, `KokoroTTS.swift`, `AudiobookSync.swift`, `AudiobookTextAligner.swift`. App `TTSEngine.swift`, `TTSPlayerView.swift`, `TTSBridge.swift`, `KokoroEngineService.swift`, `AudiobookPlayer.swift`, `PDFTTSOverlay.swift`, `WebTTSScript.swift`, `*+TTS.swift`.
+- **Window, chrome & selection UI**: `ReaderDocument.swift`, `ReaderSession.swift`, `ReaderWindowController.swift`, `PDFContainerViewController.swift`, `PaneHostController.swift`, `Shortcuts.swift`, `SidebarView.swift`, `RightPanelView.swift`, `WelcomeView.swift`, `SettingsView.swift`, `SelectionBar.swift`, `NotePopover.swift`, `NoteOverlay.swift`, `HighlightContextMenu.swift`, `AnnotationBrowser.swift`, `WordsBrowserView.swift`. Menus: `AppDelegate.swift`.
+- **Sync & Secrets**: `Packages/ReaderSync` (`Contract.generated.swift`, `WireTypes.swift`, `SyncEngine.swift`, `SyncStore.swift`, `ProjectionGuard.swift`, `ReaderSecrets`), `App/Reader/Sync/`, phone `apps/mobile/src/sync/`.
+- **Mobile (`apps/mobile/src/`)**: `contract/` (generated tokens + schema types, book identity, word IDs), `shared/`, `highlight/`, `sync/` (`engine.ts`, `wire.ts`, `storage.ts`), `markdown/`, `reader/` (`viewerHtml.ts`, `bridge.ts`), `library/`, `notebook/`, `search/`, `ui/` (`BookReader.tsx`, `LibraryScreen.tsx`, `SearchScreen.tsx`, `tokens.ts`).
+- **Updates & releases**: `Updater.swift`, `App/Reader/Updater/`, `Scripts/package-macos.sh`, `Scripts/sign-manifest.swift`, `Scripts/install-macos-app.sh`, `.github/workflows/release-main.yml`.
 
-## Checks
+## Fast Inner Loop & Verification Tiers
 
-One command picks the checks from the files you changed relative to `origin/main`:
+### Fast inner-loop commands
 
 ```bash
-Scripts/check.sh            # auto: pick checks from changed files
-Scripts/check.sh pr         # PR tier: fast checks in parallel + diff-selected GUI checks
-Scripts/check.sh all        # everything (fast checks in parallel + app + apptest)
-Scripts/check.sh core app   # only these
-Scripts/lint.sh             # gitleaks, shellcheck, swiftlint, import & layer boundary checks
-Scripts/smoke-test.sh       # unit tests + Debug build + isolated launch smoke proof
+swift test --parallel --package-path Packages/ReaderCore --filter <Suite/testName> # ~2 s
+swift test --parallel --package-path Packages/ReaderSync --filter <Suite/testName> # ~2 s
+Scripts/apptest.sh -only-testing:ReaderAppTests/<TestClass>                        # targeted hosted app test
+READER_APPTEST_SKIP_BUILD=1 Scripts/apptest.sh -only-testing:ReaderAppTests/<Cls>  # reuse built ReaderTests
+READER_SKIP_RELEASE_CHECK=1 Scripts/check.sh app                                   # Debug-only build while iterating
+npx --prefix apps/mobile tsx --test src/<path>.test.ts                             # single mobile Node test
+npx --prefix apps/mobile jest <pattern> --watchman=false                           # single mobile Jest test
+Scripts/check.sh --plan-pr                                                         # preview exact PR CI plan
 ```
 
-| Check | Runs | Picked by changes under |
-| --- | --- | --- |
-| `core` | `swift test` in `Packages/ReaderCore` (including `PerformanceBudgetTests`, `TokenParityTests`, `FormalPropertyTests`) | `Packages/ReaderCore/`, `spec/`, `docs/sync-design/spec/fixtures/` |
-| `sync` | `swift test` in `Packages/ReaderSync` (including `ReaderSecrets` & `FormalSyncHarnessTests`) | `Packages/ReaderCore/`, `Packages/ReaderSync/`, `docs/sync-design/spec/fixtures/` |
-| `mobile` | `tsc` (app + `tsconfig.scripts.json`), `tsx --test` (including `src/formal/`), `jest`, `eslint` (with layer rules) | `apps/mobile/`, `spec/`, `docs/sync-design/spec/fixtures/` |
-| `spec` | `validate.py` (dynamically generates schemas via `make_schemas.py` and validates fixtures) | `docs/sync-design/` |
-| `corpus` | `swift test` in `Packages/ReaderTestSupport` (verifies Tier S corpus hashes) | `testdata/`, `Packages/ReaderTestSupport/` |
-| `synce2e` | `Scripts/synce2e.sh` (HTTP fake server with `FAKE_VALIDATE=1`, `FakeServerIntegrationTests`, real Swift↔Phone two-client flow) | `Packages/ReaderSync/`, `apps/mobile/src/sync/`, `apps/mobile/scripts/fake-sync-server.ts`, `docs/sync-design/spec/` |
-| `app` | `xcodegen generate` + Debug & Release `xcodebuild` into `build/` + `Scripts/check-release-driver.sh` (verifies zero test-mode/E2E symbols in Release) | `App/`, `project.yml`, `Scripts/check-release-driver.sh`, any Swift package |
-| `apptest` | `Scripts/apptest.sh` (hosted `ReaderAppTests`: corpus integration across storage modes, AI fakes, vault edit/link/unlink, Read Aloud, Markdown live reload, broken books, deep links, termination flush, deallocation checks) | `App/ReaderAppTests/`, `Scripts/apptest.sh`, `App/Reader/`, `project.yml`, `testdata/` |
+### Task → minimum verification tier
 
-It prints one line per check and only the error lines of a failure. Full logs go to `$TMPDIR/reader-check/`. A check whose tools are missing shows `SKIP … not verified`. That is not a pass, so say so in your report.
+| Change area | Minimum verification before claiming done |
+| --- | --- |
+| Pure `ReaderCore` logic | Targeted `swift test` → `Scripts/check.sh --parallel lint core sync` |
+| Sync, Vault, or Updater | Above + `Scripts/check.sh --parallel spec synce2e` (+ `mobile` if wire/contract touched) |
+| Mac UI / AppKit / WebKit | `READER_SKIP_RELEASE_CHECK=1 Scripts/check.sh app` + targeted `apptest` (incl. `DeallocationTests` on lifecycle changes) + interactive `.claude/skills/verify/scripts/reader-verify` (`snapshot` + `sidecar` + `verify-books` + `cleanup`) |
+| Mobile TypeScript / UI | `Scripts/check.sh --parallel lint mobile` (+ `synce2e` if `src/sync/` touched; `Scripts/phone-e2e.sh --dry-run` if flows changed) |
+| Docs / scripts only | `Scripts/check.sh lint` (`Scripts/check.sh --plan-pr` confirms docs-only plan) |
+| Pre-PR final gate | `Scripts/check.sh pr` (runs `lint`, parallel fast checks, diff-selected `app` + `apptest`) |
 
-**CI & Hooks:** every pull request to `main` runs unified, diff-aware `.github/workflows/checks.yml` on `mac-studio`: `Scripts/lint.sh`, parallel fast checks (`core`, `sync`, `mobile`, `spec`, `corpus`, `synce2e`), diff-selected `app` and `apptest`, and a Job Summary table. Persistent runner caches (`Scripts/ci/setup-caches.sh`) live under `~/ci/reader-cache`. Install local pre-commit/pre-push hooks once with `./Scripts/install-hooks.sh` (runs `Scripts/lint.sh`). Releases happen only in `release-main.yml` on `macmini-ci` using an explicit `paths:` allowlist for macOS production sources.
+Full check runner commands: `Scripts/check.sh` (auto vs freshest `origin/main`/`github/main`), `Scripts/check.sh pr`, `Scripts/check.sh all`, `Scripts/check.sh lint`, `Scripts/smoke-test.sh`.
 
-Setup the checks need:
+### Failure triage & artifact locations
 
-- Xcode (Swift 5.9+; the TTS package needs Swift 6.2 and macOS 15) and `brew install xcodegen`.
-- `npm ci --prefix apps/mobile` once, for `mobile` (`postinstall` runs `scripts/sync-vendor.mjs` to populate gitignored `assets/vendor/`).
-- For `spec`: `pip install jsonschema referencing`, or point `READER_SPEC_PYTHON` at a venv's `python` that has them.
+- Check logs: `$READER_CHECK_LOG_DIR` (default `$TMPDIR/reader-check/<check>.log`). Read `check.sh` stdout first—failing test names are excerpted inline.
+- Hosted app test artifacts: `$TMPDIR/reader-check/apptest/`.
+- Interactive verification evidence: `.verify-evidence/<run-id>/` (`run.log`, `app.log`, `signals.jsonl`, `metrics.jsonl`, `*.png`, `sidecar-*/`).
+- A check showing `SKIP … not verified` is **not** a pass—report it explicitly.
 
-**From a sandboxed agent shell** (Claude Code, Codex, and other macOS Seatbelt sandboxes): SwiftPM, `xcodebuild`, and `tsx` cannot run inside the sandbox. SwiftPM fails with `sandbox-exec: sandbox_apply: Operation not permitted` or `You don't have permission to save the file "output-file-map.json"`. `tsx` fails with `listen EPERM`. Those are sandbox failures, not code failures, and `check.sh` reports them as such. Run it with the sandbox off. If `npm ci` fails with `EPERM` on `~/.npm`, add `--cache "$TMPDIR/npm-cache"`.
+### Setup & sandbox notes
 
-A change is done when `Scripts/check.sh` passes, new logic in `ReaderCore` or `ReaderSync` has tests, and a UI change has been seen running.
+- Needs Xcode (Swift 5.9+; Kokoro needs Swift 6.2 + macOS 15), `brew install xcodegen`, `npm ci --prefix apps/mobile` once (`postinstall` populates gitignored `assets/vendor/`), and Python `jsonschema` + `referencing` (or `READER_SPEC_PYTHON`). Install git hooks once via `./Scripts/install-hooks.sh`.
+- **Sandboxed agent shells** (macOS Seatbelt): SwiftPM, `xcodebuild`, and `tsx` fail with `sandbox_apply: Operation not permitted`, `output-file-map.json`, or `listen EPERM`. Those are sandbox failures, not code failures—run outside the sandbox. For `npm ci` `EPERM` on `~/.npm`, pass `--cache "$TMPDIR/npm-cache"`.
+- **Parallel worktrees:** Do not share a writable `READER_BUILD_DIR` (Xcode DerivedData) across concurrent `xcodebuild` processes. If your branch's `origin/main` is stale, pass `READER_DIFF_BASE=<sha>` explicitly.
 
 ## Seeing the app
 
-Debug builds include an in-app E2E driver (`#if READER_E2E`, stripped from Release builds) listening on a `0600` Unix domain socket inside `READER_QA_ROOT` when `READER_TEST_MODE=1`, alongside kebab-case accessibility identifiers in `App/Reader/AccessibilityIDs.swift`. The project verification skill and user-facing feature maps live in `.claude/skills/verify/SKILL.md` and `.claude/skills/verify/features/README.md` (with symlinks in `.agents/skills/verify` and `.cursor/skills/verify`); use `.claude/skills/verify/scripts/reader-verify` to drive the app interactively and `/maintain-verification-skill` to keep the feature maps in sync as the app changes.
+Debug builds include an in-app E2E driver (`#if READER_E2E`, stripped from Release and verified by `Scripts/check-release-driver.sh`) listening on a `0600` Unix socket inside `READER_QA_ROOT` when `READER_TEST_MODE=1`. Follow `.claude/skills/verify/SKILL.md` and `.claude/skills/verify/features/README.md` (mirrored in `.agents/skills/verify` and `.cursor/skills/verify`), driving via `.claude/skills/verify/scripts/reader-verify`.
 
-- `Scripts/check.sh apptest` runs hosted `ReaderAppTests` inside an isolated Debug host app (corpus integration, AI fakes, vault edit/link/unlink, Read Aloud, Markdown live reload, broken books, `reader://` deep links, termination flush, and deallocation checks).
-- `Scripts/smoke-test.sh` runs `ReaderCore` and `ReaderSync` tests, builds Debug `Reader.app`, and drives an isolated launch via `Scripts/lib/isolate.sh` + the Debug E2E socket (proving isolated launch, `reader.page.firstDrawn`, unchanged book SHA-256, and scratch cleanup). Use it to prove the app still starts.
-- Scripted launches source `Scripts/lib/isolate.sh` (`reader_iso_init`, `reader_iso_launch`, `reader_iso_finish`) instead of copying the isolation. To launch by hand, copy it: a unique `PRODUCT_BUNDLE_IDENTIFIER`, `CFFIXED_USER_HOME`, `READER_QA_ROOT`, `READER_QA_SUPPORT`, and `READER_QA_CACHES` pointing into a scratch folder, and `-ApplePersistenceIgnoreState YES`. Without them, the build shares the user's library index, global marks, settings, and saved window state.
-- Set `READER_TEST_MODE=1` (with `READER_QA_ROOT`, `READER_QA_SUPPORT`, and `READER_QA_CACHES` inside the scratch root; the app fails closed otherwise) to run against `AppEnvironment`'s test configuration: in-memory secrets (zero Keychain access), updater disabled, sync off unless `READER_TEST_SYNC_URL` is set, system-voice TTS unless `READER_TEST_KOKORO_MODELS` points at a read-only model folder, no CLI discovery, no welcome window, and no first-run tips. Set `READER_TEST_SIGNALS=<path>` to append readiness signals (`reader.document.opened`, `reader.page.firstDrawn`, `reader.annotations.painted`, `reader.bookText.ready`, `reader.sidecar.saved`, `reader.tts.firstAudio`) as JSON lines.
-- Never use `open -a Reader` or `open 'reader://…'`. LaunchServices can hand them to the user's own running Reader.
-- Proof of a feature is the sidecar file on disk after ⌘S, plus an unchanged `shasum` of the book. A toast or screenshot alone is not proof.
-- In `READER_TEST_MODE=1`, AI requests and CLI providers route through `FakeAITransport` and `FakeCommandRunner` (scriptable via `$READER_TEST_AI_SCRIPT` JSON or in-process in tests) with zero network or `agy`/`claude`/`codex` runs. Outside test mode, API providers use the user's keychain keys and CLI providers run the real `agy`/`claude`/`codex`; both cost money, so do not run live AI without the user's OK.
+- Always isolate scripted launches via `Scripts/lib/isolate.sh` (`reader_iso_init`, `reader_iso_launch`, `reader_iso_finish`) with `READER_TEST_MODE=1` (in-memory secrets, zero Keychain access, updater/live-sync off, fake AI via `FakeAITransport`/`FakeCommandRunner` and `$READER_TEST_AI_SCRIPT`, readiness signals via `READER_TEST_SIGNALS`).
+- Never use `open -a Reader` or `open 'reader://…'` (LaunchServices can route to the user's running Reader). Always run `$RV cleanup` (even after failures) so scratch `.app` bundles don't linger in LaunchServices.
+- Proof of a mutation is the persisted sidecar/vault file on disk after ⌘S (or `reader.sidecar.saved`) plus an unchanged book SHA-256—not a screenshot alone.
 
-## Invariants
+## Single Source of Truth & Invariants
 
-- **Never write to the book file.** Highlights, rotation, bookmarks, and notes live in the sidecar, vault, or `state.json`. Changing the book's bytes changes its fingerprint and makes every entry re-anchor.
-- **The sidecar format is a user-facing contract.** Each entry carries one `<!-- reader {sorted compact JSON} -->` comment; unknown keys round-trip through `extras`; a block without a comment is ignored and reported. If you change a field, update `README.md`, `docs/sync-design/spec/markdown-mapping.md`, and the round-trip tests together.
-- **Vault mode edits only blocks Reader owns** (`<!-- reader:begin id=… -->` … `<!-- reader:end -->`). Hand-written text stays byte for byte. Concept stubs are never overwritten. External edits win when only one side changed; when both changed, both copies are kept.
-- **Highlight colors are numbers 1–6 in a fixed order.** `HighlightPalette` in `ReaderModels/Models.swift`, `spec/tokens.json`, and `apps/mobile/src/ui/tokens.ts` must agree (verified by `TokenParityTests` and `tokens.jest.ts`).
-- **Word ids** are `w_` + `trimmingCharacters(in: .whitespacesAndNewlines).lowercased()`, with no Unicode normalization. Vectors live in `docs/sync-design/spec/fixtures/word-id/normalize.json`.
-- **ReaderCore imports only Foundation** (plus zlib), never AppKit, PDFKit, or SwiftUI, so its tests run without the app. Enforced by `Scripts/lint.sh`.
-- **The app is not sandboxed and must stay that way.** It runs `claude`/`codex` and writes next to books in any folder. The hardened runtime stays on.
-- **CLI runs stay read-only.** `claude` gets `--tools Read,Grep,Glob` and `--permission-mode dontAsk`; `codex exec` gets `--sandbox read-only`. Do not add `--dangerously-skip-permissions`. Vault tutoring is the one exception: it may write only `learner/`, `learning/`, and `reviews/`.
-- **Phone types are hand-written copies** of the Swift models (`apps/mobile/src/contract/`, `apps/mobile/src/sync/wire.ts`). Change Swift and TypeScript in the same change.
-- **The JSON schemas are generated on demand** by `docs/sync-design/tools/make_schemas.py` during `validate.py` and `Scripts/synce2e.sh`. Edit `make_schemas.py`, never commit generated `*.schema.json` files.
+- **Edit sources, never generated outputs:** `spec/tokens.json` (`python3 Scripts/gen-tokens.py`), `docs/sync-design/tools/make_schemas.py` (`python3 Scripts/gen-contract.py`), `project.yml` (`Scripts/ci/ensure-xcodeproj.sh`), and `App/Reader/AccessibilityIDs.swift` (typed `AccessibilityID` enum). `Scripts/lint.sh` and CI fail closed on drift, raw string a11y IDs, layer violations, fixed test sleeps, Android asset basename collisions, and stale doc paths.
+- **Never write to the book file.** All annotations and state live in the sidecar, vault, or `state.json`; mutating book bytes changes its SHA-256 fingerprint.
+- **Sidecar contract & preservation:** Every entry carries one `<!-- reader {sorted compact JSON} -->` comment; unknown keys round-trip through `extras`; unreadable blocks, trailing blank lines, mixed CRLF/LF endings, and EOF bytes must be preserved across saves/merges. Update `README.md` and `docs/sync-design/spec/markdown-mapping.md` if fields change.
+- **Vault owned blocks:** Edit only `<!-- reader:begin id=… -->` … `<!-- reader:end -->`. Handwritten prose stays byte-for-byte intact; concept stubs are never overwritten; concurrent edits preserve both copies.
+- **Word IDs:** `w_` + `trimmingCharacters(in: .whitespacesAndNewlines).lowercased()` with no Unicode normalization. Vectors live in `docs/sync-design/spec/fixtures/word-id/normalize.json`.
+- **AppKit/WebKit lifecycle:** Use `[weak self]` on closures/observers, detach `PDFDocument` before teardown, and wait on `ReaderSignals` / `wait-settled` instead of sleeps so `DeallocationTests` stays green.
+- **Security & CLI boundaries:** App stays unsandboxed with hardened runtime on. CLI runs stay read-only (`claude` uses `--tools Read,Grep,Glob --permission-mode dontAsk`; `codex exec` uses `--sandbox read-only`; never `--dangerously-skip-permissions`). Vault tutoring may write only `learner/`, `learning/`, and `reviews/`.
 
 ## Things that reach outside the repo (ask the user first)
 
-- **Merging to `main` ships to the user's Mac.** `.github/workflows/release-main.yml` runs on pushes to `main` matching its explicit `paths:` allowlist (`App/Reader/**`, `Packages/ReaderCore/Sources/**`, `Packages/ReaderSync/Sources/**`, `Packages/ReaderKokoro/**`, `project.yml`, `Scripts/package-macos.sh`, `Scripts/sign-manifest.swift`, `Scripts/check-release-driver.sh`). It builds, signs, and publishes `main-<N>`, then moves `main-latest`. The installed app checks `main-latest` in the background, stages the update, and swaps it in silently on quit. Work on a branch and open a PR. Do not push to `main` or move release tags.
-- `Scripts/live-taildrive-sync.sh` (`READER_SYNC_LIVE=1`) talks to the real sync test server on the Mac mini (`127.0.0.1:8789/v1/reader`).
-- `Scripts/install-macos-app.sh` quits the running Reader and replaces `~/Applications/Reader.app`.
-- The user's own Reader is often running. Never drive, focus, or kill it (`pkill Reader` is off-limits). Their data is in `~/Library/Application Support/Reader/` and in the login keychain (service `com.reader.Reader`: the combined `reader.secrets` item, plus the older `openai`, `anthropic`, and `taildrive.*` items). Read secrets only through `SecretStore` (`Packages/ReaderSync/Sources/ReaderSecrets/SecretStore.swift`): it reads the keychain once per launch, and every extra direct read is another password prompt for the user after each update.
-- The update-signing public key is pinned in `AppUpdater.swift`, `install-macos-app.sh`, and the workflow. Changing it breaks updates for every installed copy.
+- **Merging to `main` ships to the user's Mac.** `.github/workflows/release-main.yml` builds, signs, and publishes `main-<N>` / `main-latest` whenever `main` changes matching production macOS paths. Work on a branch and open a PR; never push directly to `main` or move release tags.
+- `Scripts/live-taildrive-sync.sh` (`READER_SYNC_LIVE=1`) hits the live Mac mini sync test server (`127.0.0.1:8789/v1/reader`).
+- `Scripts/install-macos-app.sh` quits the user's Reader and replaces `~/Applications/Reader.app`.
+- Never drive, focus, or kill the user's running Reader (`pkill Reader` is off-limits). Read secrets only through `SecretStore` (`Packages/ReaderSync/Sources/ReaderSecrets/SecretStore.swift`)—extra direct Keychain reads trigger repeated password prompts after updates.
+- Never run live AI APIs or real `agy`/`claude`/`codex` CLIs without explicit user approval (costs money).
+- The update-signing public key is pinned in `AppUpdater.swift`, `Scripts/install-macos-app.sh`, and `.github/workflows/release-main.yml`.
 
-## Conventions
+## Conventions & Known Drift
 
-- Commit subjects are one imperative sentence: `Add …`, `Fix …`, `Polish …`. Branches are `feat/…` or similar, merged into `main` through a PR.
-- Swift: 4-space indent, no formatter or linter configured. Match the surrounding file. Put testable logic in `ReaderCore` and test it with XCTest. `MemoryFileSystem` in `Tests/ReaderCoreTests/Support.swift` fakes the disk.
-- Mobile: `*.test.ts` files run under `tsx --test` (Node's runner), `*.jest.ts` under Jest in Node, `*.jest.tsx` under `jest-expo`. Maestro flows in `apps/mobile/.maestro/` need an emulator.
-- Keep `README.md` true when behavior or a file format changes. It is the user's spec for the formats.
-
-## Known drift
-
-- `docs/sync-design/SYNC_SPEC.md` was written for the server project. Its `Packages/SyncServer/` and `spec/gen.sh` are not in this repo, and its `spec/…` paths mean `docs/sync-design/spec/…` here. The client in this repo follows the TailDrive rev 3.2 API (`TailDriveAPI.swift`, `apps/mobile/src/sync/NETWORK.md`).
-- The phone's contract types are still hand-written. No codegen from the schemas exists yet.
+- Commit subjects: one imperative sentence (`Add …`, `Fix …`, `Polish …`). Branches: `feat/…` or `fix/…`, merged via PR.
+- Swift: 4-space indent; `.swiftlint.yml` (`--strict`) runs in `Scripts/lint.sh`. Put testable logic in `ReaderCore` (`MemoryFileSystem` in `Support.swift` fakes disk).
+- Mobile: `*.test.ts` runs under `tsx --test`, `*.jest.ts` under Jest in Node, `*.jest.tsx` under `jest-expo`. Keep `README.md` accurate when formats or behavior change.
+- `docs/sync-design/SYNC_SPEC.md` points to the separate server repo; the client follows TailDrive rev 3.2 (`TailDriveAPI.swift`, `apps/mobile/src/sync/NETWORK.md`).

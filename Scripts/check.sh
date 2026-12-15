@@ -8,6 +8,7 @@
 #   Scripts/check.sh [--parallel] core sync ...
 #
 # Checks:
+#   lint    gitleaks, shellcheck, swiftlint, codegen, boundaries (~3 s)
 #   core    swift test, Packages/ReaderCore                    (~15 s; ~2 s cached)
 #   sync    swift test, Packages/ReaderSync (live test skipped) (~20 s; ~3 s cached)
 #   mobile  typecheck, tests (+formal), and lint in apps/mobile (~10 s)
@@ -27,7 +28,7 @@ LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
 mkdir -p "$LOG_DIR"
 
-FAST_CHECKS="core sync mobile spec corpus synce2e"
+FAST_CHECKS="lint core sync mobile spec corpus synce2e"
 GUI_CHECKS="app apptest"
 
 SELECTED=""
@@ -57,12 +58,20 @@ resolve_diff_base() {
     git -C "$ROOT" merge-base HEAD "$READER_DIFF_BASE" 2>/dev/null || printf '%s\n' "$READER_DIFF_BASE"
     return
   fi
+  local best_ref="" best_ts=-1 ref ts
   for ref in origin/main github/main main; do
     if git -C "$ROOT" rev-parse --verify "$ref" >/dev/null 2>&1; then
-      git -C "$ROOT" merge-base HEAD "$ref" 2>/dev/null || true
-      return
+      ts="$(git -C "$ROOT" log -1 --format=%ct "$ref" 2>/dev/null || echo 0)"
+      if [ "$ts" -gt "$best_ts" ]; then
+        best_ts="$ts"
+        best_ref="$ref"
+      fi
     fi
   done
+  if [ -n "$best_ref" ]; then
+    git -C "$ROOT" merge-base HEAD "$best_ref" 2>/dev/null || true
+    return
+  fi
 }
 
 list_changed_files() {
@@ -85,6 +94,7 @@ auto_select() {
   files="$(list_changed_files "$base")"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    add lint
     case "$f" in
       testdata/*) add corpus apptest ;;
       Packages/ReaderTestSupport/*) add corpus ;;
@@ -99,8 +109,9 @@ auto_select() {
       apps/mobile/*) add mobile ;;
       docs/sync-design/spec/*|docs/sync-design/tools/*) add spec synce2e ;;
       docs/sync-design/*) add spec ;;
+      Scripts/gen-tokens.py|spec/*) add core sync mobile spec ;;
+      Scripts/gen-contract.py) add sync mobile spec ;;
       Scripts/synce2e.sh) add synce2e ;;
-      spec/*) add core mobile ;;
     esac
   done <<EOF
 $files
@@ -144,6 +155,7 @@ EOF
   short_base="$(git -C "$ROOT" rev-parse --short "$base")"
   if [ "$changed_count" -gt 0 ] && [ "$non_doc" -eq 0 ]; then
     DOCS_ONLY=1
+    add lint
     [ "$has_spec_doc" -eq 1 ] && add spec
     echo "pr: docs-only diff ($changed_count files vs $short_base); running lightweight checks:$SELECTED"
     write_pr_plan "$short_base" "$changed_count"
@@ -177,9 +189,12 @@ EOF
 
 write_pr_plan() {
   local short_base="$1" changed_count="$2"
-  local fast_sel="" t run_app=false run_apptest=false
+  local ci_fast_sel="" t run_app=false run_apptest=false
   for t in $FAST_CHECKS; do
-    case " $SELECTED " in *" $t "*) fast_sel="${fast_sel:+$fast_sel }$t" ;; esac
+    case " $SELECTED " in *" $t "*)
+      # checks.yml runs Scripts/lint.sh in its own step before parallel fast checks.
+      [ "$t" = "lint" ] || ci_fast_sel="${ci_fast_sel:+$ci_fast_sel }$t"
+    ;; esac
   done
   case " $SELECTED " in *" app "*) run_app=true ;; esac
   case " $SELECTED " in *" apptest "*) run_apptest=true ;; esac
@@ -194,7 +209,7 @@ PY
 
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     {
-      echo "fast_checks=$fast_sel"
+      echo "fast_checks=$ci_fast_sel"
       echo "run_app=$run_app"
       echo "run_release_guard=$([ "$RUN_RELEASE_GUARD" = 1 ] && echo true || echo false)"
       echo "run_apptest=$run_apptest"
@@ -283,10 +298,15 @@ swift_test_pkg() {
   fi
 }
 
+check_lint() { "$ROOT/Scripts/lint.sh"; }
 check_core() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1337}" swift_test_pkg "$ROOT/Packages/ReaderCore" "ReaderCore"; }
 check_sync() { FORMAL_CASES="${FORMAL_CASES:-200}" FORMAL_SEED="${FORMAL_SEED:-1337}" swift_test_pkg "$ROOT/Packages/ReaderSync" "ReaderSync"; }
 check_corpus() { swift_test_pkg "$ROOT/Packages/ReaderTestSupport" "ReaderTestSupport"; }
-check_spec() { "$SPEC_PY" -I "$ROOT/docs/sync-design/tools/validate.py" "$ROOT/docs/sync-design/spec"; }
+check_spec() {
+  python3 "$ROOT/Scripts/gen-tokens.py" --check && \
+    python3 "$ROOT/Scripts/gen-contract.py" --check && \
+    "$SPEC_PY" -I "$ROOT/docs/sync-design/tools/validate.py" "$ROOT/docs/sync-design/spec"
+}
 check_synce2e() { "$ROOT/Scripts/synce2e.sh"; }
 check_apptest() { READER_CHECK_LOG_DIR="$LOG_DIR" "$ROOT/Scripts/apptest.sh"; }
 
@@ -349,6 +369,7 @@ check_app() {
 
 check_prereqs() {
   case "$1" in
+    lint) command -v python3 >/dev/null || { echo "python3 not found"; return 1; } ;;
     core|sync|corpus) command -v swift >/dev/null || { echo "swift not found"; return 1; } ;;
     mobile)
       command -v npm >/dev/null || { echo "npm not found"; return 1; }
@@ -446,7 +467,7 @@ while [ $# -gt 0 ]; do
       PARALLEL=1
       # shellcheck disable=SC2086
       add $FAST_CHECKS app apptest ;;
-    core|sync|mobile|spec|corpus|synce2e|app|apptest)
+    lint|core|sync|mobile|spec|corpus|synce2e|app|apptest)
       EXPLICIT=1; add "$arg" ;;
     *) echo "unknown check: $arg" >&2; usage >&2; exit 2 ;;
   esac

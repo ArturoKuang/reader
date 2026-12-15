@@ -143,7 +143,7 @@ final class PaneTitleStrip: NSView {
         countLabel.isHidden = !isFindVisible || !active || text.isEmpty
     }
 
-    private func configureButton(_ button: NSButton, symbol: String, label: String, tip: String, id: String, action: Selector) {
+    private func configureButton(_ button: NSButton, symbol: String, label: String, tip: String, id: AccessibilityID, action: Selector) {
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
         button.bezelStyle = .accessoryBarAction

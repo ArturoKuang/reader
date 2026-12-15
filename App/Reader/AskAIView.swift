@@ -211,7 +211,7 @@ struct AskAIView: View {
 
     private func quickActionButton(
         _ title: String,
-        id: String? = nil,
+        id: AccessibilityID? = nil,
         help: String,
         action: @escaping () -> Void
     ) -> some View {
