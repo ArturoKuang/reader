@@ -1,9 +1,11 @@
+import { Icon } from "./Icon";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
   RefreshControl,
-  ScrollView,
+  FlatList,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -195,36 +197,23 @@ export function LibraryScreen({
     [books, formatFilter],
   );
 
-  const emptyCaption = books.every((book) => book.source === "sample")
-    ? "Your books will appear here after the first sync."
-    : null;
+  const samplesOnly = books.length > 0 && books.every((book) => book.source === "sample");
+  const recent = visibleBooks.reduce<LibraryBook | undefined>((latest, b) =>
+    b.cached && b.progress !== 1 && b.lastReadAt > (latest?.lastReadAt ?? 0) ? b : latest, undefined);
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.canvas }]} testID="library-screen">
-      <View style={[styles.header, { borderBottomColor: palette.line }]}>
+      <View style={styles.header}>
         <Text style={[styles.title, { color: palette.ink }]}>Library</Text>
-        <Pressable
-          testID="library-add-book"
-          accessibilityRole="button"
-          accessibilityLabel="Add book"
-          accessibilityHint="Choose a PDF, EPUB, or Markdown file on this phone"
-          accessibilityState={{ busy: adding, disabled: adding }}
-          disabled={adding}
-          onPress={() => void pickBook()}
-          hitSlop={8}
-          style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
-        >
-          {adding ? <ActivityIndicator color={palette.accent} /> : <Text style={[styles.addLabel, { color: palette.accent }]}>+</Text>}
-        </Pressable>
         {onOpenWords ? (
           <Pressable
             testID="library-words"
             accessibilityRole="button"
             accessibilityLabel="All saved words"
             onPress={() => onOpenWords(books)}
-            style={styles.headerAction}
+            style={styles.headerIconBtn}
           >
-            <Text style={[styles.headerActionLabel, { color: palette.ink }]}>Words</Text>
+            <Icon name="words" />
           </Pressable>
         ) : null}
         {onOpenSettings ? (
@@ -235,9 +224,11 @@ export function LibraryScreen({
             onPress={() => onOpenSettings(books)}
             style={styles.headerIconBtn}
           >
-            <Text style={[styles.headerIcon, { color: palette.ink }]}>⚙</Text>
+            <Icon name="settings" />
           </Pressable>
         ) : null}
+      </View>
+      <View style={styles.actionRow}>
         <SyncChrome
           status={status}
           conflicts={sync?.conflicts ?? []}
@@ -274,6 +265,18 @@ export function LibraryScreen({
               : undefined
           }
         />
+        <Pressable
+          testID="library-add-book"
+          accessibilityRole="button"
+          accessibilityLabel="Add book"
+          accessibilityHint="Choose a PDF, EPUB, or Markdown file on this phone"
+          accessibilityState={{ busy: adding, disabled: adding }}
+          disabled={adding}
+          onPress={() => void pickBook()}
+          style={({ pressed }) => [styles.addButton, { backgroundColor: palette.accent }, pressed && styles.pressed]}
+        >
+          {adding ? <ActivityIndicator color={palette.accentInk} /> : <><Icon name="add" color={palette.accentInk} size={20} /><Text style={[styles.addLabel, { color: palette.accentInk }]}>Add book</Text></>}
+        </Pressable>
       </View>
 
       {updater?.shouldShowBanner ? (
@@ -292,6 +295,7 @@ export function LibraryScreen({
           style={styles.searchWrap}
         >
           <View style={[styles.searchField, { backgroundColor: palette.subtle }]}>
+            <Icon name="search" size={19} color={palette.muted} />
             <Text style={[styles.searchPlaceholder, { color: palette.muted }]} numberOfLines={1}>
               Search highlights, notes and words
             </Text>
@@ -300,12 +304,12 @@ export function LibraryScreen({
       ) : null}
 
       {availableFormats.size > 1 ? (
-        <View style={styles.filterStrip}>
+        <View style={[styles.filterStrip, { borderColor: palette.line }]}>
           {(
             [
               { id: "all", label: "All" },
-              { id: "pdf", label: "PDF" },
-              { id: "epub", label: "EPUB" },
+              ...(availableFormats.has("pdf") ? [{ id: "pdf" as const, label: "PDF" }] : []),
+              ...(availableFormats.has("epub") ? [{ id: "epub" as const, label: "EPUB" }] : []),
               ...(availableFormats.has("markdown") ? [{ id: "markdown" as const, label: "Markdown" }] : []),
             ] as const
           ).map((chip) => {
@@ -320,12 +324,11 @@ export function LibraryScreen({
                 style={[
                   styles.filterChip,
                   {
-                    backgroundColor: active ? palette.ink : palette.paper,
-                    borderColor: active ? palette.ink : palette.line,
+                    borderBottomColor: active ? palette.accent : "transparent",
                   },
                 ]}
               >
-                <Text style={[styles.filterLabel, { color: active ? palette.paper : palette.ink }]}>
+                <Text style={[styles.filterLabel, { color: active ? palette.accent : palette.inkSecondary }]}>
                   {chip.label}
                 </Text>
               </Pressable>
@@ -334,48 +337,56 @@ export function LibraryScreen({
         </View>
       ) : null}
 
-      <ScrollView
+      <FlatList
         testID="library-list"
+        key={formatFilter}
+        data={visibleBooks}
+        keyExtractor={(book) => book.id}
+        initialNumToRender={9}
+        windowSize={5}
         contentContainerStyle={[styles.list, { paddingBottom: Math.max(insets.bottom, 16) }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />}
-      >
-        {notice ? (
-          <View style={styles.noticeRow}>
-            <Text
-              testID="library-notice"
-              accessibilityLiveRegion="polite"
-              style={[
-                styles.notice,
-                styles.noticeText,
-                { color: notice.error ? palette.statusError : palette.ink },
-              ]}
-            >
-              {notice.text}
-            </Text>
-            {notice.open ? (
-              <Pressable
-                testID="library-notice-open"
-                accessibilityRole="button"
-                accessibilityLabel={`Open ${notice.open.title}`}
-                onPress={() => {
-                  const book = notice.open;
-                  setNotice(null);
-                  if (book) onOpenBook(book);
-                }}
-                style={styles.retry}
+        ListHeaderComponent={<>
+          {notice ? (
+            <View style={styles.noticeRow}>
+              <Text
+                testID="library-notice"
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.notice,
+                  styles.noticeText,
+                  { color: notice.error ? palette.statusError : palette.ink },
+                ]}
               >
-                <Text style={[styles.retryLabel, { color: palette.accent }]}>Open</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ) : null}
-        {!sync?.isPaired && books.some((book) => book.upload) ? (
-          <Text testID="library-pair-banner" style={[styles.notice, { color: palette.ink }]}>
-            Pair with your Mac to back up this book
-          </Text>
-        ) : null}
-        {emptyCaption ? <Text style={[styles.empty, { color: palette.inkSecondary }]}>{emptyCaption}</Text> : null}
-        {visibleBooks.map((book) => {
+                {notice.text}
+              </Text>
+              {notice.open ? (
+                <Pressable
+                  testID="library-notice-open"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${notice.open.title}`}
+                  onPress={() => {
+                    const book = notice.open;
+                    setNotice(null);
+                    if (book) onOpenBook(book);
+                  }}
+                  style={styles.retry}
+                >
+                  <Text style={[styles.retryLabel, { color: palette.accent }]}>Open</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+          {!sync?.isPaired && books.some((book) => book.upload) ? (
+            <Text testID="library-pair-banner" style={[styles.notice, { color: palette.ink }]}>
+              Pair with your Mac to back up this book
+            </Text>
+          ) : null}
+          {samplesOnly && !recent ? (
+            <Text style={[styles.empty, { color: palette.inkSecondary }]}>Try a sample or add a book from your device.</Text>
+          ) : null}
+        </>}
+        renderItem={({ item: book }) => {
           const downloading = downloadingId === book.id;
           const ratio = book.progress ?? 0;
           const formatTag = book.format === "markdown" ? "MD" : book.format.toUpperCase();
@@ -384,12 +395,18 @@ export function LibraryScreen({
               key={book.id}
               testID={book.testID ?? `library-book-${book.id}`}
               onPress={() => onOpenBook(book)}
-              style={[styles.row, { borderBottomColor: palette.line }]}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.row, { borderBottomColor: palette.line,
+                backgroundColor: pressed ? palette.subtle : palette.canvas }]}
             >
-              <View style={[styles.cover, { backgroundColor: palette.subtle, borderColor: palette.line }]}>
-                <Text style={[styles.coverBadge, { color: palette.inkSecondary }]}>{formatTag}</Text>
+              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                style={[styles.cover, { backgroundColor: coverColor(book.sha256) }]}>
+                <View style={styles.spine} />
+                <Text style={styles.initial}>{Array.from(book.title.trim())[0]}</Text>
+                <Text style={styles.coverBadge}>{formatTag}</Text>
               </View>
               <View style={styles.meta}>
+                {book === recent && <Text style={[styles.resume, { color: palette.accent }]}>Continue reading</Text>}
                 <Text style={[styles.heading, { color: palette.ink }]} numberOfLines={2} ellipsizeMode="tail">
                   {book.title}
                 </Text>
@@ -434,8 +451,8 @@ export function LibraryScreen({
               </View>
             </Pressable>
           );
-        })}
-        {updater ? (
+        }}
+        ListFooterComponent={updater ? (
           <Pressable
             testID="library-updates-footer"
             accessibilityRole="button"
@@ -452,8 +469,8 @@ export function LibraryScreen({
               Reader {updater.currentBuild.version} · Check for updates
             </Text>
           </Pressable>
-        ) : null}
-      </ScrollView>
+        ) : undefined}
+      />
       {updater ? (
         <UpdateSheet
           visible={updatesOpen}
@@ -508,58 +525,38 @@ function addedBook(prepared: PreparedBook, bookId: string, upload: LibraryBook["
   };
 }
 
+function coverColor(sha: string) {
+  const colors = ["#285963", "#5C4168", "#995133", "#25534B", "#3A506E", "#824450"];
+  return colors[(parseInt(sha.slice(0, 2), 16) || 0) % colors.length]!;
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingTop: tokens.space[2],
-    paddingBottom: tokens.space[2],
-    borderBottomWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 10,
   },
-  title: {
-    fontSize: tokens.type.title.size,
-    fontWeight: tokens.type.title.weight,
-    lineHeight: tokens.type.title.lineHeight,
-    flex: 1,
-  },
-  headerAction: {
-    minHeight: tokens.touchTarget,
-    justifyContent: "center",
-    paddingHorizontal: 8,
-  },
-  headerActionLabel: { fontSize: 14, fontWeight: "600" },
+  title: { flex: 1, fontSize: 34, letterSpacing: -1, fontWeight: "700" },
+  actionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center",
+    flexWrap: "wrap", gap: 8, paddingHorizontal: 20, paddingVertical: 12 },
   headerIconBtn: {
     minWidth: tokens.touchTarget,
     minHeight: tokens.touchTarget,
     alignItems: "center",
     justifyContent: "center",
   },
-  headerIcon: { fontSize: 19 },
-  searchWrap: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 14, paddingVertical: 4 },
-  searchField: { minHeight: 38, borderRadius: 10, paddingHorizontal: 12, justifyContent: "center" },
-  searchPlaceholder: { fontSize: 16 },
-  filterStrip: { flexDirection: "row", gap: 6, paddingHorizontal: 14, paddingBottom: 8 },
-  filterChip: {
-    minHeight: 32,
-    paddingHorizontal: 12,
-    borderRadius: tokens.radius.chip,
-    borderWidth: 1,
-    justifyContent: "center",
-  },
-  filterLabel: { fontSize: 12, fontWeight: "600" },
+  searchWrap: { paddingHorizontal: 20, paddingBottom: 6 },
+  searchField: { minHeight: 46, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 10 },
+  searchPlaceholder: { flex: 1, fontSize: 16 },
+  filterStrip: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 20, gap: 14, borderBottomWidth: 1 },
+  filterChip: { minHeight: 46, minWidth: 44, borderBottomWidth: 3, alignItems: "center", justifyContent: "center" },
+  filterLabel: { fontSize: 15, fontWeight: "600" },
   list: { paddingBottom: tokens.space[4] },
-  addButton: {
-    minWidth: tokens.touchTarget,
-    minHeight: tokens.touchTarget,
-    paddingHorizontal: tokens.space[2],
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  addLabel: { fontSize: 28, lineHeight: 32, fontWeight: "400" },
+  addButton: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, paddingHorizontal: 16, gap: 6,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", borderRadius: 12 },
+  addLabel: { fontSize: 15, fontWeight: "600" },
   pressed: { opacity: 0.5 },
   notice: {
     fontSize: tokens.type.caption.size,
@@ -571,36 +568,18 @@ const styles = StyleSheet.create({
   noticeText: { flexShrink: 1, paddingTop: 0 },
   retry: { minHeight: tokens.touchTarget, justifyContent: "center", alignSelf: "flex-start" },
   retryLabel: { fontSize: 13, fontWeight: "600" },
-  empty: {
-    fontSize: tokens.type.caption.size,
-    lineHeight: tokens.type.caption.lineHeight,
-    paddingHorizontal: 14,
-    paddingTop: tokens.space[3],
-  },
-  row: {
-    flexDirection: "row",
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    minHeight: tokens.touchTarget,
-  },
-  cover: {
-    width: 44,
-    height: 60,
-    borderRadius: 4,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  coverBadge: { fontSize: 10, fontWeight: "700", letterSpacing: 0.5 },
+  empty: { fontSize: 14, paddingHorizontal: 20, paddingTop: 18 },
+  row: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 20, paddingVertical: 18,
+    borderBottomWidth: StyleSheet.hairlineWidth },
+  cover: { width: 64, height: 88, borderRadius: 4, alignItems: "center", justifyContent: "center", paddingLeft: 4 },
+  spine: { position: "absolute", left: 4, top: 0, bottom: 0, width: 2, backgroundColor: "rgba(255,255,255,0.25)" },
+  initial: { fontSize: 36, color: "#FFF", fontFamily: Platform.OS === "ios" ? "Georgia" : "serif" },
+  coverBadge: { fontSize: 10, color: "#FFF", fontWeight: "700", letterSpacing: 1 },
   meta: { flex: 1, minWidth: 0 },
-  heading: {
-    fontSize: 15,
-    fontWeight: "600",
-  },
+  resume: { fontSize: 13, fontWeight: "700", marginBottom: 4 },
+  heading: { fontSize: 19, fontWeight: "600", letterSpacing: -0.3 },
   caption: {
-    fontSize: 12,
+    fontSize: 14,
     marginTop: 4,
     fontVariant: ["tabular-nums"],
   },

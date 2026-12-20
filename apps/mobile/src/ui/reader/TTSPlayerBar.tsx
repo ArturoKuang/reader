@@ -1,11 +1,12 @@
+import { Icon } from "../Icon";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { formatDuration } from "../../shared/ttsPlanner";
 import { useTheme } from "../ThemeProvider";
-import { tokens } from "../tokens";
 
 export interface TtsPlayerState {
   visible: boolean;
   playing: boolean;
+  speaking: boolean;
   chunkIndex: number;
   totalChunks: number;
   elapsedSeconds: number;
@@ -34,7 +35,7 @@ export function TTSPlayerBar({
   onClose: () => void;
 }) {
   const { palette } = useTheme();
-  const fraction = state.totalChunks > 0 ? Math.min(1, (state.chunkIndex + 1) / state.totalChunks) : 0;
+  const fraction = state.totalSeconds > 0 ? Math.min(1, state.elapsedSeconds / state.totalSeconds) : 0;
 
   return (
     <View
@@ -45,7 +46,7 @@ export function TTSPlayerBar({
       ]}
     >
       <View style={styles.topRow}>
-        <Text style={[styles.preview, { color: palette.ink }]} numberOfLines={1}>
+        <Text testID={state.error ? "tts-error" : state.speaking ? "tts-speaking" : "tts-preview"} style={[styles.preview, { color: state.error ? palette.statusError : palette.ink }]} numberOfLines={state.error ? undefined : 2}>
           {state.error || state.previewText || "Read Aloud"}
         </Text>
         <Text testID="tts-time" style={[styles.time, { color: palette.inkSecondary }]}>
@@ -58,7 +59,7 @@ export function TTSPlayerBar({
           onPress={onClose}
           style={styles.closeBtn}
         >
-          <Text style={[styles.closeLabel, { color: palette.inkSecondary }]}>✕</Text>
+          <Icon name="close" />
         </Pressable>
       </View>
 
@@ -84,7 +85,8 @@ export function TTSPlayerBar({
           onPress={onSkipBack}
           style={styles.ctrlBtn}
         >
-          <Text style={[styles.ctrlLabel, { color: palette.ink }]}>↺ 15</Text>
+          <Icon name="rewind" size={30} />
+          <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15</Text>
         </Pressable>
 
         <Pressable
@@ -94,7 +96,7 @@ export function TTSPlayerBar({
           onPress={onPlayPause}
           style={[styles.playBtn, { backgroundColor: palette.accent }]}
         >
-          <Text style={[styles.playLabel, { color: palette.accentInk }]}>{state.playing ? "❚❚" : "▶"}</Text>
+          <Icon name={state.playing ? "pause" : "play"} filled color={palette.accentInk} />
         </Pressable>
 
         <Pressable
@@ -104,7 +106,8 @@ export function TTSPlayerBar({
           onPress={onSkipForward}
           style={styles.ctrlBtn}
         >
-          <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15 ↻</Text>
+          <Icon name="forward" size={30} />
+          <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15</Text>
         </Pressable>
 
         <Pressable
@@ -126,38 +129,33 @@ export function TTSPlayerBar({
 
 const styles = StyleSheet.create({
   bar: {
-    marginHorizontal: 12,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 16,
-    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
   topRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  preview: { flex: 1, fontSize: 13, fontWeight: "500" },
+  preview: { flex: 1, fontSize: 15, lineHeight: 20 },
   time: { fontSize: 12, fontVariant: ["tabular-nums"] },
-  closeBtn: { minWidth: 32, minHeight: 32, alignItems: "center", justifyContent: "center" },
-  closeLabel: { fontSize: 15 },
+  closeBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
   track: { height: 3, borderRadius: 2, overflow: "hidden" },
   fill: { height: 3, borderRadius: 2 },
-  controls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  controls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   ctrlBtn: {
-    minWidth: tokens.touchTarget,
-    minHeight: tokens.touchTarget,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
   },
-  speedLabel: { fontSize: 13, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  ctrlLabel: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  followLabel: { fontSize: 12, fontWeight: "600" },
+  speedLabel: { fontSize: 15, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  ctrlLabel: { position: "absolute", fontSize: 11, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  followLabel: { fontSize: 14, fontWeight: "600" },
   playBtn: {
-    width: tokens.touchTarget,
-    height: tokens.touchTarget,
-    borderRadius: 22,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
   },
-  playLabel: { fontSize: 16, fontWeight: "700" },
 });

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -132,7 +133,7 @@ export function NotebookScreen({
     <View style={[styles.screen, { backgroundColor: palette.canvas }]} testID="notebook-screen">
       <View style={[styles.header, { borderBottomColor: palette.line }]}>
         <Pressable testID="notebook-back" onPress={onBack} style={styles.back} accessibilityLabel="Back">
-          <Text style={[styles.backLabel, { color: palette.ink }]}>‹</Text>
+          <Icon name="back" size={26} />
         </Pressable>
         <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>
           {book.title}
@@ -158,9 +159,11 @@ export function NotebookScreen({
               key={entry.id}
               testID={`notebook-tab-${entry.id}`}
               onPress={() => setTab(entry.id)}
-              style={[styles.tab, on ? { backgroundColor: palette.subtle } : null]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              style={[styles.tab, { borderBottomColor: on ? palette.accent : "transparent" }]}
             >
-              <Text style={[styles.tabLabel, { color: on ? palette.ink : palette.inkSecondary }, on ? styles.tabLabelOn : null]}>
+              <Text style={[styles.tabLabel, { color: on ? palette.accent : palette.inkSecondary }, on ? styles.tabLabelOn : null]}>
                 {entry.label} {counts[entry.id]}
               </Text>
             </Pressable>
@@ -366,20 +369,19 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  backLabel: { fontSize: 22 },
-  title: { flex: 1, fontSize: 15, fontWeight: "600" },
+  title: { flex: 1, fontSize: 17, fontWeight: "600" },
   exportBtn: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 8 },
   exportLabel: { fontSize: 14, fontWeight: "600" },
   tabs: { flexDirection: "row", gap: 6, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6 },
-  tab: { flex: 1, minHeight: 36, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  tab: { flex: 1, minHeight: 44, borderBottomWidth: 3, alignItems: "center", justifyContent: "center" },
   tabLabel: { fontSize: 13 },
   tabLabelOn: { fontWeight: "600" },
-  filterBar: { paddingHorizontal: 14, paddingBottom: 10, gap: 8, borderBottomWidth: 1 },
-  searchInput: { minHeight: 40, borderRadius: 10, paddingHorizontal: 12, fontSize: 16 },
-  filterControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  filterBar: { paddingHorizontal: 14, paddingBottom: 10, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  searchInput: { minHeight: 44, borderRadius: 10, paddingHorizontal: 12, fontSize: 16 },
+  filterControls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
   colorDots: { flexDirection: "row", alignItems: "center", gap: 6 },
   allDot: {
     minHeight: 28,
@@ -391,10 +393,10 @@ const styles = StyleSheet.create({
   },
   allDotText: { fontSize: 12, fontWeight: "600" },
   dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2 },
-  sortBtn: { minHeight: 32, justifyContent: "center", paddingHorizontal: 4 },
+  sortBtn: { minHeight: 44, justifyContent: "center", paddingHorizontal: 4 },
   sortLabel: { fontSize: 13, fontWeight: "600" },
-  wordFilterRow: { flexDirection: "row", gap: 6 },
-  wordChip: { minHeight: 32, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, justifyContent: "center" },
+  wordFilterRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  wordChip: { minHeight: 44, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, justifyContent: "center" },
   wordChipLabel: { fontSize: 12, fontWeight: "600" },
   empty: {
     fontSize: tokens.type.caption.size,
@@ -405,7 +407,7 @@ const styles = StyleSheet.create({
   row: {
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 6,
   },
   rowPress: { flexDirection: "row", gap: 10 },
@@ -415,14 +417,14 @@ const styles = StyleSheet.create({
   quote: {
     flex: 1,
     fontFamily: "serif",
-    fontSize: tokens.type.quote.size,
-    lineHeight: tokens.type.quote.lineHeight,
+    fontSize: 17,
+    lineHeight: 25,
   },
   learnedTag: { fontSize: 12, fontWeight: "600" },
   note: { fontSize: 13, marginTop: 2 },
   explanation: { fontSize: 13, lineHeight: 19 },
   caption: { fontSize: 12, marginTop: 2, fontVariant: ["tabular-nums"] },
   wordRowActions: { flexDirection: "row", gap: 16, paddingLeft: 13 },
-  inlineBtn: { minHeight: 34, justifyContent: "center" },
+  inlineBtn: { minHeight: 44, justifyContent: "center" },
   inlineBtnLabel: { fontSize: 13, fontWeight: "600" },
 });

@@ -1,31 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useColorScheme } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { paletteFor, type ResolvedTheme, type ThemeMode, type ThemePalette } from "./tokens";
+import { paletteFor, type ResolvedTheme, type ThemeMode } from "./tokens";
+
+import { ThemeContext, type ThemeContextValue } from "./ThemeContext";
+export { useTheme, type ThemeContextValue } from "./ThemeContext";
 
 const THEME_MODE_KEY = "reader.ui.themeMode";
-
-export interface ThemeContextValue {
-  mode: ThemeMode;
-  resolved: ResolvedTheme;
-  isDark: boolean;
-  palette: ThemePalette;
-  setMode: (mode: ThemeMode) => void;
-}
-
-const defaultTheme: ThemeContextValue = {
-  mode: "light",
-  resolved: "light",
-  isDark: false,
-  palette: paletteFor("light"),
-  setMode: () => undefined,
-};
-
-const ThemeContext = createContext<ThemeContextValue>(defaultTheme);
-
-export function useTheme(): ThemeContextValue {
-  return useContext(ThemeContext);
-}
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();

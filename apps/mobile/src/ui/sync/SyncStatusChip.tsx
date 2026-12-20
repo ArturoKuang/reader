@@ -1,3 +1,4 @@
+import { useTheme } from "../ThemeContext";
 import { useState } from "react";
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,6 +16,7 @@ function statusLabel(status: SyncStatus): string {
 }
 
 export function SyncStatusChip({ status, onPress }: { status: SyncStatus; onPress?: () => void }) {
+  const { palette } = useTheme();
   const tone = chip[status.state];
   return (
     <Pressable
@@ -22,11 +24,11 @@ export function SyncStatusChip({ status, onPress }: { status: SyncStatus; onPres
       accessibilityLabel={`sync ${status.state}`}
       testID="sync-status-chip"
       onPress={onPress}
-      style={styles.chip}
+      style={[styles.chip, { borderColor: palette.line }]}
     >
       <View style={styles.row}>
         <View style={[styles.dot, { backgroundColor: tone.dot }]} />
-        <Text style={styles.chipLabel}>{statusLabel(status)}</Text>
+        <Text style={[styles.chipLabel, { color: palette.ink }]}>{statusLabel(status)}</Text>
       </View>
     </Pressable>
   );
@@ -257,12 +259,12 @@ const styles = StyleSheet.create({
     borderRadius: tokens.radius.chip,
     paddingHorizontal: 8,
     paddingVertical: 3,
-    minHeight: 28,
+    minHeight: 44,
     justifyContent: "center",
   },
   row: { flexDirection: "row", alignItems: "center", gap: 5 },
   dot: { width: 7, height: 7, borderRadius: 7 },
-  chipLabel: { color: tokens.ink, fontSize: 11 },
+  chipLabel: { fontSize: 14, fontWeight: "500" },
   modalRoot: { flex: 1, justifyContent: "flex-end" },
   backdrop: {
     ...StyleSheet.absoluteFill,

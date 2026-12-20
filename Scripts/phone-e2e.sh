@@ -215,6 +215,7 @@ run_maestro_suite_for_target() {
     -e "APP_ID=$app_id" \
     ${metro_args[@]+"${metro_args[@]}"} \
     "$MAESTRO_DIR/highlight-smoke.yaml" \
+    "$MAESTRO_DIR/playback.yaml" \
     "$MAESTRO_DIR/notebook-smoke.yaml" \
     "$MAESTRO_DIR/sync-smoke.yaml" \
     "$MAESTRO_DIR/highlight-colors-reopen.yaml"

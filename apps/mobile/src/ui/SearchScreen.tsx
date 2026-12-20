@@ -37,6 +37,7 @@ interface Section {
 }
 
 function Marked({ text, ranges }: { text: string; ranges: readonly MatchRange[] }) {
+  const { palette } = useTheme();
   const parts: { text: string; on: boolean }[] = [];
   let at = 0;
   for (const [start, end] of ranges) {
@@ -46,7 +47,7 @@ function Marked({ text, ranges }: { text: string; ranges: readonly MatchRange[] 
   }
   if (at < text.length) parts.push({ text: text.slice(at), on: false });
   return (
-    <Text style={styles.match} numberOfLines={2} ellipsizeMode="tail">
+    <Text style={[styles.match, { color: palette.ink }]} numberOfLines={2} ellipsizeMode="tail">
       {parts.map((part, index) => (
         <Text key={index} style={part.on ? styles.matchOn : null}>
           {part.text}
@@ -182,9 +183,9 @@ export function SearchScreen({
                 accessibilityRole="tab"
                 accessibilityState={{ selected: on }}
                 accessibilityLabel={`${entry.label} ${count}`}
-                style={[styles.chip, on ? styles.chipOn : null, count === 0 && !on ? styles.chipEmpty : null]}
+                style={[styles.chip, { borderBottomColor: on ? palette.accent : "transparent" }]}
               >
-                <Text style={[styles.chipLabel, on ? styles.chipLabelOn : null]}>
+                <Text style={[styles.chipLabel, { color: on ? palette.accent : palette.inkSecondary }]}>
                   {entry.label} {count}
                 </Text>
               </Pressable>
@@ -192,20 +193,20 @@ export function SearchScreen({
           })}
         </View>
       ) : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? <Text style={[styles.error, { color: palette.statusError }]}>{error}</Text> : null}
       {downloading ? (
         <View style={styles.downloading} testID="search-downloading">
           <ActivityIndicator size="small" />
-          <Text style={styles.caption}>Downloading {downloading.title}…</Text>
+          <Text style={[styles.caption, { color: palette.muted }]}>Downloading {downloading.title}…</Text>
         </View>
       ) : null}
       {!searching ? (
         recent.length > 0 ? (
           <View testID="search-recent">
-            <Text style={styles.sectionTitle}>Recent</Text>
+            <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]}>Recent</Text>
             {recent.map((item) => (
-              <Pressable key={item} onPress={() => pickRecent(item)} style={styles.recent} accessibilityRole="button">
-                <Text style={styles.recentLabel} numberOfLines={1}>
+              <Pressable key={item} onPress={() => pickRecent(item)} style={[styles.recent, { borderBottomColor: palette.line }]} accessibilityRole="button">
+                <Text style={[styles.recentLabel, { color: palette.ink }]} numberOfLines={1}>
                   {item}
                 </Text>
               </Pressable>
@@ -215,7 +216,7 @@ export function SearchScreen({
       ) : waiting ? (
         slow ? <ActivityIndicator style={styles.spinner} testID="search-spinner" /> : null
       ) : sections.length === 0 ? (
-        <Text style={styles.empty} testID="search-empty">
+        <Text style={[styles.empty, { color: palette.inkSecondary }]} testID="search-empty">
           {counts.all === 0 ? noMatchCopy(query) : `No ${filter === "word" ? "words" : `${filter}s`} match “${query.trim()}”.`}
         </Text>
       ) : (
@@ -228,7 +229,7 @@ export function SearchScreen({
           stickySectionHeadersEnabled={false}
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) }}
           renderSectionHeader={({ section }) => (
-            <Text style={styles.sectionTitle} numberOfLines={1} accessibilityRole="header">
+            <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]} numberOfLines={1} accessibilityRole="header">
               {section.book.title}
             </Text>
           )}
@@ -242,12 +243,12 @@ export function SearchScreen({
                 onPress={() => open(section.book, match)}
                 accessibilityRole="button"
                 accessibilityLabel={entry ? accessibilityText(entry, shown.text, section.book.title) : shown.text}
-                style={styles.row}
+                style={[styles.row, { borderBottomColor: palette.line }]}
               >
                 <View style={[styles.colorBar, { backgroundColor: color }]} />
                 <View style={styles.body}>
                   <Marked text={shown.text} ranges={shown.ranges} />
-                  {entry ? <Text style={styles.caption}>{metaLine(entry)}</Text> : null}
+                  {entry ? <Text style={[styles.caption, { color: palette.muted }]}>{metaLine(entry)}</Text> : null}
                 </View>
               </Pressable>
             );
@@ -272,7 +273,7 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    minHeight: 36,
+    minHeight: 44,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -282,19 +283,9 @@ const styles = StyleSheet.create({
   },
   cancel: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 8 },
   cancelLabel: { color: tokens.accent, fontSize: 16 },
-  chips: { flexDirection: "row", gap: 6, paddingHorizontal: 14, paddingVertical: 10 },
-  chip: {
-    minHeight: 32,
-    paddingHorizontal: 12,
-    borderRadius: tokens.radius.chip,
-    borderWidth: 1,
-    borderColor: tokens.line,
-    justifyContent: "center",
-  },
-  chipOn: { backgroundColor: tokens.ink, borderColor: tokens.ink },
-  chipEmpty: { opacity: 0.45 },
-  chipLabel: { fontSize: 13, color: tokens.ink },
-  chipLabelOn: { color: tokens.paper, fontWeight: "600" },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 12, paddingHorizontal: 16 },
+  chip: { minHeight: 44, minWidth: 44, borderBottomWidth: 3, justifyContent: "center", alignItems: "center" },
+  chipLabel: { fontSize: 14, fontWeight: "600" },
   sectionTitle: {
     color: tokens.muted,
     fontSize: 12,
@@ -314,9 +305,9 @@ const styles = StyleSheet.create({
   },
   colorBar: { width: 4, borderRadius: tokens.radius.highlightBar },
   body: { flex: 1, gap: 4 },
-  match: { fontSize: 15, lineHeight: 21, color: tokens.ink },
+  match: { fontSize: 17, lineHeight: 24, color: tokens.ink },
   matchOn: { fontWeight: "600" },
-  caption: { fontSize: 12, color: "#8E8E93" },
+  caption: { fontSize: 13 },
   recent: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: tokens.line },
   recentLabel: { fontSize: 15, color: tokens.ink },
   empty: {

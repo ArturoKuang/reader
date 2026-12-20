@@ -1,3 +1,6 @@
+import { buildMarkdownViewer } from "./markdownViewerHtml";
+import { PLAYBACK_SCRIPT, PDF_RASTER_SCRIPT } from "./playbackScript";
+
 export const SHARED_VIEWER_SCRIPT = `
 const OPACITY = 0.38;
 function emit(message) {
@@ -292,42 +295,7 @@ const FONT_STACKS = {
 };
 const LINE_HEIGHTS = { tight: 1.38, comfortable: 1.62, loose: 1.88 };
 const MARGINS_PX = { narrow: 14, normal: 22, wide: 34 };
-let activeTtsChunk = -1;
-function stopTtsSpeech() {
-  activeTtsChunk = -1;
-  try {
-    if (typeof window !== "undefined" && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
-  } catch (e) {}
-}
-function speakTtsChunk(message) {
-  stopTtsSpeech();
-  const idx = message.chunkIndex;
-  activeTtsChunk = idx;
-  if (typeof window === "undefined" || !window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") {
-    emit({ type: "tts-event", state: "error", chunkIndex: idx, message: "Read Aloud speech synthesis is unavailable on this device." });
-    return;
-  }
-  try {
-    const utter = new SpeechSynthesisUtterance(String(message.text || ""));
-    utter.rate = typeof message.rate === "number" ? message.rate : 1.0;
-    utter.onstart = () => {
-      if (activeTtsChunk === idx) emit({ type: "tts-event", state: "started", chunkIndex: idx });
-    };
-    utter.onend = () => {
-      if (activeTtsChunk === idx) emit({ type: "tts-event", state: "ended", chunkIndex: idx });
-    };
-    utter.onerror = (ev) => {
-      if (activeTtsChunk === idx) {
-        emit({ type: "tts-event", state: "error", chunkIndex: idx, message: (ev && ev.error) || "Speech error" });
-      }
-    };
-    window.speechSynthesis.speak(utter);
-  } catch (err) {
-    emit({ type: "tts-event", state: "error", chunkIndex: idx, message: String(err && err.message || err) });
-  }
-}
+${PLAYBACK_SCRIPT}
 function clampPacerWpm(wpm) {
   if (typeof wpm !== "number" || !Number.isFinite(wpm)) return 320;
   return Math.min(700, Math.max(150, Math.round(wpm)));
@@ -367,29 +335,32 @@ function splitPacerSentences(text) {
     const trimmed = raw.trim();
     const start = match.index + lead;
     const end = start + trimmed.length;
-    const slice = text.slice(start, end);
-    const wordRegex = /\\S+/g;
-    const rawTokens = [];
-    let wm;
-    while ((wm = wordRegex.exec(slice)) !== null) {
-      rawTokens.push({ start: start + wm.index, end: start + wm.index + wm[0].length, token: wm[0] });
-    }
-    if (!rawTokens.length) continue;
-    const words = rawTokens.map((entry, idx) => {
-      const punctMatch = entry.token.match(/([,.;:!?…—–-]+["')\\]”’]*)$/);
-      const punct = punctMatch ? punctMatch[1] : "";
-      const core = punct ? entry.token.slice(0, entry.token.length - punct.length) : entry.token;
-      const nextStart = idx + 1 < rawTokens.length ? rawTokens[idx + 1].start : end;
-      return {
-        start: entry.start,
-        end: entry.end,
-        word: core || entry.token,
-        trailing: punct + text.slice(entry.end, nextStart),
-      };
+    sentences.push({
+      start, end,
+      get words() {
+        const words = pacerWords(text, start, end);
+        Object.defineProperty(this, "words", { value: words });
+        return words;
+      },
     });
-    sentences.push({ start, end, text: trimmed, words });
   }
   return sentences;
+}
+function pacerWords(text, start, end) {
+  const slice = text.slice(start, end);
+  const words = [];
+  const wordRegex = /\\S+/g;
+  let match;
+  while ((match = wordRegex.exec(slice)) !== null) {
+    const token = match[0];
+    const punct = token.match(/([,.;:!?…—–-]+["')\\]”’]*)$/)?.[1] || "";
+    const wordStart = start + match.index;
+    const previous = words[words.length - 1];
+    if (previous) previous.trailing += text.slice(previous.end, wordStart);
+    words.push({ start: wordStart, end: wordStart + token.length,
+      word: token.slice(0, token.length - punct.length) || token, trailing: punct });
+  }
+  return words;
 }
 function updateSpotlightVeils(doc, enabled, rects) {
   if (!doc || !doc.body) return;
@@ -415,9 +386,9 @@ function updateSpotlightVeils(doc, enabled, rects) {
     host.id = "reader-pacer-spotlight";
     host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147482998;";
     const topEl = doc.createElement("div");
-    topEl.style.cssText = "position:fixed;left:0;right:0;top:0;background:rgba(15,18,30,0.34);pointer-events:none;transition:height 0.12s ease,top 0.12s ease;";
+    topEl.style.cssText = "position:fixed;left:0;right:0;top:0;background:rgba(15,18,30,0.34);pointer-events:none;";
     const botEl = doc.createElement("div");
-    botEl.style.cssText = "position:fixed;left:0;right:0;background:rgba(15,18,30,0.34);pointer-events:none;transition:height 0.12s ease,top 0.12s ease;";
+    botEl.style.cssText = "position:fixed;left:0;right:0;background:rgba(15,18,30,0.34);pointer-events:none;";
     host.append(topEl, botEl);
     doc.body.append(host);
   }
@@ -450,9 +421,6 @@ export function pdfViewerHtml(): string {
   .find-mark.active { background: rgba(29, 99, 216, 0.42); outline: 2px solid #1D63D8; }
   body.pdf-single .page { display: none; }
   body.pdf-single .page.pdf-active-page { display: block; }
-  .pacerLayer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
-  .pacerSentence { position: absolute; border-radius: 3px; background: rgba(67, 83, 255, 0.10); pointer-events: none; }
-  .pacerWord { position: absolute; border-radius: 3px; background: rgba(67, 83, 255, 0.28); pointer-events: none; }
 </style>
 </head>
 <body>
@@ -474,6 +442,7 @@ if (typeof Promise.try !== "function") {
 <script type="module">
 import * as pdfjs from "./pdfjs/pdf.min.mjs";
 ${SHARED_VIEWER_SCRIPT}
+${PDF_RASTER_SCRIPT}
 const pages = [];
 const highlights = new Map();
 let workerObjectUrl = null;
@@ -481,6 +450,7 @@ let lastEmittedPdfPage = null;
 let pdfScrollRaf = 0;
 let pdfListenersBound = false;
 const pdfPacer = {
+  finished: false,
   active: false,
   playing: false,
   wpm: 320,
@@ -494,13 +464,6 @@ const pdfPacer = {
   sentenceIndex: 0,
   wordIndex: 0,
 };
-function clearPdfPacerPaint() {
-  for (const page of pages) {
-    const layer = page.element.querySelector(".pacerLayer");
-    if (layer) layer.replaceChildren();
-  }
-  updateSpotlightVeils(document, false, null);
-}
 function emitPdfPacerState() {
   const eff = pacerEffectiveWpm(pdfPacer.wpm, pdfPacer.elapsedSec, pdfPacer.rampEnabled, pdfPacer.rampTargetWpm);
   emit({
@@ -518,59 +481,20 @@ function emitPdfPacerState() {
 function buildPdfPacerSentences() {
   const list = [];
   for (const page of pages) {
-    const pageSentences = splitPacerSentences(page.text);
+    const pageSentences = splitPacerSentences(page.playbackText);
     for (const s of pageSentences) {
-      list.push(Object.assign({ page }, s));
+      s.page = page;
+      list.push(s);
     }
   }
   return list;
 }
-function paintPdfPacer(scrollIntoView) {
-  clearPdfPacerPaint();
-  if (!pdfPacer.active || !pdfPacer.sentences.length) return;
+function paintPdfPacer() {
   const item = pdfPacer.sentences[pdfPacer.sentenceIndex];
-  if (!item) return;
+  if (!pdfPacer.active || !item) return;
   const page = item.page;
-  const layer = page.element.querySelector(".pacerLayer");
-  if (!layer) return;
-  const box = page.element.getBoundingClientRect();
-  const sentRange = rangeFromIndexes(page.textLayer, item.start, item.end);
-  const sentClientRects = sentRange ? Array.from(sentRange.getClientRects()).filter((r) => r.width > 0 && r.height > 0) : [];
-  for (const rect of sentClientRects) {
-    const el = document.createElement("div");
-    el.className = "pacerSentence";
-    el.style.left = (rect.left - box.left) + "px";
-    el.style.top = (rect.top - box.top) + "px";
-    el.style.width = rect.width + "px";
-    el.style.height = rect.height + "px";
-    layer.append(el);
-  }
-  const word = item.words[pdfPacer.wordIndex];
-  let anchorRect = sentClientRects[0] || null;
-  if (word) {
-    const wordRange = rangeFromIndexes(page.textLayer, word.start, word.end);
-    const wordRects = wordRange ? Array.from(wordRange.getClientRects()).filter((r) => r.width > 0 && r.height > 0) : [];
-    if (wordRects[0]) anchorRect = wordRects[0];
-    for (const rect of wordRects) {
-      const el = document.createElement("div");
-      el.className = "pacerWord";
-      el.style.left = (rect.left - box.left) + "px";
-      el.style.top = (rect.top - box.top) + "px";
-      el.style.width = rect.width + "px";
-      el.style.height = rect.height + "px";
-      layer.append(el);
-    }
-  }
-  if (scrollIntoView && anchorRect) {
-    const viewH = window.innerHeight || 600;
-    const targetTop = viewH * 0.24;
-    const targetBottom = viewH * 0.62;
-    if (anchorRect.top < targetTop || anchorRect.bottom > targetBottom) {
-      const delta = anchorRect.top - viewH * 0.34;
-      window.scrollBy({ top: delta, behavior: "smooth" });
-    }
-  }
-  updateSpotlightVeils(document, pdfPacer.spotlight, sentClientRects);
+  focusPdfPassage(page);
+  paintPassage(page.textLayer, item, item.words[pdfPacer.wordIndex], pdfPacer.spotlight, page.element, revealPassage);
 }
 function schedulePdfPacerTick() {
   if (pdfPacer.timer) {
@@ -599,13 +523,14 @@ function schedulePdfPacerTick() {
     if (!pdfPacer.active || !pdfPacer.playing) return;
     if (pdfPacer.wordIndex + 1 < item.words.length) {
       pdfPacer.wordIndex += 1;
-      paintPdfPacer(false);
+      paintPdfPacer();
     } else if (pdfPacer.sentenceIndex + 1 < pdfPacer.sentences.length) {
       pdfPacer.sentenceIndex += 1;
       pdfPacer.wordIndex = 0;
-      paintPdfPacer(true);
+      paintPdfPacer();
       emitPdfPacerState();
     } else {
+      pdfPacer.finished = true;
       pdfPacer.playing = false;
       emitPdfPacerState();
       return;
@@ -632,7 +557,7 @@ function startPdfPacer(config) {
   pdfPacer.wordIndex = 0;
   pdfPacer.active = true;
   pdfPacer.playing = true;
-  paintPdfPacer(true);
+  paintPdfPacer();
   emitPdfPacerState();
   schedulePdfPacerTick();
 }
@@ -645,15 +570,21 @@ function pausePdfPacer() {
 }
 function resumePdfPacer() {
   if (!pdfPacer.active) return;
-  if (pdfPacer.sentenceIndex >= pdfPacer.sentences.length) pdfPacer.sentenceIndex = 0;
+  if (pdfPacer.finished) {
+    pdfPacer.finished = false;
+    pdfPacer.sentenceIndex = 0;
+    pdfPacer.wordIndex = 0;
+    pdfPacer.elapsedSec = 0;
+  }
   pdfPacer.playing = true;
   pdfPacer.lastTickMs = perfNow();
-  paintPdfPacer(true);
+  paintPdfPacer();
   emitPdfPacerState();
   schedulePdfPacerTick();
 }
 function stopPdfPacer(shouldEmit) {
   if (pdfPacer.timer) { clearTimeout(pdfPacer.timer); pdfPacer.timer = 0; }
+  pdfPacer.finished = false;
   pdfPacer.active = false;
   pdfPacer.playing = false;
   pdfPacer.sentences = [];
@@ -661,15 +592,16 @@ function stopPdfPacer(shouldEmit) {
   pdfPacer.wordIndex = 0;
   pdfPacer.elapsedSec = 0;
   pdfPacer.lastTickMs = 0;
-  clearPdfPacerPaint();
+  clearPassage();
   if (shouldEmit !== false) emitPdfPacerState();
 }
 function stepPdfPacer(delta) {
   if (!pdfPacer.active || !pdfPacer.sentences.length) return;
   if (pdfPacer.timer) { clearTimeout(pdfPacer.timer); pdfPacer.timer = 0; }
+  pdfPacer.finished = false;
   pdfPacer.sentenceIndex = Math.min(pdfPacer.sentences.length - 1, Math.max(0, pdfPacer.sentenceIndex + delta));
   pdfPacer.wordIndex = 0;
-  paintPdfPacer(true);
+  paintPdfPacer();
   emitPdfPacerState();
   if (pdfPacer.playing) schedulePdfPacerTick();
 }
@@ -684,7 +616,7 @@ function configurePdfPacer(config) {
     pdfPacer.lastTickMs = pdfPacer.playing ? perfNow() : 0;
   }
   if (pdfPacer.active) {
-    paintPdfPacer(false);
+    paintPdfPacer();
     emitPdfPacerState();
     if (pdfPacer.playing) schedulePdfPacerTick();
   }
@@ -807,9 +739,18 @@ function selectionFrom(range) {
 }
 
 function currentPdfPage() {
+  if (document.body.classList.contains("pdf-single")) return pdfCurrentPage;
   let best = 1;
   let bestVisible = 0;
-  for (const page of pages) {
+  let low = 0, high = pages.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (pages[mid].element.getBoundingClientRect().bottom <= 0) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low; i < pages.length; i++) {
+    const page = pages[i];
+    if (page.element.getBoundingClientRect().top >= window.innerHeight) break;
     const rect = page.element.getBoundingClientRect();
     const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
     if (visible > bestVisible) {
@@ -830,11 +771,18 @@ function onPdfScroll() {
   pdfScrollRaf = requestAnimationFrame(() => {
     pdfScrollRaf = 0;
     emitPdfLocation(false);
-    if (pdfPacer.active && pdfPacer.spotlight) paintPdfPacer(false);
+    if (pdfPacer.active && pdfPacer.spotlight && passage) {
+      updateSpotlightVeils(document, true, passage.range.getClientRects());
+    }
   });
 }
+function focusPdfPassage(page) {
+  if (passage?.root === page.textLayer || lastEmittedPdfPage === page.pageNumber) return;
+  showPdfSinglePage(page.pageNumber);
+  gotoPdf(page.pageNumber);
+}
 function gotoPdf(page) {
-  const target = pages.find((item) => item.pageNumber === page);
+  const target = pages[page - 1];
   if (target) target.element.scrollIntoView();
   emitPdfLocation(true);
 }
@@ -912,6 +860,7 @@ async function openPdf(base64, workerSource, startPage) {
       emit({ type: "toc", items: tocItems });
     }
   } catch (e) {}
+  const observe = observePdfPages();
   let firstRenderReported = false;
   for (let number = 1; number <= pdf.numPages; number += 1) {
     const pdfPage = await pdf.getPage(number);
@@ -923,9 +872,7 @@ async function openPdf(base64, workerSource, startPage) {
     element.style.height = viewport.height + "px";
     element.style.setProperty("--scale-factor", String(viewport.scale));
     const canvas = document.createElement("canvas");
-    const pixelRatio = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(viewport.width * pixelRatio);
-    canvas.height = Math.floor(viewport.height * pixelRatio);
+    canvas.width = canvas.height = 0;
     canvas.style.width = viewport.width + "px";
     canvas.style.height = viewport.height + "px";
     element.append(canvas);
@@ -935,18 +882,19 @@ async function openPdf(base64, workerSource, startPage) {
     const marks = document.createElement("div");
     marks.className = "marks";
     element.append(marks);
-    const pacerLayer = document.createElement("div");
-    pacerLayer.className = "pacerLayer";
-    element.append(pacerLayer);
     host.append(element);
-    const renderContext = { canvasContext: canvas.getContext("2d"), viewport, canvas };
-    if (pixelRatio !== 1) renderContext.transform = [pixelRatio, 0, 0, pixelRatio, 0, 0];
-    await pdfPage.render(renderContext).promise;
+    if (number === 1) element.classList.add("pdf-active-page");
+    await observe(element, canvas, pdfPage, viewport, number === 1);
     const content = await pdfPage.getTextContent();
     await new pdfjs.TextLayer({ textContentSource: content, container: textLayer, viewport }).render();
     const text = plainText(textLayer);
-    pages.push({ pageNumber: number, element, textLayer, viewport, text });
-    slices.push({ page: number, section: "Page " + number, text });
+    // PDF.js represents line breaks as BR elements. Anchor text deliberately omits
+    // those. Speech and pacing need spaces there to avoid joining adjacent words.
+    const playbackText = pdfPlaybackText(textLayer);
+    pages.push({ pageNumber: number, element, textLayer, viewport, text, playbackText });
+    slices.push({ page: number, section: "Page " + number, text,
+      ...(playbackText !== text ? { playbackText } : {}) });
+
     if (!firstRenderReported) {
       firstRenderReported = true;
       emit({
@@ -1037,9 +985,11 @@ function runPdfFind(query) {
   else emit({ type: "find-result", query: needle, total: 0, active: 0 });
 }
 function showPdfSinglePage(pageNum) {
-  pdfCurrentPage = Math.max(1, Math.min(pages.length || 1, pageNum || 1));
-  if (!document.body.classList.contains("pdf-single")) return;
-  pages.forEach((p) => p.element.classList.toggle("pdf-active-page", p.pageNumber === pdfCurrentPage));
+  const next = Math.max(1, Math.min(pages.length || 1, pageNum || 1));
+  if (pdfCurrentPage === next) return;
+  pages[pdfCurrentPage - 1]?.element.classList.remove("pdf-active-page");
+  pdfCurrentPage = next;
+  pages[next - 1]?.element.classList.add("pdf-active-page");
 }
 function applyPdfAppearance(app) {
   pdfAppearance = app;
@@ -1082,14 +1032,14 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "find") runPdfFind(message.query);
     else if (message.type === "find-step") focusPdfFind(pdfFindIndex + (message.direction === "prev" ? -1 : 1));
     else if (message.type === "find-clear") clearPdfFind();
-    else if (message.type === "tts-speak") {
-      if (message.followAlong && message.page) {
-        showPdfSinglePage(message.page);
-        gotoPdf(message.page);
+    else if (message.type === "tts-follow") {
+      const page = pages[message.page - 1];
+      if (page) {
+        focusPdfPassage(page);
+        paintPassage(page.textLayer, message, null, false, page.element, revealPassage);
       }
-      speakTtsChunk(message);
     }
-    else if (message.type === "tts-stop") stopTtsSpeech();
+    else if (message.type === "tts-stop") clearPassage();
     else if (message.type === "pacer-start") startPdfPacer(message);
     else if (message.type === "pacer-pause") pausePdfPacer();
     else if (message.type === "pacer-resume") resumePdfPacer();
@@ -1203,6 +1153,7 @@ async function stepEpubFind(nextIndex) {
 let liveEpubDoc = null;
 let liveEpubIndex = 0;
 const epubPacer = {
+  finished: false,
   active: false,
   playing: false,
   wpm: 320,
@@ -1218,13 +1169,6 @@ const epubPacer = {
   doc: null,
   sectionIndex: 0,
 };
-function clearEpubPacerPaint(doc) {
-  const target = doc || epubPacer.doc || liveEpubDoc;
-  if (!target) return;
-  const layer = target.getElementById("reader-epub-pacer-layer");
-  if (layer) layer.remove();
-  updateSpotlightVeils(target, false, null);
-}
 function emitEpubPacerState() {
   const eff = pacerEffectiveWpm(epubPacer.wpm, epubPacer.elapsedSec, epubPacer.rampEnabled, epubPacer.rampTargetWpm);
   emit({
@@ -1239,49 +1183,30 @@ function emitEpubPacerState() {
     sentenceCount: epubPacer.sentences.length,
   });
 }
-function paintEpubPacer(ensureVisible) {
-  const doc = epubPacer.doc || liveEpubDoc;
-  if (!doc || !doc.body) return;
-  clearEpubPacerPaint(doc);
-  if (!epubPacer.active || !epubPacer.sentences.length) return;
-  const item = epubPacer.sentences[epubPacer.sentenceIndex];
-  if (!item) return;
-  const sentRange = rangeFromIndexes(doc.body, item.start, item.end);
-  if (ensureVisible && sentRange && typeof view.goTo === "function") {
-    try {
-      const firstRect = sentRange.getClientRects()[0];
-      const win = doc.defaultView || window;
-      if (firstRect && (firstRect.left < 0 || firstRect.right > win.innerWidth || firstRect.top < 0 || firstRect.bottom > win.innerHeight)) {
-        const cfi = view.getCFI(epubPacer.sectionIndex, sentRange);
-        if (cfi) view.goTo(cfi).catch(() => {});
-      }
-    } catch (e) { /* keep painting even if goTo is unavailable */ }
-  }
-  const layer = doc.createElement("div");
-  layer.id = "reader-epub-pacer-layer";
-  layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147482999;";
-  const sentRects = sentRange ? Array.from(sentRange.getClientRects()).filter((r) => r.width > 0 && r.height > 0) : [];
-  for (const r of sentRects) {
-    const box = doc.createElement("div");
-    box.style.cssText = "position:fixed;border-radius:3px;pointer-events:none;background:rgba(67,83,255,0.10);left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px;";
-    layer.append(box);
-  }
-  const word = item.words[epubPacer.wordIndex];
-  if (word) {
-    const wordRange = rangeFromIndexes(doc.body, word.start, word.end);
-    const wordRects = wordRange ? Array.from(wordRange.getClientRects()).filter((r) => r.width > 0 && r.height > 0) : [];
-    for (const r of wordRects) {
-      const box = doc.createElement("div");
-      box.style.cssText = "position:fixed;border-radius:3px;pointer-events:none;background:rgba(67,83,255,0.28);left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px;";
-      layer.append(box);
+function revealEpub(rect, range, frame) {
+  if (!rect) return;
+  // Foliate can lay out an entire chapter in an iframe wider than the screen.
+  const x = frame?.left || 0;
+  const y = frame?.top || 0;
+  if (x + rect.left < 0 || x + rect.left >= window.innerWidth ||
+      y + rect.top < 0 || y + rect.bottom > window.innerHeight) {
+    if (view.renderer?.scrollToAnchor) {
+      view.renderer.scrollToAnchor(range, false).catch(() => {});
+    } else {
+      const cfi = view.getCFI(liveEpubIndex, range);
+      if (cfi) view.goTo(cfi).catch(() => {});
     }
   }
-  doc.body.append(layer);
-  updateSpotlightVeils(doc, epubPacer.spotlight, sentRects);
+}
+function paintEpubPacer() {
+  const item = epubPacer.sentences[epubPacer.sentenceIndex];
+  if (!epubPacer.active || !item || !epubPacer.doc) return;
+  paintPassage(epubPacer.doc.body, item, item.words[epubPacer.wordIndex], epubPacer.spotlight, null, revealEpub);
 }
 function loadEpubPacerDoc(doc, index) {
   if (!doc || !doc.body) return false;
-  clearEpubPacerPaint(epubPacer.doc);
+  clearPassage();
+  epubPacer.finished = false;
   epubPacer.doc = doc;
   epubPacer.sectionIndex = index;
   const text = plainText(doc.body);
@@ -1314,20 +1239,25 @@ function scheduleEpubPacerTick() {
     if (!epubPacer.active || !epubPacer.playing) return;
     if (epubPacer.wordIndex + 1 < item.words.length) {
       epubPacer.wordIndex += 1;
-      paintEpubPacer(false);
+      paintEpubPacer();
     } else if (epubPacer.sentenceIndex + 1 < epubPacer.sentences.length) {
       epubPacer.sentenceIndex += 1;
       epubPacer.wordIndex = 0;
-      paintEpubPacer(true);
+      paintEpubPacer();
       emitEpubPacerState();
-    } else if (typeof view.next === "function") {
-      epubPacer.playing = false;
-      emitEpubPacerState();
-      view.next().catch(() => {});
-      return;
     } else {
-      epubPacer.playing = false;
-      emitEpubPacerState();
+      const next = sections.find((s) => s.index > epubPacer.sectionIndex && s.text.trim());
+      if (next) {
+        // The load handler owns the next timer. A pause or stop while loading
+        // must not be undone when the new section arrives.
+        const previous = epubPacer.doc;
+        view.goTo(next.index).catch(() => {}).then(() => {
+          if (epubPacer.doc === previous && epubPacer.playing && !epubPacer.timer) pauseEpubPacer();
+        });
+      } else {
+        epubPacer.finished = true;
+        pauseEpubPacer();
+      }
       return;
     }
     scheduleEpubPacerTick();
@@ -1347,7 +1277,7 @@ function startEpubPacer(config) {
   }
   epubPacer.active = true;
   epubPacer.playing = true;
-  paintEpubPacer(true);
+  paintEpubPacer();
   emitEpubPacerState();
   scheduleEpubPacerTick();
 }
@@ -1360,15 +1290,16 @@ function pauseEpubPacer() {
 }
 function resumeEpubPacer() {
   if (!epubPacer.active) return;
-  if (!epubPacer.sentences.length && !loadEpubPacerDoc(liveEpubDoc, liveEpubIndex)) return;
+  if ((epubPacer.finished || !epubPacer.sentences.length) && !loadEpubPacerDoc(liveEpubDoc, liveEpubIndex)) return;
   epubPacer.playing = true;
   epubPacer.lastTickMs = perfNow();
-  paintEpubPacer(true);
+  paintEpubPacer();
   emitEpubPacerState();
   scheduleEpubPacerTick();
 }
 function stopEpubPacer(shouldEmit) {
   if (epubPacer.timer) { clearTimeout(epubPacer.timer); epubPacer.timer = 0; }
+  epubPacer.finished = false;
   epubPacer.active = false;
   epubPacer.playing = false;
   epubPacer.sentences = [];
@@ -1376,16 +1307,17 @@ function stopEpubPacer(shouldEmit) {
   epubPacer.wordIndex = 0;
   epubPacer.elapsedSec = 0;
   epubPacer.lastTickMs = 0;
-  clearEpubPacerPaint();
+  clearPassage();
   epubPacer.doc = null;
   if (shouldEmit !== false) emitEpubPacerState();
 }
 function stepEpubPacer(delta) {
   if (!epubPacer.active || !epubPacer.sentences.length) return;
   if (epubPacer.timer) { clearTimeout(epubPacer.timer); epubPacer.timer = 0; }
+  epubPacer.finished = false;
   epubPacer.sentenceIndex = Math.min(epubPacer.sentences.length - 1, Math.max(0, epubPacer.sentenceIndex + delta));
   epubPacer.wordIndex = 0;
-  paintEpubPacer(true);
+  paintEpubPacer();
   emitEpubPacerState();
   if (epubPacer.playing) scheduleEpubPacerTick();
 }
@@ -1400,7 +1332,7 @@ function configureEpubPacer(config) {
     epubPacer.lastTickMs = epubPacer.playing ? perfNow() : 0;
   }
   if (epubPacer.active) {
-    paintEpubPacer(false);
+    paintEpubPacer();
     emitEpubPacerState();
     if (epubPacer.playing) scheduleEpubPacerTick();
   }
@@ -1517,7 +1449,8 @@ view.addEventListener("load", (event) => {
   liveEpubIndex = index;
   if (epubPacer.active) {
     loadEpubPacerDoc(doc, index);
-    paintEpubPacer(false);
+    paintEpubPacer();
+    scheduleEpubPacerTick();
     emitEpubPacerState();
   }
   const known = sections.find((item) => item.index === index);
@@ -1677,8 +1610,14 @@ window.__hostMessage = async (raw) => {
       epubFindIndex = -1;
       emit({ type: "find-result", query: "", total: 0, active: 0 });
     }
-    else if (message.type === "tts-speak") speakTtsChunk(message);
-    else if (message.type === "tts-stop") stopTtsSpeech();
+    else if (message.type === "tts-follow") {
+      const generation = ++followGeneration;
+      if (message.spineIndex !== liveEpubIndex) await view.goTo(message.spineIndex);
+      if (generation === followGeneration && liveEpubDoc && liveEpubIndex === message.spineIndex) {
+        paintPassage(liveEpubDoc.body, message, null, false, null, revealEpub);
+      }
+    }
+    else if (message.type === "tts-stop") clearPassage();
     else if (message.type === "pacer-start") startEpubPacer(message);
     else if (message.type === "pacer-pause") pauseEpubPacer();
     else if (message.type === "pacer-resume") resumeEpubPacer();
@@ -1695,4 +1634,6 @@ emit({ type: "ready", format: "epub" });
 </html>`;
 }
 
-export { markdownViewerHtml } from "./markdownViewerHtml";
+export function markdownViewerHtml(): string {
+  return buildMarkdownViewer(SHARED_VIEWER_SCRIPT);
+}

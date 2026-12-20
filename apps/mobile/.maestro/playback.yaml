@@ -1,0 +1,49 @@
+# Run on a QA device with an installed system voice. This resets app state.
+appId: ${APP_ID}
+tags:
+  - smoke
+  - full
+---
+- runFlow: common/launch-clean.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-pdf
+- extendedWaitUntil:
+    visible: "p. 1 of 2"
+    timeout: 30000
+- tapOn:
+    id: reader-tool-tts
+# This ID appears only after the native synthesizer reports onStart.
+- extendedWaitUntil:
+    visible:
+      id: tts-speaking
+    timeout: 15000
+- tapOn:
+    id: tts-play-pause
+- assertVisible: "Play Read Aloud"
+- tapOn:
+    id: tts-follow
+- assertVisible: "Follow along disabled"
+- tapOn:
+    id: tts-follow
+- tapOn:
+    id: tts-speed
+- assertVisible: "Playback speed 1.25x"
+- tapOn:
+    id: tts-play-pause
+- extendedWaitUntil:
+    visible: "p. 2 of 2"
+    timeout: 45000
+- tapOn:
+    id: tts-close
+- assertNotVisible:
+    id: tts-player-bar
+- runFlow: common/check-pace.yaml
+- runFlow: common/close-book.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-epub
+- runFlow: common/check-pace.yaml
+- runFlow: common/close-book.yaml

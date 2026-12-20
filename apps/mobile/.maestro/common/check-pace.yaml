@@ -1,0 +1,30 @@
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible:
+      id: reader-pacer-toggle
+      enabled: true
+    timeout: 30000
+- tapOn:
+    id: reader-pacer-toggle
+- extendedWaitUntil:
+    visible: "Pause pacer"
+    timeout: 10000
+- tapOn:
+    id: pacer-play-pause
+- assertVisible: "Play pacer"
+- tapOn:
+    id: pacer-next
+- tapOn:
+    id: pacer-prev
+- tapOn:
+    id: pacer-faster
+- tapOn:
+    id: pacer-spotlight-toggle
+- tapOn:
+    id: pacer-play-pause
+- assertVisible: "Pause pacer"
+- tapOn:
+    id: pacer-close
+- assertNotVisible:
+    id: pacer-bar

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -126,7 +127,7 @@ export function SettingsScreen({
           onPress={onBack}
           style={styles.back}
         >
-          <Text style={[styles.backLabel, { color: palette.ink }]}>‹</Text>
+          <Icon name="back" size={26} />
         </Pressable>
         <Text style={[styles.title, { color: palette.ink }]}>Settings</Text>
       </View>
@@ -443,17 +444,16 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  backLabel: { fontSize: 22 },
-  title: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
-  content: { paddingHorizontal: 14, paddingTop: 12, gap: 4 },
+  title: { fontSize: 21, fontWeight: "700", letterSpacing: -0.4 },
+  content: { paddingHorizontal: 20, paddingTop: 12, gap: 4 },
   notice: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, fontSize: 13, marginBottom: 8 },
-  section: { paddingVertical: 14, gap: 10, borderBottomWidth: 1 },
-  sectionTitle: { fontSize: 12, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 },
+  section: { paddingVertical: 20, gap: 14, borderBottomWidth: StyleSheet.hairlineWidth },
+  sectionTitle: { fontSize: 18, fontWeight: "700", letterSpacing: -0.3 },
   fieldLabel: { fontSize: 15, fontWeight: "500" },
-  helper: { fontSize: 13, lineHeight: 19 },
+  helper: { fontSize: 14, lineHeight: 21 },
   row: { flexDirection: "row", gap: 8 },
   wrapRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   segment: {

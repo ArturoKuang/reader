@@ -1,6 +1,7 @@
+import { Icon } from "./Icon";
+import { useTheme } from "./ThemeContext";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { PACER_MAX_WPM, PACER_MIN_WPM, PACER_WPM_STEP, type PacerPreferences, type PacerRuntimeState } from "../reader/pacer";
-import { tokens } from "./tokens";
 
 export function PacerBar({
   prefs,
@@ -23,102 +24,53 @@ export function PacerBar({
   onToggleRamp: () => void;
   onClose: () => void;
 }) {
+  const { palette } = useTheme();
   const effectiveWpm = runtime.effectiveWpm || prefs.wpm;
   const speedBadge = `${effectiveWpm} WPM${prefs.rampEnabled ? " ↗" : ""}`;
   const progressText =
     runtime.sentenceCount > 0 ? `${Math.min(runtime.sentenceIndex + 1, runtime.sentenceCount)} / ${runtime.sentenceCount}` : "Ready";
 
   return (
-    <View testID="pacer-bar" style={[styles.container, { bottom: Math.max(bottomInset, 8) + 28 }]}>
-      <View style={styles.topRow}>
-        <Text testID="pacer-speed-label" style={styles.speedLabel}>
-          {speedBadge}
-        </Text>
-        <Text testID="pacer-progress-label" style={styles.progressLabel}>
-          {progressText}
-        </Text>
-        <Pressable
-          testID="pacer-close"
-          accessibilityRole="button"
-          accessibilityLabel="Close Silent Pacer"
-          onPress={onClose}
-          style={styles.iconButton}
-        >
-          <Text style={styles.iconLabel}>✕</Text>
+    <View testID="pacer-bar" style={[styles.container, {
+      backgroundColor: palette.playerSurface, borderColor: palette.line, paddingBottom: Math.max(bottomInset, 8),
+    }]}>
+      <View style={styles.row}>
+        <Text testID="pacer-progress-label" style={[styles.label, { color: palette.inkSecondary }]}>{progressText}</Text>
+        {([
+          ["spotlight", "Spotlight", "Toggle Focus Spotlight", prefs.spotlight, onToggleSpotlight],
+          ["ramp", "Ramp", "Toggle Speed Ramp", prefs.rampEnabled, onToggleRamp],
+        ] as const).map(([id, text, label, selected, press]) => (
+          <Pressable key={id} testID={`pacer-${id}-toggle`} accessibilityRole="switch"
+            accessibilityState={{ checked: selected }} accessibilityLabel={label} onPress={press} style={styles.button}>
+            <Text style={[styles.toggle, { color: selected ? palette.accentInk : palette.inkSecondary,
+              backgroundColor: selected ? palette.accent : palette.subtle }]}>{text}</Text>
+          </Pressable>
+        ))}
+        <Pressable testID="pacer-close" accessibilityRole="button" accessibilityLabel="Close Silent Pacer"
+          onPress={onClose} style={styles.button}>
+          <Icon name="close" />
         </Pressable>
       </View>
-
-      <View style={styles.controlsRow}>
-        <View style={styles.transportGroup}>
-          <Pressable
-            testID="pacer-prev"
-            accessibilityRole="button"
-            accessibilityLabel="Previous sentence"
-            onPress={() => onStepSentence(-1)}
-            style={styles.iconButton}
-          >
-            <Text style={styles.iconLabel}>‹</Text>
-          </Pressable>
-          <Pressable
-            testID="pacer-play-pause"
-            accessibilityRole="button"
+      <View style={styles.row}>
+        <View style={styles.group}>
+          <Pressable testID="pacer-prev" accessibilityRole="button" accessibilityLabel="Previous sentence"
+            onPress={() => onStepSentence(-1)} style={styles.button}><Icon name="back" /></Pressable>
+          <Pressable testID="pacer-play-pause" accessibilityRole="button"
             accessibilityLabel={runtime.playing ? "Pause pacer" : "Play pacer"}
-            onPress={onTogglePlay}
-            style={styles.playButton}
-          >
-            <Text style={styles.playLabel}>{runtime.playing ? "⏸" : "▶"}</Text>
+            onPress={onTogglePlay} style={[styles.play, { backgroundColor: palette.accent }]}>
+            <Icon name={runtime.playing ? "pause" : "play"} filled color={palette.accentInk} />
           </Pressable>
-          <Pressable
-            testID="pacer-next"
-            accessibilityRole="button"
-            accessibilityLabel="Next sentence"
-            onPress={() => onStepSentence(1)}
-            style={styles.iconButton}
-          >
-            <Text style={styles.iconLabel}>›</Text>
-          </Pressable>
+          <Pressable testID="pacer-next" accessibilityRole="button" accessibilityLabel="Next sentence"
+            onPress={() => onStepSentence(1)} style={styles.button}><Icon name="next" /></Pressable>
         </View>
-
-        <View style={styles.stepperGroup}>
-          <Pressable
-            testID="pacer-slower"
-            accessibilityRole="button"
-            accessibilityLabel="Decrease WPM"
+        <View style={styles.group}>
+          <Pressable testID="pacer-slower" accessibilityRole="button" accessibilityLabel="Decrease WPM"
             onPress={() => onChangeWpm(Math.max(PACER_MIN_WPM, prefs.wpm - PACER_WPM_STEP))}
-            style={styles.pillButton}
-          >
-            <Text style={styles.pillText}>−</Text>
-          </Pressable>
-          <Pressable
-            testID="pacer-faster"
-            accessibilityRole="button"
-            accessibilityLabel="Increase WPM"
+            style={styles.button}><Icon name="minus" size={18} /></Pressable>
+          <Text testID="pacer-speed-label" style={[styles.label, { color: palette.ink }]}>{speedBadge}</Text>
+          <Pressable testID="pacer-faster" accessibilityRole="button" accessibilityLabel="Increase WPM"
             onPress={() => onChangeWpm(Math.min(PACER_MAX_WPM, prefs.wpm + PACER_WPM_STEP))}
-            style={styles.pillButton}
-          >
-            <Text style={styles.pillText}>+</Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.togglesGroup}>
-          <Pressable
-            testID="pacer-spotlight-toggle"
-            accessibilityRole="button"
-            accessibilityLabel="Toggle Focus Spotlight"
-            onPress={onToggleSpotlight}
-            style={[styles.togglePill, prefs.spotlight ? styles.togglePillOn : null]}
-          >
-            <Text style={[styles.toggleText, prefs.spotlight ? styles.toggleTextOn : null]}>Spotlight</Text>
-          </Pressable>
-          <Pressable
-            testID="pacer-ramp-toggle"
-            accessibilityRole="button"
-            accessibilityLabel="Toggle Speed Ramp"
-            onPress={onToggleRamp}
-            style={[styles.togglePill, prefs.rampEnabled ? styles.togglePillOn : null]}
-          >
-            <Text style={[styles.toggleText, prefs.rampEnabled ? styles.toggleTextOn : null]}>Ramp</Text>
-          </Pressable>
+            style={styles.button}><Icon name="add" size={18} /></Pressable>
         </View>
       </View>
     </View>
@@ -126,120 +78,11 @@ export function PacerBar({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    position: "absolute",
-    left: 12,
-    right: 12,
-    backgroundColor: tokens.paper,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: tokens.line,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 8,
-    shadowColor: "#000",
-    shadowOpacity: 0.14,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
-  topRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  speedLabel: {
-    color: tokens.ink,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  progressLabel: {
-    flex: 1,
-    textAlign: "center",
-    color: "#636366",
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  controlsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 6,
-  },
-  transportGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  stepperGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  togglesGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  iconButton: {
-    minWidth: 34,
-    minHeight: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconLabel: {
-    color: tokens.ink,
-    fontSize: 18,
-    fontWeight: "600",
-  },
-  playButton: {
-    minWidth: 38,
-    minHeight: 38,
-    borderRadius: 19,
-    backgroundColor: tokens.ink,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  playLabel: {
-    color: tokens.paper,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  pillButton: {
-    minWidth: 32,
-    minHeight: 32,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: tokens.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  pillText: {
-    color: tokens.ink,
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  togglePill: {
-    paddingHorizontal: 9,
-    minHeight: 32,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: tokens.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  togglePillOn: {
-    backgroundColor: "#4353FF",
-    borderColor: "#4353FF",
-  },
-  toggleText: {
-    color: tokens.ink,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  toggleTextOn: {
-    color: "#FFFFFF",
-  },
+  container: { paddingHorizontal: 8, borderTopWidth: StyleSheet.hairlineWidth, gap: 6 },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", flexWrap: "wrap" },
+  group: { flexDirection: "row", alignItems: "center" },
+  button: { minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" },
+  play: { height: 52, width: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
+  label: { fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  toggle: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, overflow: "hidden", fontWeight: "600" },
 });

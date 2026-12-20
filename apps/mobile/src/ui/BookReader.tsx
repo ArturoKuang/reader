@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ComponentType, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
+  AppState,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -72,15 +73,8 @@ import {
   upsertMark,
   type NavigationHistory,
 } from "../shared/marks";
-import {
-  buildTtsPlan,
-  elapsedPlanSeconds,
-  firstChunkForPage,
-  nextSpeedPreset,
-  skipBySeconds,
-  totalPlanSeconds,
-  type TtsChunk,
-} from "../shared/ttsPlanner";
+import type { TextSlice } from "../highlight/locate";
+import { Icon } from "./Icon";
 import {
   recordWordLookup,
   toggleWordLearned,
@@ -97,7 +91,7 @@ import { AppearanceSheet } from "./reader/AppearanceSheet";
 import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
 import { LookupSheet, type LookupViewState } from "./reader/LookupSheet";
 import { AskAISheet, type AskAIViewState } from "./reader/AskAISheet";
-import { TTSPlayerBar } from "./reader/TTSPlayerBar";
+import { Narration } from "./reader/Narration";
 import { PageNoteSheet } from "./reader/PageNoteSheet";
 import {
   clampWpm,
@@ -221,9 +215,6 @@ export function BookReader({
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
   const corpusSlicesRef = useRef<BookContextSlice[]>([]);
-  const ttsChunksRef = useRef<TtsChunk[]>([]);
-  const ttsPlayingRef = useRef(false);
-  const ttsIndexRef = useRef(0);
   const aiAbortRef = useRef<AbortController | null>(null);
   const lookupUndoRef = useRef<WordUndoSnapshot | null>(null);
   const lookupSourceRef = useRef<{ quote: string; sentence: string; prefix: string; suffix: string; page?: number; cfi?: string; section?: string } | null>(null);
@@ -322,7 +313,7 @@ export function BookReader({
       return;
     }
     setActive(null);
-    if (ttsVisible) closeReadAloud();
+    setTtsVisible(false);
     setPacerOpen(true);
     send({
       type: "pacer-start",
@@ -371,19 +362,22 @@ export function BookReader({
   const [askState, setAskState] = useState<AskAIViewState>({ status: "idle" });
 
   // Read Aloud (TTS) state
-  const [ttsChunks, setTtsChunks] = useState<TtsChunk[]>([]);
+  const [slices, setSlices] = useState<TextSlice[]>([]);
   const [ttsVisible, setTtsVisible] = useState(false);
-  const [ttsPlaying, setTtsPlaying] = useState(false);
-  const [ttsIndex, setTtsIndex] = useState(0);
-  const [ttsRate, setTtsRate] = useState(DEFAULT_SETTINGS.ttsRate);
-  const [ttsFollow, setTtsFollow] = useState(DEFAULT_SETTINGS.ttsFollowAlong);
-  const [ttsError, setTtsError] = useState<string | null>(null);
   const status = sync?.status ?? unpairedStatus;
 
-  function send(message: HostToViewer) {
+  const send = useCallback((message: HostToViewer) => {
     const payload = JSON.stringify(message);
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!pacerOpen) return;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") send({ type: "pacer-pause" });
+    });
+    return () => subscription.remove();
+  }, [pacerOpen, send]);
 
   function currentReadingLocator(): ReadingLocator | null {
     const loc = lastLocationRef.current;
@@ -498,8 +492,6 @@ export function BookReader({
         const parsed = parseSettings(raw);
         setSettings(parsed);
         setAskProvider(parsed.aiProvider);
-        setTtsRate(parsed.ttsRate);
-        setTtsFollow(parsed.ttsFollowAlong);
       })
       .catch(() => {});
     void AsyncStorage.getItem(GLOBAL_MARKS_STORAGE_KEY)
@@ -706,70 +698,10 @@ export function BookReader({
   }
 
   // --- Read Aloud controls ---
-  function speakChunkAt(index: number, rateOverride?: number, followOverride?: boolean) {
-    const chunks = ttsChunksRef.current;
-    if (chunks.length === 0) {
-      setTtsError("No readable text available yet.");
-      return;
-    }
-    const clamped = Math.max(0, Math.min(chunks.length - 1, index));
-    const chunk = chunks[clamped]!;
-    ttsIndexRef.current = clamped;
-    ttsPlayingRef.current = true;
-    setTtsIndex(clamped);
-    setTtsPlaying(true);
-    setTtsError(null);
-    send({
-      type: "tts-speak",
-      text: chunk.text,
-      rate: rateOverride ?? ttsRate,
-      followAlong: followOverride ?? ttsFollow,
-      page: chunk.page,
-      chunkIndex: clamped,
-    });
-  }
-
-  function startReadAloud() {
-    if (pacerOpen) togglePacer();
-    setTtsVisible(true);
-    const startAt =
-      book.format === "pdf" && typeof location.page === "number"
-        ? firstChunkForPage(ttsChunksRef.current, location.page)
-        : ttsIndexRef.current;
-    speakChunkAt(startAt);
-  }
-
-  function togglePlayPause() {
-    if (ttsPlayingRef.current) {
-      ttsPlayingRef.current = false;
-      setTtsPlaying(false);
-      send({ type: "tts-stop" });
-    } else {
-      speakChunkAt(ttsIndexRef.current);
-    }
-  }
-
-  function skipTts(deltaSeconds: number) {
-    const nextIdx = skipBySeconds(ttsChunksRef.current, ttsIndexRef.current, deltaSeconds, ttsRate);
-    ttsIndexRef.current = nextIdx;
-    setTtsIndex(nextIdx);
-    if (ttsPlayingRef.current) speakChunkAt(nextIdx);
-  }
-
-  function cycleTtsSpeed() {
-    const nextRate = nextSpeedPreset(ttsRate);
-    setTtsRate(nextRate);
-    const updated: AppSettings = { ...settings, ttsRate: nextRate };
+  function updateSpeech(change: Partial<Pick<AppSettings, "ttsRate" | "ttsFollowAlong">>) {
+    const updated = { ...settings, ...change };
     setSettings(updated);
     void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(updated)).catch(() => {});
-    if (ttsPlayingRef.current) speakChunkAt(ttsIndexRef.current, nextRate);
-  }
-
-  function closeReadAloud() {
-    ttsPlayingRef.current = false;
-    setTtsPlaying(false);
-    setTtsVisible(false);
-    send({ type: "tts-stop" });
   }
 
   // --- Word Lookup ---
@@ -1152,22 +1084,6 @@ export function BookReader({
       setFindMatches({ total: message.total, active: message.active });
       return;
     }
-    if (message.type === "tts-event") {
-      if (message.state === "ended" && ttsPlayingRef.current) {
-        const nextIdx = message.chunkIndex + 1;
-        if (nextIdx < ttsChunksRef.current.length) {
-          speakChunkAt(nextIdx);
-        } else {
-          ttsPlayingRef.current = false;
-          setTtsPlaying(false);
-        }
-      } else if (message.state === "error") {
-        ttsPlayingRef.current = false;
-        setTtsPlaying(false);
-        setTtsError(message.message ?? "Read Aloud unavailable");
-      }
-      return;
-    }
     if (message.type === "tap-center") {
       if (modal.kind === "none" && !active && !findOpen) {
         setChromeVisible((prev) => !prev);
@@ -1193,9 +1109,9 @@ export function BookReader({
         text: s.text,
         page: s.page,
       }));
-      const plannedChunks = buildTtsPlan(message.slices);
-      ttsChunksRef.current = plannedChunks;
-      setTtsChunks(plannedChunks);
+      setSlices(message.slices.map((slice) => (
+        slice.playbackText ? { ...slice, text: slice.playbackText } : slice
+      )));
       const current = shelfRef.current;
       const restored = autoReanchorOnOpen(current.highlights, current.notes, message.slices);
       const next =
@@ -1470,39 +1386,36 @@ export function BookReader({
         <View style={[styles.header, { backgroundColor: palette.canvas, borderBottomColor: palette.line }]}>
           <Pressable
             testID="reader-library"
+            accessibilityRole="button"
             accessibilityLabel="Library"
             onPress={() => {
-              closeReadAloud();
               leaveReader(onBack);
             }}
             style={styles.back}
           >
-            <Text style={[styles.buttonLabelDark, { color: palette.ink }]}>‹</Text>
+            <Icon name="back" size={26} />
           </Pressable>
-          <Text testID="reader-title" style={[styles.readerTitle, { color: palette.ink }]} numberOfLines={1}>
-            {book.title}
-          </Text>
-          {book.format === "pdf" || book.format === "epub" ? (
-            <Pressable
-              testID="reader-pacer-toggle"
-              accessibilityRole="button"
-              accessibilityLabel={pacerOpen ? "Close Silent Pacer" : "Open Silent Pacer"}
-              accessibilityState={{ selected: pacerOpen }}
-              onPress={togglePacer}
-              style={styles.back}
-            >
-              <Text style={[styles.notebookLabel, { color: pacerOpen ? palette.accent : palette.ink }]}>Pace</Text>
-            </Pressable>
-          ) : null}
-          <Pressable
-            testID="reader-notebook"
-            accessibilityLabel="Notebook"
-            onPress={() => leaveReader(onOpenNotebook)}
-            style={styles.back}
-          >
-            <Text style={[styles.notebookLabel, { color: palette.accent }]}>Notebook</Text>
+          <View style={styles.titleGroup}>
+            <Text testID="reader-title" style={[styles.readerTitle, { color: palette.ink }]} numberOfLines={1}>
+              {book.title}
+            </Text>
+            <Text style={[styles.footerPosition, { color: palette.inkSecondary }]} numberOfLines={1} testID="reader-position">
+              {pageLabel}
+            </Text>
+          </View>
+          <Pressable testID="reader-tool-find" accessibilityRole="button" accessibilityLabel="Find in book"
+            onPress={() => { setModal({ kind: "none" }); setFindOpen((prev) => !prev); }} style={styles.back}>
+            <Icon name="search" color={findOpen ? palette.accent : palette.ink} />
           </Pressable>
-          <SyncStatusChip status={status} />
+          <Pressable testID="reader-tool-bookmark" accessibilityRole="button"
+            accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark page"}
+            accessibilityState={{ selected: isBookmarked }} onPress={handleToggleBookmark} style={styles.back}>
+            <Icon name="bookmark" filled={isBookmarked} color={isBookmarked ? palette.accent : palette.ink} />
+          </Pressable>
+          <Pressable testID="reader-notebook" accessibilityRole="button" accessibilityLabel="Notebook"
+            onPress={() => leaveReader(onOpenNotebook)} style={styles.back}>
+            <Icon name="notebook" />
+          </Pressable>
         </View>
       ) : null}
 
@@ -1568,19 +1481,6 @@ export function BookReader({
           </Text>
         ) : null}
 
-        {pacerOpen && !active ? (
-          <PacerBar
-            prefs={pacerPrefs}
-            runtime={pacerRuntime}
-            bottomInset={insets.bottom + (chromeVisible ? 58 : 0)}
-            onTogglePlay={togglePacerPlay}
-            onStepSentence={(delta) => send({ type: "pacer-step", delta })}
-            onChangeWpm={(wpm) => updatePacerPrefs({ ...pacerPrefs, wpm })}
-            onToggleSpotlight={() => updatePacerPrefs({ ...pacerPrefs, spotlight: !pacerPrefs.spotlight })}
-            onToggleRamp={() => updatePacerPrefs({ ...pacerPrefs, rampEnabled: !pacerPrefs.rampEnabled })}
-            onClose={togglePacer}
-          />
-        ) : null}
         {toast ? (
           <PositionToast
             toast={toast}
@@ -1630,32 +1530,6 @@ export function BookReader({
             >
               <Text style={[styles.undoAction, { color: palette.paper }]}>Undo</Text>
             </Pressable>
-          </View>
-        ) : null}
-
-        {/* Read Aloud Floating Bar */}
-        {ttsVisible ? (
-          <View style={styles.ttsAnchor} pointerEvents="box-none">
-            <TTSPlayerBar
-              state={{
-                visible: ttsVisible,
-                playing: ttsPlaying,
-                chunkIndex: ttsIndex,
-                totalChunks: ttsChunks.length,
-                elapsedSeconds: elapsedPlanSeconds(ttsChunks, ttsIndex, ttsRate),
-                totalSeconds: totalPlanSeconds(ttsChunks, ttsRate),
-                rate: ttsRate,
-                followAlong: ttsFollow,
-                previewText: ttsChunks[ttsIndex]?.text ?? "",
-                error: ttsError,
-              }}
-              onPlayPause={togglePlayPause}
-              onSkipBack={() => skipTts(-15)}
-              onSkipForward={() => skipTts(15)}
-              onCycleSpeed={cycleTtsSpeed}
-              onToggleFollow={() => setTtsFollow((prev) => !prev)}
-              onClose={closeReadAloud}
-            />
           </View>
         ) : null}
 
@@ -1898,8 +1772,34 @@ export function BookReader({
         ) : null}
       </View>
 
-      {/* Mobile-Friendly Thumb-Zone Bottom Reading Toolbar */}
-      {chromeVisible ? (
+      {pacerOpen ? (
+        <PacerBar
+          prefs={pacerPrefs}
+          runtime={pacerRuntime}
+          bottomInset={insets.bottom}
+          onTogglePlay={togglePacerPlay}
+          onStepSentence={(delta) => send({ type: "pacer-step", delta })}
+          onChangeWpm={(wpm) => updatePacerPrefs({ ...pacerPrefs, wpm })}
+          onToggleSpotlight={() => updatePacerPrefs({ ...pacerPrefs, spotlight: !pacerPrefs.spotlight })}
+          onToggleRamp={() => updatePacerPrefs({ ...pacerPrefs, rampEnabled: !pacerPrefs.rampEnabled })}
+          onClose={togglePacer}
+        />
+      ) : null}
+      {ttsVisible ? (
+        <View style={{ paddingBottom: Math.max(insets.bottom, 6), backgroundColor: palette.playerSurface }}>
+          <Narration
+            slices={slices}
+            position={location}
+            rate={settings.ttsRate}
+            follow={settings.ttsFollowAlong}
+            onRate={(ttsRate) => updateSpeech({ ttsRate })}
+            onFollow={() => updateSpeech({ ttsFollowAlong: !settings.ttsFollowAlong })}
+            onClose={() => setTtsVisible(false)}
+            send={send}
+          />
+        </View>
+      ) : null}
+      {chromeVisible && !pacerOpen && !ttsVisible ? (
         <View
           testID="reader-bottom-bar"
           style={[
@@ -1911,38 +1811,38 @@ export function BookReader({
             },
           ]}
         >
-          <View style={styles.bottomStatusRow}>
-            {history.back.length > 0 || history.forward.length > 0 ? (
-              <View style={styles.historyRow}>
-                <Pressable
-                  testID="reader-history-back"
-                  accessibilityRole="button"
-                  accessibilityLabel="Jump back"
-                  disabled={history.back.length === 0}
-                  onPress={handleStepBack}
-                  style={[styles.historyBtn, history.back.length === 0 && styles.dimmed]}
-                >
-                  <Text style={[styles.historyLabel, { color: palette.accent }]}>← Back</Text>
-                </Pressable>
-                {history.forward.length > 0 ? (
+          {history.back.length || history.forward.length || status.state !== "unpaired" ? (
+            <View style={styles.bottomStatusRow}>
+              {history.back.length > 0 || history.forward.length > 0 ? (
+                <View style={styles.historyRow}>
                   <Pressable
-                    testID="reader-history-forward"
+                    testID="reader-history-back"
                     accessibilityRole="button"
-                    accessibilityLabel="Jump forward"
-                    onPress={handleStepForward}
-                    style={styles.historyBtn}
+                    accessibilityLabel="Jump back"
+                    disabled={history.back.length === 0}
+                    onPress={handleStepBack}
+                    style={[styles.historyBtn, history.back.length === 0 && styles.dimmed]}
                   >
-                    <Text style={[styles.historyLabel, { color: palette.accent }]}>Forward →</Text>
+                    <Text style={[styles.historyLabel, { color: palette.accent }]}>← Back</Text>
                   </Pressable>
-                ) : null}
-              </View>
-            ) : (
-              <View />
-            )}
-            <Text style={[styles.footerPosition, { color: palette.inkSecondary }]} testID="reader-position">
-              {pageLabel}
-            </Text>
-          </View>
+                  {history.forward.length > 0 ? (
+                    <Pressable
+                      testID="reader-history-forward"
+                      accessibilityRole="button"
+                      accessibilityLabel="Jump forward"
+                      onPress={handleStepForward}
+                      style={styles.historyBtn}
+                    >
+                      <Text style={[styles.historyLabel, { color: palette.accent }]}>Forward →</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : (
+                <View />
+              )}
+              {status.state !== "unpaired" ? <SyncStatusChip status={status} /> : null}
+            </View>
+          ) : null}
 
           <View style={styles.toolbarRow}>
             <Pressable
@@ -1952,38 +1852,8 @@ export function BookReader({
               onPress={() => openExclusiveModal({ kind: "navigation", tab: "contents" })}
               style={styles.toolBtn}
             >
-              <Text style={[styles.toolGlyph, { color: palette.ink }]}>☰</Text>
+              <Icon name="contents" />
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Contents</Text>
-            </Pressable>
-
-            <Pressable
-              testID="reader-tool-bookmark"
-              accessibilityRole="button"
-              accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark page"}
-              accessibilityState={{ selected: isBookmarked }}
-              onPress={handleToggleBookmark}
-              style={styles.toolBtn}
-            >
-              <Text style={[styles.toolGlyph, { color: isBookmarked ? palette.accent : palette.ink }]}>
-                {isBookmarked ? "★" : "☆"}
-              </Text>
-              <Text style={[styles.toolLabel, { color: isBookmarked ? palette.accent : palette.inkSecondary }]}>
-                Mark
-              </Text>
-            </Pressable>
-
-            <Pressable
-              testID="reader-tool-find"
-              accessibilityRole="button"
-              accessibilityLabel="Find in book"
-              onPress={() => {
-                setModal({ kind: "none" });
-                setFindOpen((prev) => !prev);
-              }}
-              style={styles.toolBtn}
-            >
-              <Text style={[styles.toolGlyph, { color: findOpen ? palette.accent : palette.ink }]}>⌕</Text>
-              <Text style={[styles.toolLabel, { color: findOpen ? palette.accent : palette.inkSecondary }]}>Find</Text>
             </Pressable>
 
             <Pressable
@@ -1997,20 +1867,17 @@ export function BookReader({
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Style</Text>
             </Pressable>
 
-            <Pressable
-              testID="reader-tool-tts"
-              accessibilityRole="button"
-              accessibilityLabel="Read Aloud"
-              onPress={() => {
-                if (ttsVisible) closeReadAloud();
-                else startReadAloud();
-              }}
-              style={styles.toolBtn}
-            >
-              <Text style={[styles.toolGlyph, { color: ttsVisible ? palette.accent : palette.ink }]}>▶</Text>
-              <Text style={[styles.toolLabel, { color: ttsVisible ? palette.accent : palette.inkSecondary }]}>
-                Listen
-              </Text>
+            {book.format !== "markdown" ? (
+              <Pressable testID="reader-pacer-toggle" accessibilityRole="button" accessibilityLabel="Open Silent Pacer"
+                disabled={!slices.length} onPress={togglePacer} style={[styles.toolBtn, !slices.length && styles.dimmed]}>
+                <Icon name="pace" />
+                <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Pace</Text>
+              </Pressable>
+            ) : null}
+            <Pressable testID="reader-tool-tts" accessibilityRole="button" accessibilityLabel="Read Aloud"
+              onPress={() => setTtsVisible(true)} style={styles.toolBtn}>
+              <Icon name="listen" color={palette.accent} />
+              <Text style={[styles.toolLabel, { color: palette.accent }]}>Listen</Text>
             </Pressable>
 
             <Pressable
@@ -2020,7 +1887,7 @@ export function BookReader({
               onPress={() => openExclusiveModal({ kind: "page-note" })}
               style={styles.toolBtn}
             >
-              <Text style={[styles.toolGlyph, { color: palette.ink }]}>✎</Text>
+              <Icon name="note" />
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Note</Text>
             </Pressable>
 
@@ -2031,8 +1898,8 @@ export function BookReader({
               onPress={() => void openAskAI(undefined)}
               style={styles.toolBtn}
             >
-              <Text style={[styles.toolGlyph, { color: palette.accent }]}>?</Text>
-              <Text style={[styles.toolLabel, { color: palette.accent }]}>Ask AI</Text>
+              <Icon name="ask" />
+              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Ask AI</Text>
             </Pressable>
           </View>
         </View>
@@ -2050,14 +1917,13 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 6,
     paddingVertical: 6,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  readerTitle: { flex: 1, fontSize: 15, fontWeight: "600" },
-  notebookLabel: { fontSize: 14, fontWeight: "600" },
+  back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
+  titleGroup: { flex: 1, gap: 2 },
+  readerTitle: { fontSize: 16, fontWeight: "600" },
   surface: { flex: 1, position: "relative" },
   web: { flex: 1, backgroundColor: "transparent" },
   spinner: { marginTop: 48 },
@@ -2079,13 +1945,6 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     fontSize: 12,
     fontVariant: ["tabular-nums"],
-  },
-  ttsAnchor: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 6,
-    zIndex: 12,
   },
   undoToast: {
     position: "absolute",
@@ -2183,11 +2042,12 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   historyRow: { flexDirection: "row", gap: 10 },
-  historyBtn: { minHeight: 28, justifyContent: "center" },
+  historyBtn: { minHeight: 44, justifyContent: "center" },
   historyLabel: { fontSize: 12, fontWeight: "600" },
   dimmed: { opacity: 0.4 },
   footerPosition: { fontSize: 12, fontVariant: ["tabular-nums"] },
   toolbarRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -2197,8 +2057,10 @@ const styles = StyleSheet.create({
     minHeight: tokens.touchTarget,
     alignItems: "center",
     justifyContent: "center",
-    gap: 1,
+    gap: 4,
+    paddingVertical: 5,
+    minWidth: tokens.touchTarget,
   },
-  toolGlyph: { fontSize: 16, fontWeight: "600" },
-  toolLabel: { fontSize: 11, fontWeight: "500" },
+  toolGlyph: { fontSize: 18, fontWeight: "600" },
+  toolLabel: { fontSize: 12, fontWeight: "500" },
 });

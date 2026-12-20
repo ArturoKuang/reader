@@ -1,7 +1,6 @@
 import { MARKDOWN_STYLESHEET } from "../markdown/styles";
-import { SHARED_VIEWER_SCRIPT } from "./viewerHtml";
 
-export function markdownViewerHtml(): string {
+export function buildMarkdownViewer(SHARED_VIEWER_SCRIPT: string): string {
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -637,8 +636,14 @@ window.__hostMessage = async (raw) => {
       clearMdFind();
       emit({ type: "find-result", query: "", total: 0, active: 0 });
     }
-    else if (message.type === "tts-speak") speakTtsChunk(message);
-    else if (message.type === "tts-stop") stopTtsSpeech();
+    else if (message.type === "tts-follow") {
+      const section = sections.find((s) => s.index === message.markdownSection);
+      if (section) {
+        const range = mdRangeFromIndexes(section.element, message.start, message.end);
+        if (range) paintPassage(section.element, message, null, false, document.getElementById("article-wrap"), revealPassage, range);
+      }
+    }
+    else if (message.type === "tts-stop") clearPassage();
   } catch (error) {
     emit({ type: "error", message: String((error && error.message) || error) });
   }
