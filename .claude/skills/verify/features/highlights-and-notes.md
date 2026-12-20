@@ -1,6 +1,6 @@
 # Highlights, notes, selection bar, and annotation browser
 
-Selecting text in a PDF, EPUB, or Markdown book reveals the floating selection bar and enables six-color highlighting, attaching and editing notes in the note popover, browsing/filtering/deleting annotations in the inspector or sidebar, showing margin notes, and copying or exporting notes as Markdown while persisting entries to `highlights.md` and `notes.md`.
+Selecting text in a PDF, EPUB, Markdown, or HTML book reveals the floating selection bar and enables six-color highlighting, attaching and editing notes in the note popover, browsing/filtering/deleting annotations in the inspector or sidebar, showing margin notes, and copying or exporting notes as Markdown while persisting entries to `highlights.md` and `notes.md`.
 
 ## Sub-features
 
@@ -12,7 +12,7 @@ Selecting text in a PDF, EPUB, or Markdown book reveals the floating selection b
 
 ## How to get to it (user POV)
 
-- Select a passage in a PDF, EPUB, or Markdown book to show the floating selection bar (`Highlight Yellow`…`Orange`, `Remove Highlight` when over an existing highlight, `Note`, `Look Up`, `Ask AI`, `Listen`, `Copy`).
+- Select a passage in a PDF, EPUB, Markdown, or HTML book to show the floating selection bar (`Highlight Yellow`…`Orange`, `Remove Highlight` when over an existing highlight, `Note`, `Look Up`, `Ask AI`, `Listen`, `Copy`).
 - Choose `Tools` → `Highlight Yellow`…`Highlight Orange` (`⌃⌘1`–`⌃⌘6`), `Tools` → `Highlight with Last Color` (`⌃⌘H`), or `Tools` → `Add Note` (`⇧⌘N` or `⌃⌘N`).
 - Click an existing highlight or margin note glyph to open its note popover, or right-click a highlight for the context menu (`Color`, `Add/Edit Note`, `Copy`, `Copy Link`, `Remove Note`, `Remove Highlight`).
 - Open the Inspector (`View` → `Show Inspector` `⌘I`, toolbar `Inspector`, or `View` → `Notes` `⌃1`) or Sidebar (`View` → `Highlights and Notes` `⌥⌘4`) to search, filter, edit, or delete annotations.
@@ -40,4 +40,4 @@ Preconditions:
 - `remove-highlight` only appears inside `selection-bar` when the active selection matches an existing highlight.
 - `View` → `Show Inspector` (`⌘I`) toggles the Inspector open or closed, and the Inspector starts open by default; calling it unconditionally when the Inspector is already open hides it. Use `$RV menu View Notes` (under default settings where `"Open the inspector for notes and lookups"` is enabled) or inspect `$RV tree --compact` before toggling.
 - `File` → `Export Notes as Markdown…` (`⌥⇧⌘E`) opens a modal Save panel; prefer `Edit` → `Copy All Notes as Markdown` or `$RV sidecar` assertions in automated runs.
-- In EPUB/Markdown, `$RV select-quote` searches the currently loaded WebKit document after `$RV wait-settled`; in Single Page or Two Pages mode, only the visible spine section is searchable.
+- In EPUB/Markdown/HTML, `$RV select-quote` searches the currently loaded WebKit document after `$RV wait-settled`; in Single Page or Two Pages mode, EPUB searches only the loaded spine items. Markdown and HTML load the whole file.

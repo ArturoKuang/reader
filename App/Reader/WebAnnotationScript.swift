@@ -258,7 +258,7 @@ enum WebAnnotationScript {
           return;
         }
         root.classList.add("reader-margin-notes-on");
-        const article = document.getElementById("reader-md-article");
+        const article = document.querySelector("#reader-md-article, #reader-html-article");
         const isMarkdown = !!article;
         const isTwoCol = isMarkdown
           ? getComputedStyle(article).columnCount === "2"

@@ -9,8 +9,8 @@ extension ReaderWindowController: ReaderSessionPresenting {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        var types: [UTType] = [.pdf]
-        for ext in ["epub", "md", "markdown", "mdown"] {
+        var types: [UTType] = [.pdf, .html]
+        for ext in ["epub", "md", "markdown", "mdown", "html", "htm"] {
             if let type = UTType(filenameExtension: ext) { types.append(type) }
         }
         panel.allowedContentTypes = types

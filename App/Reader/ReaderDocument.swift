@@ -71,6 +71,7 @@ final class ReaderDocument: NSDocument {
         switch opened.kind {
         case .pdf: fileType = "com.adobe.pdf"
         case .epub: fileType = "org.idpf.epub-container"
+        case .html: fileType = "public.html"
         case .markdown: fileType = "net.daringfireball.markdown"
         }
         let env = AppEnvironment.current
@@ -359,7 +360,7 @@ final class ReaderDocument: NSDocument {
         let title = session.bookURL.deletingPathExtension().lastPathComponent
         let subtitle = session.isPDF
             ? "Page \(session.page) of \(max(session.pageCount, 1))"
-            : (session.sectionTitle.isEmpty ? (session.isMarkdown ? "Markdown" : "EPUB") : session.sectionTitle)
+            : (session.sectionTitle.isEmpty ? (session.isMarkdown ? "Markdown" : session.bookKind.rawValue.uppercased()) : session.sectionTitle)
         for window in windows {
             if window.subtitle != subtitle { window.subtitle = subtitle }
             if window.title != title { window.title = title }
@@ -378,18 +379,10 @@ final class ReaderDocument: NSDocument {
         var isDirectory: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
         if isDirectory.boolValue || url.pathExtension == "reader" {
-            let siblingPDF = url.deletingPathExtension().appendingPathExtension("pdf")
-            let siblingEPUB = url.deletingPathExtension().appendingPathExtension("epub")
-            if FileManager.default.fileExists(atPath: siblingPDF.path) {
-                return (siblingPDF, try Data(contentsOf: siblingPDF), .pdf)
-            }
-            if FileManager.default.fileExists(atPath: siblingEPUB.path) {
-                return (siblingEPUB, try Data(contentsOf: siblingEPUB), .epub)
-            }
-            for pathExtension in ["md", "markdown", "mdown"] {
-                let sibling = url.deletingPathExtension().appendingPathExtension(pathExtension)
-                if FileManager.default.fileExists(atPath: sibling.path) {
-                    return (sibling, try Data(contentsOf: sibling), .markdown)
+            for ext in ["pdf", "epub", "md", "markdown", "mdown", "html", "htm"] {
+                let sibling = url.deletingPathExtension().appendingPathExtension(ext)
+                if FileManager.default.fileExists(atPath: sibling.path), let kind = BookKind.from(path: sibling.path) {
+                    return (sibling, try Data(contentsOf: sibling), kind)
                 }
             }
             let index = LibraryIndexRepository.shared.load()
@@ -414,9 +407,10 @@ final class ReaderDocument: NSDocument {
             }
         case .epub:
             _ = try EPUBBook(data: data)
-        case .markdown:
+        case .markdown, .html:
             guard String(data: data, encoding: .utf8) != nil else {
-                throw ReaderFailure("Couldn't read this Markdown file: invalid UTF-8 encoding.")
+                let format = kind == .html ? "HTML" : "Markdown"
+                throw ReaderFailure("Couldn't read this \(format) file: invalid UTF-8 encoding.")
             }
         }
     }

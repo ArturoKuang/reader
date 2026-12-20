@@ -78,7 +78,7 @@ enum E2EMetricsAndSnapshot {
                 guard let webController = pane.web else { continue }
                 if webController.webView?.isLoading == true { return true }
                 switch webController.session.loadedDocument {
-                case .epub, .markdown:
+                case .epub, .markdown, .html:
                     if !webController.spineLoaded { return true }
                 case .pdf, .failed:
                     break

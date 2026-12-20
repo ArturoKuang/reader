@@ -277,7 +277,7 @@ enum WebTTSScript {
         const offX = doc.scrollWidth > window.innerWidth + 4 && (rect.left < 0 || rect.right > window.innerWidth);
         const left = offX ? Math.max(0, window.scrollX + rect.left - 24) : window.scrollX;
         // Two-page EPUB flows into columns one screen tall, so a visible line stays where it is.
-        const md = document.getElementById("reader-md-article");
+        const md = document.querySelector("#reader-md-article, #reader-html-article");
         const columns = [document.body, md].some(el => el && getComputedStyle(el).columnCount !== "auto");
         const visible = rect.top >= 0 && rect.bottom <= height - bottomInset;
         const usable = height - bottomInset > 0 ? height - bottomInset : height;

@@ -1,6 +1,6 @@
 # Reader
 
-Reader is a native macOS app for reading PDF and EPUB. It keeps Preview’s viewing behavior — sidebar modes, continuous scroll, single page, two pages, pinch zoom — and adds a side panel for notes, looked-up words, highlights, and AI.
+Reader is a native macOS app for reading PDF, EPUB, Markdown, and HTML files. It keeps Preview’s viewing behavior — sidebar modes, continuous scroll, single page, two pages, pinch zoom — and adds a side panel for notes, looked-up words, highlights, and AI.
 
 The app is not sandboxed. It is meant to be signed with a Developer ID and notarized for direct download, not shipped on the Mac App Store. That is what lets it launch the `agy`, `claude`, and `codex` command-line tools and write a notes package next to a book in any folder.
 
@@ -16,7 +16,7 @@ open Reader.xcodeproj
 
 Run the **Reader** scheme. The target is ad-hoc signed (`CODE_SIGN_IDENTITY = -`) with the hardened runtime and **no App Sandbox**, so it runs locally without a Developer ID. For distribution, sign with your Developer ID and notarize; do not turn the sandbox on.
 
-To make Reader the default app for PDFs or EPUBs, use Finder → Get Info → Open with. The bundle declares those types as Alternate so it does not take the default away from Preview by itself.
+To make Reader the default app for any supported file type, use Finder → Get Info → Open with. Reader registers as an alternate viewer, so your current default stays in place.
 
 ### API keys
 
@@ -98,7 +98,7 @@ Inside the package:
 | `marks.md` | Lowercase (and digit / punctuation) vim marks for this book |
 | `state.json` | Last page, zoom, sidebar, panel tab, rotation, bookmarks |
 
-Every entry has a `<!-- reader {…} -->` comment with an id, a page or EPUB CFI, the quote, and a little text before and after. The comment is the machine-readable anchor; the Markdown around it is for you. An entry with a missing or damaged comment is ignored, reported as a warning, and preserved verbatim in the file across saves so hand-edited text is never discarded. Deleting a block deletes it in Reader. If you edit a sidecar file outside Reader while the book is open, saving detects the on-disk changes and merges them by entry id: outside edits win when only the file changed, both copies are kept when both sides edited the same entry, and deletions on either side are respected.
+Every entry has a `<!-- reader {…} -->` comment with an id, a page, EPUB CFI, or section anchor (`mdloc` for Markdown and HTML), the quote, and a little text before and after. The comment is the machine-readable anchor; the Markdown around it is for you. An entry with a missing or damaged comment is ignored, reported as a warning, and preserved verbatim in the file across saves so hand-edited text is never discarded. Deleting a block deletes it in Reader. If you edit a sidecar file outside Reader while the book is open, saving detects the on-disk changes and merges them by entry id: outside edits win when only the file changed, both copies are kept when both sides edited the same entry, and deletions on either side are respected.
 
 Each file’s front matter stores `fingerprint: sha256:…` of the book bytes, plus `pdf-id` or `epub-id` when those survive a small edit. `~/Library/Application Support/Reader/index.json` remembers where each fingerprint was last seen.
 
@@ -125,11 +125,17 @@ Hide Sidebar, Thumbnails, Table of Contents, Highlights and Notes, Bookmarks, Co
 
 Highlights and Notes in the sidebar is the Preview-style annotation list. The right-hand inspector (Notes, Words, Highlights, Ask AI) stays as well.
 
-The title bar subtitle is `Page N of M`, and `Page N of M — Edited` while sidecar changes are unsaved. Autosave writes the sidecar and does not rewrite the PDF or EPUB. Rotation and bookmarks are stored in `state.json` and applied in memory, so the book file itself is left alone.
+The title bar subtitle is `Page N of M`, and `Page N of M — Edited` while sidecar changes are unsaved. Autosave writes the sidecar and leaves the original file untouched. Rotation and bookmarks are stored in `state.json` and applied in memory, so the book file itself is left alone.
 
 EPUB is a `WKWebView`, not Readium. Readium’s navigator is a large UIKit-centered stack, it does not build on Linux where the core tests run, and it wants to own the view. Reader needs Preview’s chrome (sidebar modes, contact sheet, our inspector), so the app owns the view. `ReaderCore` unzips the EPUB, reads the package and the nav or NCX, extracts text, and round-trips a CFI subset (`epubcfi(/6/<spine-step>!…)` plus character offsets). The quote, prefix, and suffix are what re-anchoring uses if the CFI goes stale. Zoom (⌘+ / ⌘− and trackpad pinch) changes the font size. “Pages” are spine items.
 
 Markdown uses the same web view. Fenced ` ```mermaid ` blocks (any letter case) are drawn as diagrams by a pinned copy of Mermaid bundled in the app (`App/Reader/Resources/Mermaid/`, refreshed only with `Scripts/update-mermaid.sh`). Nothing is fetched from the network: the page's Content-Security-Policy allows inline scripts and Reader's own `reader-asset:` scheme, and Mermaid runs with `securityLevel: 'strict'`, so diagram text cannot run script or restyle the page. Diagrams follow the theme, font, and zoom, scroll sideways when they are too wide to shrink legibly, and are skipped by Read Aloud, Find, and highlights. **Source** on a diagram shows its text (with Copy); a diagram Mermaid cannot read shows its source with a one-line reason.
+
+### HTML files
+
+Open a local UTF-8 `.html` or `.htm` file with **File → Open…** (⌘O), or drop it on the welcome window. Reader uses headings to build the Contents sidebar. Files without headings open as a single section. Find, Read Aloud, highlights, notes, and Ask AI use the rendered text. Notes follow the usual sidecar or vault settings. HTML books stay out of phone sync.
+
+Reader displays a static page. It can load images, stylesheets, and fonts from the file’s folder and its subfolders. Page scripts, forms, embedded frames, and remote resources are disabled. Click a web link to open it in your browser. Pages that rely on JavaScript to generate their text may appear empty.
 
 ### Marks
 
@@ -139,7 +145,7 @@ With focus in the document, and not in a text field:
 - `` ` ``, then the key, jumps to it.
 - `` ` ` `` jumps to the position before the last jump, and the toolbar Back stack records it too.
 
-A toast says `Mark a set` or `Jumped to a`. The position stored is the PDF page, scroll fraction, zoom, and PDF point, or an EPUB CFI. Local marks are in `marks.md`. The Bookmarks sidebar has a Marks section.
+A toast says `Mark a set` or `Jumped to a`. Reader stores the PDF page, scroll fraction, zoom, and PDF point for a PDF, an EPUB CFI for an EPUB, or a section anchor for Markdown and HTML. Local marks are in `marks.md`. The Bookmarks sidebar has a Marks section.
 
 ### Pacing and study
 

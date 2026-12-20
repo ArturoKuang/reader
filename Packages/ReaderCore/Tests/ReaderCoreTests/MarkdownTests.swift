@@ -174,6 +174,8 @@ final class MarkdownTests: XCTestCase {
         for path in ["a.md", "a.MarkDown", "/x/a.MDOWN"] { XCTAssertEqual(BookKind.from(path: path), .markdown) }
         XCTAssertEqual(BookKind.from(path: "a.PDF"), .pdf)
         XCTAssertEqual(BookKind.from(path: "a.epub"), .epub)
+        for path in ["a.html", "/x/a.HTM", "/a.b/page.HTML"] { XCTAssertEqual(BookKind.from(path: path), .html) }
+        XCTAssertNil(BookKind.from(path: "a.html.txt"))
         XCTAssertNil(BookKind.from(path: "a.txt"))
     }
 

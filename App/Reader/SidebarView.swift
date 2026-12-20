@@ -458,8 +458,10 @@ private struct ClearSegmentSelection: NSViewRepresentable {
 }
 
 extension ReaderSession {
-    /// One title per EPUB spine item or Markdown section.
+    /// One title per EPUB spine item or article section.
     var webSectionTitles: [String] {
-        markdown?.sections.map(\.title) ?? epub?.spine.map(\.title) ?? []
+        if let epub { return epub.spine.map(\.title) }
+        guard let bookText else { return [] }
+        return bookText.pages.map { $0.section ?? bookText.title }
     }
 }

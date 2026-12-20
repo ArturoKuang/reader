@@ -129,6 +129,7 @@ final class SyncController: ObservableObject {
     }
 
     func register(_ session: ReaderSession) {
+        guard session.supportsSync else { return }
         let key = ObjectIdentifier(session)
         let alreadyRegistered = openSessions[key]?.session != nil
         ingested[key] = nil
@@ -201,7 +202,7 @@ final class SyncController: ObservableObject {
         }
         let pending = sessions.compactMapValues { pendingIngest(for: $0, engine: engine) }
         var preSyncBaselines: [ObjectIdentifier: SessionSyncBaseline] = [:]
-        for session in liveSessions() {
+        for session in liveSessions() where session.supportsSync {
             let fingerprint = session.fingerprint
             let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
             let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
@@ -360,6 +361,7 @@ final class SyncController: ObservableObject {
 
     /// Never reads the file's bytes.
     private func snapshot(from session: ReaderSession) -> BookSyncSnapshot? {
+        guard session.supportsSync else { return nil }
         let url = session.bookURL
         let format = session.bookKind.rawValue
         let docId = session.isPDF
@@ -395,7 +397,7 @@ final class SyncController: ObservableObject {
     }
 
     private func stageDeferredMutationsOnClose(for session: ReaderSession) -> Bool {
-        guard let engine else { return false }
+        guard let engine, session.supportsSync else { return false }
         session.flushNoteBodies()
         let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
@@ -412,7 +414,7 @@ final class SyncController: ObservableObject {
     }
 
     private func retryDeferredProjectionAfterNoteEditClosed(for session: ReaderSession) async {
-        guard !isSyncing, let engine else { return }
+        guard !isSyncing, let engine, session.supportsSync else { return }
         let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
@@ -423,7 +425,7 @@ final class SyncController: ObservableObject {
     }
 
     private func applyPulledRecords(to session: ReaderSession, baseline: SessionSyncBaseline? = nil) async {
-        guard let engine else { return }
+        guard let engine, session.supportsSync else { return }
         let key = ObjectIdentifier(session)
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
@@ -472,7 +474,7 @@ final class SyncController: ObservableObject {
 
     func applyOpeningPosition(to session: ReaderSession) {
         // Positions apply only when a book is opened, never mid-session.
-        guard let engine else { return }
+        guard let engine, session.supportsSync else { return }
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint

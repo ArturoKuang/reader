@@ -22,7 +22,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Proof and skip reporting
 
 - Capture the user action and the resulting state, not only the final screen.
-- UI proof includes a window PNG (`$RV snapshot <feature-id>-<step>`) and live `$RV state` (plus `$RV web` output for EPUB/Markdown DOM assertions).
+- UI proof includes a window PNG (`$RV snapshot <feature-id>-<step>`) and live `$RV state` (plus `$RV web` output for EPUB/Markdown/HTML DOM assertions).
 - Mutation proof includes a `$RV sidecar <label>` snapshot of the persisted `.reader` package or vault folder on disk after save, plus `$RV verify-books` confirming book bytes are unchanged.
 - Sync and phone proof include stdout, exit code, and `FAKE_VALIDATE=1` clean shutdown from `Scripts/synce2e.sh` or `Scripts/phone-e2e.sh`.
 - Record the feature ID and entry point used with every artifact name (for example `open-pdf-after.png`, `sidecar-open-pdf/`).
@@ -42,8 +42,8 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [Open books and sidecar storage](./open-book-and-storage.md) covers opening PDF, EPUB, and Markdown books, sibling `.reader` packages, read-only fallback storage, opening a `.reader` package directly, broken-book errors, and book-bytes immutability.
-- [Reading, navigation, layout, appearance, and split panes](./reading-navigation-and-layout.md) covers sidebar modes, page layouts, zoom and PDF rotation, Find, page/chapter/history navigation, EPUB/Markdown appearance themes and typography, and split panes.
+- [Open books and sidecar storage](./open-book-and-storage.md) covers opening PDF, EPUB, Markdown, and HTML books, sibling `.reader` packages, read-only fallback storage, opening a `.reader` package directly, broken-book errors, and book-bytes immutability.
+- [Reading, navigation, layout, appearance, and split panes](./reading-navigation-and-layout.md) covers sidebar modes, page layouts, zoom and PDF rotation, Find, page/chapter/history navigation, EPUB/Markdown/HTML appearance themes and typography, and split panes.
 - [Highlights, notes, selection bar, and annotation browser](./highlights-and-notes.md) covers the floating selection bar, six highlight colors, note popover editing and persistence, the annotation browser, margin notes, and Markdown export.
 - [Vim marks and bookmarks](./vim-marks-and-bookmarks.md) covers local and cross-book global vim marks, jump-back history, Marks and Bookmarks sidebars, `marks.md`, `global-marks.md`, and `state.json` bookmarks.
 

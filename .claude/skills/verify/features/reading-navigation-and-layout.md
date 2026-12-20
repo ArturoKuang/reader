@@ -1,6 +1,6 @@
 # Reading, navigation, layout, appearance, and split panes
 
-Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rotation, EPUB/Markdown typography and themes, in-document Find, reading history navigation, and side-by-side or stacked split panes, persisting per-book view preferences in `state.json` without modifying the book file.
+Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rotation, EPUB/Markdown/HTML typography and themes, in-document Find, reading history navigation, and side-by-side or stacked split panes, persisting per-book view preferences in `state.json` without modifying the book file.
 
 ## Sub-features
 
@@ -8,7 +8,7 @@ Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rot
 - `nav-layout-and-zoom` toggles Continuous Scroll, Single Page, Two Pages, zoom presets, zoom in/out, and per-page PDF rotation.
 - `nav-page-and-history` moves across pages, chapters, Go to Page, and Back/Forward history.
 - `nav-find-bar` opens the Find bar (`⌘F`), searches text, steps through matches (`⌘G` / `⇧⌘G`), and closes cleanly (`Esc`).
-- `nav-web-appearance` changes EPUB and Markdown theme, font family, line spacing, margins, and justification, plus macOS light/dark appearance.
+- `nav-web-appearance` changes EPUB, Markdown, and HTML theme, font family, line spacing, margins, and justification, plus macOS light/dark appearance.
 - `nav-split-panes` splits the window side-by-side or stacked, moves focus between panes, and closes an individual pane without closing the window.
 - `nav-markdown-live-reload` updates an open Markdown document in place when the source file changes on disk.
 - `nav-markdown-mermaid` draws ` ```mermaid ` fences as SVG diagrams (bundled Mermaid, offline), falls back to the source with a notice on bad syntax, and redraws on theme change and live reload. Probe with `$RV web 'selector:figure.md-mermaid[data-mermaid="rendered"]'` (and `="error"`); the SVG lives in the `.md-mermaid-diagram` shadow root, so `bodyText` and Find do not see diagram labels. Hosted proof: `Scripts/apptest.sh -only-testing:ReaderAppTests/MarkdownMermaidTests`.
@@ -19,7 +19,7 @@ Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rot
 - Choose page layouts from `View` (`Continuous Scroll` `⌘1`, `Single Page` `⌘2`, `Two Pages` `⌘3`) and zoom/rotation from `View` (`Actual Size` `⌘0`, `Zoom to Fit` `⌘9`, `Fit Width` `⌘8`, `Zoom In` `⌘+`/`⌘=`, `Zoom Out` `⌥⌘-`, `Zoom to Selection` `⌘*`, `Rotate Left` `⌘L`, `Rotate Right` `⌘R`) or the toolbar zoom buttons.
 - Navigate using `Go` (`Back` `⌘[`, `Forward` `⌘]`, `Go to Page…` `⌥⌘G`, `Next Page` `⌥⌘↓`, `Previous Page` `⌥⌘↑`, `Next Chapter` `⌥⌘→`, `Previous Chapter` `⌥⌘←`) or the toolbar Back/Forward control.
 - Search with `Edit` → `Find…` (`⌘F`), `Find Next` (`⌘G`), `Find Previous` (`⇧⌘G`), or the Find bar controls.
-- Adjust EPUB/Markdown typography from `View` → `Appearance` or the toolbar Appearance menu (themes: `Original`, `Paper`, `Quiet`, `Night`; fonts: `Original`, `New York`, `San Francisco`, `Georgia`, `Charter`, `Iowan`; line spacing: `Tight`, `Comfortable`, `Loose`; margins: `Narrow Margins`, `Normal Margins`, `Wide Margins`; `Justify`).
+- Adjust EPUB/Markdown/HTML typography from `View` → `Appearance` or the toolbar Appearance menu (themes: `Original`, `Paper`, `Quiet`, `Night`; fonts: `Original`, `New York`, `San Francisco`, `Georgia`, `Charter`, `Iowan`; line spacing: `Tight`, `Comfortable`, `Loose`; margins: `Narrow Margins`, `Normal Margins`, `Wide Margins`; `Justify`).
 - Manage split panes from `View` (`Split Side by Side` `⌘\`, `Split Horizontally` `⌘-`, `Focus Next Pane` `⌃⇥`, `Focus Previous Pane` `⌃⇧⇥`), `File` → `Open in Other Pane…`, `File` → `Close` (`⌘W`), or `⌃W` chords (`v`, `s`, `w`, `W`, `q`).
 
 ## Driving it with reader-verify
@@ -38,9 +38,9 @@ Preconditions:
 
 ## Gotchas
 
-- `View` → `Appearance` and `toolbar-appearance` are only available for EPUB and Markdown documents; on PDFs they are disabled/hidden. Both the Theme and Font sections contain an item titled `"Original"`, so prefer explicit theme/font names (`Paper`, `Night`, `Charter`) when invoking `$RV menu View Appearance <item>`.
-- On EPUB and Markdown, the Find bar does not populate `find-count-label` or a sidebar search-results list (only PDF populates both); verify Web Find matches via `$RV web "findMatchCount:<query>"`.
+- `View` → `Appearance` and `toolbar-appearance` are only available for EPUB, Markdown, and HTML documents; on PDFs they are disabled/hidden. Both the Theme and Font sections contain an item titled `"Original"`, so prefer explicit theme/font names (`Paper`, `Night`, `Charter`) when invoking `$RV menu View Appearance <item>`.
+- On EPUB, Markdown, and HTML, the Find bar does not populate `find-count-label` or a sidebar search-results list (only PDF populates both); verify Web Find matches via `$RV web "findMatchCount:<query>"`.
 - `Split Side by Side` requires a window width of at least 900 pt; narrower windows automatically fall back to a stacked split. Split-pane layout is intentionally session-only and is not persisted in `state.json`.
 - View-state writes (zoom, scroll, appearance, window frame) are debounced (~0.4 s) and PDF rotation marks the document dirty rather than writing `state.json` immediately; press `$RV key s command` (or wait for `reader.sidecar.saved`) before asserting `state.json` on disk instead of relying on `$RV wait-settled`.
-- `Next Chapter` and `Previous Chapter` (`⌥⌘→` / `⌥⌘←`) apply to EPUB/Markdown windows; on PDFs use `Next Page` / `Previous Page` (`⌥⌘↓` / `⌥⌘↑`).
+- `Next Chapter` and `Previous Chapter` (`⌥⌘→` / `⌥⌘←`) apply to EPUB/Markdown/HTML windows; on PDFs use `Next Page` / `Previous Page` (`⌥⌘↓` / `⌥⌘↑`).
 - Do not invoke `Go` → `Go to Page…` (`⌥⌘G`) or `File` → `Open in Other Pane…` in non-interactive runs because they open modal sheets/panels that block the driver until dismissed.
