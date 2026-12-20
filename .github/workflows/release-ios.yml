@@ -1,0 +1,86 @@
+name: Release iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "spec/tokens.json"
+      - "Scripts/package-ios.sh"
+      - ".github/workflows/release-ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ios
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    permissions: {}
+    outputs:
+      mode: ${{ steps.signing.outputs.mode }}
+      runner: ${{ steps.signing.outputs.runner }}
+    steps:
+      - id: signing
+        name: Choose TestFlight delivery or unsigned archive verification
+        env:
+          HAS_TEAM: ${{ vars.READER_IOS_TEAM_ID != '' }}
+          HAS_KEY: ${{ secrets.READER_ASC_PRIVATE_KEY != '' }}
+          HAS_ID: ${{ secrets.READER_ASC_KEY_ID != '' }}
+          HAS_ISSUER: ${{ secrets.READER_ASC_ISSUER_ID != '' }}
+        run: |
+          case "$HAS_TEAM/$HAS_KEY/$HAS_ID/$HAS_ISSUER" in
+            true/true/true/true)
+              echo "mode=testflight" >> "$GITHUB_OUTPUT"
+              echo "runner=macmini-ci" >> "$GITHUB_OUTPUT"
+              ;;
+            false/false/false/false)
+              echo "mode=verify" >> "$GITHUB_OUTPUT"
+              echo "runner=mac-studio" >> "$GITHUB_OUTPUT"
+              echo "::notice::Apple access is pending. Verifying the iOS archive without uploading."
+              ;;
+            *)
+              echo "::error::Incomplete TestFlight configuration. See apps/mobile/README.md."
+              exit 1
+              ;;
+          esac
+
+  archive:
+    needs: plan
+    name: iPhone and iPad (${{ needs.plan.outputs.mode }})
+    runs-on: [self-hosted, macOS, ARM64, "${{ needs.plan.outputs.runner }}"]
+    timeout-minutes: 60
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare mobile dependencies
+        run: |
+          Scripts/ci/setup-caches.sh --skip-spec --skip-swift
+          xcodebuild -version
+          pod --version
+      - name: Check mobile app
+        run: Scripts/check.sh mobile
+      - name: Verify unsigned Release archive
+        if: needs.plan.outputs.mode == 'verify'
+        run: |
+          Scripts/package-ios.sh --verify
+          echo "Verified iPhone and iPad archive. No TestFlight upload until Apple access is configured." >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign and upload to internal TestFlight
+        if: needs.plan.outputs.mode == 'testflight'
+        env:
+          READER_IOS_TEAM_ID: ${{ vars.READER_IOS_TEAM_ID }}
+          READER_ASC_KEY_ID: ${{ secrets.READER_ASC_KEY_ID }}
+          READER_ASC_ISSUER_ID: ${{ secrets.READER_ASC_ISSUER_ID }}
+          READER_ASC_PRIVATE_KEY: ${{ secrets.READER_ASC_PRIVATE_KEY }}
+        run: |
+          Scripts/package-ios.sh --testflight
+          echo "Submitted Reader build $(git rev-list --count HEAD) for internal TestFlight processing." >> "$GITHUB_STEP_SUMMARY"

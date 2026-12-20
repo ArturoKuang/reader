@@ -24,6 +24,7 @@ else
 fi
 out_dir="${READER_DIST_DIR:-$repo_root/dist/mobile}"
 require_release_signing="${READER_REQUIRE_RELEASE_SIGNING:-0}"
+if [ "$channel" = main ]; then require_release_signing=1; fi
 prebuild_clean="${READER_ANDROID_PREBUILD_CLEAN:-0}"
 
 if ! command -v node >/dev/null 2>&1; then
@@ -57,6 +58,12 @@ EOF
   exit 1
 fi
 
+if [ "$has_release_signing" = 1 ]; then
+  # Gradle resolves relative paths from android/app, not the caller's directory.
+  READER_ANDROID_KEYSTORE_FILE="$(cd "$(dirname "$READER_ANDROID_KEYSTORE_FILE")" && pwd)/$(basename "$READER_ANDROID_KEYSTORE_FILE")"
+  export READER_ANDROID_KEYSTORE_FILE
+fi
+
 cd "$mobile_dir"
 
 # Ensure vendored PDF.js / foliate-js assets exist before bundling.
@@ -79,7 +86,7 @@ export READER_VERSION="$version"
 
 cd "$mobile_dir/android"
 chmod +x ./gradlew
-./gradlew assembleRelease \
+./gradlew --no-daemon assembleRelease \
   -PreaderChannel="$channel" \
   -PreaderBuildNumber="$build_number" \
   -PreaderCommitSha="$commit_sha" \
@@ -91,6 +98,10 @@ built_apk="$mobile_dir/android/app/build/outputs/apk/release/app-release.apk"
 if [ ! -f "$built_apk" ]; then
   echo "error: expected built APK at $built_apk" >&2
   exit 1
+fi
+
+if [ "$has_release_signing" = 1 ]; then
+  "$repo_root/Scripts/ci/verify-android-release.sh" "$built_apk" "$build_number"
 fi
 
 mkdir -p "$out_dir"
