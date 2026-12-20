@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PDFKit
 import ReaderCore
 import ReaderSync
 import ReaderTestSupport
@@ -644,6 +645,16 @@ final class FeatureIntegrationTests: XCTestCase {
         XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
 
         let notePage = quote.page ?? 1
+        // First draw precedes the opening fit/restore. Don't race it or treat a
+        // transiently empty overlay during PDFKit navigation as the destination.
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            pdf.didFinishOpeningLayout && !session.viewRestorePending
+        })
+        let document = try XCTUnwrap(pdf.pdfView.document)
+        func arrived(at page: Int) -> Bool {
+            pdf.view.layoutSubtreeIfNeeded()
+            return pdf.pdfView.currentPage === document.page(at: page - 1)
+        }
         let selection = SelectionContext(
             text: quote.quote,
             page: notePage,
@@ -657,9 +668,8 @@ final class FeatureIntegrationTests: XCTestCase {
         )
         session.addNote(to: selection, body: "Margin note on page \(notePage) verifying card layout and scroll cleanup.", ai: false, provider: nil)
         wc.reveal(ReadingPosition(page: notePage))
-
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            pdf.overlay.layoutSubtreeIfNeeded()
+            guard arrived(at: notePage) else { return false }
             return pdf.overlay.visibleGlyphCount == 1 && pdf.overlay.visibleCardCount == 0
         }, "Expected 1 glyph and 0 margin cards while Show Notes in Margin is off")
 
@@ -668,27 +678,17 @@ final class FeatureIntegrationTests: XCTestCase {
         XCTAssertTrue(session.showMarginNotes)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             pdf.view.layoutSubtreeIfNeeded()
-            pdf.overlay.layoutSubtreeIfNeeded()
             return pdf.overlay.visibleCardCount == 1 && pdf.overlay.visibleGlyphCount == 0
         }, "Expected 1 margin card and 0 glyphs while Show Notes in Margin is on")
         XCTAssertLessThan(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX - 100, "Expected dedicated PDF margin gutter")
         XCTAssertEqual(pdf.overlay.currentRailState, .populated(visibleNoteCount: 1))
-
-        // Regression test for scroll-wheel responder-chain recursion crash:
-        // dispatching scrollWheel to PDFView, MarginContainerView, and MarginRailView must never recurse.
-        if let cgScroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 8, wheel3: 0),
-           let scrollEvent = NSEvent(cgEvent: cgScroll) {
-            pdf.pdfView.scrollWheel(with: scrollEvent)
-            pdf.view.scrollWheel(with: scrollEvent)
-            pdf.marginRail.scrollWheel(with: scrollEvent)
-        }
 
         // Scroll away to a distant page with no notes; stale cards and glyphs must be removed
         // and the rail must transition to the explicit `.emptyPage` state.
         let distantPage = notePage >= 5 ? 1 : min(session.pageCount, notePage + 5)
         wc.reveal(ReadingPosition(page: distantPage))
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            pdf.overlay.layoutSubtreeIfNeeded()
+            guard arrived(at: distantPage) else { return false }
             return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 0
         }, "Expected stale PDF margin cards and glyphs to disappear when scrolling away")
         if case .emptyPage(let bookNoteCount, _) = pdf.overlay.currentRailState {
@@ -700,16 +700,24 @@ final class FeatureIntegrationTests: XCTestCase {
         // Return to the annotated page; card reappears.
         wc.reveal(ReadingPosition(page: notePage))
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            pdf.overlay.layoutSubtreeIfNeeded()
+            guard arrived(at: notePage) else { return false }
             return pdf.overlay.visibleCardCount == 1
         }, "Expected margin card to reappear when returning to annotated page")
+
+        // Regression test for scroll-wheel responder-chain recursion crash:
+        // dispatching scrollWheel to PDFView, MarginContainerView, and MarginRailView must never recurse.
+        if let cgScroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: -12, wheel2: 8, wheel3: 0),
+           let scrollEvent = NSEvent(cgEvent: cgScroll) {
+            pdf.pdfView.scrollWheel(with: scrollEvent)
+            pdf.view.scrollWheel(with: scrollEvent)
+            pdf.marginRail.scrollWheel(with: scrollEvent)
+        }
 
         // Turn Show Notes in Margin OFF; card disappears, glyph returns, gutter closes.
         wc.showMarginNotes(nil)
         XCTAssertFalse(session.showMarginNotes)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             pdf.view.layoutSubtreeIfNeeded()
-            pdf.overlay.layoutSubtreeIfNeeded()
             return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 1
         }, "Expected margin card to clear and glyph to return when toggled off")
         XCTAssertEqual(pdf.overlay.currentRailState, .off)

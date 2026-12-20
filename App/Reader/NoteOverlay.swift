@@ -461,7 +461,13 @@ final class NoteOverlay: NSView {
         }
         let notes = session.annotations.filter(\.hasNote)
         let nonEmptyBookNotes = notes.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let visiblePages = pdfView.visiblePages
+        // During a jump PDFKit can omit the destination from visiblePages,
+        // even when currentPage is already on screen. It may not notify us again.
+        var visiblePages = pdfView.visiblePages
+        if let current = pdfView.currentPage, !visiblePages.contains(current),
+           pdfView.convert(current.bounds(for: pdfView.displayBox), from: current).intersects(pdfView.bounds) {
+            visiblePages.append(current)
+        }
         let visible = Set(visiblePages.map { document.index(for: $0) + 1 })
         let pdfTrailingX = convert(NSPoint(x: pdfView.bounds.maxX, y: 0), from: pdfView).x
         let rightmostPageMaxX: CGFloat = visiblePages.reduce(0) { acc, page in
