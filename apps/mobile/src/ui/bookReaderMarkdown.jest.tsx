@@ -6,6 +6,7 @@ import type { LibraryBook } from "../library/catalog";
 import type { HostToViewer } from "../reader/bridge";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import type { Locator } from "../sync/wire";
+import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
 
 const mockInjectedScripts: string[] = [];
@@ -134,7 +135,7 @@ function wrap(node: ReactElement) {
         insets: { top: 47, left: 0, right: 0, bottom: 34 },
       }}
     >
-      {node}
+      <AppSettingsProvider>{node}</AppSettingsProvider>
     </SafeAreaProvider>
   );
 }
@@ -170,6 +171,7 @@ describe("BookReader Markdown support", () => {
     ));
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     await sendViewer({ type: "ready", format: "markdown" });
+    expect(parsedMessages().map((message) => message.type)).toEqual(["set-appearance", "open-html"]);
     expect(parsedMessages()).toContainEqual({ type: "open-html", source, title: book.title });
     await sendViewer({
       type: "corpus", slices: [{ markdownSection: 0, anchorID: "reader-html-0", section: "Light", text: "Harbor" }],
@@ -199,7 +201,8 @@ describe("BookReader Markdown support", () => {
     expect(mockLastWebUri).toBe("file:///mock/viewer/markdown.html");
 
     await sendViewer({ type: "ready", format: "markdown" });
-    const open = parsedMessages().find((msg) => msg.type === "open-markdown");
+    expect(parsedMessages().map((message) => message.type)).toEqual(["set-appearance", "open-markdown"]);
+    const open = parsedMessages()[1];
     expect(open?.type).toBe("open-markdown");
     if (open?.type === "open-markdown") {
       expect(open.title).toBe("Café Architecture");

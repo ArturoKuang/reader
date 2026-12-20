@@ -14,11 +14,14 @@ import {
   SHARED_TYPE,
 } from "../contract/tokens.generated";
 
+import { readingThemes } from "../shared/readingThemes";
+export { readingThemes, type ReadingThemeSpec } from "../shared/readingThemes";
+export type { ReadingThemeOption as ReadingThemeId } from "../shared/settings";
+
 const HIGHLIGHT_NAMES = ["Yellow", "Green", "Blue", "Pink", "Purple", "Orange"] as const;
 
 export type ThemeMode = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
-export type ReadingThemeId = "original" | "paper" | "quiet" | "night";
 
 export interface ThemePalette {
   mode: ResolvedTheme;
@@ -87,65 +90,6 @@ export const darkPalette: ThemePalette = {
   backdrop: "rgba(0, 0, 0, 0.56)",
   playerSurface: "#192729",
   playerBorder: "#344849",
-};
-
-export interface ReadingThemeSpec {
-  id: ReadingThemeId;
-  label: string;
-  background: string;
-  ink: string;
-  secondary: string;
-  line: string;
-  codeBg: string;
-  link: string;
-  isDark: boolean;
-}
-
-export const readingThemes: Record<ReadingThemeId, ReadingThemeSpec> = {
-  original: {
-    id: "original",
-    label: "Original",
-    background: "#FFFFFF",
-    ink: "#1C1C1E",
-    secondary: "#525258",
-    line: "#E5E3DF",
-    codeBg: "#F4F3EF",
-    link: "#1D63D8",
-    isDark: false,
-  },
-  paper: {
-    id: "paper",
-    label: "Paper",
-    background: "#F8F2E4",
-    ink: "#2B2118",
-    secondary: "#6B5B4B",
-    line: "#E2D7C3",
-    codeBg: "#EFE6D5",
-    link: "#8B4513",
-    isDark: false,
-  },
-  quiet: {
-    id: "quiet",
-    label: "Quiet",
-    background: "#1F2329",
-    ink: "#D5DAE0",
-    secondary: "#8E97A4",
-    line: "#323842",
-    codeBg: "#282D35",
-    link: "#60A5FA",
-    isDark: true,
-  },
-  night: {
-    id: "night",
-    label: "Night",
-    background: "#121214",
-    ink: "#E6E6EA",
-    secondary: "#9898A2",
-    line: "#2C2C32",
-    codeBg: "#1E1E24",
-    link: "#60A5FA",
-    isDark: true,
-  },
 };
 
 export const tokens = {

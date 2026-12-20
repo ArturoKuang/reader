@@ -5,6 +5,7 @@ import { installCryptoPolyfill } from "./src/sync/cryptoPolyfill";
 import { SyncProvider } from "./src/ui/sync/SyncProvider";
 import { ThemeProvider, useTheme } from "./src/ui/ThemeProvider";
 import { UpdaterProvider } from "./src/updater/UpdaterProvider";
+import { AppSettingsProvider } from "./src/ui/AppSettingsProvider";
 import { AppShell } from "./src/ui/AppShell";
 
 installCryptoPolyfill();
@@ -15,7 +16,9 @@ function AppRoot() {
     <SafeAreaView style={[styles.root, { backgroundColor: palette.canvas }]} edges={["top", "left", "right"]}>
       <StatusBar style={isDark ? "light" : "dark"} />
       <SyncProvider>
-        <AppShell />
+        <AppSettingsProvider>
+          <AppShell />
+        </AppSettingsProvider>
       </SyncProvider>
     </SafeAreaView>
   );

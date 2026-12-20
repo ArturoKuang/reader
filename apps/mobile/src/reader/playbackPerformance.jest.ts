@@ -139,20 +139,25 @@ describe("playback work budgets", () => {
         }
         const observe = observePdfPages();
         const canvases = [];
-        const pdfPage = { cleanup() {}, render() { renders++; return { promise: Promise.resolve() }; } };
+        const pdfPage = { cleanup() {}, render({ canvas }) {
+          if (canvas.style.visibility !== "hidden") throw new Error("Exposed unfinished PDF page");
+          renders++;
+          return { promise: Promise.resolve() };
+        } };
         for (let i = 0; i < 500; i++) {
-          const canvas = { width: 0, getContext() {} };
+          const canvas = { width: 0, style: {}, getContext() {} };
           canvases.push(canvas);
           await observe(canvas, canvas, pdfPage, { width: 1000, height: 2000 }, i === 0);
         }
         const pixels = canvases[0].width * canvases[0].height;
         notify([{ target: canvases[0], isIntersecting: false }, { target: canvases[499], isIntersecting: true }]);
         await Promise.resolve();
-        return { renders, pixels, first: canvases[0].width, last: canvases[499].width };
+        return { renders, pixels, visibility: canvases[499].style.visibility, first: canvases[0].width, last: canvases[499].width };
       };
     `)();
     const result = await run();
     expect(result.renders).toBe(2);
+    expect(result.visibility).toBe("visible");
     expect(result.pixels).toBeLessThanOrEqual(4_000_000);
     expect(result.first).toBe(0);
     expect(result.last).toBeGreaterThan(0);

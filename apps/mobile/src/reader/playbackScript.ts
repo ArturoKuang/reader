@@ -135,12 +135,15 @@ function observePdfPages() {
   async function raster(record) {
     const { canvas, viewport, pdfPage } = record;
     const ratio = Math.min(window.devicePixelRatio || 1, Math.sqrt(4000000 / (viewport.width * viewport.height)));
+    // PDF.js clears to white before it starts painting the page.
+    canvas.style.visibility = "hidden";
     canvas.width = Math.floor(viewport.width * ratio);
     canvas.height = Math.floor(viewport.height * ratio);
     try {
       record.task = pdfPage.render({ canvasContext: canvas.getContext("2d"), viewport, canvas,
         transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
       await record.task.promise;
+      canvas.style.visibility = "visible";
     } catch (error) {
       canvas.width = canvas.height = 0;
       throw error;
