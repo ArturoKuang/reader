@@ -15,10 +15,17 @@ extension ReaderWindowController {
         player.onClose = { [weak self] in self?.tts.stop() }
         player.onPlayPause = { [weak self] in self?.tts.togglePlayPause() }
         player.onSkip = { [weak self] seconds in self?.tts.skip(bySeconds: seconds) }
+        player.onStepSentence = { [weak self] delta in self?.tts.stepSentence(delta: delta) }
         player.onSeek = { [weak self] fraction, chapter in self?.tts.seek(toFraction: fraction, chapterIndex: chapter) }
+        player.onSelectMode = { [weak self] mode in self?.tts.setMode(mode) }
         player.onSelectSpeed = { [weak self] rate in self?.tts.setRateMultiplier(rate) }
+        player.onSelectPacerWPM = { [weak self] wpm in self?.tts.setPacerWPM(wpm) }
         player.onSelectVoice = { [weak self] voice in self?.tts.setVoiceIdentifier(voice) }
         player.onSetFollow = { [weak self] follow in self?.tts.setAutoScroll(follow) }
+        player.onSetSpotlight = { [weak self] enabled in self?.tts.setSpotlight(enabled) }
+        player.onSetRampEnabled = { [weak self] enabled in self?.tts.setRampEnabled(enabled) }
+        player.onSelectRampTargetRate = { [weak self] target in self?.tts.setRampTargetRate(target) }
+        player.onSelectRampTargetWPM = { [weak self] target in self?.tts.setRampTargetWPM(target) }
         appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             DispatchQueue.main.async { self?.updateTTSTheme() }
         }
@@ -95,22 +102,23 @@ extension ReaderWindowController {
 
     /// Starts or jumps to `anchor` in `pane`. Another pane's playback stops first, so the
     /// anchor is never searched for in the wrong pane's book.
-    func startReading(_ anchor: TTSStartAnchor, in pane: any ReadingPaneContent, key: TTSStartKey?) {
+    func startReading(_ anchor: TTSStartAnchor, in pane: any ReadingPaneContent, key: TTSStartKey?, mode: TTSReadingMode = .audio) {
         dismissSelectionBar()
         if tts.isActive, tts.bridge !== pane { tts.stop() }
         if !tts.isActive {
             tts.bridge = pane
             if let book = readingPanes.first(where: { $0.controller === pane })?.session {
                 tts.documentPath = book.bookURL.path
+                tts.emphasizedTerms = ReadingPacerTiming.emphasizedTerms(from: book.concepts.flatMap { [$0.title] + $0.findTerms })
                 ttsPlayer.view.fallbackTitle = book.bookURL.deletingPathExtension().lastPathComponent
             }
         }
         ttsStartKey = key
-        tts.open(from: anchor)
+        tts.open(from: anchor, mode: mode)
     }
 
     /// Reads from `selection`, which was made in `pane`: by position, with its words as the fallback.
-    func startReading(from selection: SelectionContext, in pane: any ReadingPaneContent) {
+    func startReading(from selection: SelectionContext, in pane: any ReadingPaneContent, mode: TTSReadingMode = .audio) {
         guard let book = readingPanes.first(where: { $0.controller === pane })?.session ?? session else { return }
         // Locator indices are 0-based.
         let page = book.isPDF ? selection.page : (selection.page ?? book.page)
@@ -121,14 +129,14 @@ extension ReaderWindowController {
         let anchor: TTSStartAnchor = selection.ttsStart.map {
             .position(pageOrSection: $0.pageOrSection, utf16Offset: $0.utf16Offset, fallback: quote)
         } ?? .quote(quote)
-        startReading(anchor, in: pane, key: startKey(for: selection, in: pane))
+        startReading(anchor, in: pane, key: startKey(for: selection, in: pane), mode: mode)
     }
 
     /// Reads from the selection in the active pane, or from what is on screen without one.
-    func startReading(from selection: SelectionContext?) {
+    func startReading(from selection: SelectionContext?, mode: TTSReadingMode = .audio) {
         guard let pane = activePaneController else { return }
-        guard let selection else { return startReading(.viewport, in: pane, key: nil) }
-        startReading(from: selection, in: pane)
+        guard let selection else { return startReading(.viewport, in: pane, key: nil, mode: mode) }
+        startReading(from: selection, in: pane, mode: mode)
     }
 
     private func startKey(for selection: SelectionContext, in pane: any ReadingPaneContent) -> TTSStartKey {
@@ -141,10 +149,36 @@ extension ReaderWindowController {
             let selected = selection.flatMap { selection in
                 self.activePaneController.map { self.startKey(for: selection, in: $0) }
             }
-            if TTSStartKey.toggleStops(isActive: self.tts.isActive, selected: selected, started: self.ttsStartKey) {
+            if self.tts.state.mode == .audio,
+               TTSStartKey.toggleStops(isActive: self.tts.isActive, selected: selected, started: self.ttsStartKey) {
                 self.tts.stop()
             } else {
-                self.startReading(from: selection)
+                self.startReading(from: selection, mode: .audio)
+            }
+        }
+    }
+
+    @objc func toggleSilentPacer(_ sender: Any?) {
+        withActiveSelection { [weak self] selection in
+            guard let self else { return }
+            let selected = selection.flatMap { selection in
+                self.activePaneController.map { self.startKey(for: selection, in: $0) }
+            }
+            if self.tts.state.mode == .pacer,
+               TTSStartKey.toggleStops(isActive: self.tts.isActive, selected: selected, started: self.ttsStartKey) {
+                self.tts.stop()
+            } else {
+                self.startReading(from: selection, mode: .pacer)
+            }
+        }
+    }
+
+    @objc func toggleFocusSpotlight(_ sender: Any?) {
+        if tts.isActive {
+            tts.setSpotlight(!tts.state.spotlightEnabled)
+        } else {
+            withActiveSelection { [weak self] selection in
+                self?.startReading(from: selection, mode: .pacer)
             }
         }
     }

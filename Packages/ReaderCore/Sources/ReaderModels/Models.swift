@@ -574,6 +574,11 @@ public enum AgyDefaults {
     public static let defaultModel = "gemini-4-neon"
 }
 
+public enum PacerDefaults {
+    public static let defaultWPM = 320
+    public static let defaultRampTargetWPM = 450
+}
+
 public struct AISettings: Codable, Equatable, Sendable {
     public var defaultProvider: ProviderID
     public var openAIModel: String
@@ -597,6 +602,20 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var ttsVoiceIdentifier: String?
     /// Prefer a sibling audiobook file over synthesized TTS when one is available.
     public var ttsPreferAudiobook: Bool
+    /// Dims the page outside the active sentence while Read Aloud is active.
+    public var ttsSpotlightEnabled: Bool
+    /// Gradually nudges Read Aloud speed up during continuous listening.
+    public var ttsRampEnabled: Bool
+    /// Target rate ceiling for Read Aloud gradual speed ramping.
+    public var ttsRampTargetRate: Double
+    /// Base speed in words per minute for Silent Visual Pacer.
+    public var pacerWPM: Int
+    /// Dims the page outside the active sentence while Silent Visual Pacer is active.
+    public var pacerSpotlightEnabled: Bool
+    /// Gradually nudges Silent Visual Pacer WPM upward during continuous reading.
+    public var pacerRampEnabled: Bool
+    /// Target WPM ceiling for Silent Visual Pacer speed ramping.
+    public var pacerRampTargetWPM: Int
 
     public init(
         defaultProvider: ProviderID = .agyCLI,
@@ -615,7 +634,14 @@ public struct AISettings: Codable, Equatable, Sendable {
         showSelectionBar: Bool = true,
         ttsRateMultiplier: Double = 1.0,
         ttsVoiceIdentifier: String? = nil,
-        ttsPreferAudiobook: Bool = true
+        ttsPreferAudiobook: Bool = true,
+        ttsSpotlightEnabled: Bool = false,
+        ttsRampEnabled: Bool = false,
+        ttsRampTargetRate: Double = 1.5,
+        pacerWPM: Int = PacerDefaults.defaultWPM,
+        pacerSpotlightEnabled: Bool = true,
+        pacerRampEnabled: Bool = false,
+        pacerRampTargetWPM: Int = PacerDefaults.defaultRampTargetWPM
     ) {
         self.defaultProvider = defaultProvider
         self.openAIModel = openAIModel
@@ -634,6 +660,13 @@ public struct AISettings: Codable, Equatable, Sendable {
         self.ttsRateMultiplier = ttsRateMultiplier
         self.ttsVoiceIdentifier = ttsVoiceIdentifier
         self.ttsPreferAudiobook = ttsPreferAudiobook
+        self.ttsSpotlightEnabled = ttsSpotlightEnabled
+        self.ttsRampEnabled = ttsRampEnabled
+        self.ttsRampTargetRate = ttsRampTargetRate
+        self.pacerWPM = pacerWPM
+        self.pacerSpotlightEnabled = pacerSpotlightEnabled
+        self.pacerRampEnabled = pacerRampEnabled
+        self.pacerRampTargetWPM = pacerRampTargetWPM
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -641,6 +674,8 @@ public struct AISettings: Codable, Equatable, Sendable {
         case agyCLIPath, claudeCLIPath, codexCLIPath, fastLookupEnabled
         case lookupUsesDefault, lookupProvider, suggestedNotes, showSelectionBar
         case ttsRateMultiplier, ttsVoiceIdentifier, ttsPreferAudiobook
+        case ttsSpotlightEnabled, ttsRampEnabled, ttsRampTargetRate
+        case pacerWPM, pacerSpotlightEnabled, pacerRampEnabled, pacerRampTargetWPM
     }
 
     public init(from decoder: Decoder) throws {
@@ -670,6 +705,13 @@ public struct AISettings: Codable, Equatable, Sendable {
         ttsRateMultiplier = try container.decodeIfPresent(Double.self, forKey: .ttsRateMultiplier) ?? 1.0
         ttsVoiceIdentifier = try container.decodeIfPresent(String.self, forKey: .ttsVoiceIdentifier)
         ttsPreferAudiobook = try container.decodeIfPresent(Bool.self, forKey: .ttsPreferAudiobook) ?? true
+        ttsSpotlightEnabled = try container.decodeIfPresent(Bool.self, forKey: .ttsSpotlightEnabled) ?? false
+        ttsRampEnabled = try container.decodeIfPresent(Bool.self, forKey: .ttsRampEnabled) ?? false
+        ttsRampTargetRate = try container.decodeIfPresent(Double.self, forKey: .ttsRampTargetRate) ?? 1.5
+        pacerWPM = try container.decodeIfPresent(Int.self, forKey: .pacerWPM) ?? PacerDefaults.defaultWPM
+        pacerSpotlightEnabled = try container.decodeIfPresent(Bool.self, forKey: .pacerSpotlightEnabled) ?? true
+        pacerRampEnabled = try container.decodeIfPresent(Bool.self, forKey: .pacerRampEnabled) ?? false
+        pacerRampTargetWPM = try container.decodeIfPresent(Int.self, forKey: .pacerRampTargetWPM) ?? PacerDefaults.defaultRampTargetWPM
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -691,6 +733,13 @@ public struct AISettings: Codable, Equatable, Sendable {
         try container.encode(ttsRateMultiplier, forKey: .ttsRateMultiplier)
         try container.encodeIfPresent(ttsVoiceIdentifier, forKey: .ttsVoiceIdentifier)
         try container.encode(ttsPreferAudiobook, forKey: .ttsPreferAudiobook)
+        try container.encode(ttsSpotlightEnabled, forKey: .ttsSpotlightEnabled)
+        try container.encode(ttsRampEnabled, forKey: .ttsRampEnabled)
+        try container.encode(ttsRampTargetRate, forKey: .ttsRampTargetRate)
+        try container.encode(pacerWPM, forKey: .pacerWPM)
+        try container.encode(pacerSpotlightEnabled, forKey: .pacerSpotlightEnabled)
+        try container.encode(pacerRampEnabled, forKey: .pacerRampEnabled)
+        try container.encode(pacerRampTargetWPM, forKey: .pacerRampTargetWPM)
     }
 
     public static let `default` = AISettings()

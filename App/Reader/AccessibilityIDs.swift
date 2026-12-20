@@ -107,8 +107,18 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     case ttsBackButton = "tts-back-button"
     case ttsForwardButton = "tts-forward-button"
     case ttsSpeedVoiceButton = "tts-speed-voice-button"
+    case ttsSpotlightButton = "tts-spotlight-button"
     case ttsFollowButton = "tts-follow-button"
     case ttsScrubber = "tts-scrubber"
+
+    // MARK: - Study & Comprehension Sheets
+    case chapterBriefSheet = "chapter-brief-sheet"
+    case chapterBriefRegenerateButton = "chapter-brief-regenerate-button"
+    case unpackPopover = "unpack-popover"
+    case recallSheet = "recall-sheet"
+    case recallResponseInput = "recall-response-input"
+    case recallSaveNoteButton = "recall-save-note-button"
+    case recallCheckAIButton = "recall-check-ai-button"
 
     // MARK: - Sync Chip & Sheets
     case syncStatusChip = "sync-status-chip"

@@ -165,9 +165,14 @@ extension PDFContainerViewController: TTSDocumentBridge {
 
     func clearTTSHighlight() {
         ttsOverlay.highlight = nil
+        ttsOverlay.spotlightEnabled = false
         ttsSentenceCache = nil
         ttsFollowPlanner.reset()
         cancelTTSScrollAnimation()
+    }
+
+    func setTTSSpotlight(_ enabled: Bool) {
+        ttsOverlay.spotlightEnabled = enabled
     }
 
     func clearTTSSelection() {

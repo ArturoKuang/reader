@@ -43,7 +43,13 @@ export type HostToViewer =
   | { type: "find-step"; direction: "next" | "prev" }
   | { type: "find-clear" }
   | { type: "tts-speak"; text: string; rate: number; followAlong: boolean; page?: number; chunkIndex: number }
-  | { type: "tts-stop" };
+  | { type: "tts-stop" }
+  | { type: "pacer-start"; wpm: number; spotlight: boolean; rampEnabled: boolean; rampTargetWpm: number }
+  | { type: "pacer-pause" }
+  | { type: "pacer-resume" }
+  | { type: "pacer-stop" }
+  | { type: "pacer-step"; delta: -1 | 1 }
+  | { type: "pacer-config"; wpm: number; spotlight: boolean; rampEnabled: boolean; rampTargetWpm: number };
 
 export type ViewerLocatedMessage =
   | {
@@ -99,6 +105,18 @@ export type ViewerPerfMessage = {
   sectionCount?: number;
 };
 
+export type ViewerPacerStateMessage = {
+  type: "pacer-state";
+  active: boolean;
+  playing: boolean;
+  wpm: number;
+  effectiveWpm: number;
+  spotlight: boolean;
+  rampEnabled: boolean;
+  sentenceIndex: number;
+  sentenceCount: number;
+};
+
 export type ViewerToHost =
   | { type: "ready"; format: "pdf" | "epub" | "markdown" }
   | {
@@ -120,7 +138,8 @@ export type ViewerToHost =
   | { type: "toc"; items: TocItem[] }
   | { type: "find-result"; query: string; total: number; active: number }
   | { type: "tts-event"; state: "started" | "ended" | "error"; chunkIndex: number; message?: string }
-  | { type: "tap-center" };
+  | { type: "tap-center" }
+  | ViewerPacerStateMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -156,6 +175,46 @@ function isTocItems(value: unknown): value is TocItem[] {
         typeof item.level === "number",
     )
   );
+}
+
+export function parsePacerCommand(raw: string): HostToViewer | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(value) || typeof value.type !== "string") return null;
+  switch (value.type) {
+    case "pacer-start":
+    case "pacer-config":
+      if (
+        typeof value.wpm !== "number" ||
+        !Number.isFinite(value.wpm) ||
+        typeof value.spotlight !== "boolean" ||
+        typeof value.rampEnabled !== "boolean" ||
+        typeof value.rampTargetWpm !== "number" ||
+        !Number.isFinite(value.rampTargetWpm)
+      ) {
+        return null;
+      }
+      return {
+        type: value.type,
+        wpm: value.wpm,
+        spotlight: value.spotlight,
+        rampEnabled: value.rampEnabled,
+        rampTargetWpm: value.rampTargetWpm,
+      };
+    case "pacer-pause":
+    case "pacer-resume":
+    case "pacer-stop":
+      return { type: value.type };
+    case "pacer-step":
+      if (value.delta !== -1 && value.delta !== 1) return null;
+      return { type: "pacer-step", delta: value.delta };
+    default:
+      return null;
+  }
 }
 
 export function parseViewerMessage(raw: string): ViewerToHost | null {
@@ -322,6 +381,34 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
       };
     case "tap-center":
       return { type: "tap-center" };
+    case "pacer-state":
+      if (
+        typeof value.active !== "boolean" ||
+        typeof value.playing !== "boolean" ||
+        typeof value.wpm !== "number" ||
+        !Number.isFinite(value.wpm) ||
+        typeof value.effectiveWpm !== "number" ||
+        !Number.isFinite(value.effectiveWpm) ||
+        typeof value.spotlight !== "boolean" ||
+        typeof value.rampEnabled !== "boolean" ||
+        typeof value.sentenceIndex !== "number" ||
+        !Number.isFinite(value.sentenceIndex) ||
+        typeof value.sentenceCount !== "number" ||
+        !Number.isFinite(value.sentenceCount)
+      ) {
+        return null;
+      }
+      return {
+        type: "pacer-state",
+        active: value.active,
+        playing: value.playing,
+        wpm: value.wpm,
+        effectiveWpm: value.effectiveWpm,
+        spotlight: value.spotlight,
+        rampEnabled: value.rampEnabled,
+        sentenceIndex: value.sentenceIndex,
+        sentenceCount: value.sentenceCount,
+      };
     default:
       return null;
   }

@@ -47,6 +47,9 @@ export function SyncChrome({
   onPair,
   onUnpair,
   onOpenConflict,
+  updateSummary,
+  updateAvailable,
+  onOpenUpdates,
 }: {
   status: SyncStatus;
   conflicts: readonly OpenConflict[];
@@ -57,6 +60,9 @@ export function SyncChrome({
   onPair?: (url: string) => void;
   onUnpair?: () => void;
   onOpenConflict?: (conflict: OpenConflict) => void;
+  updateSummary?: string;
+  updateAvailable?: boolean;
+  onOpenUpdates?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
@@ -214,6 +220,29 @@ export function SyncChrome({
                 ) : null}
               </View>
             ) : null}
+            {onOpenUpdates ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="App Updates"
+                testID="sync-sheet-updates"
+                onPress={() => {
+                  closeSheet();
+                  onOpenUpdates();
+                }}
+                style={styles.updateRow}
+              >
+                <View style={styles.updateMeta}>
+                  <View style={styles.row}>
+                    {updateAvailable ? <View style={styles.updateDot} /> : null}
+                    <Text style={styles.updateTitle}>
+                      {updateAvailable ? "Update available" : "App Updates"}
+                    </Text>
+                  </View>
+                  {updateSummary ? <Text style={styles.hint}>{updateSummary}</Text> : null}
+                </View>
+                <Text style={styles.updateAction}>Check</Text>
+              </Pressable>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -288,4 +317,18 @@ const styles = StyleSheet.create({
   buttonLabel: { color: tokens.paper, fontWeight: "600" },
   buttonLabelDark: { color: tokens.ink, fontWeight: "600" },
   error: { color: "#EB5757" },
+  updateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    borderTopColor: tokens.line,
+    paddingTop: tokens.space[2],
+    marginTop: tokens.space[1],
+    minHeight: tokens.touchTarget,
+  },
+  updateMeta: { flex: 1, gap: 2 },
+  updateDot: { width: 7, height: 7, borderRadius: 7, backgroundColor: tokens.accent },
+  updateTitle: { fontSize: 14, fontWeight: "600", color: tokens.ink },
+  updateAction: { fontSize: 14, fontWeight: "600", color: tokens.accent },
 });

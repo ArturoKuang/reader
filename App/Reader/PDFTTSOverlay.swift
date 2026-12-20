@@ -24,9 +24,13 @@ final class PDFTTSOverlay: NSView {
     var highlight: Highlight? {
         didSet { needsDisplay = true }
     }
+    var spotlightEnabled = false {
+        didSet { needsDisplay = true }
+    }
 
     private let sentenceFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.10)
     private let wordFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.28)
+    private let spotlightVeil = NSColor(srgbRed: 15 / 255, green: 18 / 255, blue: 30 / 255, alpha: 0.28)
     private let cornerRadius: CGFloat = 3
 
     override init(frame: NSRect) {
@@ -52,8 +56,25 @@ final class PDFTTSOverlay: NSView {
     override func draw(_ dirtyRect: NSRect) {
         // A page that is off screen still converts to view coordinates, on top of the one shown.
         guard let highlight, let pdfView, pdfView.visiblePages.contains(highlight.page) else { return }
+        let sentenceRects = viewRects(highlight.sentence, on: highlight.page)
+        if spotlightEnabled, !sentenceRects.isEmpty {
+            let minY = sentenceRects.map(\.minY).min() ?? 0
+            let maxY = sentenceRects.map(\.maxY).max() ?? 0
+            let pad: CGFloat = 14
+            let bandTop = max(bounds.minY, minY - pad)
+            let bandBottom = min(bounds.maxY, maxY + pad)
+            spotlightVeil.setFill()
+            if bandTop > bounds.minY {
+                let topRect = NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bandTop - bounds.minY)
+                if topRect.intersects(dirtyRect) { topRect.fill() }
+            }
+            if bandBottom < bounds.maxY {
+                let bottomRect = NSRect(x: bounds.minX, y: bandBottom, width: bounds.width, height: bounds.maxY - bandBottom)
+                if bottomRect.intersects(dirtyRect) { bottomRect.fill() }
+            }
+        }
         sentenceFill.setFill()
-        for rect in viewRects(highlight.sentence, on: highlight.page) where rect.intersects(dirtyRect) {
+        for rect in sentenceRects where rect.intersects(dirtyRect) {
             NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
         }
         for rect in viewRects(highlight.word, on: highlight.page) where rect.intersects(dirtyRect) {

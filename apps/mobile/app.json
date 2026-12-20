@@ -397,7 +397,8 @@
       ],
       "./plugins/withDebugCleartext",
       "./plugins/withDebugMetroHost",
-      "./plugins/withOpenBookFiles"
+      "./plugins/withOpenBookFiles",
+      "./plugins/withMobileUpdater"
     ]
   }
 }

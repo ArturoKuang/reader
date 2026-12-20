@@ -136,15 +136,22 @@ final class SelectionBarController: NSObject {
     @objc func askMenuClicked(_ sender: Any?) {
         guard let view = sender as? NSView else { return }
         let menu = NSMenu()
+        let unpack = NSMenuItem(title: "Unpack Passage", action: #selector(unpackFromBar(_:)), keyEquivalent: "")
         let explain = NSMenuItem(title: "Explain", action: #selector(explainFromBar(_:)), keyEquivalent: "")
         let summarize = NSMenuItem(title: "Summarize", action: #selector(summarizeFromBar(_:)), keyEquivalent: "")
         let terms = NSMenuItem(title: "Define Terms", action: #selector(defineFromBar(_:)), keyEquivalent: "")
         let ask = NSMenuItem(title: "Ask…", action: #selector(askFromBar(_:)), keyEquivalent: "")
-        for item in [explain, summarize, terms, ask] {
+        for item in [unpack, explain, summarize, terms, ask] {
             item.target = self
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
+    @objc func unpackFromBar(_ sender: Any?) {
+        if let session, let controller = ReaderWindowController.controller(for: session) {
+            controller.unpackPassage(nil)
+        }
+        dismiss()
     }
     @objc func explainFromBar(_ sender: Any?) { session?.askUsingActiveTarget(purpose: .explainSimply); dismiss() }
     @objc func summarizeFromBar(_ sender: Any?) { session?.askUsingActiveTarget(purpose: .summarizeSection); dismiss() }

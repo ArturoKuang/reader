@@ -377,6 +377,80 @@ extension ReaderWindowController {
         }
     }
 
+    @objc func showChapterBrief(_ sender: Any?) {
+        guard let session, let parent = window else { return }
+        session.loadOrGenerateChapterBrief(forceRegenerate: false)
+        weak var sheetWindow: NSWindow?
+        let view = ChapterBriefSheetView(
+            session: session,
+            onOpenPage: { [weak self] page in
+                self?.reveal(ReadingPosition(page: page))
+            },
+            onClose: {
+                if let sheet = sheetWindow {
+                    parent.endSheet(sheet)
+                }
+            }
+        )
+        let host = NSHostingController(rootView: view)
+        let sheet = NSWindow(contentViewController: host)
+        sheet.styleMask = [.titled, .closable, .resizable]
+        sheet.title = "Pre-Read Chapter Brief"
+        sheetWindow = sheet
+        parent.beginSheet(sheet)
+    }
+
+    @objc func unpackPassage(_ sender: Any?) {
+        session?.withSelection { [weak self] in
+            guard let self, let session = self.session, let parent = self.window else { return }
+            guard let selection = session.selection,
+                  !selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                session.showToast("Select a passage to unpack")
+                return
+            }
+            self.dismissSelectionBar()
+            session.unpackPassage(selection, forceRegenerate: false)
+            weak var sheetWindow: NSWindow?
+            let view = UnpackPassageSheetView(
+                session: session,
+                onOpenPage: { [weak self] page in
+                    self?.reveal(ReadingPosition(page: page))
+                },
+                onClose: {
+                    if let sheet = sheetWindow {
+                        parent.endSheet(sheet)
+                    }
+                }
+            )
+            let host = NSHostingController(rootView: view)
+            let sheet = NSWindow(contentViewController: host)
+            sheet.styleMask = [.titled, .closable]
+            sheet.title = "Unpack Passage"
+            sheetWindow = sheet
+            parent.beginSheet(sheet)
+        }
+    }
+
+    @objc func showRecallCheckpoint(_ sender: Any?) {
+        guard let session, let parent = window else { return }
+        session.recallAIState = .idle
+        weak var sheetWindow: NSWindow?
+        let view = RecallCheckpointSheetView(
+            session: session,
+            onClose: {
+                if let sheet = sheetWindow {
+                    parent.endSheet(sheet)
+                }
+            }
+        )
+        let host = NSHostingController(rootView: view)
+        let sheet = NSWindow(contentViewController: host)
+        sheet.styleMask = [.titled, .closable]
+        sheet.title = "Recall Checkpoint"
+        sheetWindow = sheet
+        parent.beginSheet(sheet)
+    }
+
     @objc func bookmarkPage(_ sender: Any?) { session?.addBookmark(); applyChrome() }
 
     @objc func copyCitation(_ sender: Any?) {
@@ -404,7 +478,9 @@ extension ReaderWindowController {
         case #selector(showContactSheet(_:)): menuItem.state = readingLayout == .contact ? .on : .off
         case #selector(togglePanel(_:)): menuItem.state = session.panelVisible ? .on : .off
         case #selector(showMarginNotes(_:)): menuItem.state = session.showMarginNotes ? .on : .off
-        case #selector(toggleReadAloud(_:)): menuItem.state = isTTSPresented ? .on : .off
+        case #selector(toggleReadAloud(_:)): menuItem.state = (isTTSPresented && tts.state.mode == .audio) ? .on : .off
+        case #selector(toggleSilentPacer(_:)): menuItem.state = (isTTSPresented && tts.state.mode == .pacer) ? .on : .off
+        case #selector(toggleFocusSpotlight(_:)): menuItem.state = (isTTSPresented && tts.state.spotlightEnabled) ? .on : .off
         case #selector(togglePreferAudiobook(_:)):
             menuItem.state = AppEnvironment.current.settings.load().ttsPreferAudiobook ? .on : .off
         case #selector(delete(_:)):

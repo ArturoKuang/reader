@@ -211,6 +211,11 @@ public enum ShortcutID: String, CaseIterable, Hashable, Sendable {
     case addNote
     case lookUp
     case askAI
+    case showChapterBrief
+    case unpackPassage
+    case showRecallCheckpoint
+    case silentPacer
+    case focusSpotlight
     case readAloud
     case bookmarkPage
     case showWordsWindow
@@ -394,6 +399,11 @@ public enum AppShortcuts {
         ),
         ShortcutDefinition(id: .lookUp, title: "Look Up", category: .annotations, binding: KeyBinding("d", [.command, .control])),
         ShortcutDefinition(id: .askAI, title: "Ask AI…", category: .annotations, binding: KeyBinding("k", .command)),
+        ShortcutDefinition(id: .showChapterBrief, title: "Pre-Read Chapter Brief", category: .annotations, binding: KeyBinding("b", [.command, .shift])),
+        ShortcutDefinition(id: .unpackPassage, title: "Unpack Passage", category: .annotations, binding: KeyBinding("u", [.command, .shift])),
+        ShortcutDefinition(id: .showRecallCheckpoint, title: "Recall Checkpoint…", category: .annotations, binding: KeyBinding("r", [.command, .shift])),
+        ShortcutDefinition(id: .silentPacer, title: "Silent Visual Pacer", category: .annotations, binding: KeyBinding("p", [.command, .option])),
+        ShortcutDefinition(id: .focusSpotlight, title: "Focus Spotlight", category: .annotations, binding: KeyBinding("s", [.command, .option])),
         ShortcutDefinition(id: .readAloud, title: "Read Aloud", category: .annotations, binding: KeyBinding("r", [.command, .option])),
         ShortcutDefinition(id: .bookmarkPage, title: "Bookmark This Page", category: .annotations, binding: KeyBinding("d", .command)),
         ShortcutDefinition(id: .showWordsWindow, title: "All Words Window", category: .annotations, binding: KeyBinding("w", [.command, .shift])),

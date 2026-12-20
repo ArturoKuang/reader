@@ -139,6 +139,12 @@ With focus in the document, and not in a text field:
 
 A toast says `Mark a set` or `Jumped to a`. The position stored is the PDF page, scroll fraction, zoom, and PDF point, or an EPUB CFI. Local marks are in `marks.md`. The Bookmarks sidebar has a Marks section.
 
+### Pacing and study
+
+Choose **Tools → Silent Visual Pacer** (⌥⌘P) to follow the text without audio. The player lets you change words per minute, step by sentence, switch to Read Aloud, or gradually increase speed. **Focus Spotlight** (⌥⌘S) dims the area around the current sentence.
+
+**Pre-Read Chapter Brief** (⇧⌘B) asks the selected AI provider for a preview and caches it locally. **Unpack Passage** (⇧⌘U) explains the selected text. **Recall Checkpoint** (⇧⌘R) lets you save your own answer as a note, with optional AI questions and feedback. In vault mode a checkpoint also logs metadata and the response length in `learning/events.jsonl`, without the answer text.
+
 ### Keyboard
 
 Preview’s viewing shortcuts win where the design draft overlapped them. ⌘1, ⌘2, and ⌘3 are Continuous Scroll, Single Page, and Two Pages. The inspector tabs are ⌃1–⌃3 (with ⌃4 kept as a compatibility alias for Ask AI). Fit Width (⌘8) is extra; Zoom to Fit is ⌘9, as in Preview. Split panes use ⌘\ (side by side) and ⌘− (horizontally); Zoom In is ⌘+ (or ⌘=) and Zoom Out is ⌥⌘−. Help → Keyboard Shortcuts (and Settings → Shortcuts) list the unified set.

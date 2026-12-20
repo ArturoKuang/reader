@@ -418,10 +418,10 @@ final class MarkdownScrollAndHighlightTests: XCTestCase {
             return visible == true
         }, "Revealing a repeated-quote highlight must scroll directly to the exact painted occurrence")
 
-        XCTAssertGreaterThan(
-            session.package.state.scrollY ?? 0, 0.3,
-            "Saved scrollY must reflect the target highlight's position in the section"
-        )
+        // The DOM moves before callAsyncJavaScript delivers the new position to Swift.
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+            (session.package.state.scrollY ?? 0) > 0.3
+        }, "Saved scrollY must reflect the target highlight's position in the section")
     }
 
     // MARK: - 4. Highlight Inside Collapsed Foldable Callout Opens and Reveals Cleanly
