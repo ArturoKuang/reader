@@ -8,11 +8,13 @@ import {
 } from "../../shared/ttsPlanner";
 import { TTSPlayerBar } from "./TTSPlayerBar";
 
-type Position = { page?: number; cfi?: string; section?: string; anchor?: string };
+export type NarrationPosition =
+  | { page?: number; cfi?: string; section?: string }
+  | { markdownSection: number; offset: number };
 
 export function Narration({ slices, position, rate, follow, onRate, onFollow, onClose, send }: {
   slices: readonly TtsSliceInput[];
-  position: Position;
+  position: NarrationPosition;
   rate: number;
   follow: boolean;
   onRate: (rate: number) => void;
@@ -24,12 +26,17 @@ export function Narration({ slices, position, rate, follow, onRate, onFollow, on
   const [initial] = useState(position);
   const plan = useMemo(() => {
     const chunks = buildTtsPlan(slices);
-    const { page, cfi, section, anchor } = initial;
+    if ("markdownSection" in initial) {
+      const first = chunks.findIndex((part) => part.markdownSection !== undefined &&
+        (part.markdownSection > initial.markdownSection ||
+          (part.markdownSection === initial.markdownSection && part.end > initial.offset)));
+      return { chunks, first: first < 0 ? Math.max(0, chunks.length - 1) : first };
+    }
+    const { page, cfi, section } = initial;
     const step = cfi?.match(/^epubcfi\(\/6\/(\d+)/)?.[1];
     const first = chunks.findIndex((part) => {
       if (page) return (part.page ?? 0) >= page;
       if (step) return part.spineIndex === Number(step) / 2 - 1;
-      if (anchor) return part.anchorID === anchor;
       return part.section === section;
     });
     return { chunks, first: Math.max(0, first) };

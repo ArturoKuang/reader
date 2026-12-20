@@ -8,7 +8,7 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "test": "tsx --test src/contract/*.test.ts src/highlight/*.test.ts && jest --watchman=false --ci",
-    "test:playback": "jest --watchman=false --ci --runInBand playbackPerformance narration pacerBar pacer.jest",
+    "test:playback": "jest --watchman=false --ci --runInBand playbackPerformance markdownPlayback bookReaderMarkdown narration pacerBar pacer.jest",
     "test:formal": "tsx --test src/formal/*.test.ts",
     "test:jest": "jest --watchman=false --ci",
     "lint": "expo lint",

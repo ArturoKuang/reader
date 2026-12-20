@@ -1,6 +1,6 @@
 import { readingThemes } from "../shared/readingThemes";
 import { buildMarkdownViewer } from "./markdownViewerHtml";
-import { PLAYBACK_SCRIPT, PDF_RASTER_SCRIPT } from "./playbackScript";
+import { CONTINUOUS_PACER_SCRIPT, PLAYBACK_SCRIPT, PDF_RASTER_SCRIPT } from "./playbackScript";
 
 export const SHARED_VIEWER_SCRIPT = `
 const OPACITY = 0.38;
@@ -445,36 +445,7 @@ let workerObjectUrl = null;
 let lastEmittedPdfPage = null;
 let pdfScrollRaf = 0;
 let pdfListenersBound = false;
-const pdfPacer = {
-  finished: false,
-  active: false,
-  playing: false,
-  wpm: 320,
-  spotlight: true,
-  rampEnabled: false,
-  rampTargetWpm: 450,
-  elapsedSec: 0,
-  lastTickMs: 0,
-  timer: 0,
-  sentences: [],
-  sentenceIndex: 0,
-  wordIndex: 0,
-};
-function emitPdfPacerState() {
-  const eff = pacerEffectiveWpm(pdfPacer.wpm, pdfPacer.elapsedSec, pdfPacer.rampEnabled, pdfPacer.rampTargetWpm);
-  emit({
-    type: "pacer-state",
-    active: pdfPacer.active,
-    playing: pdfPacer.playing,
-    wpm: pdfPacer.wpm,
-    effectiveWpm: eff,
-    spotlight: pdfPacer.spotlight,
-    rampEnabled: pdfPacer.rampEnabled,
-    sentenceIndex: pdfPacer.sentenceIndex,
-    sentenceCount: pdfPacer.sentences.length,
-  });
-}
-function buildPdfPacerSentences() {
+function buildPacerPlan() {
   const list = [];
   for (const page of pages) {
     const pageSentences = splitPacerSentences(page.playbackText);
@@ -483,140 +454,17 @@ function buildPdfPacerSentences() {
       list.push(s);
     }
   }
-  return list;
+  const curPage = currentPdfPage();
+  return { sentences: list, first: list.findIndex((s) => s.page.pageNumber >= curPage) };
 }
-function paintPdfPacer() {
-  const item = pdfPacer.sentences[pdfPacer.sentenceIndex];
-  if (!pdfPacer.active || !item) return;
+function paintPacer() {
+  const item = pacer.sentences[pacer.sentenceIndex];
+  if (!pacer.active || !item) return;
   const page = item.page;
   focusPdfPassage(page);
-  paintPassage(page.textLayer, item, item.words[pdfPacer.wordIndex], pdfPacer.spotlight, page.element, revealPassage);
+  paintPassage(page.textLayer, item, item.words[pacer.wordIndex], pacer.spotlight, page.element, revealPassage);
 }
-function schedulePdfPacerTick() {
-  if (pdfPacer.timer) {
-    clearTimeout(pdfPacer.timer);
-    pdfPacer.timer = 0;
-  }
-  if (!pdfPacer.active || !pdfPacer.playing) return;
-  const item = pdfPacer.sentences[pdfPacer.sentenceIndex];
-  if (!item) {
-    pdfPacer.playing = false;
-    emitPdfPacerState();
-    return;
-  }
-  const word = item.words[pdfPacer.wordIndex];
-  const now = perfNow();
-  if (pdfPacer.lastTickMs > 0) {
-    pdfPacer.elapsedSec += Math.max(0, (now - pdfPacer.lastTickMs) / 1000);
-  }
-  pdfPacer.lastTickMs = now;
-  const effWpm = pacerEffectiveWpm(pdfPacer.wpm, pdfPacer.elapsedSec, pdfPacer.rampEnabled, pdfPacer.rampTargetWpm);
-  const delay = word
-    ? pacerWordDwellMs(word.word, word.trailing, pdfPacer.wordIndex === item.words.length - 1, effWpm)
-    : 220;
-  pdfPacer.timer = setTimeout(() => {
-    pdfPacer.timer = 0;
-    if (!pdfPacer.active || !pdfPacer.playing) return;
-    if (pdfPacer.wordIndex + 1 < item.words.length) {
-      pdfPacer.wordIndex += 1;
-      paintPdfPacer();
-    } else if (pdfPacer.sentenceIndex + 1 < pdfPacer.sentences.length) {
-      pdfPacer.sentenceIndex += 1;
-      pdfPacer.wordIndex = 0;
-      paintPdfPacer();
-      emitPdfPacerState();
-    } else {
-      pdfPacer.finished = true;
-      pdfPacer.playing = false;
-      emitPdfPacerState();
-      return;
-    }
-    schedulePdfPacerTick();
-  }, delay);
-}
-function startPdfPacer(config) {
-  stopPdfPacer(false);
-  pdfPacer.wpm = clampPacerWpm(config.wpm);
-  pdfPacer.spotlight = Boolean(config.spotlight);
-  pdfPacer.rampEnabled = Boolean(config.rampEnabled);
-  pdfPacer.rampTargetWpm = clampPacerWpm(config.rampTargetWpm);
-  pdfPacer.elapsedSec = 0;
-  pdfPacer.lastTickMs = perfNow();
-  pdfPacer.sentences = buildPdfPacerSentences();
-  if (!pdfPacer.sentences.length) {
-    emitPdfPacerState();
-    return;
-  }
-  const curPage = currentPdfPage();
-  const startIdx = pdfPacer.sentences.findIndex((s) => s.page.pageNumber >= curPage);
-  pdfPacer.sentenceIndex = startIdx >= 0 ? startIdx : 0;
-  pdfPacer.wordIndex = 0;
-  pdfPacer.active = true;
-  pdfPacer.playing = true;
-  paintPdfPacer();
-  emitPdfPacerState();
-  schedulePdfPacerTick();
-}
-function pausePdfPacer() {
-  if (!pdfPacer.active) return;
-  if (pdfPacer.timer) { clearTimeout(pdfPacer.timer); pdfPacer.timer = 0; }
-  pdfPacer.playing = false;
-  pdfPacer.lastTickMs = 0;
-  emitPdfPacerState();
-}
-function resumePdfPacer() {
-  if (!pdfPacer.active) return;
-  if (pdfPacer.finished) {
-    pdfPacer.finished = false;
-    pdfPacer.sentenceIndex = 0;
-    pdfPacer.wordIndex = 0;
-    pdfPacer.elapsedSec = 0;
-  }
-  pdfPacer.playing = true;
-  pdfPacer.lastTickMs = perfNow();
-  paintPdfPacer();
-  emitPdfPacerState();
-  schedulePdfPacerTick();
-}
-function stopPdfPacer(shouldEmit) {
-  if (pdfPacer.timer) { clearTimeout(pdfPacer.timer); pdfPacer.timer = 0; }
-  pdfPacer.finished = false;
-  pdfPacer.active = false;
-  pdfPacer.playing = false;
-  pdfPacer.sentences = [];
-  pdfPacer.sentenceIndex = 0;
-  pdfPacer.wordIndex = 0;
-  pdfPacer.elapsedSec = 0;
-  pdfPacer.lastTickMs = 0;
-  clearPassage();
-  if (shouldEmit !== false) emitPdfPacerState();
-}
-function stepPdfPacer(delta) {
-  if (!pdfPacer.active || !pdfPacer.sentences.length) return;
-  if (pdfPacer.timer) { clearTimeout(pdfPacer.timer); pdfPacer.timer = 0; }
-  pdfPacer.finished = false;
-  pdfPacer.sentenceIndex = Math.min(pdfPacer.sentences.length - 1, Math.max(0, pdfPacer.sentenceIndex + delta));
-  pdfPacer.wordIndex = 0;
-  paintPdfPacer();
-  emitPdfPacerState();
-  if (pdfPacer.playing) schedulePdfPacerTick();
-}
-function configurePdfPacer(config) {
-  const prevWpm = pdfPacer.wpm;
-  pdfPacer.wpm = clampPacerWpm(config.wpm);
-  pdfPacer.spotlight = Boolean(config.spotlight);
-  pdfPacer.rampEnabled = Boolean(config.rampEnabled);
-  pdfPacer.rampTargetWpm = clampPacerWpm(config.rampTargetWpm);
-  if (pdfPacer.wpm !== prevWpm || !pdfPacer.rampEnabled) {
-    pdfPacer.elapsedSec = 0;
-    pdfPacer.lastTickMs = pdfPacer.playing ? perfNow() : 0;
-  }
-  if (pdfPacer.active) {
-    paintPdfPacer();
-    emitPdfPacerState();
-    if (pdfPacer.playing) schedulePdfPacerTick();
-  }
-}
+${CONTINUOUS_PACER_SCRIPT}
 function pageRecord(element) {
   return pages.find((page) => page.element === element);
 }
@@ -767,7 +615,7 @@ function onPdfScroll() {
   pdfScrollRaf = requestAnimationFrame(() => {
     pdfScrollRaf = 0;
     emitPdfLocation(false);
-    if (pdfPacer.active && pdfPacer.spotlight && passage) {
+    if (pacer.active && pacer.spotlight && passage) {
       updateSpotlightVeils(document, true, passage.range.getClientRects());
     }
   });
@@ -1013,7 +861,7 @@ function applyPdfRotations(rotations) {
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
   try {
-    if (message.type === "open-pdf") { stopPdfPacer(false); await openPdf(message.base64, message.workerSource, message.page); }
+    if (message.type === "open-pdf") { stopPacer(false); await openPdf(message.base64, message.workerSource, message.page); }
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight);
     else if (message.type === "remove") removeHighlight(message.id);
@@ -1036,12 +884,7 @@ window.__hostMessage = async (raw) => {
       }
     }
     else if (message.type === "tts-stop") clearPassage();
-    else if (message.type === "pacer-start") startPdfPacer(message);
-    else if (message.type === "pacer-pause") pausePdfPacer();
-    else if (message.type === "pacer-resume") resumePdfPacer();
-    else if (message.type === "pacer-stop") stopPdfPacer(true);
-    else if (message.type === "pacer-step") stepPdfPacer(message.delta);
-    else if (message.type === "pacer-config") configurePdfPacer(message);
+    else handlePacerMessage(message);
   } catch (error) {
     emit({ type: "error", message: String(error && error.message || error) });
   }

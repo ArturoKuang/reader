@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@jest/globals";
-import { PDF_RASTER_SCRIPT, PLAYBACK_SCRIPT } from "./playbackScript";
+import { CONTINUOUS_PACER_SCRIPT, PDF_RASTER_SCRIPT, PLAYBACK_SCRIPT } from "./playbackScript";
 import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
 import { buildTtsPlan, elapsedPlanSeconds, skipBySeconds, totalPlanSeconds } from "../shared/ttsPlanner";
 
@@ -49,7 +49,7 @@ describe("playback work budgets", () => {
 
   test("1,000 words on the last PDF page reuse one index, layer, sentence and word box", () => {
     const html = pdfViewerHtml();
-    const paint = html.slice(html.indexOf("function paintPdfPacer("), html.indexOf("function schedulePdfPacerTick("));
+    const paint = html.slice(html.indexOf("function paintPacer("), html.indexOf("const pacer = {"));
     const split = html.slice(html.indexOf("function splitPacerSentences("), html.indexOf("function updateSpotlightVeils("));
     const metrics = new Function(PLAYBACK_SCRIPT + split + paint + `
       let walks = 0, boxes = 0, sentenceReads = 0, ranges = 0;
@@ -76,8 +76,8 @@ describe("playback work budgets", () => {
       function updateSpotlightVeils() {}
       const sentences = splitPacerSentences("word ".repeat(1000));
       sentences[0].page = page;
-      const pdfPacer = { active: true, sentenceIndex: 0, sentences, spotlight: true };
-      for (let i = 0; i < 1000; i++) { pdfPacer.wordIndex = i; paintPdfPacer(); }
+      const pacer = { active: true, sentenceIndex: 0, sentences, spotlight: true };
+      for (let i = 0; i < 1000; i++) { pacer.wordIndex = i; paintPacer(); }
       clearPassage();
       return { walks, boxes, sentenceReads, released: !passage && !spans.length };
     `)();
@@ -85,29 +85,27 @@ describe("playback work budgets", () => {
   });
 
   test("replaying a finished PDF restarts at the first word without stacking timers", () => {
-    const html = pdfViewerHtml();
-    const runtime = html.slice(html.indexOf("function schedulePdfPacerTick("), html.indexOf("function pageRecord("));
-    const result = new Function(runtime + `
-      const pdfPacer = { active: true, playing: true, sentenceIndex: 1, wordIndex: 1,
-        sentences: [{ words: [{}] }, { words: [{}, {}] }] };
+    const result = new Function(CONTINUOUS_PACER_SCRIPT + `
+      Object.assign(pacer, { active: true, playing: true, sentenceIndex: 1, wordIndex: 1,
+        sentences: [{ words: [{}] }, { words: [{}, {}] }] });
       const timers = new Set();
       function setTimeout(callback) { timers.add(callback); return callback; }
       function clearTimeout(callback) { timers.delete(callback); }
-      function paintPdfPacer() {}
-      function emitPdfPacerState() {}
+      function paintPacer() {}
+      function emit() {}
       function pacerEffectiveWpm() { return 320; }
       function pacerWordDwellMs() { return 200; }
       function perfNow() { return 1; }
-      schedulePdfPacerTick();
-      const last = pdfPacer.timer;
+      schedulePacerTick();
+      const last = pacer.timer;
       timers.delete(last);
       last();
-      const ended = !pdfPacer.playing && !timers.size;
-      resumePdfPacer();
-      resumePdfPacer();
+      const ended = !pacer.playing && !timers.size;
+      resumePacer();
+      resumePacer();
       const count = timers.size;
-      pausePdfPacer();
-      return [ended, pdfPacer.sentenceIndex, pdfPacer.wordIndex, count, timers.size];
+      pausePacer();
+      return [ended, pacer.sentenceIndex, pacer.wordIndex, count, timers.size];
     `)();
     expect(result).toEqual([true, 0, 0, 1, 0]);
   });

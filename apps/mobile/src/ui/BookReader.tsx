@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type Ref } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
@@ -86,7 +86,7 @@ import { AppearanceSheet } from "./reader/AppearanceSheet";
 import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
 import { LookupSheet, type LookupViewState } from "./reader/LookupSheet";
 import { AskAISheet, type AskAIViewState } from "./reader/AskAISheet";
-import { Narration } from "./reader/Narration";
+import { Narration, type NarrationPosition } from "./reader/Narration";
 import { PageNoteSheet } from "./reader/PageNoteSheet";
 import {
   clampWpm,
@@ -318,7 +318,8 @@ export function BookReader({
       return;
     }
     setActive(null);
-    setTtsVisible(false);
+    waitingForPosition.current = false;
+    setTtsPosition(null);
     setPacerOpen(true);
     send({
       type: "pacer-start",
@@ -369,7 +370,13 @@ export function BookReader({
 
   // Read Aloud (TTS) state
   const [slices, setSlices] = useState<TextSlice[]>([]);
-  const [ttsVisible, setTtsVisible] = useState(false);
+  const articleUnavailable = useMemo(
+    () => isArticle && !slices.some((slice) => /\S/.test(slice.text)),
+    [isArticle, slices],
+  );
+  const canPace = slices.length > 0 && !articleUnavailable;
+  const [ttsPosition, setTtsPosition] = useState<NarrationPosition | null>(null);
+  const waitingForPosition = useRef(false);
   const status = sync?.status ?? unpairedStatus;
 
   const send = useCallback((message: HostToViewer) => {
@@ -694,6 +701,15 @@ export function BookReader({
   }
 
   // --- Read Aloud controls ---
+  function startNarration() {
+    if (!isArticle) {
+      setTtsPosition(location);
+      return;
+    }
+    waitingForPosition.current = true;
+    send({ type: "tts-position" });
+  }
+
   function updateSpeech(change: Partial<Pick<AppSettings, "ttsRate" | "ttsFollowAlong">>) {
     updateSettings({ ...settings, ...change });
   }
@@ -1235,6 +1251,11 @@ export function BookReader({
     }
     if (message.type === "error") {
       setError(message.message);
+      return;
+    }
+    if (message.type === "tts-position") {
+      if (waitingForPosition.current) setTtsPosition(message);
+      waitingForPosition.current = false;
       return;
     }
     if (message.type === "pacer-state") {
@@ -1788,21 +1809,21 @@ export function BookReader({
           onClose={togglePacer}
         />
       ) : null}
-      {ttsVisible ? (
+      {ttsPosition ? (
         <View style={{ paddingBottom: Math.max(insets.bottom, 6), backgroundColor: palette.playerSurface }}>
           <Narration
             slices={slices}
-            position={location}
+            position={ttsPosition}
             rate={settings.ttsRate}
             follow={settings.ttsFollowAlong}
             onRate={(ttsRate) => updateSpeech({ ttsRate })}
             onFollow={() => updateSpeech({ ttsFollowAlong: !settings.ttsFollowAlong })}
-            onClose={() => setTtsVisible(false)}
+            onClose={() => setTtsPosition(null)}
             send={send}
           />
         </View>
       ) : null}
-      {chromeVisible && !pacerOpen && !ttsVisible ? (
+      {chromeVisible && !pacerOpen && !ttsPosition ? (
         <View
           testID="reader-bottom-bar"
           style={[
@@ -1870,15 +1891,15 @@ export function BookReader({
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Style</Text>
             </Pressable>
 
-            {!isArticle ? (
+            {book.format !== "html" ? (
               <Pressable testID="reader-pacer-toggle" accessibilityRole="button" accessibilityLabel="Open Silent Pacer"
-                disabled={!slices.length} onPress={togglePacer} style={[styles.toolBtn, !slices.length && styles.dimmed]}>
+                disabled={!canPace} onPress={togglePacer} style={[styles.toolBtn, !canPace && styles.dimmed]}>
                 <Icon name="pace" />
                 <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Pace</Text>
               </Pressable>
             ) : null}
             <Pressable testID="reader-tool-tts" accessibilityRole="button" accessibilityLabel="Read Aloud"
-              onPress={() => setTtsVisible(true)} style={styles.toolBtn}>
+              disabled={articleUnavailable} onPress={startNarration} style={[styles.toolBtn, articleUnavailable && styles.dimmed]}>
               <Icon name="listen" color={palette.accent} />
               <Text style={[styles.toolLabel, { color: palette.accent }]}>Listen</Text>
             </Pressable>
