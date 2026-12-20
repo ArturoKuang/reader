@@ -1,11 +1,10 @@
 import { Icon } from "./Icon";
-import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
-import { deleteApiKey, getApiKey, setApiKey } from "../reader/aiKeys";
 import { readShelf } from "../reader/shelfWrites";
-import type { AIProviderId, ReadingThemeOption } from "../shared/settings";
+import type { ReadingThemeOption } from "../shared/settings";
 import { TTS_SPEED_PRESETS } from "../shared/ttsPlanner";
 import { exportWordsCsv, exportWordsMarkdown, type ExportableWordRow } from "../shared/words";
 import { resolveBookAnnotations } from "../sync/bookAnnotations";
@@ -38,44 +37,7 @@ export function SettingsScreen({
   const { mode, setMode, palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { settings, updateSettings } = useAppSettings();
-  const [openaiKey, setOpenaiKey] = useState("");
-  const [anthropicKey, setAnthropicKey] = useState("");
-  const [hasOpenai, setHasOpenai] = useState(false);
-  const [hasAnthropic, setHasAnthropic] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([getApiKey("openai"), getApiKey("anthropic")]).then(([o, a]) => {
-      if (cancelled) return;
-      setHasOpenai(!!o);
-      setHasAnthropic(!!a);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  async function saveKey(provider: AIProviderId) {
-    const value = provider === "openai" ? openaiKey : anthropicKey;
-    if (!value.trim()) return;
-    await setApiKey(provider, value);
-    if (provider === "openai") {
-      setHasOpenai(true);
-      setOpenaiKey("");
-    } else {
-      setHasAnthropic(true);
-      setAnthropicKey("");
-    }
-    setNotice(`${provider === "openai" ? "OpenAI" : "Anthropic"} key saved in secure keychain.`);
-  }
-
-  async function clearKey(provider: AIProviderId) {
-    await deleteApiKey(provider);
-    if (provider === "openai") setHasOpenai(false);
-    else setHasAnthropic(false);
-    setNotice(`${provider === "openai" ? "OpenAI" : "Anthropic"} key removed.`);
-  }
 
   async function exportAllWords(format: "markdown" | "csv") {
     const rows: ExportableWordRow[] = [];
@@ -184,150 +146,6 @@ export function SettingsScreen({
                 </Pressable>
               );
             })}
-          </View>
-        </View>
-
-        {/* AI Providers */}
-        <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]}>Ask AI & Word Context</Text>
-          <Text style={[styles.helper, { color: palette.inkSecondary }]}>
-            API keys are stored only in this device’s secure keychain and never written to plain storage.
-          </Text>
-
-          <Text style={[styles.fieldLabel, { color: palette.ink }]}>Default provider</Text>
-          <View style={styles.row}>
-            {(
-              [
-                { id: "openai", label: "OpenAI" },
-                { id: "anthropic", label: "Claude (Anthropic)" },
-              ] as const
-            ).map((opt) => {
-              const active = settings.aiProvider === opt.id;
-              return (
-                <Pressable
-                  key={opt.id}
-                  testID={`settings-ai-provider-${opt.id}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => updateSettings({ ...settings, aiProvider: opt.id })}
-                  style={[
-                    styles.segment,
-                    {
-                      backgroundColor: active ? palette.ink : palette.paper,
-                      borderColor: active ? palette.ink : palette.line,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <View style={styles.providerBlock}>
-            <View style={styles.providerHeader}>
-              <Text style={[styles.fieldLabel, { color: palette.ink }]}>OpenAI API key</Text>
-              <Text style={[styles.statusTag, { color: hasOpenai ? palette.statusReady : palette.muted }]}>
-                {hasOpenai ? "Configured" : "Not set"}
-              </Text>
-            </View>
-            <View style={styles.keyRow}>
-              <TextInput
-                testID="settings-openai-key"
-                accessibilityLabel="OpenAI API key"
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder={hasOpenai ? "Enter new key to replace…" : "sk-…"}
-                placeholderTextColor={palette.muted}
-                value={openaiKey}
-                onChangeText={setOpenaiKey}
-                style={[styles.input, { backgroundColor: palette.paper, color: palette.ink, borderColor: palette.line }]}
-              />
-              <Pressable
-                testID="settings-openai-save"
-                accessibilityRole="button"
-                onPress={() => void saveKey("openai")}
-                style={[styles.smallBtn, { backgroundColor: palette.accent }]}
-              >
-                <Text style={[styles.smallBtnLabel, { color: palette.accentInk }]}>Save</Text>
-              </Pressable>
-              {hasOpenai ? (
-                <Pressable
-                  testID="settings-openai-remove"
-                  accessibilityRole="button"
-                  onPress={() => void clearKey("openai")}
-                  style={[styles.smallBtn, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.smallBtnLabel, { color: palette.statusError }]}>Remove</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <TextInput
-              testID="settings-openai-model"
-              accessibilityLabel="OpenAI model name"
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={settings.openaiModel}
-              onChangeText={(value) => updateSettings({ ...settings, openaiModel: value })}
-              placeholder="gpt-4.1"
-              placeholderTextColor={palette.muted}
-              style={[styles.input, { backgroundColor: palette.paper, color: palette.ink, borderColor: palette.line }]}
-            />
-          </View>
-
-          <View style={styles.providerBlock}>
-            <View style={styles.providerHeader}>
-              <Text style={[styles.fieldLabel, { color: palette.ink }]}>Anthropic API key</Text>
-              <Text style={[styles.statusTag, { color: hasAnthropic ? palette.statusReady : palette.muted }]}>
-                {hasAnthropic ? "Configured" : "Not set"}
-              </Text>
-            </View>
-            <View style={styles.keyRow}>
-              <TextInput
-                testID="settings-anthropic-key"
-                accessibilityLabel="Anthropic API key"
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder={hasAnthropic ? "Enter new key to replace…" : "sk-ant-…"}
-                placeholderTextColor={palette.muted}
-                value={anthropicKey}
-                onChangeText={setAnthropicKey}
-                style={[styles.input, { backgroundColor: palette.paper, color: palette.ink, borderColor: palette.line }]}
-              />
-              <Pressable
-                testID="settings-anthropic-save"
-                accessibilityRole="button"
-                onPress={() => void saveKey("anthropic")}
-                style={[styles.smallBtn, { backgroundColor: palette.accent }]}
-              >
-                <Text style={[styles.smallBtnLabel, { color: palette.accentInk }]}>Save</Text>
-              </Pressable>
-              {hasAnthropic ? (
-                <Pressable
-                  testID="settings-anthropic-remove"
-                  accessibilityRole="button"
-                  onPress={() => void clearKey("anthropic")}
-                  style={[styles.smallBtn, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.smallBtnLabel, { color: palette.statusError }]}>Remove</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <TextInput
-              testID="settings-anthropic-model"
-              accessibilityLabel="Anthropic model name"
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={settings.anthropicModel}
-              onChangeText={(value) => updateSettings({ ...settings, anthropicModel: value })}
-              placeholder="claude-sonnet-4-5"
-              placeholderTextColor={palette.muted}
-              style={[styles.input, { backgroundColor: palette.paper, color: palette.ink, borderColor: palette.line }]}
-            />
           </View>
         </View>
 
@@ -457,25 +275,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   segmentLabel: { fontSize: 14, fontWeight: "500" },
-  providerBlock: { gap: 8, marginTop: 4 },
-  providerHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  statusTag: { fontSize: 12, fontWeight: "600" },
-  keyRow: { flexDirection: "row", gap: 8, alignItems: "center" },
-  input: {
-    flex: 1,
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 16,
-  },
-  smallBtn: {
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  smallBtnLabel: { fontSize: 14, fontWeight: "600" },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: tokens.touchTarget },
 });

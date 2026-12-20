@@ -16,7 +16,6 @@ const paths = {
   play: "M7 4l12 8-12 8Z",
   pause: "M7 5h3v14H7ZM14 5h3v14h-3Z",
   note: "M4 16L17 3l4 4L8 20l-5 1ZM14 6l4 4M13 21h8",
-  ask: "M5 4h14q2 0 2 2v10q0 2-2 2h-9l-6 4v-4q-1 0-1-2V6q0-2 2-2ZM8 9h8M8 13h5",
   settings: "M3 7h4m6 0h8M7 7a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM3 17h8m6 0h4M11 17a3 3 0 1 1 6 0 3 3 0 1 1-6 0Z",
   words: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   rewind: "M4 9a9 9 0 1 1 0 7M4 4v5h5",

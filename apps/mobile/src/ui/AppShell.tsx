@@ -186,7 +186,6 @@ export function AppShell() {
           loadBase64={loadOpenBookBase64}
           onBack={() => setRoute(libraryRoute)}
           onOpenNotebook={() => setRoute(notebookRoute(route.book))}
-          onOpenSettings={() => setRoute(settingsRoute(lastBooksRef.current, route.book))}
           onJumpGlobalMark={handleJumpGlobalMark}
         />
       ) : null}

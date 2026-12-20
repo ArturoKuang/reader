@@ -45,12 +45,10 @@ export function exportAnnotationsMarkdown(
 
   const standaloneNotes = notes.filter((note) => !usedNotes.has(note.id) && note.body.trim());
   if (standaloneNotes.length > 0) {
-    lines.push("## Page & AI Notes", "");
+    lines.push("## Notes", "");
     for (const note of standaloneNotes) {
       const loc = locationText(note);
-      const badge = note.ai ? (note.provider ? `AI (${note.provider})` : "AI") : "Note";
-      const header = [loc, badge].filter(Boolean).join(" · ");
-      if (header) lines.push(`### ${header}`);
+      lines.push(loc ? `### ${loc} · Note` : "### Note");
       if (note.quote.trim()) {
         lines.push(`> ${note.quote.trim().replace(/\n+/g, "\n> ")}`);
         lines.push("");
