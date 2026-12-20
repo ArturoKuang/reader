@@ -52,7 +52,6 @@ import {
   parseSettings,
   serializeSettings,
   SETTINGS_STORAGE_KEY,
-  type AIProviderId,
   type AppSettings,
   type ReadingAppearance,
 } from "../shared/settings";
@@ -79,18 +78,14 @@ import {
   recordWordLookup,
   toggleWordLearned,
   undoWordLookup,
-  updateWordExplanation,
+  updateWordDefinition,
   type WordUndoSnapshot,
 } from "../shared/words";
-import type { AskTurn, BookContextSlice } from "../shared/aiPrompts";
-import { askBookAI, explainWordInContext } from "../reader/aiClient";
-import { getConfiguredProviders } from "../reader/aiKeys";
 import { extractLookupTerm, lookupDictionaryWord } from "../reader/dictionary";
 import { FindBar } from "./reader/FindBar";
 import { AppearanceSheet } from "./reader/AppearanceSheet";
 import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
 import { LookupSheet, type LookupViewState } from "./reader/LookupSheet";
-import { AskAISheet, type AskAIViewState } from "./reader/AskAISheet";
 import { Narration } from "./reader/Narration";
 import { PageNoteSheet } from "./reader/PageNoteSheet";
 import {
@@ -162,7 +157,6 @@ type ActiveModal =
   | { kind: "navigation"; tab: NavigationTab }
   | { kind: "appearance" }
   | { kind: "lookup" }
-  | { kind: "ask-ai"; initialPrompt?: string }
   | { kind: "page-note" };
 
 function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
@@ -184,7 +178,6 @@ export function BookReader({
   loadBase64,
   onBack,
   onOpenNotebook,
-  onOpenSettings,
   onJumpGlobalMark,
   jumpTo,
 }: {
@@ -192,7 +185,6 @@ export function BookReader({
   loadBase64: () => Promise<string>;
   onBack: () => void;
   onOpenNotebook: () => void;
-  onOpenSettings?: () => void;
   onJumpGlobalMark?: (mark: MarkRecord) => void;
   jumpTo?: JumpTo;
 }) {
@@ -216,8 +208,6 @@ export function BookReader({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
-  const corpusSlicesRef = useRef<BookContextSlice[]>([]);
-  const aiAbortRef = useRef<AbortController | null>(null);
   const lookupUndoRef = useRef<WordUndoSnapshot | null>(null);
   const lookupSourceRef = useRef<{ quote: string; sentence: string; prefix: string; suffix: string; page?: number; cfi?: string; section?: string } | null>(null);
   const lastLocationRef = useRef<{
@@ -353,16 +343,6 @@ export function BookReader({
   // Lookup state
   const [lookupState, setLookupState] = useState<LookupViewState | null>(null);
 
-  // Ask AI state
-  const [askProvider, setAskProvider] = useState<AIProviderId>(DEFAULT_SETTINGS.aiProvider);
-  const [configuredProviders, setConfiguredProviders] = useState<Record<AIProviderId, boolean>>({
-    openai: false,
-    anthropic: false,
-  });
-  const [askFocusQuote, setAskFocusQuote] = useState<string | undefined>(undefined);
-  const [askTurns, setAskTurns] = useState<AskTurn[]>([]);
-  const [askState, setAskState] = useState<AskAIViewState>({ status: "idle" });
-
   // Read Aloud (TTS) state
   const [slices, setSlices] = useState<TextSlice[]>([]);
   const [ttsVisible, setTtsVisible] = useState(false);
@@ -485,25 +465,17 @@ export function BookReader({
     loadBase64Ref.current = loadBase64;
   }, [loadBase64]);
 
-  // Load persisted settings, global marks, and AI provider availability
+  // Load persisted settings and global marks
   useEffect(() => {
     let cancelled = false;
     void AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
       .then((raw) => {
-        if (cancelled) return;
-        const parsed = parseSettings(raw);
-        setSettings(parsed);
-        setAskProvider(parsed.aiProvider);
+        if (!cancelled) setSettings(parseSettings(raw));
       })
       .catch(() => {});
     void AsyncStorage.getItem(GLOBAL_MARKS_STORAGE_KEY)
       .then((raw) => {
         if (!cancelled) setGlobalMarks(parseGlobalMarks(raw));
-      })
-      .catch(() => {});
-    void getConfiguredProviders()
-      .then((map) => {
-        if (!cancelled) setConfiguredProviders(map);
       })
       .catch(() => {});
     return () => {
@@ -580,7 +552,6 @@ export function BookReader({
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current);
       if (undoTimer.current) clearTimeout(undoTimer.current);
-      aiAbortRef.current?.abort();
     };
   }, []);
 
@@ -739,8 +710,6 @@ export function BookReader({
       const recorded = recordWordLookup(shelfRef.current.words ?? [], {
         word: term,
         definition: existing?.definition ?? "",
-        explanation: existing?.explanation,
-        explanationProvider: existing?.explanationProvider,
         pronunciation: existing?.pronunciation,
         partOfSpeech: existing?.partOfSpeech,
         occurrence,
@@ -769,28 +738,10 @@ export function BookReader({
     openExclusiveModal({ kind: "lookup" });
 
     const dict = await lookupDictionaryWord(term);
-    let definition = dict.definition || existing?.definition || "";
-    let explanation = forceRefresh ? undefined : existing?.explanation;
-    let explanationProvider = forceRefresh ? undefined : existing?.explanationProvider;
-
-    const aiExplain = await explainWordInContext({
-      word: term,
-      sentence: source.sentence || source.quote,
-      bookTitle: book.title,
-      locationLabel: locLabel,
-      settings,
-    }).catch(() => null);
-
-    if (aiExplain) {
-      explanation = aiExplain.explanation;
-      explanationProvider = aiExplain.provider === "anthropic" ? "Claude" : "OpenAI";
-    }
-
-    if (definition || explanation) {
-      const updatedWords = updateWordExplanation(shelfRef.current.words ?? [], wordId, {
+    const definition = dict.definition || existing?.definition || "";
+    if (definition) {
+      const updatedWords = updateWordDefinition(shelfRef.current.words ?? [], wordId, {
         definition,
-        explanation,
-        explanationProvider,
         pronunciation: dict.pronunciation,
         partOfSpeech: dict.partOfSpeech,
       });
@@ -804,8 +755,6 @@ export function BookReader({
         pronunciation: dict.pronunciation,
         partOfSpeech: dict.partOfSpeech,
         definition,
-        explanation,
-        explanationProvider,
         sentence: source.sentence || source.quote,
         locationLabel: locLabel,
         lookupCount,
@@ -846,88 +795,6 @@ export function BookReader({
     const latest = updated.find((w) => w.id === lookupState.wordId);
     if (latest) void syncRef.current?.putWord?.(book.fingerprint, latest);
     setLookupState({ ...lookupState, learned: !lookupState.learned });
-  }
-
-  // --- Ask AI ---
-  async function openAskAI(focus?: string, initialPrompt?: string) {
-    setAskFocusQuote(focus);
-    const readyMap = await getConfiguredProviders().catch(() => configuredProviders);
-    setConfiguredProviders(readyMap);
-    const hasCurrent = readyMap[askProvider];
-    const other: AIProviderId = askProvider === "openai" ? "anthropic" : "openai";
-    const chosenProvider = hasCurrent ? askProvider : readyMap[other] ? other : askProvider;
-    setAskProvider(chosenProvider);
-    setAskState(readyMap.openai || readyMap.anthropic ? { status: "idle" } : { status: "unconfigured" });
-    openExclusiveModal({ kind: "ask-ai", initialPrompt });
-  }
-
-  async function submitAskAI(question: string) {
-    aiAbortRef.current?.abort();
-    const abort = new AbortController();
-    aiAbortRef.current = abort;
-    setAskState({ status: "asking", question });
-    try {
-      const result = await askBookAI({
-        bookTitle: book.title,
-        slices: corpusSlicesRef.current,
-        currentPage: location.page,
-        currentSection: location.section,
-        question,
-        focusQuote: askFocusQuote,
-        locationLabel: pageLabel,
-        history: askTurns,
-        settings,
-        providerOverride: askProvider,
-        signal: abort.signal,
-      });
-      const turn: AskTurn = {
-        id: makeId("ai"),
-        question,
-        answer: result.answer,
-        provider: result.provider,
-        model: result.model,
-        contextNote: result.contextNote,
-        focusQuote: askFocusQuote,
-        locationLabel: pageLabel,
-        createdAt: new Date().toISOString(),
-      };
-      setAskTurns((prev) => [...prev, turn]);
-      setAskState({ status: "idle" });
-    } catch (cause) {
-      if (abort.signal.aborted) {
-        setAskState({ status: "idle" });
-        return;
-      }
-      setAskState({
-        status: "error",
-        message: cause instanceof Error ? cause.message : String(cause),
-        lastQuestion: question,
-      });
-    }
-  }
-
-  function saveAskTurnAsNote(turn: AskTurn) {
-    const noteId = makeId("n");
-    const now = new Date().toISOString();
-    const note: NoteRecord = {
-      id: noteId,
-      quote: turn.focusQuote || turn.question,
-      prefix: "",
-      suffix: "",
-      ...(typeof location.page === "number" ? { page: location.page } : {}),
-      ...(location.cfi ? { cfi: location.cfi } : {}),
-      ...(location.section ? { section: location.section } : {}),
-      created: now,
-      updated: now,
-      ai: true,
-      provider: turn.provider === "anthropic" ? "Claude" : "OpenAI",
-      scope: turn.focusQuote ? "passage" : "book",
-      body: `Q: ${turn.question}\n\n${turn.answer}`,
-      extras: {},
-    };
-    void commit({ ...shelfRef.current, notes: [note, ...shelfRef.current.notes] });
-    setAskTurns((prev) => prev.map((item) => (item.id === turn.id ? { ...item, savedNoteId: noteId } : item)));
-    flashNotice("AI answer saved to notes");
   }
 
   function saveStandalonePageNote(body: string) {
@@ -1115,11 +982,6 @@ export function BookReader({
     }
     if (message.type === "corpus") {
       corpusReadyRef.current = true;
-      corpusSlicesRef.current = message.slices.map((s, idx) => ({
-        label: s.section || (s.page ? `Page ${s.page}` : `Section ${idx + 1}`),
-        text: s.text,
-        page: s.page,
-      }));
       setSlices(message.slices.map((slice) => (
         slice.playbackText ? { ...slice, text: slice.playbackText } : slice
       )));
@@ -1578,7 +1440,6 @@ export function BookReader({
                 {activeNote ? " · note attached" : ""}
               </Text>
 
-              {/* Selection Bar Quick Actions (Look Up, Ask AI, Copy) */}
               <View style={[styles.selectionQuickRow, { borderColor: palette.line }]}>
                 <Pressable
                   testID="highlight-lookup"
@@ -1600,19 +1461,6 @@ export function BookReader({
                   style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
                 >
                   <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Look Up</Text>
-                </Pressable>
-                <Pressable
-                  testID="highlight-ask-ai"
-                  accessibilityRole="button"
-                  accessibilityLabel="Ask AI about this passage"
-                  onPress={() => {
-                    const quote = active.quote;
-                    dismissSheet();
-                    void openAskAI(quote);
-                  }}
-                  style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Ask AI</Text>
                 </Pressable>
                 <Pressable
                   testID="highlight-share-quote"
@@ -1734,41 +1582,6 @@ export function BookReader({
             }}
             onUndoSave={undoLookupSave}
             onToggleLearned={toggleLookupLearned}
-            onAskAI={() => {
-              const word = lookupState.word;
-              const sentence = lookupState.sentence;
-              setModal({ kind: "none" });
-              void openAskAI(sentence || word, `How is “${word}” used in this passage?`);
-            }}
-            onClose={() => setModal({ kind: "none" })}
-          />
-        ) : null}
-
-        {/* Ask AI Sheet (Editorial Margin Scholar) */}
-        {modal.kind === "ask-ai" ? (
-          <AskAISheet
-            state={askState}
-            provider={askProvider}
-            configuredProviders={configuredProviders}
-            modelLabel={askProvider === "anthropic" ? settings.anthropicModel : settings.openaiModel}
-            focusQuote={askFocusQuote}
-            locationLabel={pageLabel}
-            turns={askTurns}
-            initialPrompt={modal.initialPrompt}
-            onSelectProvider={(p) => {
-              setAskProvider(p);
-              if (configuredProviders[p]) setAskState({ status: "idle" });
-              else if (!configuredProviders.openai && !configuredProviders.anthropic) setAskState({ status: "unconfigured" });
-            }}
-            onUnpinFocus={() => setAskFocusQuote(undefined)}
-            onAsk={(q) => void submitAskAI(q)}
-            onStop={() => aiAbortRef.current?.abort()}
-            onClear={() => setAskTurns([])}
-            onSaveAsNote={saveAskTurnAsNote}
-            onOpenSettings={() => {
-              setModal({ kind: "none" });
-              if (onOpenSettings) leaveReader(onOpenSettings);
-            }}
             onClose={() => setModal({ kind: "none" })}
           />
         ) : null}
@@ -1900,17 +1713,6 @@ export function BookReader({
             >
               <Icon name="note" />
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Note</Text>
-            </Pressable>
-
-            <Pressable
-              testID="reader-tool-ask-ai"
-              accessibilityRole="button"
-              accessibilityLabel="Ask AI"
-              onPress={() => void openAskAI(undefined)}
-              style={styles.toolBtn}
-            >
-              <Icon name="ask" />
-              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Ask AI</Text>
             </Pressable>
           </View>
         </View>

@@ -1,12 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { sniffBookFormat } from "../contract/bookIdentity";
 import { bookFilename } from "../library/addBook";
-import {
-  buildAskMessages,
-  buildGroundedContext,
-  parseAnthropicResponse,
-  parseOpenAIResponse,
-} from "./aiPrompts";
 import { exportAnnotationsMarkdown } from "./exportMarkdown";
 import { renderMarkdownDocument } from "./markdown";
 import {
@@ -39,6 +33,7 @@ import {
   recordWordLookup,
   toggleWordLearned,
   undoWordLookup,
+  updateWordDefinition,
 } from "./words";
 
 describe("Markdown format sniffing and rendering", () => {
@@ -184,7 +179,27 @@ describe("Vocabulary store, undo, filtering, and Markdown/CSV export", () => {
     expect(csv).toContain(",yes");
   });
 
-  it("exports book highlights and standalone page/AI notes as Markdown", () => {
+  it("keeps synced context when looking up a word and refreshing its dictionary entry", () => {
+    const existing = {
+      id: "w_spleen", word: "spleen", definition: "", learned: false, lookups: [], extras: {},
+      explanation: "A bad mood in this passage.", explanationProvider: "Mac",
+    };
+    const recorded = recordWordLookup([existing], {
+      word: "Spleen", definition: "",
+      occurrence: {
+        id: "l_2", quote: "spleen", prefix: "", suffix: "", sentence: "Driving off the spleen.",
+        date: "2026-01-02T00:00:00Z", extras: {},
+      },
+    });
+    const [updated] = updateWordDefinition(recorded.words, existing.id, { definition: "Bad temper." });
+    expect(updated).toMatchObject({
+      definition: "Bad temper.",
+      explanation: existing.explanation,
+      explanationProvider: existing.explanationProvider,
+    });
+  });
+
+  it("exports highlights and existing standalone notes under a shared Notes heading", () => {
     const md = exportAnnotationsMarkdown(
       "Moby-Dick",
       [
@@ -228,12 +243,12 @@ describe("Vocabulary store, undo, filtering, and Markdown/CSV export", () => {
     expect(md).toContain("# Moby-Dick");
     expect(md).toContain("> Call me Ishmael.");
     expect(md).toContain("Opening hook.");
-    expect(md).toContain("## Page & AI Notes");
-    expect(md).toContain("AI (Claude)");
+    expect(md).toContain("## Notes");
+    expect(md).toContain("Theme of obsession.");
   });
 });
 
-describe("TTS planner, AI grounded prompts, and settings", () => {
+describe("TTS planner and settings", () => {
   it("plans sentences, skips ±15s, cycles speeds, and formats duration", () => {
     const chunks = buildTtsPlan([
       { page: 1, text: "First sentence here. Second sentence follows immediately!" },
@@ -249,47 +264,11 @@ describe("TTS planner, AI grounded prompts, and settings", () => {
     expect(formatDuration(125)).toBe("2:05");
   });
 
-  it("assembles grounded full-book and long-book AI contexts and parses provider responses", () => {
-    const shortCtx = buildGroundedContext({
-      bookTitle: "Demo",
-      slices: [{ label: "Page 1", page: 1, text: "Whales swim in oceans." }],
-      currentPage: 1,
-      question: "Where do whales swim?",
-    });
-    expect(shortCtx.contextNote).toContain("Full book");
-
-    const bigSlices = Array.from({ length: 40 }, (_, i) => ({
-      label: `Page ${i + 1}`,
-      page: i + 1,
-      text: i === 25 ? "Pequod sails with Captain Ahab. ".repeat(40) : "Filler text about maritime weather. ".repeat(40),
-    }));
-    const longCtx = buildGroundedContext({
-      bookTitle: "Big Book",
-      slices: bigSlices,
-      currentPage: 1,
-      question: "Who sails the Pequod?",
-    });
-    expect(longCtx.contextNote).toContain("Current section");
-    expect(longCtx.contextText).toContain("Captain Ahab");
-
-    const built = buildAskMessages({
-      bookTitle: "Demo",
-      contextText: shortCtx.contextText,
-      question: "Explain",
-      focusQuote: "Whales swim",
-      locationLabel: "p. 1",
-      history: [],
-    });
-    expect(built.messages[0]?.content).toContain("Whales swim");
-
-    expect(parseOpenAIResponse({ choices: [{ message: { content: "Answer A" } }] })).toBe("Answer A");
-    expect(parseAnthropicResponse({ content: [{ type: "text", text: "Answer B" }] })).toBe("Answer B");
-  });
-
   it("parses and clamps settings cleanly", () => {
-    const roundtrip = parseSettings(serializeSettings({ ...DEFAULT_SETTINGS, aiProvider: "anthropic", ttsRate: 1.5 }));
-    expect(roundtrip.aiProvider).toBe("anthropic");
-    expect(roundtrip.ttsRate).toBe(1.5);
+    const legacy = JSON.stringify({ aiProvider: "anthropic", openaiModel: "old", anthropicModel: "old", ttsRate: 1.5 });
+    const settings = parseSettings(legacy);
+    expect(settings).toEqual({ ...DEFAULT_SETTINGS, ttsRate: 1.5 });
+    expect(parseSettings(serializeSettings(settings))).toEqual(settings);
     expect(clampFontScale(9)).toBe(2.0);
     expect(clampPdfZoom(0.1)).toBe(0.75);
   });
