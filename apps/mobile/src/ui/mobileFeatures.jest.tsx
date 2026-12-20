@@ -15,7 +15,6 @@ import { SettingsScreen } from "./SettingsScreen";
 import { ThemeProvider } from "./ThemeProvider";
 
 const mockStorage = new Map<string, string | Promise<string>>();
-const mockSecure = new Map<string, string>();
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
 
@@ -27,16 +26,6 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
       mockStorage.set(key, value);
     }),
   },
-}));
-
-jest.mock("expo-secure-store", () => ({
-  getItemAsync: jest.fn(async (key: string) => mockSecure.get(key) ?? null),
-  setItemAsync: jest.fn(async (key: string, value: string) => {
-    mockSecure.set(key, value);
-  }),
-  deleteItemAsync: jest.fn(async (key: string) => {
-    mockSecure.delete(key);
-  }),
 }));
 
 jest.mock("./sync/SyncProvider", () => ({
@@ -111,10 +100,9 @@ async function sendViewer(message: unknown) {
   });
 }
 
-describe("Mobile desktop-parity features", () => {
+describe("Mobile reading features", () => {
   beforeEach(() => {
     mockStorage.clear();
-    mockSecure.clear();
     injectedScripts.length = 0;
     webOnMessage = null;
     resetShelfWritesForTests();
@@ -163,7 +151,7 @@ describe("Mobile desktop-parity features", () => {
     expect(injectedScripts[1]).toContain("open-epub");
   });
 
-  it("supports Find, Appearance & PDF rotation, Navigation (TOC/Bookmarks/Marks), Page Notes, Read Aloud, and Ask AI in BookReader", async () => {
+  it("supports Find, Appearance & PDF rotation, Navigation (TOC/Bookmarks/Marks), Page Notes, and Read Aloud in BookReader", async () => {
     await render(
       wrap(
         <BookReader
@@ -171,7 +159,6 @@ describe("Mobile desktop-parity features", () => {
           loadBase64={async () => "JVBERi0xLjQ="}
           onBack={() => undefined}
           onOpenNotebook={() => undefined}
-          onOpenSettings={() => undefined}
         />,
       ),
     );
@@ -187,6 +174,8 @@ describe("Mobile desktop-parity features", () => {
       slices: [{ page: 1, section: "Page 1", text: "Call me Ishmael. Some years ago never mind how long precisely." }],
     });
     await sendViewer({ type: "location", format: "pdf", page: 1, pageCount: 10 });
+
+    expect(screen.queryByText(/Ask AI/i)).toBeNull();
 
     // 1. Find bar
     await fireEvent.press(screen.getByTestId("reader-tool-find"));
@@ -228,11 +217,37 @@ describe("Mobile desktop-parity features", () => {
     expect(screen.getByText("1.25×")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("tts-close"));
     expect(screen.queryByTestId("tts-player-bar")).toBeNull();
+  });
 
-    // 6. Ask AI unconfigured CTA
-    await fireEvent.press(screen.getByTestId("reader-tool-ask-ai"));
-    await waitFor(() => expect(screen.getByTestId("ask-ai-unconfigured")).toBeTruthy());
-    await fireEvent.press(screen.getByTestId("ask-ai-close"));
+  it("looks up only the selected word and keeps save, refresh, and undo available", async () => {
+    const request = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: false } as Response)
+      .mockResolvedValue({
+        ok: true,
+        json: async () => [{ meanings: [{ definitions: [{ definition: "Bad temper." }] }] }],
+      } as Response);
+    await render(wrap(
+      <BookReader
+        book={pdfBook}
+        loadBase64={async () => "JVBERi0xLjQ="}
+        onBack={() => undefined}
+        onOpenNotebook={() => undefined}
+      />,
+    ));
+    await screen.findByTestId("reader-surface");
+    await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [] });
+    expect(screen.queryByText(/Ask AI/i)).toBeNull();
+    await fireEvent.press(screen.getByTestId("highlight-lookup"));
+    await screen.findByTestId("lookup-fallback");
+    expect(screen.queryByText(/Ask AI/i)).toBeNull();
+    await fireEvent.press(screen.getByTestId("lookup-refresh"));
+    await screen.findByText("Bad temper.");
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const [url, options] of request.mock.calls) {
+      expect(url).toBe("https://api.dictionaryapi.dev/api/v2/entries/en/spleen");
+      expect(options?.body).toBeUndefined();
+    }
+    await fireEvent.press(screen.getByTestId("lookup-undo-save"));
+    expect(screen.queryByTestId("lookup-sheet")).toBeNull();
   });
 
   it("renders WordsBrowserScreen with search, learned toggle, and Markdown/CSV export", async () => {
@@ -281,14 +296,11 @@ describe("Mobile desktop-parity features", () => {
     expect(Share.share).toHaveBeenCalled();
   });
 
-  it("saves and removes AI API keys securely in SettingsScreen and switches themes", async () => {
+  it("offers themes without provider settings or API keys", async () => {
     await render(wrap(<SettingsScreen books={[pdfBook]} onBack={() => undefined} />));
     await waitFor(() => expect(screen.getByTestId("settings-screen")).toBeTruthy());
 
-    await fireEvent.changeText(screen.getByTestId("settings-openai-key"), "sk-test-12345");
-    await fireEvent.press(screen.getByTestId("settings-openai-save"));
-    await waitFor(() => expect(mockSecure.get("reader.ai.openai")).toBe("sk-test-12345"));
-
+    expect(screen.queryByText(/Ask AI|API key|Default provider/i)).toBeNull();
     await fireEvent.press(screen.getByTestId("settings-theme-dark"));
     await waitFor(() => expect(mockStorage.get("reader.ui.themeMode")).toBe("dark"));
   });

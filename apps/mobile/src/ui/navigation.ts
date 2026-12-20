@@ -9,7 +9,7 @@ export type AppRoute =
   | { name: "notebook"; book: LibraryBook }
   | { name: "search"; books: readonly LibraryBook[] }
   | { name: "words"; books: readonly LibraryBook[] }
-  | { name: "settings"; books: readonly LibraryBook[]; returnTo?: LibraryBook };
+  | { name: "settings"; books: readonly LibraryBook[] };
 
 export const libraryRoute: AppRoute = { name: "library" };
 
@@ -29,12 +29,11 @@ export function wordsRoute(books: readonly LibraryBook[]): AppRoute {
   return { name: "words", books };
 }
 
-export function settingsRoute(books: readonly LibraryBook[], returnTo?: LibraryBook): AppRoute {
-  return returnTo ? { name: "settings", books, returnTo } : { name: "settings", books };
+export function settingsRoute(books: readonly LibraryBook[]): AppRoute {
+  return { name: "settings", books };
 }
 
 export function backFrom(route: AppRoute): AppRoute {
   if (route.name === "notebook") return readerRoute(route.book);
-  if (route.name === "settings" && route.returnTo) return readerRoute(route.returnTo);
   return libraryRoute;
 }

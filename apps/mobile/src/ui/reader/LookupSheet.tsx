@@ -21,8 +21,6 @@ export type LookupViewState =
       pronunciation?: string;
       partOfSpeech?: string;
       definition: string;
-      explanation?: string;
-      explanationProvider?: string;
       sentence: string;
       locationLabel: string;
       lookupCount: number;
@@ -45,14 +43,12 @@ export function LookupSheet({
   onRefresh,
   onUndoSave,
   onToggleLearned,
-  onAskAI,
   onClose,
 }: {
   state: LookupViewState;
   onRefresh: () => void;
   onUndoSave: () => void;
   onToggleLearned: () => void;
-  onAskAI: () => void;
   onClose: () => void;
 }) {
   const { palette } = useTheme();
@@ -120,32 +116,14 @@ export function LookupSheet({
           ) : null}
 
           {state.status === "ready" ? (
-            <>
-              {state.definition ? (
-                <Text testID="lookup-definition" style={[styles.definition, { color: palette.ink }]}>
-                  {state.definition}
-                </Text>
-              ) : null}
-              {state.explanation ? (
-                <View style={styles.ruleBlock}>
-                  <View style={[styles.rule, { backgroundColor: palette.ruleAccent }]} />
-                  <View style={styles.ruleBody}>
-                    <Text style={[styles.contextLabel, { color: palette.inkSecondary }]}>
-                      In context{state.explanationProvider ? ` · ${state.explanationProvider}` : ""}
-                    </Text>
-                    <Text testID="lookup-explanation" style={[styles.bodyText, { color: palette.ink }]}>
-                      {state.explanation}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-            </>
+            <Text testID="lookup-definition" style={[styles.definition, { color: palette.ink }]}>
+              {state.definition}
+            </Text>
           ) : null}
 
           {state.status === "fallback" ? (
             <Text testID="lookup-fallback" style={[styles.bodyText, { color: palette.inkSecondary }]}>
-              No offline dictionary entry found for “{state.word}”. It was still saved to your word list—ask AI for an
-              in-context explanation below.
+              No definition available for “{state.word}”. Saved to your word list.
             </Text>
           ) : null}
 
@@ -160,35 +138,25 @@ export function LookupSheet({
         </ScrollView>
 
         <View style={[styles.footer, { borderTopColor: palette.line }]}>
-          <View style={styles.footerLeft}>
-            {state.canUndo ? (
-              <Pressable
-                testID="lookup-undo-save"
-                accessibilityRole="button"
-                onPress={onUndoSave}
-                style={styles.textBtn}
-              >
-                <Text style={[styles.footerAction, { color: palette.inkSecondary }]}>Undo save</Text>
-              </Pressable>
-            ) : null}
+          {state.canUndo ? (
             <Pressable
-              testID="lookup-toggle-learned"
+              testID="lookup-undo-save"
               accessibilityRole="button"
-              onPress={onToggleLearned}
+              onPress={onUndoSave}
               style={styles.textBtn}
             >
-              <Text style={[styles.footerAction, { color: state.learned ? palette.statusReady : palette.ink }]}>
-                {state.learned ? "Learned ✓" : "Mark learned"}
-              </Text>
+              <Text style={[styles.footerAction, { color: palette.inkSecondary }]}>Undo save</Text>
             </Pressable>
-          </View>
+          ) : null}
           <Pressable
-            testID="lookup-ask-ai"
+            testID="lookup-toggle-learned"
             accessibilityRole="button"
-            onPress={onAskAI}
+            onPress={onToggleLearned}
             style={styles.textBtn}
           >
-            <Text style={[styles.footerAction, { color: palette.accent, fontWeight: "600" }]}>Ask AI →</Text>
+            <Text style={[styles.footerAction, { color: state.learned ? palette.statusReady : palette.ink }]}>
+              {state.learned ? "Learned ✓" : "Mark learned"}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -231,8 +199,6 @@ const styles = StyleSheet.create({
   bodyText: { fontSize: 15, lineHeight: 22 },
   ruleBlock: { flexDirection: "row", gap: 10 },
   rule: { width: 2, borderRadius: 1 },
-  ruleBody: { flex: 1, gap: 3 },
-  contextLabel: { fontSize: 12, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.3 },
   sentence: { flex: 1, fontFamily: "serif", fontStyle: "italic", fontSize: 14, lineHeight: 21 },
   footer: {
     flexDirection: "row",
@@ -241,7 +207,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     paddingTop: 8,
   },
-  footerLeft: { flexDirection: "row", alignItems: "center", gap: 12 },
   textBtn: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 4 },
   footerAction: { fontSize: 14, fontWeight: "500" },
 });

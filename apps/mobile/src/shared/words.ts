@@ -12,8 +12,6 @@ export interface WordUndoSnapshot {
 export interface RecordWordInput {
   word: string;
   definition: string;
-  explanation?: string;
-  explanationProvider?: string;
   pronunciation?: string;
   partOfSpeech?: string;
   occurrence: LookupRecord;
@@ -39,8 +37,6 @@ export function recordWordLookup(
     entry = {
       ...existing,
       definition: input.definition.trim() || existing.definition,
-      explanation: input.explanation?.trim() || existing.explanation,
-      explanationProvider: input.explanationProvider || existing.explanationProvider,
       pronunciation: input.pronunciation || existing.pronunciation,
       partOfSpeech: input.partOfSpeech || existing.partOfSpeech,
       lookups: [input.occurrence, ...existing.lookups],
@@ -51,8 +47,6 @@ export function recordWordLookup(
       id,
       word: normalized || input.word.trim(),
       definition: input.definition.trim(),
-      ...(input.explanation?.trim() ? { explanation: input.explanation.trim() } : {}),
-      ...(input.explanationProvider ? { explanationProvider: input.explanationProvider } : {}),
       ...(input.pronunciation ? { pronunciation: input.pronunciation } : {}),
       ...(input.partOfSpeech ? { partOfSpeech: input.partOfSpeech } : {}),
       learned: false,
@@ -86,18 +80,16 @@ export function removeWord(words: readonly WordRecord[], id: string): WordRecord
   return words.filter((item) => item.id !== id);
 }
 
-export function updateWordExplanation(
+export function updateWordDefinition(
   words: readonly WordRecord[],
   id: string,
-  update: { definition?: string; explanation?: string; explanationProvider?: string; pronunciation?: string; partOfSpeech?: string },
+  update: Pick<WordRecord, "definition" | "pronunciation" | "partOfSpeech">,
 ): WordRecord[] {
   return words.map((item) => {
     if (item.id !== id) return item;
     return {
       ...item,
-      ...(update.definition !== undefined && update.definition.trim() ? { definition: update.definition.trim() } : {}),
-      ...(update.explanation !== undefined ? { explanation: update.explanation } : {}),
-      ...(update.explanationProvider !== undefined ? { explanationProvider: update.explanationProvider } : {}),
+      definition: update.definition.trim() || item.definition,
       ...(update.pronunciation !== undefined ? { pronunciation: update.pronunciation } : {}),
       ...(update.partOfSpeech !== undefined ? { partOfSpeech: update.partOfSpeech } : {}),
     };

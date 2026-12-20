@@ -3,7 +3,6 @@ export type ReadingFontOption = "original" | "serif" | "sans" | "charter" | "mon
 export type ReadingLineSpacing = "tight" | "comfortable" | "loose";
 export type ReadingMarginOption = "narrow" | "normal" | "wide";
 export type PdfLayoutOption = "continuous" | "single";
-export type AIProviderId = "openai" | "anthropic";
 
 export interface ReadingAppearance {
   theme: ReadingThemeOption;
@@ -19,9 +18,6 @@ export interface ReadingAppearance {
 }
 
 export interface AppSettings {
-  aiProvider: AIProviderId;
-  openaiModel: string;
-  anthropicModel: string;
   ttsRate: number;
   ttsFollowAlong: boolean;
   showSelectionSheet: boolean;
@@ -40,9 +36,6 @@ export const DEFAULT_APPEARANCE: ReadingAppearance = {
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  aiProvider: "openai",
-  openaiModel: "gpt-4.1",
-  anthropicModel: "claude-sonnet-4-5",
   ttsRate: 1.0,
   ttsFollowAlong: true,
   showSelectionSheet: true,
@@ -128,12 +121,6 @@ export function parseSettings(raw: string | null): AppSettings {
     const pdfLayout: PdfLayoutOption =
       app.pdfLayout === "single" || app.pdfLayout === "continuous" ? app.pdfLayout : DEFAULT_APPEARANCE.pdfLayout;
     return {
-      aiProvider: data.aiProvider === "anthropic" ? "anthropic" : "openai",
-      openaiModel: typeof data.openaiModel === "string" && data.openaiModel.trim() ? data.openaiModel.trim() : DEFAULT_SETTINGS.openaiModel,
-      anthropicModel:
-        typeof data.anthropicModel === "string" && data.anthropicModel.trim()
-          ? data.anthropicModel.trim()
-          : DEFAULT_SETTINGS.anthropicModel,
       ttsRate: typeof data.ttsRate === "number" ? clampTtsRate(data.ttsRate) : DEFAULT_SETTINGS.ttsRate,
       ttsFollowAlong: typeof data.ttsFollowAlong === "boolean" ? data.ttsFollowAlong : DEFAULT_SETTINGS.ttsFollowAlong,
       showSelectionSheet: typeof data.showSelectionSheet === "boolean" ? data.showSelectionSheet : DEFAULT_SETTINGS.showSelectionSheet,
