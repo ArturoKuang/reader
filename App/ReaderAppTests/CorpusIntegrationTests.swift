@@ -75,6 +75,22 @@ class CorpusIntegrationTestBase: XCTestCase {
     private func runCorpusBookCase(book: CorpusBook, mode: AppStorageMode, paths: CorpusPaths) throws {
         AppTestHarness.resetIsolatedAppState()
         let caseName = "\(book.id)-\(mode.rawValue)"
+        var spans: [String: Double] = [:]
+        var started = ProcessInfo.processInfo.systemUptime
+        func record(_ operation: String) {
+            let now = ProcessInfo.processInfo.systemUptime
+            spans[operation] = now - started
+            started = now
+        }
+        defer {
+            record("cleanup")
+            let output = AppTestHarness.artifactBaseDir().appendingPathComponent("timing-\(caseName).json")
+            do {
+                try JSONEncoder().encode(spans).write(to: output, options: .atomic)
+            } catch {
+                XCTFail("Cannot record corpus timings for \(caseName): \(error)")
+            }
+        }
         let staged = try AppTestHarness.stageBook(book, mode: mode, paths: paths, caseName: caseName)
         var keepScratchOnFailure = false
         defer {
@@ -107,6 +123,7 @@ class CorpusIntegrationTestBase: XCTestCase {
             )
         }
 
+        record("stage")
         // 1. Open and wait on reader.page.firstDrawn (20s timeout for Tier S, zero fixed sleeps).
         let seqBeforeOpen = env.signals.latestSeq
         let (doc, wc): (ReaderDocument, ReaderWindowController)
@@ -155,6 +172,7 @@ class CorpusIntegrationTestBase: XCTestCase {
             return
         }
 
+        record("open")
         // 2. Verify storage mode took effect.
         switch mode {
         case .sidecar:
@@ -251,15 +269,20 @@ class CorpusIntegrationTestBase: XCTestCase {
             // Dismiss note popover so edits flush cleanly.
             wc.notePopover.closeIfShown()
 
+            record("annotations")
             // Look up one word from the primary quote.
             env.fakeHTTPTransport?.enqueueOpenAI(text: "noun\nA curated test definition.\nIn context: used for integration testing.")
             session.selection = primarySelection
+            let priorLookups = session.words.reduce(0) { $0 + $1.lookups.count }
             session.lookUp()
-            _ = AppTestHarness.waitUntil(timeout: 5) {
-                if case .ready = session.lookup?.status { return true }
-                if case .failed = session.lookup?.status { return true }
-                return false
-            }
+            // Occurrences are recorded synchronously. A transient popover can
+            // dismiss and cancel the request before its fake reply arrives.
+            XCTAssertEqual(session.words.reduce(0) { $0 + $1.lookups.count }, priorLookups + 1)
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+                if case .loading = session.lookup?.status { return false }
+                return true
+            }, "Lookup still loading in \(caseName)")
+            record("lookup")
             let expectedWord = primarySelection.text
                 .split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" && $0 != "-" })
                 .first.map(String.init) ?? primarySelection.text
@@ -327,6 +350,7 @@ class CorpusIntegrationTestBase: XCTestCase {
                 }
             }
 
+            record("bookmark, mark and web")
             // 5. Save via saveNow() and wait for reader.sidecar.saved.
             let expectedHighlights = session.highlights
             let expectedNotes = session.notes
@@ -355,6 +379,7 @@ class CorpusIntegrationTestBase: XCTestCase {
                 return
             }
 
+            record("save")
             // 6. Parse written sidecar or vault files directly from disk with ReaderCore and verify every entry.
             if mode == .vault {
                 guard let bookFolder = savedBookFolder else {
@@ -431,6 +456,7 @@ class CorpusIntegrationTestBase: XCTestCase {
                 }
             }
 
+            record("parse")
             // 7. Close window, reopen book, and verify every entry is restored at the same anchor.
             AppTestHarness.closeDocument(doc, windowController: wc)
 
@@ -505,6 +531,7 @@ class CorpusIntegrationTestBase: XCTestCase {
             AppTestHarness.closeDocument(doc, windowController: wc)
         }
 
+        record("reopen")
         // 8. Verify book bytes were NEVER modified (spec §4).
         do {
             try staged.hashGuard.verify()

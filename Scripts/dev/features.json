@@ -1,0 +1,87 @@
+{
+  "highlights": {
+    "sources": ["App/Reader/ReaderWindowController+Selection.swift", "App/Reader/PDFContainerViewController+Selection.swift", "App/Reader/ReaderSession+Annotations.swift", "App/Reader/WebAnnotationScript.swift", "App/Reader/NoteOverlay.swift", "Packages/ReaderCore/Sources/ReaderStorage/Annotations.swift"],
+    "core": ["AnnotationTests", "NoteLifecycleTests", "CoreTests/testHighlightsRoundTripAndInvalidColor"],
+    "host": ["FeatureIntegrationTests/testPDFShowNotesInMarginToggleAndScrollCleanup", "FeatureIntegrationTests/testWebShowNotesInMarginEPUBAndMarkdown", "WindowLifecycleTests/testTerminationFlushPersistsUnsavedHighlightAcrossReopen"],
+    "journey": "highlights",
+    "guide": "highlights-and-notes",
+    "invariant": "Persist color 1–6 and the selected quote without rewriting the book."
+  },
+  "markdown": {
+    "sources": ["Packages/ReaderCore/Sources/ReaderFormats/MarkdownParser.swift", "Packages/ReaderCore/Sources/ReaderFormats/MarkdownHTMLRenderer.swift", "App/Reader/WebDocumentContainerViewController+Navigation.swift", "App/Reader/WebDocumentScript.swift"],
+    "core": ["MarkdownTests", "WebDocumentSupportTests"],
+    "host": ["MarkdownScrollAndHighlightTests", "FeatureIntegrationTests/testMarkdownLiveReloadWithinTwoSeconds"],
+    "guide": "reading-navigation-and-layout",
+    "invariant": "Reveal the exact occurrence and preserve the section scroll position."
+  },
+  "mermaid": {
+    "sources": ["App/Reader/WebMermaidScript.swift", "App/Reader/BundledAssetSchemeHandler.swift", "Packages/ReaderCore/Sources/ReaderFormats/MarkdownHTMLRenderer.swift"],
+    "core": ["MarkdownMermaidTests"],
+    "host": ["MarkdownMermaidTests", "ImageLightboxAppTests/testMermaidDiagramEnlargesOnClickWhileSourceToggleDoesNot"],
+    "invariant": "Use the pinned offline renderer and retain readable source on failure."
+  },
+  "lightbox": {
+    "sources": ["App/Reader/ImageLightboxViewController.swift", "Packages/ReaderCore/Sources/ReaderFormats/ImageLightbox.swift"],
+    "core": ["ImageLightboxTests"],
+    "host": ["ImageLightboxAppTests"],
+    "invariant": "Only discrete PDF figures open. Release the viewer after dismissal."
+  },
+  "ai": {
+    "sources": ["App/Reader/ReaderSession+AI.swift", "App/Reader/ReaderSession+Lookup.swift", "Packages/ReaderCore/Sources/ReaderAI/AIRouter.swift", "Packages/ReaderCore/Sources/ReaderAI/Prompt.swift"],
+    "core": ["AIReliabilityTests", "CoreTests/testProviderCommandsParseAndRouterSendsWithoutAsking"],
+    "host": ["FeatureIntegrationTests/testAIQuestionFlowWithHTTPAndCLIFakes", "FeatureIntegrationTests/testAIRedesignMultiTurnFocusDivergenceDiagnosticsCachedLookupAndSuggestNote"],
+    "invariant": "Only use fake providers and in-memory secrets during verification."
+  },
+  "tts": {
+    "sources": ["App/Reader/TTSEngine.swift", "App/Reader/ReaderWindowController+ReadAloud.swift", "Packages/ReaderCore/Sources/ReaderTTS/TTSTextPlanner.swift", "Packages/ReaderCore/Sources/ReaderTTS/TTSSpeechTextSanitizer.swift"],
+    "core": ["TTSTests", "TTSSpeechTextSanitizerTests", "TTSPDFChromeFilterTests", "TTSFollowTests"],
+    "host": ["FeatureIntegrationTests/testReadAloudSystemVoiceFirstAudioAndAdvance", "PDFReadAloudInteractionTests", "TTSIntegrationTests"],
+    "invariant": "Keep spoken text mapped to the visible passage. Use the system voice in tests."
+  },
+  "audiobooks": {
+    "sources": ["App/Reader/AudiobookPlayer.swift", "App/Reader/AudiobookPlayer+Rolling.swift", "Packages/ReaderCore/Sources/ReaderTTS/AudiobookSync.swift", "Packages/ReaderCore/Sources/ReaderTTS/AudiobookTextAligner.swift"],
+    "core": ["AudiobookSyncTests"],
+    "host": ["TTSIntegrationTests/testAudiobookDiscoverySyncMenuAndFallbackToggle", "TTSIntegrationTests/testUnplayableAudiobookFallsBackAutomaticallyToTTS", "TTSIntegrationTests/testAudiobookSkipScrubWhilePausedAndFinishAtEndAndVoiceSwitch", "TTSIntegrationTests/testAudiobookPauseWhilePreparingStaysPaused"],
+    "invariant": "Preserve pause and seek state, and fall back to speech when audio cannot play."
+  },
+  "sync": {
+    "sources": ["Packages/ReaderSync/Sources/ReaderSync/SyncEngine.swift", "Packages/ReaderSync/Sources/ReaderSync/SyncStore.swift", "apps/mobile/src/sync/engine.ts"],
+    "sync": ["SyncInFlightEditTests", "ConflictResolutionTests", "RecordAdapterTests"],
+    "checks": ["spec", "synce2e"],
+    "invariant": "Keep concurrent edits and verify both clients against the local fake server only."
+  },
+  "mobile": {
+    "sources": ["apps/mobile/src/ui/BookReader.tsx", "apps/mobile/src/reader/viewerHtml.ts", "apps/mobile/src/ui/LibraryScreen.tsx"],
+    "jest": ["src/ui/bookReaderMarkdown.jest.tsx", "src/ui/bookReaderNoteSheet.jest.tsx", "src/ui/libraryScreen.jest.tsx"],
+    "checks": ["mobile"],
+    "invariant": "Check phone contracts and UI with local fixtures. Device tests are separate."
+  },
+  "navigation": {
+    "sources": ["App/Reader/PDFContainerViewController.swift", "App/Reader/PDFContainerViewController+Navigation.swift", "App/Reader/ReaderWindowController+Actions.swift", "App/Reader/WebDocumentContainerViewController+Zoom.swift", "App/Reader/ReaderSession+Persistence.swift"],
+    "core": ["ShortcutsTests", "CoreTests/testViewStateJSONRoundTrip"],
+    "host": ["PinchZoomTests", "ShortcutsAndSplitTests", "WindowLifecycleTests"],
+    "guide": "reading-navigation-and-layout",
+    "invariant": "Restore page, zoom and scroll position across close and reopen."
+  },
+  "marks": {
+    "sources": ["App/Reader/ReaderSession+Marks.swift", "Packages/ReaderCore/Sources/ReaderStorage/Marks.swift"],
+    "core": ["CoreTests/testMarksRoundTripChordAndHistory", "CoreTests/testGlobalMarkJumpKeepsPageAndInChapterScroll"],
+    "journey": "marks",
+    "guide": "vim-marks-and-bookmarks",
+    "invariant": "Lowercase marks stay with the book. Uppercase marks are global."
+  },
+  "storage": {
+    "sources": ["App/Reader/ReaderDocument.swift", "Packages/ReaderCore/Sources/ReaderStorage/Sidecar.swift", "Packages/ReaderCore/Sources/ReaderStorage/SidecarMerge.swift", "Packages/ReaderCore/Sources/ReaderStorage/MarkdownDocuments.swift"],
+    "core": ["SidecarPreservationAndMergeTests", "SidecarFixtureTests"],
+    "host": ["FeatureIntegrationTests/testSidecarPreservesDamagedAnchorAndMergesExternalEditsOnSave"],
+    "guide": "open-book-and-storage",
+    "invariant": "Preserve unknown keys, malformed blocks and the original book bytes."
+  },
+  "vault": {
+    "sources": ["App/Reader/VaultCoordinator.swift", "Packages/ReaderCore/Sources/ReaderStorage/Vault.swift", "Packages/ReaderCore/Sources/ReaderStorage/OwnedBlocks.swift"],
+    "core": ["VaultTests"],
+    "host": ["FeatureIntegrationTests/testVaultExternalEditWinsAndPreservesHandWrittenText", "WindowLifecycleTests/testVaultLinkEditAndUnlinkPreservesBookAndSwitchesStorageMode"],
+    "guide": "open-book-and-storage",
+    "invariant": "Only edit Reader-owned blocks. Preserve handwritten prose byte for byte."
+  }
+}

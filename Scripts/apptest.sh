@@ -23,7 +23,7 @@ reader_iso_init apptest
 if [ -n "${READER_BUILD_DIR:-}" ]; then
   DERIVED="$READER_BUILD_DIR"
 else
-  DERIVED="$ROOT/build/apptest"
+  DERIVED="$ROOT/build"
 fi
 XCODE_PKG_ARGS=()
 if [ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]; then
@@ -40,9 +40,11 @@ cleanup() {
   if [ -d "$APP_BUNDLE" ]; then
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
       -u "$APP_BUNDLE" >/dev/null 2>&1 || true
-    # Restore Info.plist bundle ID so subsequent incremental xcodebuild runs don't see a mutated product.
+    # Restore both the identifier and the signature for subsequent smoke tests and builds.
     if [ -n "$ORIG_BUNDLE_ID" ] && [ -f "$APP_BUNDLE/Contents/Info.plist" ]; then
-      /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ORIG_BUNDLE_ID" "$APP_BUNDLE/Contents/Info.plist" >/dev/null 2>&1 || true
+      /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ORIG_BUNDLE_ID" "$APP_BUNDLE/Contents/Info.plist" >/dev/null || rc=$?
+      codesign --force --options runtime --entitlements "$ROOT/App/Reader/ReaderDebug.entitlements" \
+        --sign - "$APP_BUNDLE" || rc=$?
     fi
   fi
   reader_iso_finish "$rc" || rc=$?
@@ -50,8 +52,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-TMP_ROOT="${TMPDIR:-/tmp}"; TMP_ROOT="${TMP_ROOT%/}"
-CHECK_LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
+CHECK_LOG_DIR="${READER_CHECK_LOG_DIR:-$ROOT/build/reader-check}"
 ARTIFACT_DIR="${READER_APPTEST_ARTIFACT_DIR:-$CHECK_LOG_DIR/apptest}"
 
 mkdir -p "$ARTIFACT_DIR"

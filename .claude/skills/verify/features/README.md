@@ -46,3 +46,15 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Reading, navigation, layout, appearance, and split panes](./reading-navigation-and-layout.md) covers sidebar modes, page layouts, zoom and PDF rotation, Find, page/chapter/history navigation, EPUB/Markdown appearance themes and typography, and split panes.
 - [Highlights, notes, selection bar, and annotation browser](./highlights-and-notes.md) covers the floating selection bar, six highlight colors, note popover editing and persistence, the annotation browser, margin notes, and Markdown export.
 - [Vim marks and bookmarks](./vim-marks-and-bookmarks.md) covers local and cross-book global vim marks, jump-back history, Marks and Bookmarks sidebars, `marks.md`, `global-marks.md`, and `state.json` bookmarks.
+
+## Automated feature verification
+
+From a prepared worktree, use the [development workflow](../../../../docs/development.md) for executable verification routes and log locations. The commands below run isolated hosted tests or the local fake server. Use the interactive recipes above for additional user paths.
+
+- `./reader verify ai` runs scripted Ask AI and lookup cases, including provider diagnostics and focus changes.
+- `./reader verify tts` checks first audio with a system voice, click-to-seek, text selection and follow behavior.
+- `./reader verify audiobooks` exercises discovery, pause, scrub, voice switching and unplayable media.
+- `./reader verify mermaid` checks offline rendering, invalid source fallback, theme changes and reload.
+- `./reader verify lightbox` checks images in all three document formats, zoom and dismissal.
+- `./reader verify sync` validates the spec and drives the local fake server with Swift and phone clients.
+- `./reader verify highlights` and `./reader verify marks` also launch the isolated driver, save a real edit, inspect disk state and verify the book hash.

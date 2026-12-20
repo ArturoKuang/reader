@@ -138,6 +138,17 @@ def main() -> int:
         print(detail(named or lines))
     else:
         print("\n".join(lines) if lines else "(no failure lines matched; see the end of the log below)")
+        for line in named:
+            case = re.search(r"ReaderAppTests/(\w+)/(test\w+)", line)
+            if case:
+                suite, test = case.groups()
+                print(f"Reproduce: Scripts/apptest.sh -only-testing:ReaderAppTests/{suite}/{test}")
+                source = pathlib.Path(args.root) / "App/ReaderAppTests" / (suite + ".swift")
+                if source.is_file():
+                    for n, code in enumerate(source.read_text().splitlines(), 1):
+                        if f"func {test}(" in code:
+                            print(f"Source: {source}:{n}")
+                            break
     return 0
 
 

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Reader development workflow. Run from any directory."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+os.chdir(Path(__file__).resolve().parent)
+from Scripts.dev.features import FEATURES, describe, quick_test, validate, verify
+from Scripts.dev.integration import finish, git, overlaps
+
+
+def setup(args):
+    deps = Path("build/deps").resolve()
+    subprocess.run(["Scripts/ci/setup-caches.sh", "--skip-swift"], check=True,
+                   env=dict(os.environ, READER_CI_CACHE_ROOT=str(deps),
+                            RUNNER_SPEC_PYTHON=str(deps / "spec-venv/bin/python")))
+    if not args.no_warm:
+        subprocess.run(["Scripts/check.sh", "--parallel", "core", "sync", "corpus", "app"], check=True,
+                       env=dict(os.environ, READER_APP_BUILD_FOR_TESTING="1", READER_SKIP_RELEASE_CHECK="1"))
+
+
+def doctor(args):
+    validate(FEATURES)
+    issues = []
+    for tool in "git gh swift xcodegen xcodebuild node npm gitleaks swiftlint shellcheck".split():
+        if not shutil.which(tool):
+            issues.append(f"Missing {tool}")
+    stamp = Path("apps/mobile/node_modules/.reader-cache-key")
+    if not Path("apps/mobile/node_modules/.bin/tsx").is_file():
+        issues.append("Mobile dependencies missing. Run ./reader setup")
+    elif stamp.is_file() and shutil.which("node"):
+        digest = hashlib.sha256(Path("apps/mobile/package-lock.json").read_bytes()).hexdigest()
+        node = subprocess.check_output(["node", "-p", "process.versions.node.split('.')[0]"], text=True)
+        if stamp.read_text().strip() != f"{digest}-node{node.strip()}":
+            issues.append("Mobile dependencies stale. Run ./reader setup")
+    venv = Path("build/deps/spec-venv/bin/python")
+    python = os.getenv("READER_SPEC_PYTHON", str(venv) if venv.exists() else sys.executable)
+    if not shutil.which(python) or subprocess.call([python, "-I", "-c", "import jsonschema, referencing"],
+                                                 stderr=subprocess.DEVNULL):
+        issues.append("Spec dependencies missing. Run ./reader setup")
+    if args.fetch:
+        subprocess.run(["git", "fetch", "origin", "main"], check=True)
+    ref = "origin/main"
+    base = git("merge-base", ref, "HEAD")
+    behind = int(git("rev-list", "--count", f"HEAD..{ref}"))
+    print(f"{git('branch', '--show-current')} at {git('rev-parse', '--short', 'HEAD')}, "
+          f"{behind} behind local {ref} (use --fetch to refresh)", flush=True)
+    if behind:
+        issues.append("Integrate origin/main and verify again before merging")
+    paths = set(git("diff", "--name-only", "-z", base).split("\0"))
+    paths.update(git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))
+    if args.feature:
+        info = describe(args.feature)
+        paths.update(info["sources"] + info["tests"])
+    overlaps(paths - {""})
+    if issues:
+        raise RuntimeError("\n".join(issues))
+    print(f"Doctor passed. {len(FEATURES)} feature routes validated.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("setup", help="Install per-worktree dependencies and warm Swift and Debug builds")
+    init.add_argument("--no-warm", action="store_true")
+    health = commands.add_parser("doctor", help="Check tools, main and overlapping edits in other worktrees")
+    health.add_argument("feature", nargs="?", choices=FEATURES)
+    health.add_argument("--fetch", action="store_true", help="Refresh origin/main before comparison")
+    for cmd, help_text in [("describe", "List features or print source and test routes as JSON"),
+                           ("test", "Run focused Swift or Jest tests"),
+                           ("verify", "Run isolated integration tests and evidence collection")]:
+        sub = commands.add_parser(cmd, help=help_text)
+        if cmd == "describe":
+            sub.add_argument("feature", nargs="?", choices=FEATURES)
+        else:
+            sub.add_argument("feature", choices=FEATURES)
+    gate = commands.add_parser("check", help="Run the diff-aware PR checks")
+    gate.add_argument("--plan", action="store_true")
+    merge = commands.add_parser("finish", help="Verify committed changes, push, open a PR and merge after CI")
+    merge.add_argument("--dry-run", action="store_true", help="Local preflight only")
+    merge.add_argument("--title")
+    merge.add_argument("--body")
+    from Scripts.dev import benchmark
+    benchmark.configure(commands)
+    args = parser.parse_args()
+
+    # Never inherit live sync/AI test settings or stale build overrides from a shell.
+    for key in ("READER_SYNC_LIVE", "READER_TEST_SYNC_URL", "READER_TEST_AI_SCRIPT",
+                "READER_TEST_KOKORO_MODELS", "READER_APPTEST_SKIP_BUILD", "READER_SKIP_RELEASE_CHECK",
+                "READER_VERIFY_APP", "READER_VERIFY_DERIVED", "READER_DIFF_BASE"):
+        os.environ.pop(key, None)
+    if args.command == "describe":
+        validate(FEATURES)
+        print(json.dumps(describe(args.feature) if args.feature else sorted(FEATURES), indent=2))
+        return
+    if args.command == "doctor":
+        doctor(args)
+        return
+    if args.command == "bench" and not (args.run or args.verify):
+        benchmark.run(args)
+        return
+    # Hosted tests re-sign the shared Debug app. Only serialize within this worktree.
+    Path("build").mkdir(exist_ok=True)
+    lock = Path("build/reader.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError("Another reader command is using this worktree. Use a separate worktree.")
+    logs = Path("build/reader-check") / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    logs.mkdir(parents=True)
+    os.environ["READER_CHECK_LOG_DIR"] = str(logs.resolve())
+    print(f"Logs: {logs}", flush=True)
+    if args.command == "bench":
+        validate(FEATURES)
+        benchmark.run(args)
+    elif args.command == "setup":
+        setup(args)
+    elif args.command == "check":
+        subprocess.run(["Scripts/check.sh", "--plan-pr" if args.plan else "pr"], check=True)
+    elif args.command == "finish":
+        finish(args)
+    else:
+        validate(FEATURES)
+        action = quick_test if args.command == "test" else verify
+        action(FEATURES[args.feature])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"reader: {exc}")

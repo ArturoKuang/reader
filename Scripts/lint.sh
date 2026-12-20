@@ -267,6 +267,9 @@ else
   fail "assets / agent entrypoints / doc-path freshness check failed"
 fi
 
+# The feature index is executable documentation. Reject renamed suites, commands and paths.
+python3 -B -m unittest Scripts.dev.test_workflow && pass "reader workflow and feature index" || fail "reader workflow tests failed"
+
 # 5. Mobile ESLint (full mode or when mobile files staged)
 RUN_MOBILE=0
 if [[ "$STAGED_ONLY" -eq 0 ]]; then

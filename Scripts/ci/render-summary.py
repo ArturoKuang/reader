@@ -92,6 +92,20 @@ def main() -> int:
 
     lines += ["", f"_Sum of executed check durations: {total_secs}s (fast checks ran in parallel)._", ""]
 
+    timings = {}
+    for file in (log_dir / "apptest").glob("timing-*.json"):
+        for operation, seconds in json.loads(file.read_text()).items():
+            timings.setdefault(operation, []).append((seconds, file.stem[7:]))
+    if timings:
+        lines += ["### Corpus timings across workers", "",
+                  "| Operation | Total worker seconds | Slowest case |",
+                  "| --- | ---: | --- |"]
+        for operation, cases in sorted(timings.items()):
+            slow, name = max(cases)
+            total = sum(t for t, _ in cases)
+            lines.append(f"| {operation} | {total:.2f} | {name} ({slow:.2f}s) |")
+        lines.append("")
+
     # What failed, per failed check, so nobody has to download the log artifact to find out.
     for name, row in results.items():
         if row.get("status") != "FAIL":

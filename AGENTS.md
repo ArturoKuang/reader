@@ -39,12 +39,16 @@ ReaderDocument (NSDocument)
 - **AI providers, prompts, CLI flags**: Core `AI.swift`, `AIRouter.swift`, `FastLookupRouter.swift`, `AIDiagnostics.swift`, `CLICommandRunner.swift`, `Prompt.swift`, `Tutor.swift` (CLI argv asserted in `CoreTests.swift`). App `AskAIView.swift`, `AskAITurnView.swift`, `AISettingsTab.swift`, `LookupCardView.swift`, `ReaderSession+AI.swift`.
 - **Markdown, Mermaid & lightbox**: Core `MarkdownParser.swift`, `MarkdownModel.swift`, `MarkdownHTMLRenderer.swift`, `MarkdownStyles.swift`, `MarkdownWikiLinkResolver.swift`, `SyntaxHighlighter.swift`, `LaTeXMathRenderer.swift`, `ImageLightbox.swift`. App `WebDocumentContainerViewController.swift`, `WebDocumentContainerViewController+Zoom.swift`, `WebMermaidScript.swift`, `BundledAssetSchemeHandler.swift`, `LocalAssetSchemeHandler.swift`, `MarkdownFileWatcher.swift`, `ImageLightboxViewController.swift`.
 - **Read Aloud & audiobooks**: Core `TTSModels.swift`, `TTSTextPlanner.swift`, `TTSPDFChromeFilter.swift`, `TTSFollow.swift`, `TTSStart.swift`, `TTSSynthesisPaging.swift`, `TTSSpeechTextSanitizer.swift`, `KokoroTTS.swift`, `AudiobookSync.swift`, `AudiobookTextAligner.swift`. App `TTSEngine.swift`, `TTSPlayerView.swift`, `TTSBridge.swift`, `KokoroEngineService.swift`, `AudiobookPlayer.swift`, `PDFTTSOverlay.swift`, `WebTTSScript.swift`, `*+TTS.swift`.
-- **Window, chrome & selection UI**: `ReaderDocument.swift`, `ReaderSession.swift`, `ReaderWindowController.swift`, `PDFContainerViewController.swift`, `PaneHostController.swift`, `Shortcuts.swift`, `SidebarView.swift`, `RightPanelView.swift`, `WelcomeView.swift`, `SettingsView.swift`, `SelectionBar.swift`, `NotePopover.swift`, `NoteOverlay.swift`, `HighlightContextMenu.swift`, `AnnotationBrowser.swift`, `WordsBrowserView.swift`. Menus: `AppDelegate.swift`.
+- **Window, chrome & selection UI**: `ReaderDocument.swift`, `ReaderSession.swift`, `ReaderWindowController.swift`, `PDFContainerViewController.swift`, `PaneHostController.swift`, `Shortcuts.swift`, `SidebarView.swift`, `RightPanelView.swift`, `WelcomeView.swift`, `SettingsView.swift`, `SelectionBar.swift`, `NotePopover.swift`, `NoteOverlay.swift`, `HighlightContextMenu.swift`, `AnnotationBrowser.swift`, `WordsBrowserView.swift`. Selection actions: `ReaderWindowController+Selection.swift`, `PDFContainerViewController+Selection.swift`. Menus: `AppDelegate.swift`.
 - **Sync & Secrets**: `Packages/ReaderSync` (`Contract.generated.swift`, `WireTypes.swift`, `SyncEngine.swift`, `SyncStore.swift`, `ProjectionGuard.swift`, `ReaderSecrets`), `App/Reader/Sync/`, phone `apps/mobile/src/sync/`.
 - **Mobile (`apps/mobile/src/`)**: `contract/` (generated tokens + schema types, book identity, word IDs), `shared/`, `highlight/`, `sync/` (`engine.ts`, `wire.ts`, `storage.ts`), `markdown/`, `reader/` (`viewerHtml.ts`, `bridge.ts`), `library/`, `notebook/`, `search/`, `ui/` (`BookReader.tsx`, `LibraryScreen.tsx`, `SearchScreen.tsx`, `tokens.ts`).
 - **Updates & releases**: `Updater.swift`, `App/Reader/Updater/`, `Scripts/package-macos.sh`, `Scripts/sign-manifest.swift`, `Scripts/install-macos-app.sh`, `.github/workflows/release-main.yml`.
 
 ## Fast Inner Loop & Verification Tiers
+
+### Worktree workflow
+
+Start with `./reader setup` in a new worktree, then `./reader doctor --fetch <feature>` for tool checks, stale branches and overlapping local work. Use `./reader describe` to list features, `./reader describe markdown` for source and test paths, `./reader test markdown` for focused tests and `./reader verify markdown` for integration coverage. Keep `Scripts/dev/features.json` current when moving code or adding routes. See [development and benchmarks](docs/development.md).
 
 ### Fast inner-loop commands
 
@@ -74,8 +78,9 @@ Full check runner commands: `Scripts/check.sh` (auto vs freshest `origin/main`/`
 
 ### Failure triage & artifact locations
 
-- Check logs: `$READER_CHECK_LOG_DIR` (default `$TMPDIR/reader-check/<check>.log`). Read `check.sh` stdout first—failing test names are excerpted inline.
-- Hosted app test artifacts: `$TMPDIR/reader-check/apptest/`.
+- The CLI prints a separate run directory under `build/reader-check/` for each invocation.
+- Check logs: `$READER_CHECK_LOG_DIR` (default `build/reader-check/<check>.log`). Read `check.sh` stdout first—failing test names are excerpted inline.
+- Hosted app test artifacts: `build/reader-check/apptest/`.
 - Interactive verification evidence: `.verify-evidence/<run-id>/` (`run.log`, `app.log`, `signals.jsonl`, `metrics.jsonl`, `*.png`, `sidecar-*/`).
 - A check showing `SKIP … not verified` is **not** a pass—report it explicitly.
 
@@ -105,7 +110,7 @@ Debug builds include an in-app E2E driver (`#if READER_E2E`, stripped from Relea
 
 ## Finishing your changes
 
-Work on a branch. When you've finished and verified your changes, push the branch and open a pull request against `main` or update the existing one. Once required checks pass and any required reviews are complete, merge the PR into `main` before ending the session unless the user asks otherwise. Never push directly to `main` or move release tags.
+Work on a branch. Commit your changes and use `./reader finish` to run the PR gate, push and merge. Preview with `./reader finish --dry-run`. The command creates a pull request against `main` or updates the existing one. Once required checks pass and any required reviews are complete, merge the PR into `main` before ending the session unless the user asks otherwise. Never push directly to `main` or move release tags.
 
 **Merging production macOS changes ships to the user's Mac.** `.github/workflows/release-main.yml` builds, signs, and publishes `main-<N>` / `main-latest` whenever `main` changes matching production macOS paths.
 

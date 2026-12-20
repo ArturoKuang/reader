@@ -73,6 +73,8 @@ If a book is longer than the model’s context window, API providers get the cur
 
 ## Tests
 
+For a new worktree, run `./reader setup`, then `./reader doctor`. Use `./reader describe` to find focused test and verification commands. See the [development workflow](docs/development.md) for PR checks, merging and benchmarks.
+
 The storage, anchors, word list, export, prompts, and CLI argument builders live in `Packages/ReaderCore` and do not import AppKit or PDFKit. The Mac sync client is `Packages/ReaderSync`.
 
 ```bash
