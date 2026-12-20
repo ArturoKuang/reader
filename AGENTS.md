@@ -110,7 +110,9 @@ Debug builds include an in-app E2E driver (`#if READER_E2E`, stripped from Relea
 
 ## Finishing your changes
 
-Work on a branch. Commit your changes and use `./reader finish` to run the PR gate, push and merge. Preview with `./reader finish --dry-run`. The command creates a pull request against `main` or updates the existing one. Once required checks pass and any required reviews are complete, merge the PR into `main` before ending the session unless the user asks otherwise. Never push directly to `main` or move release tags.
+Work on a branch. Commit your changes and use `./reader finish` to run the PR gate, push and merge. Preview with `./reader finish --dry-run`. The command creates a pull request against `main` or updates the existing one.
+
+**No human review is required by default.** Once required checks pass and GitHub allows the merge, merge the PR into `main` before ending the session unless the user asks otherwise. This includes PRs that trigger releases. If the PR has zero reviews, proceed without asking for a reviewer or separate merge confirmation. Honor any review requirement enforced by GitHub. Never push directly to `main` or move release tags.
 
 **Merging production macOS changes ships to the user's Mac.** `.github/workflows/release-main.yml` builds, signs, and publishes `main-<N>` / `main-latest` whenever `main` changes matching production macOS paths.
 
