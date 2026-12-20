@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -160,7 +161,7 @@ export function WordsBrowserScreen({
           onPress={onBack}
           style={styles.back}
         >
-          <Text style={[styles.backLabel, { color: palette.ink }]}>‹</Text>
+          <Icon name="back" size={26} />
         </Pressable>
         <Text style={[styles.title, { color: palette.ink }]} numberOfLines={1}>
           Words ({visibleEntries.length})
@@ -405,21 +406,20 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  backLabel: { fontSize: 22 },
-  title: { flex: 1, fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
+  title: { flex: 1, fontSize: 21, fontWeight: "700", letterSpacing: -0.4 },
   exportRow: { flexDirection: "row", gap: 4 },
   exportBtn: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, alignItems: "center", justifyContent: "center" },
   exportLabel: { fontSize: 13, fontWeight: "700" },
-  controls: { paddingHorizontal: 14, paddingVertical: 10, gap: 10, borderBottomWidth: 1 },
+  controls: { paddingHorizontal: 14, paddingVertical: 10, gap: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   searchInput: { minHeight: tokens.touchTarget, borderRadius: 10, paddingHorizontal: 12, fontSize: 16 },
   filterRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
-  chipGroup: { flexDirection: "row", gap: 6 },
+  chipGroup: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   bookChips: { flexDirection: "row", gap: 6 },
   chip: {
-    minHeight: 34,
+    minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: tokens.radius.chip,
     borderWidth: 1,
@@ -427,16 +427,16 @@ const styles = StyleSheet.create({
     maxWidth: 180,
   },
   chipLabel: { fontSize: 13, fontWeight: "500" },
-  sortChip: { minHeight: 34, paddingHorizontal: 10, borderRadius: 8, justifyContent: "center" },
+  sortChip: { minHeight: 44, paddingHorizontal: 10, borderRadius: 8, justifyContent: "center" },
   sortLabel: { fontSize: 13, fontWeight: "600" },
   empty: { padding: 20, fontSize: 14 },
   emptyBox: { padding: 24, gap: 8 },
   emptyTitle: { fontSize: 17, fontWeight: "600" },
   emptyBody: { fontSize: 14, lineHeight: 21 },
-  row: { paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
+  row: { paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth },
   rowHeader: { gap: 4 },
   wordHead: { flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
-  headword: { fontFamily: "serif", fontSize: 17, fontWeight: "700" },
+  headword: { fontFamily: "serif", fontSize: 20, fontWeight: "700" },
   pos: { fontFamily: "serif", fontStyle: "italic", fontSize: 13 },
   learnedBadge: { fontSize: 12, fontWeight: "600" },
   def: { fontSize: 14, lineHeight: 20 },

@@ -42,7 +42,7 @@ export type HostToViewer =
   | { type: "find"; query: string }
   | { type: "find-step"; direction: "next" | "prev" }
   | { type: "find-clear" }
-  | { type: "tts-speak"; text: string; rate: number; followAlong: boolean; page?: number; chunkIndex: number }
+  | { type: "tts-follow"; page?: number; spineIndex?: number; markdownSection?: number; start: number; end: number }
   | { type: "tts-stop" }
   | { type: "pacer-start"; wpm: number; spotlight: boolean; rampEnabled: boolean; rampTargetWpm: number }
   | { type: "pacer-pause" }
@@ -129,7 +129,7 @@ export type ViewerToHost =
       section?: string;
       rects: number[][];
     }
-  | { type: "corpus"; slices: TextSlice[] }
+  | { type: "corpus"; slices: (TextSlice & { playbackText?: string })[] }
   | ViewerLocatedMessage
   | { type: "open-highlight"; id: string }
   | { type: "error"; message: string }
@@ -137,7 +137,6 @@ export type ViewerToHost =
   | ViewerPerfMessage
   | { type: "toc"; items: TocItem[] }
   | { type: "find-result"; query: string; total: number; active: number }
-  | { type: "tts-event"; state: "started" | "ended" | "error"; chunkIndex: number; message?: string }
   | { type: "tap-center" }
   | ViewerPacerStateMessage;
 
@@ -365,20 +364,6 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         return null;
       }
       return { type: "find-result", query: value.query, total: value.total, active: value.active };
-    case "tts-event":
-      if (
-        (value.state !== "started" && value.state !== "ended" && value.state !== "error") ||
-        typeof value.chunkIndex !== "number" ||
-        !isOptionalString(value.message)
-      ) {
-        return null;
-      }
-      return {
-        type: "tts-event",
-        state: value.state,
-        chunkIndex: value.chunkIndex,
-        ...(value.message ? { message: value.message } : {}),
-      };
     case "tap-center":
       return { type: "tap-center" };
     case "pacer-state":

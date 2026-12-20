@@ -1,0 +1,148 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
+import * as Speech from "expo-speech";
+import type { HostToViewer } from "../../reader/bridge";
+import {
+  buildTtsPlan, elapsedPlanSeconds, nextSpeedPreset, skipBySeconds, totalPlanSeconds,
+  type TtsSliceInput,
+} from "../../shared/ttsPlanner";
+import { TTSPlayerBar } from "./TTSPlayerBar";
+
+type Position = { page?: number; cfi?: string; section?: string; anchor?: string };
+
+export function Narration({ slices, position, rate, follow, onRate, onFollow, onClose, send }: {
+  slices: readonly TtsSliceInput[];
+  position: Position;
+  rate: number;
+  follow: boolean;
+  onRate: (rate: number) => void;
+  onFollow: () => void;
+  onClose: () => void;
+  send: (message: HostToViewer) => void;
+}) {
+  // Build only on demand. Position reports from the viewer must never restart speech.
+  const [initial] = useState(position);
+  const plan = useMemo(() => {
+    const chunks = buildTtsPlan(slices);
+    const { page, cfi, section, anchor } = initial;
+    const step = cfi?.match(/^epubcfi\(\/6\/(\d+)/)?.[1];
+    const first = chunks.findIndex((part) => {
+      if (page) return (part.page ?? 0) >= page;
+      if (step) return part.spineIndex === Number(step) / 2 - 1;
+      if (anchor) return part.anchorID === anchor;
+      return part.section === section;
+    });
+    return { chunks, first: Math.max(0, first) };
+  }, [slices, initial]);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const index = cursor ?? plan.first;
+  const chunk = plan.chunks[index];
+  const [playing, setPlaying] = useState(true);
+  const [started, setStarted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ready = useRef<Promise<Speech.Voice[]> | null>(null);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") setPlaying(false);
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!playing || !chunk) return;
+    let live = true;
+    let submitted = false;
+    function fail() {
+      if (!live) return;
+      ready.current = null;
+      setError("Check your device’s text-to-speech voice, then tap Play.");
+      setPlaying(false);
+    }
+    // Android queues speech during engine initialization, even across stop().
+    // Wait for initialization before submitting the single current utterance.
+    const timeout = setTimeout(fail, 12000);
+    ready.current ??= Speech.getAvailableVoicesAsync();
+    void ready.current.then((voices) => {
+      if (!live) return;
+      if (!voices.length) return fail();
+      submitted = true;
+      Speech.speak(chunk.text, {
+        rate,
+        onStart: () => {
+          if (!live) return;
+          clearTimeout(timeout);
+          setStarted(true);
+        },
+        onDone: () => {
+          if (!live) return;
+          live = false;
+          setStarted(false);
+          if (index + 1 < plan.chunks.length) setCursor(index + 1);
+          else {
+            setPlaying(false);
+            setCursor(plan.chunks.length);
+          }
+        },
+        onStopped: () => { if (live) setPlaying(false); },
+        onError: fail,
+      });
+    }).catch(fail);
+    return () => {
+      clearTimeout(timeout);
+      const interrupt = live && submitted;
+      live = false;
+      if (interrupt) void Speech.stop().catch(() => {});
+    };
+  }, [chunk, index, plan, playing, rate]);
+
+  useEffect(() => {
+    if (!chunk || error) {
+      send({ type: "tts-stop" });
+    } else if (follow && (started || !playing)) {
+      const { page, markdownSection, spineIndex, start, end } = chunk;
+      send({ type: "tts-follow", page, markdownSection, spineIndex, start, end });
+    }
+  }, [chunk, started, playing, follow, send, error]);
+
+  useEffect(() => {
+    if (follow) return () => send({ type: "tts-stop" });
+  }, [follow, send]);
+
+  const empty = slices.length > 0 && !plan.chunks.length;
+  function skip(seconds: number) {
+    const next = skipBySeconds(plan.chunks, index, seconds, rate);
+    if (next !== index) {
+      setStarted(false);
+      setCursor(next);
+    }
+  }
+  return (
+    <TTSPlayerBar
+      state={{
+        visible: true,
+        speaking: started && playing,
+        playing: playing && !empty,
+        chunkIndex: index,
+        totalChunks: plan.chunks.length,
+        elapsedSeconds: elapsedPlanSeconds(plan.chunks, index, rate),
+        totalSeconds: totalPlanSeconds(plan.chunks, rate),
+        rate, followAlong: follow,
+        previewText: !slices.length ? "Preparing text…" : chunk?.text ?? "Finished",
+        error: empty ? "No readable text in this book." : error,
+      }}
+      onPlayPause={() => {
+        if (empty) return;
+        if (!chunk) setCursor(0);
+        setStarted(false);
+        setError(null);
+        setPlaying(!playing);
+      }}
+      onCycleSpeed={() => { setStarted(false); onRate(nextSpeedPreset(rate)); }}
+      onSkipBack={() => skip(-15)}
+      onSkipForward={() => skip(15)}
+      onToggleFollow={onFollow}
+      onClose={onClose}
+    />
+  );
+}

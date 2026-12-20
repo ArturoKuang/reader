@@ -1,6 +1,6 @@
 # Reader for iPhone and Android
 
-Expo companion app for reading PDF, EPUB, and Markdown (`.md`, `.markdown`, `.mdown`) on iPhone, iPad, and Android—with full desktop feature parity adapted for mobile ergonomics under the **Quiet Editorial Utility** design system (`DESIGN.md`). The shared sync schemas live in `docs/sync-design/spec/`, and the phone keeps its own hand-written copy of the record and anchor types.
+Read PDF, EPUB and Markdown on a phone or tablet, with optional sync to Reader on Mac. The [mobile design guide](DESIGN.md) covers the library, reading controls, playback and study tools.
 
 ## Features
 
@@ -10,7 +10,7 @@ Expo companion app for reading PDF, EPUB, and Markdown (`.md`, `.markdown`, `.md
 - **Ask AI (Editorial Margin Scholar):** Flat typographic marginalia with 2pt margin rules, passage focus pin/unpin, quick prompts (`Explain`, `Summarize`, `Key claims`, `Quiz me`), OpenAI & Anthropic providers (API keys stored in `expo-secure-store`), and Save Answer as Note.
 - **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, one-tap Bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
 - **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, and Markdown.
-- **Read Aloud:** Floating/docked TTS player with Play/Pause, ±15s skip, speed presets (`0.75×`–`2.0×`), progress tracking, and Follow Along.
+- **Read Aloud:** Native device speech and a docked player with Play/Pause, ±15s skip, speed presets (`0.75×`–`2.0×`), progress tracking, and Follow Along.
 - **Reading Appearance & Themes:** App-wide System/Light/Dark themes plus reading themes (`Original`, `Paper`, `Quiet`, `Night`), font families, font scale, line spacing, margins, justification, PDF Continuous/Single Page layout, zoom, and non-destructive per-page PDF rotation.
 - **Notebook & Sync:** Filter by color/search/learned, sort by page/recent, export annotations as Markdown, and sync books, highlights, notes, words, lookups, and reading positions with Mac via TailDrive.
 
@@ -26,9 +26,43 @@ npm run lint
 
 Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `Scripts/check.sh mobile` runs typecheck, tests, and lint together.
 
-## Silent pacer
+## Listen and Pace
 
-Tap **Pace** in a PDF or EPUB to follow the words silently. You can pause, step by sentence, change the speed, or toggle spotlight and gradual speed increases.
+Tap **Listen** for the device’s speech engine. **Follow** highlights the current passage and moves the document with it. Turn Follow off to browse independently. Pause and resume start at sentence or chunk boundaries. The time display and 15-second skips use estimates. If the voice is unavailable, check the phone’s text-to-speech settings and install a voice.
+
+Tap **Pace** in a PDF or EPUB to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools.
+
+Native speech and SVG controls require a fresh native build after upgrading dependencies. Restarting Metro alone cannot add these modules.
+
+## Playback tests
+
+Run these from `apps/mobile`. The Jest budgets also run in the regular mobile checks.
+
+```sh
+npm run test:playback
+```
+
+The tests exercise the viewer scripts with synthetic pages, text nodes and timers. They check that a 500-page PDF renders nearby pages only, 1,000 words reuse a single text index and overlay, and 10,000 speech progress updates use a bounded number of chunk reads. They also cover closing, interruption, stale callbacks, missing voices, follow, seek and replay.
+
+**Maestro clears Reader data. Use a disposable QA device** with Reader installed and a system voice available. To test an Android debug build, start Metro, reverse its port and pass the host. For a bundled build omit the host and reverse step.
+
+```sh
+adb -s "$ANDROID_SERIAL" reverse tcp:8081 tcp:8081
+maestro --udid "$ANDROID_SERIAL" test -e APP_ID=com.reader -e METRO_HOST=127.0.0.1:8081 .maestro/playback.yaml
+maestro --udid "$IOS_QA_UDID" test -e APP_ID=com.reader.Reader .maestro/playback.yaml
+```
+
+The flow waits for a native speech start and a PDF page transition. It exercises both playback docks on the bundled samples. It also runs in `Scripts/phone-e2e.sh`. A passing flow checks callbacks and navigation. It cannot check audible quality or phone temperature.
+
+### Android load and heat
+
+On a dedicated Android test phone, use a release build and a book long enough for the run. Hold device, voice, display brightness, book and starting temperature constant. Sample idle reading, Listen with Follow off and on, and Pace separately. Start each mode before sampling and keep it active for the full run.
+
+```sh
+python3 scripts/playback-perf.py --serial "$ANDROID_SERIAL" --samples 60 --interval 5 > pace.jsonl
+```
+
+The sampler only reads metrics. It reports Reader RSS, CPU by process group (100% means one core) and Android thermal status when exposed. The WebView number includes other WebView renderers on the device. The speech group defaults to Google TTS, configurable via `--tts-package`. It exits unsuccessfully on app restart or severe thermal status. Set `--max-cpu` and `--max-growth` (MiB) from a same-device baseline to fail regressions. Debug builds and virtual devices are useful for checking instrumentation only. Repeat on hardware before drawing battery or heat conclusions.
 
 ## Updates
 
