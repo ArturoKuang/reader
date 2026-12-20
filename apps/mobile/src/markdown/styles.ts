@@ -1,10 +1,12 @@
+import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
+
 /**
  * Offline stylesheet for rendered Markdown on mobile, ported from
  * `Packages/ReaderCore/Sources/ReaderCore/MarkdownStyles.swift`.
  */
 export const MARKDOWN_STYLESHEET = `
 :root, body[data-theme="original"] {
-  --bg: #ffffff;
+  --bg: ${readingThemes.original.background};
   --fg: #1c1c1e;
   --fg-muted: #636366;
   --border: rgba(0, 0, 0, 0.10);
@@ -29,7 +31,7 @@ export const MARKDOWN_STYLESHEET = `
 }
 
 body[data-theme="paper"] {
-  --bg: #f8f2e4;
+  --bg: ${readingThemes.paper.background};
   --fg: #2b2118;
   --fg-muted: #6b5b4b;
   --border: rgba(43, 33, 24, 0.14);
@@ -41,7 +43,7 @@ body[data-theme="paper"] {
 }
 
 body[data-theme="quiet"], body[data-theme="night"] {
-  --bg: #1f2329;
+  --bg: ${readingThemes.quiet.background};
   --fg: #d5dae0;
   --fg-muted: #8e97a4;
   --border: rgba(255, 255, 255, 0.12);
@@ -61,7 +63,7 @@ body[data-theme="quiet"], body[data-theme="night"] {
 }
 
 body[data-theme="night"] {
-  --bg: #121214;
+  --bg: ${readingThemes.night.background};
   --fg: #e6e6ea;
   --fg-muted: #9898a2;
   --surface: #1e1e24;
@@ -71,7 +73,7 @@ body[data-theme="night"] {
 
 @media (prefers-color-scheme: dark) {
   body[data-theme="original"] {
-    --bg: #1e1e1e;
+    --bg: ${ORIGINAL_ARTICLE_DARK_BACKGROUND};
     --fg: #f2f2f7;
     --fg-muted: #98989d;
     --border: rgba(255, 255, 255, 0.12);
@@ -91,9 +93,12 @@ body[data-theme="night"] {
   }
 }
 
+/* Leave the native reading surface visible until the saved theme arrives.
+   With a transparent root, the body background fills even a short article. */
+body[data-theme] { background: var(--bg); }
+
 html, body {
   margin: 0;
-  background: var(--bg);
   color: var(--fg);
   font-family: var(--md-font);
   font-size: calc(16px * var(--md-scale));

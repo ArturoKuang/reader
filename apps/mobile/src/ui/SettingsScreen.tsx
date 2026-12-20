@@ -1,22 +1,15 @@
 import { Icon } from "./Icon";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { readShelf } from "../reader/shelfWrites";
-import {
-  DEFAULT_SETTINGS,
-  parseSettings,
-  serializeSettings,
-  SETTINGS_STORAGE_KEY,
-  type AppSettings,
-  type ReadingThemeOption,
-} from "../shared/settings";
+import type { ReadingThemeOption } from "../shared/settings";
 import { TTS_SPEED_PRESETS } from "../shared/ttsPlanner";
 import { exportWordsCsv, exportWordsMarkdown, type ExportableWordRow } from "../shared/words";
 import { resolveBookAnnotations } from "../sync/bookAnnotations";
 import { useSync } from "./sync/SyncProvider";
+import { useAppSettings } from "./AppSettingsProvider";
 import { useTheme } from "./ThemeProvider";
 import { tokens, type ThemeMode } from "./tokens";
 
@@ -43,25 +36,8 @@ export function SettingsScreen({
   const sync = useSync();
   const { mode, setMode, palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const { settings, updateSettings } = useAppSettings();
   const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
-      .then((raw) => {
-        if (!cancelled) setSettings(parseSettings(raw));
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  function updateSettings(next: AppSettings) {
-    setSettings(next);
-    void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(next)).catch(() => {});
-  }
 
   async function exportAllWords(format: "markdown" | "csv") {
     const rows: ExportableWordRow[] = [];

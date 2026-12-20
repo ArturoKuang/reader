@@ -14,6 +14,7 @@ import { SyncChrome } from "./sync/SyncStatusChip";
 import { HttpTransport } from "../sync/transport";
 import { unpairedStatus } from "../sync/controller";
 import { AppShell } from "./AppShell";
+import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
@@ -112,7 +113,7 @@ function wrap(node: ReactElement) {
         insets: { top: 47, left: 0, right: 0, bottom: 34 },
       }}
     >
-      {node}
+      <AppSettingsProvider>{node}</AppSettingsProvider>
     </SafeAreaProvider>
   );
 }

@@ -5,13 +5,16 @@ import { Share } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
+import { SETTINGS_STORAGE_KEY } from "../shared/settings";
+import { readingThemes } from "./tokens";
 import { shelfKey } from "../shared/shelf";
+import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { ThemeProvider } from "./ThemeProvider";
 
-const mockStorage = new Map<string, string>();
+const mockStorage = new Map<string, string | Promise<string>>();
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
 
@@ -84,7 +87,9 @@ function wrap(node: ReactElement) {
         insets: { top: 47, left: 0, right: 0, bottom: 34 },
       }}
     >
-      <ThemeProvider>{node}</ThemeProvider>
+      <ThemeProvider>
+        <AppSettingsProvider>{node}</AppSettingsProvider>
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
@@ -106,6 +111,44 @@ describe("Mobile reading features", () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it("keeps the reading theme while switching files and styles each viewer before opening it", async () => {
+    let finishSettings!: (raw: string) => void;
+    mockStorage.set(SETTINGS_STORAGE_KEY, new Promise<string>((resolve) => { finishSettings = resolve; }));
+    const loadPdf = jest.fn(async () => "JVBERi0xLjQ=");
+    const rendered = await render(wrap(
+      <BookReader key="first" book={pdfBook} loadBase64={loadPdf}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await waitFor(() => expect(loadPdf).toHaveBeenCalled());
+    expect(screen.queryByTestId("reader-surface")).toBeNull();
+    await act(async () => finishSettings(JSON.stringify({ appearance: { theme: "quiet" } })));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    expect(screen.getByTestId("reader-canvas")).toHaveStyle({ backgroundColor: readingThemes.quiet.canvas });
+    await sendViewer({ type: "ready", format: "pdf" });
+    expect(injectedScripts[0]).toContain("set-appearance");
+    expect(injectedScripts[0]).toContain("quiet");
+    expect(injectedScripts[1]).toContain("open-pdf");
+
+    await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
+    await fireEvent.press(screen.getByTestId("appearance-theme-night"));
+    injectedScripts.length = 0;
+    const epub = { ...pdfBook, format: "epub" as const, id: "second", fingerprint: "second" };
+    let finishLoad!: (bytes: string) => void;
+    const bytes = new Promise<string>((resolve) => { finishLoad = resolve; });
+    await rendered.rerender(wrap(
+      <BookReader key="second" book={epub} loadBase64={() => bytes}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    expect(screen.queryByTestId("reader-surface")).toBeNull();
+    expect(screen.getByTestId("reader-canvas")).toHaveStyle({ backgroundColor: readingThemes.night.background });
+    await act(async () => finishLoad("ZXB1Yg=="));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await sendViewer({ type: "ready", format: "epub" });
+    expect(injectedScripts[0]).toContain("set-appearance");
+    expect(injectedScripts[0]).toContain("night");
+    expect(injectedScripts[1]).toContain("open-epub");
   });
 
   it("supports Find, Appearance & PDF rotation, Navigation (TOC/Bookmarks/Marks), Page Notes, and Read Aloud in BookReader", async () => {

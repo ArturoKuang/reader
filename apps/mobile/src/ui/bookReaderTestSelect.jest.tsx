@@ -5,6 +5,7 @@ import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { clearViewerPerfMarks, recentViewerPerfMarks } from "../reader/perfMarks";
+import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
 
 const injectedScripts: string[] = [];
@@ -81,7 +82,7 @@ function wrap(node: ReactElement) {
         insets: { top: 47, left: 0, right: 0, bottom: 34 },
       }}
     >
-      {node}
+      <AppSettingsProvider>{node}</AppSettingsProvider>
     </SafeAreaProvider>
   );
 }

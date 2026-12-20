@@ -1,3 +1,4 @@
+import { readingThemes } from "../shared/readingThemes";
 import { buildMarkdownViewer } from "./markdownViewerHtml";
 import { PLAYBACK_SCRIPT, PDF_RASTER_SCRIPT } from "./playbackScript";
 
@@ -280,12 +281,7 @@ function rgba(hex) {
   const value = parseInt(hex.slice(1), 16);
   return "rgba(" + ((value >> 16) & 255) + "," + ((value >> 8) & 255) + "," + (value & 255) + "," + OPACITY + ")";
 }
-const READING_THEMES = {
-  original: { bg: "#FFFFFF", ink: "#1C1C1E", secondary: "#525258", line: "#E5E3DF", codeBg: "#F4F3EF", link: "#1D63D8", canvas: "#F6F5F3" },
-  paper: { bg: "#F8F2E4", ink: "#2B2118", secondary: "#6B5B4B", line: "#E2D7C3", codeBg: "#EFE6D5", link: "#8B4513", canvas: "#EFE7D6" },
-  quiet: { bg: "#1F2329", ink: "#D5DAE0", secondary: "#8E97A4", line: "#323842", codeBg: "#282D35", link: "#60A5FA", canvas: "#181B20" },
-  night: { bg: "#121214", ink: "#E6E6EA", secondary: "#9898A2", line: "#2C2C32", codeBg: "#1E1E24", link: "#60A5FA", canvas: "#0C0C0E" },
-};
+const READING_THEMES = ${JSON.stringify(readingThemes)};
 const FONT_STACKS = {
   original: "",
   serif: "Georgia, 'New York', 'Iowan Old Style', 'Times New Roman', serif",
@@ -408,9 +404,9 @@ export function pdfViewerHtml(): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
-  html, body { margin: 0; background: #f6f5f3; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html, body { margin: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   #pages { padding: 12px 0 120px; }
-  .page { position: relative; margin: 0 auto 16px; background: white; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .page { position: relative; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
   .page > canvas { display: block; width: 100%; height: 100%; }
   /* pdf.js 4.10 sizes spans as calc(var(--scale-factor) * Npx) and then scale(1/minFontSize). --scale-factor is the viewport scale, set on each page. */
   .textLayer { position: absolute; text-align: initial; inset: 0; overflow: hidden; line-height: 1; -webkit-text-size-adjust: none; text-size-adjust: none; transform-origin: 0 0; z-index: 2; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -1063,7 +1059,7 @@ export function epubViewerHtml(): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
-  html, body, foliate-view { margin: 0; height: 100%; background: #f6f5f3; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html, body, foliate-view { margin: 0; height: 100%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   foliate-view { display: block; width: 100%; --overlayer-highlight-opacity: 0.38; }
 </style>
 </head>
@@ -1097,7 +1093,7 @@ function applyEpubCssToDoc(doc) {
   const margin = MARGINS_PX[epubAppearance.margins] || 22;
   const align = epubAppearance.justify ? "justify" : "left";
   style.textContent =
-    "html, body { background: " + theme.bg + " !important; color: " + theme.ink + " !important; " +
+    "html, body { background: " + theme.background + " !important; color: " + theme.ink + " !important; " +
     (font ? "font-family: " + font + " !important; " : "") +
     "font-size: " + Math.round(scale * 100) + "% !important; " +
     "line-height: " + lh + " !important; " +
@@ -1110,8 +1106,8 @@ function applyEpubCssToDoc(doc) {
 function applyEpubAppearance(app) {
   epubAppearance = app;
   const theme = READING_THEMES[app.theme] || READING_THEMES.original;
-  document.documentElement.style.background = theme.bg;
-  document.body.style.background = theme.bg;
+  document.documentElement.style.background = theme.background;
+  document.body.style.background = theme.background;
   for (const doc of epubLoadedDocs) applyEpubCssToDoc(doc);
 }
 

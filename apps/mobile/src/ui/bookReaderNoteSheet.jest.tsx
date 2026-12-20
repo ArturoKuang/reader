@@ -10,6 +10,7 @@ import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../shared/
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import type { LocalShelfPatch } from "../sync/engine";
 import type { RegisterBookRequest } from "../sync/wire";
+import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader, UNDO_REMOVE_MS } from "./BookReader";
 
 const injectedScripts: string[] = [];
@@ -224,7 +225,7 @@ function wrap(node: ReactElement) {
         insets: { top: 47, left: 0, right: 0, bottom: 34 },
       }}
     >
-      {node}
+      <AppSettingsProvider>{node}</AppSettingsProvider>
     </SafeAreaProvider>
   );
 }
