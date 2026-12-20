@@ -103,9 +103,14 @@ Debug builds include an in-app E2E driver (`#if READER_E2E`, stripped from Relea
 - **AppKit/WebKit lifecycle:** Use `[weak self]` on closures/observers, detach `PDFDocument` before teardown, and wait on `ReaderSignals` / `wait-settled` instead of sleeps so `DeallocationTests` stays green.
 - **Security & CLI boundaries:** App stays unsandboxed with hardened runtime on. CLI runs stay read-only (`claude` uses `--tools Read,Grep,Glob --permission-mode dontAsk`; `codex exec` uses `--sandbox read-only`; never `--dangerously-skip-permissions`). Vault tutoring may write only `learner/`, `learning/`, and `reviews/`.
 
+## Finishing your changes
+
+Work on a branch. When you've finished and verified your changes, push the branch and open a pull request against `main` or update the existing one. Once required checks pass and any required reviews are complete, merge the PR into `main` before ending the session unless the user asks otherwise. Never push directly to `main` or move release tags.
+
+**Merging production macOS changes ships to the user's Mac.** `.github/workflows/release-main.yml` builds, signs, and publishes `main-<N>` / `main-latest` whenever `main` changes matching production macOS paths.
+
 ## Things that reach outside the repo (ask the user first)
 
-- **Merging to `main` ships to the user's Mac.** `.github/workflows/release-main.yml` builds, signs, and publishes `main-<N>` / `main-latest` whenever `main` changes matching production macOS paths. Work on a branch and open a PR; never push directly to `main` or move release tags.
 - `Scripts/live-taildrive-sync.sh` (`READER_SYNC_LIVE=1`) hits the live Mac mini sync test server (`127.0.0.1:8789/v1/reader`).
 - `Scripts/install-macos-app.sh` quits the user's Reader and replaces `~/Applications/Reader.app`.
 - Never drive, focus, or kill the user's running Reader (`pkill Reader` is off-limits). Read secrets only through `SecretStore` (`Packages/ReaderSync/Sources/ReaderSecrets/SecretStore.swift`)—extra direct Keychain reads trigger repeated password prompts after updates.
