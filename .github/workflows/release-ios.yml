@@ -57,6 +57,10 @@ jobs:
     timeout-minutes: 60
     env:
       CI: "true"
+      # The runner service starts without a UTF-8 login locale. CocoaPods
+      # normalizes project paths as Unicode before reading the Podfile.
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
     steps:
       - uses: actions/checkout@v6
         with:
