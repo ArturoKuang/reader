@@ -800,6 +800,14 @@ extension TTSIntegrationTests {
         XCTAssertEqual(audiobookItem.state, .on)
         XCTAssertEqual(audiobookItem.title, "Audiobook — Test Narrator")
 
+        // Pacing must stay silent even when an audiobook is preferred.
+        wc.tts.setMode(.pacer)
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+        wc.tts.setPreferAudiobook(true)
+        XCTAssertFalse(wc.tts.state.isUsingAudiobook)
+        wc.tts.setMode(.audio)
+        XCTAssertTrue(wc.tts.state.isUsingAudiobook)
+
         // 4. Switching to a Kokoro voice leaves Audiobook mode; selecting Audiobook switches back.
         wc.tts.setVoiceIdentifier(KokoroVoiceCatalog.defaultVoiceID)
         XCTAssertFalse(wc.tts.state.isUsingAudiobook)

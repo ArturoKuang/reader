@@ -244,14 +244,7 @@ public final class AIRouter {
         guard let executable = cliExecutable(for: provider), !executable.isEmpty else {
             throw AIErrorDiagnostic.missingCLI(provider: provider)
         }
-        let question: String
-        switch purpose {
-        case .ask(let value): question = value
-        case .explainWord(let word): question = "In this passage, what does \"\(word)\" mean?"
-        case .explainSimply: question = "Explain this passage in simpler words."
-        case .summarizeSection: question = "Summarize this section."
-        case .suggestNote: question = "Suggest a short reading note for this passage."
-        }
+        let question = PromptAssembly.questionText(purpose)
         onEvent(.phase("Staging workspace…"))
         try CLIWorkspace.write(
             directory: directory,

@@ -99,6 +99,16 @@ import { LookupSheet, type LookupViewState } from "./reader/LookupSheet";
 import { AskAISheet, type AskAIViewState } from "./reader/AskAISheet";
 import { TTSPlayerBar } from "./reader/TTSPlayerBar";
 import { PageNoteSheet } from "./reader/PageNoteSheet";
+import {
+  clampWpm,
+  defaultPacerPreferences,
+  PACER_PREFS_KEY,
+  parsePacerPreferences,
+  serializePacerPreferences,
+  type PacerPreferences,
+  type PacerRuntimeState,
+} from "../reader/pacer";
+import { PacerBar } from "./PacerBar";
 
 function byteLengthFromBase64(base64: string): number {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
@@ -250,6 +260,97 @@ export function BookReader({
   const [history, setHistory] = useState<NavigationHistory>(emptyHistory);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
+  const [pacerOpen, setPacerOpen] = useState(false);
+  const [pacerPrefs, setPacerPrefs] = useState<PacerPreferences>(defaultPacerPreferences);
+  const [pacerRuntime, setPacerRuntime] = useState<PacerRuntimeState>({
+    active: false,
+    playing: false,
+    wpm: defaultPacerPreferences.wpm,
+    effectiveWpm: defaultPacerPreferences.wpm,
+    spotlight: defaultPacerPreferences.spotlight,
+    rampEnabled: defaultPacerPreferences.rampEnabled,
+    sentenceIndex: 0,
+    sentenceCount: 0,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(PACER_PREFS_KEY)
+      .then((raw) => {
+        if (cancelled) return;
+        const loaded = parsePacerPreferences(raw);
+        setPacerPrefs(loaded);
+        setPacerRuntime((current) => ({
+          ...current,
+          wpm: loaded.wpm,
+          effectiveWpm: current.active ? current.effectiveWpm : loaded.wpm,
+          spotlight: loaded.spotlight,
+          rampEnabled: loaded.rampEnabled,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function updatePacerPrefs(next: PacerPreferences) {
+    const normalized: PacerPreferences = {
+      wpm: clampWpm(next.wpm),
+      spotlight: next.spotlight,
+      rampEnabled: next.rampEnabled,
+      rampTargetWpm: clampWpm(next.rampTargetWpm),
+    };
+    setPacerPrefs(normalized);
+    void AsyncStorage.setItem(PACER_PREFS_KEY, serializePacerPreferences(normalized)).catch(() => {});
+    if (pacerOpen) {
+      send({
+        type: "pacer-config",
+        wpm: normalized.wpm,
+        spotlight: normalized.spotlight,
+        rampEnabled: normalized.rampEnabled,
+        rampTargetWpm: normalized.rampTargetWpm,
+      });
+    }
+  }
+
+  function togglePacer() {
+    if (pacerOpen) {
+      setPacerOpen(false);
+      send({ type: "pacer-stop" });
+      setPacerRuntime((current) => ({ ...current, active: false, playing: false }));
+      return;
+    }
+    setActive(null);
+    if (ttsVisible) closeReadAloud();
+    setPacerOpen(true);
+    send({
+      type: "pacer-start",
+      wpm: pacerPrefs.wpm,
+      spotlight: pacerPrefs.spotlight,
+      rampEnabled: pacerPrefs.rampEnabled,
+      rampTargetWpm: pacerPrefs.rampTargetWpm,
+    });
+  }
+
+  function togglePacerPlay() {
+    if (!pacerOpen) return;
+    if (pacerRuntime.playing) {
+      send({ type: "pacer-pause" });
+      setPacerRuntime((current) => ({ ...current, playing: false }));
+    } else if (pacerRuntime.active) {
+      send({ type: "pacer-resume" });
+      setPacerRuntime((current) => ({ ...current, playing: true }));
+    } else {
+      send({
+        type: "pacer-start",
+        wpm: pacerPrefs.wpm,
+        spotlight: pacerPrefs.spotlight,
+        rampEnabled: pacerPrefs.rampEnabled,
+        rampTargetWpm: pacerPrefs.rampTargetWpm,
+      });
+    }
+  }
 
   // Find bar state
   const [findOpen, setFindOpen] = useState(false);
@@ -629,6 +730,7 @@ export function BookReader({
   }
 
   function startReadAloud() {
+    if (pacerOpen) togglePacer();
     setTtsVisible(true);
     const startAt =
       book.format === "pdf" && typeof location.page === "number"
@@ -1216,6 +1318,19 @@ export function BookReader({
       setError(message.message);
       return;
     }
+    if (message.type === "pacer-state") {
+      setPacerRuntime({
+        active: message.active,
+        playing: message.playing,
+        wpm: message.wpm,
+        effectiveWpm: message.effectiveWpm,
+        spotlight: message.spotlight,
+        rampEnabled: message.rampEnabled,
+        sentenceIndex: message.sentenceIndex,
+        sentenceCount: message.sentenceCount,
+      });
+      return;
+    }
     if (message.type === "selection") {
       const anchor = captureAnchor(
         message.before + message.quote + message.after,
@@ -1367,6 +1482,18 @@ export function BookReader({
           <Text testID="reader-title" style={[styles.readerTitle, { color: palette.ink }]} numberOfLines={1}>
             {book.title}
           </Text>
+          {book.format === "pdf" || book.format === "epub" ? (
+            <Pressable
+              testID="reader-pacer-toggle"
+              accessibilityRole="button"
+              accessibilityLabel={pacerOpen ? "Close Silent Pacer" : "Open Silent Pacer"}
+              accessibilityState={{ selected: pacerOpen }}
+              onPress={togglePacer}
+              style={styles.back}
+            >
+              <Text style={[styles.notebookLabel, { color: pacerOpen ? palette.accent : palette.ink }]}>Pace</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             testID="reader-notebook"
             accessibilityLabel="Notebook"
@@ -1441,6 +1568,19 @@ export function BookReader({
           </Text>
         ) : null}
 
+        {pacerOpen && !active ? (
+          <PacerBar
+            prefs={pacerPrefs}
+            runtime={pacerRuntime}
+            bottomInset={insets.bottom + (chromeVisible ? 58 : 0)}
+            onTogglePlay={togglePacerPlay}
+            onStepSentence={(delta) => send({ type: "pacer-step", delta })}
+            onChangeWpm={(wpm) => updatePacerPrefs({ ...pacerPrefs, wpm })}
+            onToggleSpotlight={() => updatePacerPrefs({ ...pacerPrefs, spotlight: !pacerPrefs.spotlight })}
+            onToggleRamp={() => updatePacerPrefs({ ...pacerPrefs, rampEnabled: !pacerPrefs.rampEnabled })}
+            onClose={togglePacer}
+          />
+        ) : null}
         {toast ? (
           <PositionToast
             toast={toast}

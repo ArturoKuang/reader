@@ -23,6 +23,8 @@ protocol TTSDocumentBridge: AnyObject {
     func scrollToActiveTTSHighlight(animated: Bool)
     /// Extra bottom scroll padding while the player covers the pane; 0 restores it.
     func setTTSBottomInset(_ inset: CGFloat)
+    /// Softly dims the page outside the active sentence while Read Aloud or Silent Pacer is active.
+    func setTTSSpotlight(_ enabled: Bool)
     /// Called for user-initiated scrolls only, never for the bridge's own scrolling.
     var onManualScrollDuringTTS: (() -> Void)? { get set }
     var preferredTTSAppearanceIsDark: Bool { get }
@@ -30,6 +32,8 @@ protocol TTSDocumentBridge: AnyObject {
 
 extension TTSDocumentBridge {
     var isTTSDocumentLoading: Bool { false }
+
+    func setTTSSpotlight(_ enabled: Bool) {}
 
     func resolveCurrentTTSViewportStart(in chapters: [TTSChapterPlan], completion: @escaping ((chapterIndex: Int, segmentIndex: Int, utf16Offset: Int)) -> Void) {
         completion(currentTTSViewportStart(in: chapters))

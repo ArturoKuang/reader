@@ -18,12 +18,14 @@ enum WebTTSScript {
     #reader-tts-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; pointer-events: none; -webkit-user-select: none; z-index: 2147483000; }
     #reader-tts-layer div { position: absolute; margin: 0; padding: 0; border-radius: 3px; pointer-events: none; background: var(--tts-sentence-bg, rgba(67, 83, 255, 0.08)); }
     #reader-tts-layer div.word { background: var(--tts-word-bg, rgba(67, 83, 255, 0.24)); }
+    #reader-tts-spotlight { position: fixed; inset: 0; margin: 0; padding: 0; pointer-events: none; -webkit-user-select: none; z-index: 2147482999; }
+    #reader-tts-spotlight .veil { position: fixed; left: 0; right: 0; pointer-events: none; background: var(--tts-spotlight-bg, rgba(15, 18, 30, 0.34)); transition: top 0.12s ease, height 0.12s ease; }
     @media (prefers-color-scheme: dark) {
-      :root[data-tts-theme="original"] { --tts-sentence-bg: rgba(129, 146, 255, 0.14); --tts-word-bg: rgba(129, 146, 255, 0.34); }
+      :root[data-tts-theme="original"] { --tts-sentence-bg: rgba(129, 146, 255, 0.14); --tts-word-bg: rgba(129, 146, 255, 0.34); --tts-spotlight-bg: rgba(0, 0, 0, 0.48); }
     }
-    :root[data-tts-theme="paper"] { --tts-sentence-bg: rgba(58, 78, 176, 0.09); --tts-word-bg: rgba(58, 78, 176, 0.23); }
-    :root[data-tts-theme="quiet"] { --tts-sentence-bg: rgba(58, 76, 210, 0.09); --tts-word-bg: rgba(58, 76, 210, 0.24); }
-    :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(136, 152, 255, 0.14); --tts-word-bg: rgba(136, 152, 255, 0.34); }
+    :root[data-tts-theme="paper"] { --tts-sentence-bg: rgba(58, 78, 176, 0.09); --tts-word-bg: rgba(58, 78, 176, 0.23); --tts-spotlight-bg: rgba(32, 24, 16, 0.34); }
+    :root[data-tts-theme="quiet"] { --tts-sentence-bg: rgba(58, 76, 210, 0.09); --tts-word-bg: rgba(58, 76, 210, 0.24); --tts-spotlight-bg: rgba(15, 18, 30, 0.34); }
+    :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(136, 152, 255, 0.14); --tts-word-bg: rgba(136, 152, 255, 0.34); --tts-spotlight-bg: rgba(0, 0, 0, 0.50); }
     """#
 
     /// The script text, with the highlight CSS and the follow-scroll spring embedded.
@@ -51,6 +53,7 @@ enum WebTTSScript {
       // The line follow-text last decided about, so a line is scrolled to once.
       let handledLine = null;
       let bottomInset = 0;
+      let spotlightEnabled = false;
       // How each element was read when Swift planned the text, so that opening a
       // <details> mid-session does not shift offsets. Replaced on every new plan.
       let decisions = new WeakMap();
@@ -338,11 +341,50 @@ enum WebTTSScript {
         return rects;
       }
 
+      function paintSpotlight(sentenceRects) {
+        let host = document.getElementById("reader-tts-spotlight");
+        if (!spotlightEnabled || !sentenceRects || !sentenceRects.length) {
+          if (host) host.remove();
+          return;
+        }
+        let minTop = Infinity, maxBottom = -Infinity;
+        for (const r of sentenceRects) {
+          if (r.top < minTop) minTop = r.top;
+          if (r.top + r.height > maxBottom) maxBottom = r.top + r.height;
+        }
+        if (!Number.isFinite(minTop) || !Number.isFinite(maxBottom)) {
+          if (host) host.remove();
+          return;
+        }
+        if (!host) {
+          host = document.createElement("div");
+          host.id = "reader-tts-spotlight";
+          host.dataset.ttsExclude = "true";
+          host.setAttribute("aria-hidden", "true");
+          const topVeil = document.createElement("div");
+          topVeil.className = "veil top";
+          const bottomVeil = document.createElement("div");
+          bottomVeil.className = "veil bottom";
+          host.appendChild(topVeil);
+          host.appendChild(bottomVeil);
+          document.body.appendChild(host);
+        }
+        const pad = 14;
+        const topHeight = Math.max(0, Math.min(window.innerHeight, minTop - pad));
+        const bottomTop = Math.max(0, Math.min(window.innerHeight, maxBottom + pad));
+        const topVeil = host.children[0];
+        const bottomVeil = host.children[1];
+        topVeil.style.top = "0px";
+        topVeil.style.height = topHeight + "px";
+        bottomVeil.style.top = bottomTop + "px";
+        bottomVeil.style.height = Math.max(0, window.innerHeight - bottomTop) + "px";
+      }
+
       // Replaces every painted rect, so nothing from an earlier position can remain.
       function paint(a) {
         let layer = document.getElementById("reader-tts-layer");
         if (!layer) {
-          if (!a) return;
+          if (!a) { paintSpotlight(null); return; }
           layer = document.createElement("div");
           layer.id = "reader-tts-layer";
           layer.dataset.ttsExclude = "true";
@@ -350,19 +392,23 @@ enum WebTTSScript {
           document.body.appendChild(layer);
         }
         layer.textContent = "";
-        if (!a) return;
+        if (!a) { paintSpotlight(null); return; }
         // Measured from the layer itself, whatever the page makes its containing block.
         const origin = layer.getBoundingClientRect();
         const boxes = new Map();
+        let sentenceRects = [];
         for (const [range, className] of [[a.sentRange, "sentence"], [a.wordRange, "word"]]) {
           if (!range) continue;
-          for (const rect of textRects(range, boxes)) {
+          const rects = textRects(range, boxes);
+          if (className === "sentence") sentenceRects = rects;
+          for (const rect of rects) {
             const box = document.createElement("div");
             box.className = className;
             box.style.cssText = "left:" + (rect.left - origin.left) + "px;top:" + (rect.top - origin.top) + "px;width:" + rect.width + "px;height:" + rect.height + "px";
             layer.appendChild(box);
           }
         }
+        paintSpotlight(sentenceRects);
       }
 
       let repaintQueued = false;
@@ -404,7 +450,13 @@ enum WebTTSScript {
         last = null;
         active = null;
         handledLine = null;
+        spotlightEnabled = false;
         paint(null);
+      };
+
+      window.readerTTSSetSpotlight = function (enabled) {
+        spotlightEnabled = enabled === true;
+        if (active) paint(active); else paintSpotlight(null);
       };
 
       // Painting or replacing the article rewrites text nodes. Drop the table and repaint.
@@ -582,6 +634,9 @@ enum WebTTSScript {
       if (window.ResizeObserver) new ResizeObserver(scheduleRepaint).observe(document.body);
       if (document.fonts) document.fonts.addEventListener("loadingdone", scheduleRepaint);
       document.addEventListener("load", scheduleRepaint, true);
+      document.addEventListener("scroll", event => {
+        if (event.target !== document || spotlightEnabled) scheduleRepaint();
+      }, { capture: true, passive: true });
     })();
     """#
 }

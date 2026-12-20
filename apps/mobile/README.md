@@ -25,3 +25,34 @@ npm run lint
 ```
 
 Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `Scripts/check.sh mobile` runs typecheck, tests, and lint together.
+
+## Silent pacer
+
+Tap **Pace** in a PDF or EPUB to follow the words silently. You can pause, step by sentence, change the speed, or toggle spotlight and gradual speed increases.
+
+## Updates
+
+Scroll to the bottom of Library and tap **Check for updates**, or open **App Updates** in the sync sheet. Older installations without these controls need one manual install of a compatible signed build.
+
+The mobile app checks `mobile-main-latest/manifest.json` on GitHub Releases, verifies the Ed25519 signature (`manifest.json.sig`) against the same pinned public key used by the macOS app, enforces anti-downgrade and trusted URL prefix checks, and on Android downloads the APK with streaming SHA-256 and package-name (`com.reader`) verification before opening Android's native installer (`FileProvider` + `REQUEST_INSTALL_PACKAGES`). On iOS, the sheet displays release notes and opens the GitHub Release page.
+
+### Building and publishing Android releases
+
+To package a release APK locally:
+
+```bash
+./Scripts/package-android.sh
+```
+
+Automated releases run in `.github/workflows/release-mobile.yml` on pushes to `main` touching `apps/mobile/**`, publishing `mobile-main-<N>` and updating `mobile-main-latest`. Android requires updates to be signed by the same keystore certificate as the installed app. Reuse the original signing key for existing installs. Only generate a keystore for a new distribution. Until signing is configured, pushes warn and skip APK publication. Run **Release mobile** manually on main after configuring the following GitHub repository secrets.
+
+```bash
+keytool -genkeypair -v -keystore reader-android-release.keystore \
+  -alias reader-release -keyalg RSA -keysize 2048 -validity 10000
+base64 -i reader-android-release.keystore | pbcopy
+```
+
+- `READER_ANDROID_KEYSTORE_BASE64` (or repo variable `READER_ANDROID_KEYSTORE_PATH` pointing to the keystore file on the self-hosted runner)
+- `READER_ANDROID_KEYSTORE_PASSWORD`
+- `READER_ANDROID_KEY_ALIAS`
+- `READER_ANDROID_KEY_PASSWORD`

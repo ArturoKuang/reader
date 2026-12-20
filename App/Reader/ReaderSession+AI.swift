@@ -442,6 +442,10 @@ extension ReaderSession {
         case .explainSimply: return "Explain"
         case .summarizeSection: return "Summarize"
         case .suggestNote: return "Suggest a note"
+        case .chapterBrief(let title, _): return title.map { "Pre-Read Brief: \($0)" } ?? "Pre-Read Chapter Brief"
+        case .unpackPassage: return "Unpack Passage"
+        case .recallQuestion: return "Recall Question"
+        case .recallFeedback: return "Recall Feedback"
         }
     }
 

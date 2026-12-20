@@ -11,6 +11,7 @@ extension Notification.Name {
 /// Everything the player shows.
 struct TTSEngineState: Equatable {
     var isPresented = false
+    var mode = TTSReadingMode.audio
     var status = TTSPlaybackState.idle
     var chapterIndex = 0
     var chapterTitle = ""
@@ -19,6 +20,9 @@ struct TTSEngineState: Equatable {
     /// Position in the current chapter, in 1.0x seconds, so it does not jump with speed.
     var elapsed: TimeInterval = 0
     var duration: TimeInterval = 0
+    /// Base Read Aloud rate chosen by the user.
+    var baseRate = 1.0
+    /// Effective Read Aloud rate (may be ramped above `baseRate` when speed ramping is active).
     var rate = 1.0
     var voiceIdentifier: String?
     var autoScrollEnabled = true
@@ -28,6 +32,12 @@ struct TTSEngineState: Equatable {
     var isUsingAudiobook = false
     /// Display label for the sibling audiobook in the voice menu.
     var audiobookLabel: String?
+    var spotlightEnabled = false
+    var rampEnabled = false
+    var rampTargetRate = 1.5
+    var baseWPM = ReadingPacerTiming.defaultWPM
+    var effectiveWPM = ReadingPacerTiming.defaultWPM
+    var rampTargetWPM = ReadingPacerTiming.defaultRampTargetWPM
 
     var progress: Double { duration > 0 ? min(max(elapsed / duration, 0), 1) : 0 }
 }
@@ -41,6 +51,8 @@ final class TTSEngine {
 
     weak var bridge: TTSDocumentBridge?
     var documentPath: String?
+    /// Optional domain/concept words (e.g. from Vault `concepts.md`) that receive extra dwell in Silent Pacer.
+    var emphasizedTerms: Set<String> = []
     var onStateChange: ((TTSEngineState) -> Void)?
     var onToast: ((String) -> Void)?
 
@@ -99,6 +111,14 @@ final class TTSEngine {
     /// Segments skipped in a row because synthesis failed; playback pauses at the limit.
     private var consecutiveSynthesisFailures = 0
     private static let synthesisFailureLimit = 3
+    /// Accumulated active playing time for gradual speed ramping (paused time does not count).
+    private var activeRampSeconds: TimeInterval = 0
+    private var lastRampTickUptime: TimeInterval?
+    /// Silent Visual Pacer per-word schedule for the current segment.
+    private var pacerSteps: [PacedWordStep] = []
+    private var pacerStepIndex = 0
+    private var pacerSegmentElapsed: TimeInterval = 0
+    private var pacerLastTickUptime: TimeInterval?
 
     init(
         loadSettings: @escaping () -> AISettings = { AppEnvironment.current.settings.load() },
@@ -176,10 +196,13 @@ final class TTSEngine {
 
     // MARK: - Session
 
-    /// Opens the player at `anchor`, or jumps there if it is already open.
-    func open(from anchor: TTSStartAnchor) {
+    /// Opens the player at `anchor` in `mode`, or jumps there if it is already open.
+    func open(from anchor: TTSStartAnchor, mode: TTSReadingMode = .audio) {
         if state.isPresented {
             announceStart()
+            if state.mode != mode {
+                applyModeConfiguration(mode)
+            }
             start(from: anchor, refreshViewport: true)
             return
         }
@@ -190,7 +213,7 @@ final class TTSEngine {
         announceStart()
         // Start warming the cached Core ML model in parallel while chapters are extracted,
         // unless this book has a sibling audiobook that will be used instead.
-        if AppEnvironment.current.tts != .systemOnly {
+        if mode == .audio, AppEnvironment.current.tts != .systemOnly {
             let settings = loadSettings()
             let willUseAudiobook = settings.ttsPreferAudiobook
                 && documentPath.flatMap({ AudiobookDiscovery.discover(forBookPath: $0, fs: AppEnvironment.current.fs) }) != nil
@@ -208,7 +231,7 @@ final class TTSEngine {
         bridge.buildTTSChapters { [weak self] plans in
             guard let self, self.isLoading, self.generation == request else { return }
             self.isLoading = false
-            self.present(plans, from: anchor)
+            self.present(plans, from: anchor, mode: mode)
         }
     }
 
@@ -216,7 +239,7 @@ final class TTSEngine {
         NotificationCenter.default.post(name: .readerTTSWillStart, object: self)
     }
 
-    private func present(_ plans: [TTSChapterPlan], from anchor: TTSStartAnchor) {
+    private func present(_ plans: [TTSChapterPlan], from anchor: TTSStartAnchor, mode: TTSReadingMode) {
         guard plans.contains(where: { !$0.segments.isEmpty }) else {
             onToast?(bridge?.isTTSDocumentLoading == true
                 ? "Document is still loading"
@@ -235,18 +258,32 @@ final class TTSEngine {
         audiobookPreparedPath = nil
         audiobookFailedPath = nil
         lastAudiobookWord = nil
-        let useAudiobook = foundAudiobook != nil && settings.ttsPreferAudiobook
+        let useAudiobook = mode == .audio && foundAudiobook != nil && settings.ttsPreferAudiobook
+        resetRampClock()
         let resolvedVoice = KokoroVoiceCatalog.resolve(settings.ttsVoiceIdentifier).id
+        let baseRate = TTSRateMapper.clampedMultiplier(settings.ttsRateMultiplier)
+        let baseWPM = ReadingPacerTiming.clampedWPM(settings.pacerWPM)
+        let spotlight = mode == .pacer ? settings.pacerSpotlightEnabled : settings.ttsSpotlightEnabled
+        let rampEnabled = mode == .pacer ? settings.pacerRampEnabled : settings.ttsRampEnabled
         state = TTSEngineState(
             isPresented: true,
-            rate: TTSRateMapper.clampedMultiplier(settings.ttsRateMultiplier),
+            mode: mode,
+            baseRate: baseRate,
+            rate: baseRate,
             voiceIdentifier: resolvedVoice,
             isAudiobookAvailable: foundAudiobook != nil,
             isUsingAudiobook: useAudiobook,
-            audiobookLabel: foundAudiobook?.menuLabel
+            audiobookLabel: foundAudiobook?.menuLabel,
+            spotlightEnabled: spotlight,
+            rampEnabled: rampEnabled,
+            rampTargetRate: TTSRateMapper.clampedMultiplier(settings.ttsRampTargetRate),
+            baseWPM: baseWPM,
+            effectiveWPM: baseWPM,
+            rampTargetWPM: ReadingPacerTiming.clampedWPM(settings.pacerRampTargetWPM)
         )
         bridge?.onManualScrollDuringTTS = { [weak self] in self?.userDidManuallyScroll() }
         bridge?.setTTSBottomInset(Self.bottomInset)
+        bridge?.setTTSSpotlight(spotlight)
         start(from: anchor)
     }
 
@@ -305,7 +342,9 @@ final class TTSEngine {
         finishedWhilePaused = false
         needsSynthesisOnResume = false
         consecutiveSynthesisFailures = 0
-        state = TTSEngineState(rate: state.rate, voiceIdentifier: state.voiceIdentifier)
+        resetRampClock()
+        clearPacerState()
+        state = TTSEngineState(baseRate: state.baseRate, rate: state.baseRate, voiceIdentifier: state.voiceIdentifier)
         publish()
     }
 
@@ -321,8 +360,17 @@ final class TTSEngine {
 
     func pause() {
         guard state.isPresented, state.status == .playing else { return }
+        pauseRampClock()
         if pendingViewportStart != nil {
             state.status = .paused
+            publish()
+            return
+        }
+        if state.mode == .pacer {
+            advancePacerClock(allowSegmentAdvance: false)
+            pacerLastTickUptime = nil
+            state.status = .paused
+            stopSyncTimer()
             publish()
             return
         }
@@ -368,12 +416,25 @@ final class TTSEngine {
         if state.isUsingAudiobook {
             if let media = discoveredAudiobook, audiobookPreparedPath == media.audioPath {
                 state.status = .playing
+                resumeRampClock()
                 audiobook.play(rate: state.rate)
                 startSyncTimer()
                 publish()
                 return
             }
             speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset, cause: .advance)
+            return
+        }
+        if state.mode == .pacer {
+            state.status = .playing
+            resumeRampClock()
+            if pacerSteps.isEmpty {
+                startPacerForCurrentSegment(atOffset: utf16Offset)
+            } else {
+                pacerLastTickUptime = ProcessInfo.processInfo.systemUptime
+                startSyncTimer()
+            }
+            publish()
             return
         }
         if finishedWhilePaused {
@@ -384,6 +445,7 @@ final class TTSEngine {
         #if DEBUG
         if AppEnvironment.current.tts == .systemOnly, systemVoiceTTS?.resume() == true {
             state.status = .playing
+            resumeRampClock()
             publish()
             return
         }
@@ -392,6 +454,7 @@ final class TTSEngine {
             do {
                 try audioPlayer.resume()
                 state.status = .playing
+                resumeRampClock()
                 startSyncTimer()
                 publish()
                 if let currentPage { schedulePrefetch(after: currentPage) }
@@ -401,6 +464,37 @@ final class TTSEngine {
             }
         }
         speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset, cause: .advance)
+    }
+
+    /// Jumps backward (`-1`) or forward (`+1`) by one sentence cleanly.
+    func stepSentence(delta: Int) {
+        guard state.isPresented, !chapters.isEmpty, delta != 0 else { return }
+        var targetChapter = chapterIndex
+        var targetSegment = segmentIndex + delta
+        while targetSegment < 0 {
+            guard targetChapter > 0 else {
+                targetSegment = 0
+                break
+            }
+            targetChapter -= 1
+            targetSegment += chapters[targetChapter].segments.count
+        }
+        while targetChapter < chapters.count, targetSegment >= chapters[targetChapter].segments.count {
+            if targetChapter + 1 >= chapters.count {
+                finishAtEnd()
+                return
+            }
+            targetSegment -= chapters[targetChapter].segments.count
+            targetChapter += 1
+        }
+        move(
+            chapter: targetChapter,
+            segment: max(0, targetSegment),
+            offset: 0,
+            play: state.status == .playing,
+            preservePrefetch: false,
+            cause: .jump
+        )
     }
 
     /// Skips wall-clock seconds at the current speed.
@@ -461,11 +555,97 @@ final class TTSEngine {
 
     // MARK: - Settings
 
+    func setMode(_ mode: TTSReadingMode) {
+        guard state.isPresented, state.mode != mode else { return }
+        applyModeConfiguration(mode)
+        restartAtCurrentWord()
+    }
+
+    private func applyModeConfiguration(_ mode: TTSReadingMode) {
+        let settings = loadSettings()
+        if state.isUsingAudiobook {
+            audiobook.stop()
+            audiobookPreparedPath = nil
+        }
+        state.mode = mode
+        state.isUsingAudiobook = mode == .audio && settings.ttsPreferAudiobook
+            && discoveredAudiobook != nil && discoveredAudiobook?.audioPath != audiobookFailedPath
+        resetRampClock()
+        clearPacerState()
+        state.spotlightEnabled = mode == .pacer ? settings.pacerSpotlightEnabled : settings.ttsSpotlightEnabled
+        state.rampEnabled = mode == .pacer ? settings.pacerRampEnabled : settings.ttsRampEnabled
+        state.rate = state.baseRate
+        state.effectiveWPM = state.baseWPM
+        bridge?.setTTSSpotlight(state.spotlightEnabled)
+    }
+
+    func setSpotlight(_ enabled: Bool) {
+        guard state.isPresented else { return }
+        state.spotlightEnabled = enabled
+        bridge?.setTTSSpotlight(enabled)
+        let isPacer = state.mode == .pacer
+        persist {
+            if isPacer { $0.pacerSpotlightEnabled = enabled } else { $0.ttsSpotlightEnabled = enabled }
+        }
+        publish()
+    }
+
+    func setRampEnabled(_ enabled: Bool) {
+        guard state.isPresented else { return }
+        state.rampEnabled = enabled
+        resetRampClock()
+        if state.status == .playing { resumeRampClock() }
+        if !enabled {
+            state.rate = state.baseRate
+            if state.isUsingAudiobook { audiobook.setRate(state.rate) }
+            state.effectiveWPM = state.baseWPM
+        }
+        let isPacer = state.mode == .pacer
+        persist {
+            if isPacer { $0.pacerRampEnabled = enabled } else { $0.ttsRampEnabled = enabled }
+        }
+        publish()
+    }
+
+    func setRampTargetRate(_ target: Double) {
+        let clamped = TTSRateMapper.clampedMultiplier(target)
+        state.rampTargetRate = clamped
+        persist { $0.ttsRampTargetRate = clamped }
+        updateRampedSpeedIfNeeded()
+        publish()
+    }
+
+    func setRampTargetWPM(_ target: Int) {
+        let clamped = ReadingPacerTiming.clampedWPM(target)
+        state.rampTargetWPM = clamped
+        persist { $0.pacerRampTargetWPM = clamped }
+        updateRampedSpeedIfNeeded()
+        publish()
+    }
+
+    func setPacerWPM(_ wpm: Int) {
+        let clamped = ReadingPacerTiming.clampedWPM(wpm)
+        guard clamped != state.baseWPM || clamped != state.effectiveWPM else { return }
+        state.baseWPM = clamped
+        state.effectiveWPM = clamped
+        resetRampClock()
+        if state.status == .playing { resumeRampClock() }
+        persist { $0.pacerWPM = clamped }
+        if state.mode == .pacer {
+            restartAtCurrentWord()
+        } else {
+            publish()
+        }
+    }
+
     func setRateMultiplier(_ multiplier: Double) {
         let rate = TTSRateMapper.clampedMultiplier(multiplier)
-        guard rate != state.rate else { return }
+        guard rate != state.baseRate || rate != state.rate else { return }
         refreshFromPlaybackClock(forceHighlight: false)
+        state.baseRate = rate
         state.rate = rate
+        resetRampClock()
+        if state.status == .playing { resumeRampClock() }
         persist { $0.ttsRateMultiplier = rate }
         if state.isUsingAudiobook {
             audiobook.setRate(rate)
@@ -502,7 +682,7 @@ final class TTSEngine {
     /// Toggles using a sibling audiobook instead of Kokoro TTS when available.
     func setPreferAudiobook(_ prefer: Bool) {
         persist { $0.ttsPreferAudiobook = prefer }
-        guard state.isPresented else { return }
+        guard state.isPresented, state.mode == .audio else { return }
         if prefer {
             audiobookFailedPath = nil
             if discoveredAudiobook == nil, let documentPath {
@@ -543,11 +723,12 @@ final class TTSEngine {
             state.audiobookLabel = discoveredAudiobook?.menuLabel
         }
         let isBrokenAudio = discoveredAudiobook != nil && discoveredAudiobook?.audioPath == audiobookFailedPath
-        let wantAudiobook = saved.ttsPreferAudiobook && discoveredAudiobook != nil && !isBrokenAudio
+        let wantAudiobook = state.mode == .audio && saved.ttsPreferAudiobook && discoveredAudiobook != nil && !isBrokenAudio
         var changed = false
         var rateOnlyChange = false
-        if abs(rate - state.rate) > 0.0001 {
+        if abs(rate - state.baseRate) > 0.0001 {
             refreshFromPlaybackClock(forceHighlight: false)
+            state.baseRate = rate
             state.rate = rate
             changed = true
             rateOnlyChange = true
@@ -704,13 +885,22 @@ final class TTSEngine {
         }
         highlight(cause)
         if state.isUsingAudiobook, let media = discoveredAudiobook {
+            if play { resumeRampClock() } else { pauseRampClock() }
             startAudiobook(media: media, play: play)
             publish()
             return
         }
         if play {
-            beginSynthesizingCurrentPage(budget: continuation ? .steady : openingBudget)
+            resumeRampClock()
+            updateRampedSpeedIfNeeded()
+            if state.mode == .pacer {
+                startPacerForCurrentSegment(atOffset: utf16Offset)
+            } else {
+                beginSynthesizingCurrentPage(budget: continuation ? .steady : openingBudget)
+            }
         } else {
+            pauseRampClock()
+            clearPacerState()
             stopSyncTimer()
         }
         publish()
@@ -994,11 +1184,152 @@ final class TTSEngine {
         guard syncTimer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.refreshFromPlaybackClock(forceHighlight: false)
+                self?.handleSyncTick()
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         syncTimer = timer
+    }
+
+    private func handleSyncTick() {
+        guard state.status == .playing else { return }
+        if state.mode == .pacer {
+            advancePacerClock(allowSegmentAdvance: true)
+        } else {
+            if state.isUsingAudiobook { updateRampedSpeedIfNeeded() }
+            refreshFromPlaybackClock(forceHighlight: false)
+        }
+    }
+
+    // MARK: - Speed Ramping & Silent Pacer
+
+    private func resetRampClock() {
+        activeRampSeconds = 0
+        lastRampTickUptime = nil
+    }
+
+    private func resumeRampClock() {
+        if lastRampTickUptime == nil {
+            lastRampTickUptime = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
+    private func pauseRampClock() {
+        accumulateRampSeconds()
+        lastRampTickUptime = nil
+    }
+
+    private func accumulateRampSeconds() {
+        guard let last = lastRampTickUptime else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now > last {
+            activeRampSeconds += (now - last)
+        }
+        lastRampTickUptime = now
+    }
+
+    private func updateRampedSpeedIfNeeded() {
+        accumulateRampSeconds()
+        guard state.rampEnabled else { return }
+        if state.mode == .pacer {
+            let nextWPM = ReadingPacerTiming.effectiveWPM(
+                baseWPM: state.baseWPM,
+                elapsedReadingSeconds: activeRampSeconds,
+                rampEnabled: true,
+                targetWPM: state.rampTargetWPM
+            )
+            if nextWPM != state.effectiveWPM {
+                state.effectiveWPM = nextWPM
+            }
+        } else {
+            let nextRate = ReadingPacerTiming.effectiveAudioRate(
+                baseRate: state.baseRate,
+                elapsedReadingSeconds: activeRampSeconds,
+                rampEnabled: true,
+                targetRate: state.rampTargetRate
+            )
+            if abs(nextRate - state.rate) > 0.001 {
+                state.rate = nextRate
+                if state.isUsingAudiobook { audiobook.setRate(nextRate) }
+            }
+        }
+    }
+
+    private func clearPacerState() {
+        pacerSteps = []
+        pacerStepIndex = 0
+        pacerSegmentElapsed = 0
+        pacerLastTickUptime = nil
+    }
+
+    private func startPacerForCurrentSegment(atOffset offset: Int) {
+        guard chapters.indices.contains(chapterIndex),
+              chapters[chapterIndex].segments.indices.contains(segmentIndex) else {
+            finishAtEnd()
+            return
+        }
+        updateRampedSpeedIfNeeded()
+        let segment = chapters[chapterIndex].segments[segmentIndex]
+        let steps = ReadingPacerTiming.wordTimeline(
+            for: segment,
+            wpm: state.effectiveWPM,
+            emphasizedTerms: emphasizedTerms
+        )
+        pacerSteps = steps
+        let matchedIndex = steps.firstIndex { $0.wordRange.location <= offset && offset < $0.wordRange.end }
+            ?? steps.firstIndex { $0.wordRange.location >= offset }
+            ?? 0
+        pacerStepIndex = matchedIndex
+        pacerSegmentElapsed = steps.indices.contains(matchedIndex) ? steps[matchedIndex].startOffset : 0
+        pacerLastTickUptime = ProcessInfo.processInfo.systemUptime
+        if steps.indices.contains(matchedIndex) {
+            let step = steps[matchedIndex]
+            utf16Offset = step.wordRange.location
+            wordRange = step.wordRange.nsRange
+            highlight(.advance)
+        }
+        startSyncTimer()
+    }
+
+    private func advancePacerClock(allowSegmentAdvance: Bool) {
+        guard state.mode == .pacer, state.status == .playing, !pacerSteps.isEmpty else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = pacerLastTickUptime, now > last {
+            pacerSegmentElapsed += (now - last)
+        }
+        pacerLastTickUptime = now
+
+        let totalDuration = pacerSteps.last?.endOffset ?? 0
+        if allowSegmentAdvance, pacerSegmentElapsed >= totalDuration {
+            advanceAfterCurrentPage()
+            return
+        }
+
+        var nextIndex = pacerStepIndex
+        while nextIndex + 1 < pacerSteps.count && pacerSegmentElapsed >= pacerSteps[nextIndex].endOffset {
+            nextIndex += 1
+        }
+        var shouldPublish = false
+        if nextIndex != pacerStepIndex {
+            pacerStepIndex = nextIndex
+            let step = pacerSteps[nextIndex]
+            utf16Offset = step.wordRange.location
+            wordRange = step.wordRange.nsRange
+            highlight(.advance)
+            shouldPublish = true
+        }
+
+        if chapters.indices.contains(chapterIndex) {
+            let projected = chapters[chapterIndex].baseTime(segmentIndex: segmentIndex, utf16Offset: utf16Offset)
+            if abs(projected - state.elapsed) >= 0.05 || shouldPublish {
+                state.elapsed = projected
+                shouldPublish = true
+            }
+        }
+        let previousWPM = state.effectiveWPM
+        updateRampedSpeedIfNeeded()
+        if state.effectiveWPM != previousWPM { shouldPublish = true }
+        if shouldPublish { publish() }
     }
 
     private func stopSyncTimer() {
@@ -1167,6 +1498,7 @@ final class TTSEngine {
 
     /// Stops at the end of the last chapter and leaves the player open.
     private func finishAtEnd() {
+        pauseRampClock()
         cancelSpeech(cancelPrefetch: true)
         stopSyncTimer()
         guard let last = chapters.lastIndex(where: { !$0.segments.isEmpty }) else { return }

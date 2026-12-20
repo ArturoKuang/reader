@@ -250,6 +250,9 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         ttsPendingScroll = nil
         guard ttsBottomInset > 0 else { return false }
         webView?.evaluateJavaScript("window.readerTTSSetBottomInset(\(Double(ttsBottomInset)))")
+        if let window = view.window?.windowController as? ReaderWindowController {
+            setTTSSpotlight(window.tts.state.spotlightEnabled)
+        }
         guard let highlight = ttsActiveHighlight else { return false }
         let follows = ttsFollowsText
         paint(highlight, intent: follows ? .recenter : pending?.intent ?? .none)
@@ -283,6 +286,11 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         ttsPendingScroll = nil
         webView?.evaluateJavaScript("window.readerTTSClear && window.readerTTSClear()")
         clearTTSSelection()
+    }
+
+    func setTTSSpotlight(_ enabled: Bool) {
+        let flag = enabled ? "true" : "false"
+        webView?.evaluateJavaScript("window.readerTTSSetSpotlight && window.readerTTSSetSpotlight(\(flag))")
     }
 
     func clearTTSSelection() {

@@ -38,6 +38,10 @@ final class ReaderSession: ObservableObject {
     @Published var askTurns: [AskTurn] = []
     @Published var askThreadFocus: SelectionContext?
     @Published var askFocusPinned = false
+    @Published var chapterBriefState: ChapterBriefLoadState = .idle
+    @Published var unpackState: UnpackPassageLoadState = .idle
+    @Published var recallAIState: RecallAIState = .idle
+    var unpackCache = UnpackCache()
     var askPromptHistory: [String] = []
     var askGeneration = 0
     var usesVault = false
@@ -153,8 +157,10 @@ final class ReaderSession: ObservableObject {
     var runner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var lookupRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var noteSuggestRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
+    var studyRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var activeAskTask: Task<Void, Never>?
     var noteSuggestTask: Task<Void, Never>?
+    var studyTask: Task<Void, Never>?
     var lastAnnotationHit: String?
     var settingsObserver: NSObjectProtocol?
     var toastTimer: Timer?
@@ -268,10 +274,12 @@ final class ReaderSession: ObservableObject {
         noteSaveTimer?.invalidate()
         activeAskTask?.cancel()
         noteSuggestTask?.cancel()
+        studyTask?.cancel()
         bookTextTask?.cancel()
         runner.cancel()
         lookupRunner.cancel()
         noteSuggestRunner.cancel()
+        studyRunner.cancel()
     }
 
     /// Each pane registers itself. A new highlight then repaints every view of this book.

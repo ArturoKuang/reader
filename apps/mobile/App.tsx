@@ -4,6 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { installCryptoPolyfill } from "./src/sync/cryptoPolyfill";
 import { SyncProvider } from "./src/ui/sync/SyncProvider";
 import { ThemeProvider, useTheme } from "./src/ui/ThemeProvider";
+import { UpdaterProvider } from "./src/updater/UpdaterProvider";
 import { AppShell } from "./src/ui/AppShell";
 
 installCryptoPolyfill();
@@ -24,7 +25,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <AppRoot />
+        <UpdaterProvider>
+          <AppRoot />
+        </UpdaterProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

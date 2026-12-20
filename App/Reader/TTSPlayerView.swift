@@ -55,11 +55,18 @@ final class TTSPlayerView: NSView {
     var onClose: (() -> Void)?
     var onPlayPause: (() -> Void)?
     var onSkip: ((TimeInterval) -> Void)?
+    var onStepSentence: ((Int) -> Void)?
     /// A scrubber commit: the position `0...1` and the chapter it is a position in.
     var onSeek: ((Double, Int) -> Void)?
+    var onSelectMode: ((TTSReadingMode) -> Void)?
     var onSelectSpeed: ((Double) -> Void)?
+    var onSelectPacerWPM: ((Int) -> Void)?
     var onSelectVoice: ((String?) -> Void)?
     var onSetFollow: ((Bool) -> Void)?
+    var onSetSpotlight: ((Bool) -> Void)?
+    var onSetRampEnabled: ((Bool) -> Void)?
+    var onSelectRampTargetRate: ((Double) -> Void)?
+    var onSelectRampTargetWPM: ((Int) -> Void)?
     /// Shown when a chapter has no title.
     var fallbackTitle = ""
 
@@ -76,6 +83,7 @@ final class TTSPlayerView: NSView {
     private let playButton = TTSPillButton(symbol: "play.fill", pointSize: 17, weight: .semibold, radius: 16)
     private let forwardButton = TTSPillButton(symbol: "goforward.15", pointSize: 15, weight: .medium, radius: 7)
     private let speedButton = TTSPillButton(symbol: nil, pointSize: 13, weight: .semibold, radius: 6)
+    private let spotlightButton = TTSPillButton(symbol: "viewfinder", pointSize: 13, weight: .medium, radius: 7)
     private let followButton = TTSPillButton(symbol: "text.alignleft", pointSize: 13, weight: .medium, radius: 7)
 
     override init(frame: NSRect) {
@@ -107,7 +115,7 @@ final class TTSPlayerView: NSView {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         timeLabel.alignment = .right
 
-        let controls: [NSView] = [titleLabel, timeLabel, scrubber, closeButton, backButton, playButton, forwardButton, speedButton, followButton]
+        let controls: [NSView] = [titleLabel, timeLabel, scrubber, closeButton, backButton, playButton, forwardButton, speedButton, spotlightButton, followButton]
         controls.forEach(content.addSubview)
 
         closeButton.describe("Close Read Aloud (Esc)")
@@ -117,12 +125,14 @@ final class TTSPlayerView: NSView {
         playButton.setAccessibilityIdentifier(AccessibilityID.ttsPlayPauseButton)
         forwardButton.describe("Forward 15 seconds")
         forwardButton.setAccessibilityIdentifier(AccessibilityID.ttsForwardButton)
-        speedButton.describe("Playback speed & voice")
+        speedButton.describe("Playback mode, speed & voice")
         speedButton.setAccessibilityIdentifier(AccessibilityID.ttsSpeedVoiceButton)
+        spotlightButton.describe("Toggle Focus Spotlight")
+        spotlightButton.setAccessibilityIdentifier(AccessibilityID.ttsSpotlightButton)
         followButton.setAccessibilityIdentifier(AccessibilityID.ttsFollowButton)
         scrubber.setAccessibilityIdentifier(AccessibilityID.ttsScrubber)
 
-        for button in [closeButton, backButton, playButton, forwardButton, speedButton, followButton] {
+        for button in [closeButton, backButton, playButton, forwardButton, speedButton, spotlightButton, followButton] {
             button.target = self
         }
         closeButton.action = #selector(closeClicked)
@@ -130,6 +140,7 @@ final class TTSPlayerView: NSView {
         playButton.action = #selector(playClicked)
         forwardButton.action = #selector(forwardClicked)
         speedButton.action = #selector(speedClicked)
+        spotlightButton.action = #selector(spotlightClicked)
         followButton.action = #selector(followClicked)
 
         scrubber.onScrub = { [weak self] fraction in
@@ -165,8 +176,27 @@ final class TTSPlayerView: NSView {
         let playing = state.status == .playing
         playButton.symbol = playing ? "pause.fill" : "play.fill"
         playButton.describe(playing ? "Pause" : "Play")
-        speedButton.title = TTSRateMapper.formatMultiplier(state.rate)
-        speedButton.describe(state.isUsingAudiobook ? "Playback speed & voice (Audiobook)" : "Playback speed & voice")
+        if state.mode == .pacer {
+            backButton.symbol = "backward.frame"
+            backButton.describe("Previous sentence (←)")
+            forwardButton.symbol = "forward.frame"
+            forwardButton.describe("Next sentence (→)")
+            let suffix = state.rampEnabled ? "↗" : ""
+            speedButton.title = "\(state.effectiveWPM) wpm\(suffix)"
+            closeButton.describe("Close Silent Pacer (Esc)")
+        } else {
+            backButton.symbol = "gobackward.15"
+            backButton.describe("Back 15 seconds")
+            forwardButton.symbol = "goforward.15"
+            forwardButton.describe("Forward 15 seconds")
+            let suffix = state.rampEnabled ? "↗" : ""
+            speedButton.title = TTSRateMapper.formatMultiplier(state.rate) + suffix
+            closeButton.describe("Close Read Aloud (Esc)")
+        }
+        spotlightButton.isOn = state.spotlightEnabled
+        spotlightButton.contentAlpha = state.spotlightEnabled ? 1 : 0.38
+        spotlightButton.describe(state.spotlightEnabled ? "Turn off Focus Spotlight" : "Turn on Focus Spotlight")
+        speedButton.describe(state.mode == .pacer ? "Reading speed" : state.isUsingAudiobook ? "Playback speed & voice (Audiobook)" : "Playback speed & voice")
         followButton.isOn = state.autoScrollEnabled
         followButton.contentAlpha = state.autoScrollEnabled ? 1 : 0.38
         followButton.describe(state.autoScrollEnabled ? "Turn off automatic scrolling" : "Turn on automatic scrolling")
@@ -187,7 +217,7 @@ final class TTSPlayerView: NSView {
         titleLabel.textColor = palette.primary
         timeLabel.textColor = palette.secondary
         scrubber.apply(active: palette.primary, inactive: palette.track)
-        for button in [closeButton, backButton, playButton, forwardButton, speedButton, followButton] {
+        for button in [closeButton, backButton, playButton, forwardButton, speedButton, spotlightButton, followButton] {
             button.apply(foreground: palette.primary, hover: palette.hover)
         }
     }
@@ -222,17 +252,24 @@ final class TTSPlayerView: NSView {
         forwardButton.frame = NSRect(x: x, y: row2, width: 28, height: 28)
 
         let speedWidth = max(36, speedButton.titleWidth + 12)
-        // The label, not the hover pill, ends under the timestamp.
-        speedButton.frame = NSRect(x: right - speedWidth + (speedWidth - speedButton.titleWidth) / 2, y: row2 + 1, width: speedWidth, height: 26)
+        // Spotlight sits immediately to the left of the speed button, keeping follow on the right rail.
+        let speedX = right - speedWidth + (speedWidth - speedButton.titleWidth) / 2
+        speedButton.frame = NSRect(x: speedX, y: row2 + 1, width: speedWidth, height: 26)
+        spotlightButton.frame = NSRect(x: speedX - 32, y: row2, width: 28, height: 28)
         followButton.frame = NSRect(x: railX + 2, y: row2, width: 28, height: 28)
     }
 
     // MARK: - Actions
 
     @objc private func closeClicked() { onClose?() }
-    @objc private func backClicked() { onSkip?(-15) }
+    @objc private func backClicked() {
+        if state.mode == .pacer { onStepSentence?(-1) } else { onSkip?(-15) }
+    }
     @objc private func playClicked() { onPlayPause?() }
-    @objc private func forwardClicked() { onSkip?(15) }
+    @objc private func forwardClicked() {
+        if state.mode == .pacer { onStepSentence?(1) } else { onSkip?(15) }
+    }
+    @objc private func spotlightClicked() { onSetSpotlight?(!state.spotlightEnabled) }
     @objc private func followClicked() { onSetFollow?(!state.autoScrollEnabled) }
 
     @objc private func speedClicked() {
@@ -243,38 +280,106 @@ final class TTSPlayerView: NSView {
     }
 
     func makeSpeedMenu() -> NSMenu {
-        let menu = NSMenu(title: "Playback Speed")
-        for preset in TTSSpeedPreset.allCases {
-            let item = NSMenuItem(title: preset.label, action: #selector(speedChosen(_:)), keyEquivalent: "")
+        let menu = NSMenu(title: "Reading Mode & Speed")
+        for mode in TTSReadingMode.allCases {
+            let item = NSMenuItem(title: mode.label, action: #selector(modeChosen(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = preset.rawValue
-            item.state = abs(preset.rawValue - state.rate) < 0.001 ? .on : .off
+            item.representedObject = mode.rawValue
+            item.state = state.mode == mode ? .on : .off
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        let selectedVoiceID = state.isUsingAudiobook
-            ? AudiobookVoiceSelection.identifier
-            : KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
-        let voices = NSMenu(title: "Voice")
-        voices.addItem(.sectionHeader(title: "Audiobook"))
-        if state.isAudiobookAvailable {
-            let label = state.audiobookLabel ?? "Audiobook"
-            voices.addItem(voiceItem(label, identifier: AudiobookVoiceSelection.identifier, selectedID: selectedVoiceID))
-        } else {
-            let unavailable = NSMenuItem(title: "Audiobook (Not found for this book)", action: nil, keyEquivalent: "")
-            unavailable.isEnabled = false
-            voices.addItem(unavailable)
-        }
-        for group in KokoroVoiceCatalog.groups() {
-            voices.addItem(.separator())
-            voices.addItem(.sectionHeader(title: group.title))
-            for voice in group.voices {
-                voices.addItem(voiceItem(voice.label, identifier: voice.id, selectedID: selectedVoiceID))
+
+        if state.mode == .pacer {
+            for wpm in ReadingPacerTiming.wpmPresets {
+                let item = NSMenuItem(title: "\(wpm) WPM", action: #selector(pacerWPMChosen(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = wpm
+                item.state = state.baseWPM == wpm ? .on : .off
+                menu.addItem(item)
             }
+            menu.addItem(.separator())
+            let rampToggle = NSMenuItem(
+                title: "Speed Ramp (+15 WPM / 2 min)",
+                action: #selector(rampToggled(_:)),
+                keyEquivalent: ""
+            )
+            rampToggle.target = self
+            rampToggle.state = state.rampEnabled ? .on : .off
+            menu.addItem(rampToggle)
+
+            let targets = NSMenu(title: "Ramp Target")
+            for target in ReadingPacerTiming.pacerRampTargetPresets {
+                let item = NSMenuItem(title: "\(target) WPM", action: #selector(pacerRampTargetChosen(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = target
+                item.state = state.rampTargetWPM == target ? .on : .off
+                targets.addItem(item)
+            }
+            let targetItem = NSMenuItem(title: "Ramp Target (\(state.rampTargetWPM) WPM)", action: nil, keyEquivalent: "")
+            targetItem.submenu = targets
+            menu.addItem(targetItem)
+        } else {
+            for preset in TTSSpeedPreset.allCases {
+                let item = NSMenuItem(title: preset.label, action: #selector(speedChosen(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = preset.rawValue
+                item.state = abs(preset.rawValue - state.baseRate) < 0.001 ? .on : .off
+                menu.addItem(item)
+            }
+            menu.addItem(.separator())
+            let rampToggle = NSMenuItem(
+                title: "Speed Ramp (+0.05× / 2 min)",
+                action: #selector(rampToggled(_:)),
+                keyEquivalent: ""
+            )
+            rampToggle.target = self
+            rampToggle.state = state.rampEnabled ? .on : .off
+            menu.addItem(rampToggle)
+
+            let targets = NSMenu(title: "Ramp Target")
+            for target in ReadingPacerTiming.audioRampTargetPresets {
+                let item = NSMenuItem(title: TTSRateMapper.formatMultiplier(target), action: #selector(audioRampTargetChosen(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = target
+                item.state = abs(state.rampTargetRate - target) < 0.001 ? .on : .off
+                targets.addItem(item)
+            }
+            let targetItem = NSMenuItem(title: "Ramp Target (\(TTSRateMapper.formatMultiplier(state.rampTargetRate)))", action: nil, keyEquivalent: "")
+            targetItem.submenu = targets
+            menu.addItem(targetItem)
+
+            menu.addItem(.separator())
+            let selectedVoiceID = state.isUsingAudiobook
+                ? AudiobookVoiceSelection.identifier
+                : KokoroVoiceCatalog.resolve(state.voiceIdentifier).id
+            let voices = NSMenu(title: "Voice")
+            voices.addItem(.sectionHeader(title: "Audiobook"))
+            if state.isAudiobookAvailable {
+                let label = state.audiobookLabel ?? "Audiobook"
+                voices.addItem(voiceItem(label, identifier: AudiobookVoiceSelection.identifier, selectedID: selectedVoiceID))
+            } else {
+                let unavailable = NSMenuItem(title: "Audiobook (Not found for this book)", action: nil, keyEquivalent: "")
+                unavailable.isEnabled = false
+                voices.addItem(unavailable)
+            }
+            for group in KokoroVoiceCatalog.groups() {
+                voices.addItem(.separator())
+                voices.addItem(.sectionHeader(title: group.title))
+                for voice in group.voices {
+                    voices.addItem(voiceItem(voice.label, identifier: voice.id, selectedID: selectedVoiceID))
+                }
+            }
+            let voice = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
+            voice.submenu = voices
+            menu.addItem(voice)
         }
-        let voice = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
-        voice.submenu = voices
-        menu.addItem(voice)
+
+        menu.addItem(.separator())
+        let spotlight = NSMenuItem(title: "Focus Spotlight", action: #selector(spotlightClicked), keyEquivalent: "")
+        spotlight.target = self
+        spotlight.state = state.spotlightEnabled ? .on : .off
+        menu.addItem(spotlight)
         return menu
     }
 
@@ -286,8 +391,30 @@ final class TTSPlayerView: NSView {
         return item
     }
 
+    @objc private func modeChosen(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let mode = TTSReadingMode(rawValue: raw) {
+            onSelectMode?(mode)
+        }
+    }
+
     @objc private func speedChosen(_ sender: NSMenuItem) {
         if let rate = sender.representedObject as? Double { onSelectSpeed?(rate) }
+    }
+
+    @objc private func pacerWPMChosen(_ sender: NSMenuItem) {
+        if let wpm = sender.representedObject as? Int { onSelectPacerWPM?(wpm) }
+    }
+
+    @objc private func rampToggled(_ sender: NSMenuItem) {
+        onSetRampEnabled?(!state.rampEnabled)
+    }
+
+    @objc private func audioRampTargetChosen(_ sender: NSMenuItem) {
+        if let target = sender.representedObject as? Double { onSelectRampTargetRate?(target) }
+    }
+
+    @objc private func pacerRampTargetChosen(_ sender: NSMenuItem) {
+        if let target = sender.representedObject as? Int { onSelectRampTargetWPM?(target) }
     }
 
     @objc private func voiceChosen(_ sender: NSMenuItem) {

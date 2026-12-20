@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -23,6 +23,10 @@ import { unpairedStatus } from "../sync/controller";
 import { highlightFromPayload, noteFromPayload } from "../sync/payload";
 import type { OpenConflict } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
+import { availableReleaseOf } from "../updater/controller";
+import { useUpdater } from "../updater/UpdaterProvider";
+import { UpdateBanner } from "./UpdateBanner";
+import { UpdateSheet } from "./UpdateSheet";
 import { tokens } from "./tokens";
 
 type FormatFilter = "all" | "pdf" | "epub" | "markdown";
@@ -49,12 +53,14 @@ export function LibraryScreen({
 }) {
   const sync = useSync();
   const { palette } = useTheme();
+  const updater = useUpdater();
   const insets = useSafeAreaInsets();
   const status = sync?.status ?? unpairedStatus;
   const [books, setBooks] = useState<LibraryBook[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
+  const [updatesOpen, setUpdatesOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean; open?: LibraryBook } | null>(null);
 
   const computeBooks = useCallback(async (): Promise<LibraryBook[]> => {
@@ -145,9 +151,16 @@ export function LibraryScreen({
     [books, onOpenBook, sync],
   );
 
+  // Library refreshes can recreate addBook while an incoming file is still being imported.
+  const handledIncoming = useRef<IncomingBook | null>(null);
   useEffect(() => {
-    if (!incoming || !sync) return;
+    if (!incoming) {
+      handledIncoming.current = null;
+      return;
+    }
+    if (!sync || handledIncoming.current === incoming) return;
     const task = setTimeout(() => {
+      handledIncoming.current = incoming;
       onIncomingHandled?.();
       void addBook(incoming, true);
     }, 0);
@@ -248,9 +261,28 @@ export function LibraryScreen({
             const book = books.find((item) => item.id === conflict.bookId || item.fingerprint === conflict.bookId);
             if (book) onOpenConflict?.(conflict, book);
           }}
+          updateSummary={updater?.currentBuild.version}
+          updateAvailable={updater ? availableReleaseOf(updater.state) !== null : false}
+          onOpenUpdates={
+            updater
+              ? () => {
+                  setUpdatesOpen(true);
+                  if (updater.state.kind === "idle") {
+                    void updater.checkForUpdates(true);
+                  }
+                }
+              : undefined
+          }
         />
       </View>
 
+      {updater?.shouldShowBanner ? (
+        <UpdateBanner
+          state={updater.state}
+          onOpen={() => setUpdatesOpen(true)}
+          onDismiss={() => updater.dismissBanner()}
+        />
+      ) : null}
       {onOpenSearch ? (
         <Pressable
           testID="library-search"
@@ -403,7 +435,53 @@ export function LibraryScreen({
             </Pressable>
           );
         })}
+        {updater ? (
+          <Pressable
+            testID="library-updates-footer"
+            accessibilityRole="button"
+            accessibilityLabel="Check for updates"
+            onPress={() => {
+              setUpdatesOpen(true);
+              if (updater.state.kind === "idle") {
+                void updater.checkForUpdates(true);
+              }
+            }}
+            style={styles.updatesFooter}
+          >
+            <Text style={[styles.updatesFooterText, { color: palette.accent }]}>
+              Reader {updater.currentBuild.version} · Check for updates
+            </Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
+      {updater ? (
+        <UpdateSheet
+          visible={updatesOpen}
+          state={updater.state}
+          currentBuild={updater.currentBuild}
+          autoCheckEnabled={updater.autoCheckEnabled}
+          canSelfInstall={updater.canSelfInstall}
+          onClose={() => setUpdatesOpen(false)}
+          onCheckForUpdates={() => {
+            void updater.checkForUpdates(true);
+          }}
+          onDownloadAndInstall={(release) => {
+            void updater.downloadAndInstall(release);
+          }}
+          onOpenInstallPermissionSettings={() => {
+            void updater.openInstallPermissionSettings();
+          }}
+          onSkipRelease={(release) => {
+            void updater.skipRelease(release);
+          }}
+          onToggleAutoCheck={(enabled) => {
+            void updater.setAutoCheckEnabled(enabled);
+          }}
+          onOpenReleasePage={(release) => {
+            void updater.openReleasePage(release);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -530,4 +608,15 @@ const styles = StyleSheet.create({
   track: { height: 3, borderRadius: 2, marginTop: 6, overflow: "hidden" },
   fill: { height: 3, borderRadius: 2 },
   spinner: { marginTop: 8, alignSelf: "flex-start" },
+  updatesFooter: {
+    minHeight: tokens.touchTarget,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 14,
+    paddingTop: tokens.space[3],
+  },
+  updatesFooterText: {
+    color: tokens.muted,
+    fontSize: 12,
+  },
 });

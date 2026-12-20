@@ -22,6 +22,14 @@ public enum AIPurpose: Equatable, Sendable {
     case explainSimply
     case summarizeSection
     case suggestNote
+    /// Structured pre-read briefing for the current chapter/section.
+    case chapterBrief(chapterTitle: String?, conceptTerms: [String])
+    /// Concise 2-sentence plain-English paraphrase + argument connection for a dense passage.
+    case unpackPassage
+    /// One sharp active-recall question for the current section/page.
+    case recallQuestion(chapterTitle: String?)
+    /// Concise verification & nuance feedback on the reader's recall answer.
+    case recallFeedback(question: String, userAnswer: String)
 }
 
 public enum ContextMode: String, Equatable, Sendable {
@@ -267,7 +275,7 @@ public enum PromptAssembly {
         "Question: " + questionText(purpose)
     }
 
-    private static func questionText(_ purpose: AIPurpose) -> String {
+    public static func questionText(_ purpose: AIPurpose) -> String {
         switch purpose {
         case .ask(let question):
             return question
@@ -279,6 +287,28 @@ public enum PromptAssembly {
             return "Summarize this section."
         case .suggestNote:
             return "Suggest a short reading note for this passage, written the way the reader might keep it."
+        case .chapterBrief(let chapterTitle, let conceptTerms):
+            let scope = chapterTitle.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\"\($0)\"" } ?? "this chapter/section"
+            var lines = [
+                "Create a concise Pre-Read Brief for \(scope) so the reader builds a mental map before reading in full. Use exactly these Markdown sections:",
+                "## Core Thesis (2 sentences max)",
+                "## Questions This Section Answers (3–5 short bullets)",
+                "## Argument Map (3–6 short ordered bullets tracking the flow of ideas)",
+                "## Key Terms & Concepts to Watch (3–6 terms with 1-line definitions in context)",
+                "Keep the entire brief scannable in under 90 seconds. Do not spoil unnecessary anecdotes; focus on load-bearing claims and structure."
+            ]
+            if !conceptTerms.isEmpty {
+                let list = conceptTerms.prefix(12).joined(separator: ", ")
+                lines.append("Pay special attention to these tracked book concepts if they appear here: \(list).")
+            }
+            return lines.joined(separator: "\n")
+        case .unpackPassage:
+            return "Unpack this passage concisely: first give a 2-sentence plain-English paraphrase of what the author is claiming, then 1 sentence explaining how it connects to the surrounding argument. No preamble."
+        case .recallQuestion(let chapterTitle):
+            let scope = chapterTitle.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : "\"\($0)\"" } ?? "the current section"
+            return "Write exactly ONE concise active-recall comprehension question (1–2 sentences, no answer, no preamble) that tests whether the reader grasped the core claim or mechanism of \(scope)."
+        case .recallFeedback(let question, let userAnswer):
+            return "The reader answered this recall checkpoint question:\nQuestion: \(question)\nReader's answer: \(userAnswer)\nGive concise feedback in 2–3 sentences: confirm what they got right, and briefly add any key nuance or correction grounded in the book."
         }
     }
 

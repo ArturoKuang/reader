@@ -284,6 +284,12 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 if !event.isARepeat { self.tts.togglePlayPause() }
                 return nil
             }
+            // In Silent Visual Pacer mode, Left/Right arrows jump sentence-by-sentence cleanly.
+            if (event.keyCode == 123 || event.keyCode == 124), plain,
+               self.isTTSPresented, self.tts.state.mode == .pacer, !self.isTextInputFocused {
+                self.tts.stepSentence(delta: event.keyCode == 123 ? -1 : 1)
+                return nil
+            }
             let position = self.activePaneController?.currentPosition() ?? ReadingPosition(page: session.page, zoom: session.zoom)
             let handled = session.handleMarkEvent(event, documentFocused: true, position: position)
             if let url = handled.otherBook {

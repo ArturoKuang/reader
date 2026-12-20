@@ -1,0 +1,248 @@
+name: Release mobile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/mobile/**"
+      - "spec/tokens.json"
+      - "Scripts/package-android.sh"
+      - ".github/workflows/release-mobile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-mobile
+  cancel-in-progress: false
+
+jobs:
+  signing:
+    name: Check Android signing configuration
+    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    permissions: {}
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          HAS_KEYSTORE: ${{ secrets.READER_ANDROID_KEYSTORE_BASE64 != '' || vars.READER_ANDROID_KEYSTORE_PATH != '' }}
+          HAS_CREDENTIALS: ${{ secrets.READER_ANDROID_KEYSTORE_PASSWORD != '' && secrets.READER_ANDROID_KEY_ALIAS != '' && secrets.READER_ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          if [[ "$HAS_KEYSTORE" == true && "$HAS_CREDENTIALS" == true ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No APK published. Configure Android signing as described in apps/mobile/README.md."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+          fi
+
+  build-and-release-android:
+    needs: signing
+    if: needs.signing.outputs.configured == 'true'
+    name: Build, Sign & Publish Android APK Release
+    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    env:
+      CI: "true"
+      JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+      ANDROID_HOME: /opt/homebrew/share/android-commandlinetools
+    steps:
+      - name: 1. Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: false
+
+      - name: 2. Setup toolchain & warm caches
+        run: |
+          git clean -ffdx -e apps/mobile/node_modules
+          chmod +x Scripts/ci/setup-caches.sh Scripts/package-android.sh Scripts/sign-manifest.swift
+          Scripts/ci/setup-caches.sh --skip-spec
+
+      - name: 3. Run mobile checks & formal tests
+        run: |
+          Scripts/check.sh mobile
+
+      - name: 4. Compute mobile release metadata
+        id: meta
+        run: |
+          build_number=$(git rev-list --count HEAD)
+          commit_sha=$(git rev-parse HEAD)
+          short_sha=$(printf '%s' "$commit_sha" | cut -c1-7)
+          built_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          base_version=$(node -e 'console.log(require("./apps/mobile/app.json").expo.version || "1.0.0")')
+          version="${base_version}-main.${build_number}+${short_sha}"
+          tag="mobile-main-${build_number}"
+
+          prev_tag=$(git tag --list 'mobile-main-*' --sort=-v:refname | grep -v '^mobile-main-latest$' | head -n 1 || true)
+          if [ -n "$prev_tag" ] && git rev-parse "$prev_tag" >/dev/null 2>&1; then
+            notes=$(git log --no-merges --pretty=format:'- %s (%h)' "${prev_tag}..HEAD" -- apps/mobile spec/tokens.json | head -n 20)
+          else
+            notes=$(git log --no-merges -n 10 --pretty=format:'- %s (%h)' -- apps/mobile spec/tokens.json)
+          fi
+          if [ -z "$notes" ]; then
+            notes="- $(git log -1 --pretty=format:'%s (%h)')"
+          fi
+
+          {
+            echo "build_number=${build_number}"
+            echo "commit_sha=${commit_sha}"
+            echo "short_sha=${short_sha}"
+            echo "built_at=${built_at}"
+            echo "base_version=${base_version}"
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "notes<<EOF"
+            echo "${notes}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: 5. Package signed Android APK
+        env:
+          READER_CHANNEL: main
+          READER_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          READER_COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          READER_BUILT_AT: ${{ steps.meta.outputs.built_at }}
+          READER_BASE_VERSION: ${{ steps.meta.outputs.base_version }}
+          READER_VERSION: ${{ steps.meta.outputs.version }}
+          READER_DIST_DIR: ${{ runner.temp }}/mobile-release-dist
+          READER_REQUIRE_RELEASE_SIGNING: "1"
+          READER_ANDROID_PREBUILD_CLEAN: "1"
+          READER_ANDROID_KEYSTORE_BASE64: ${{ secrets.READER_ANDROID_KEYSTORE_BASE64 }}
+          READER_ANDROID_KEYSTORE_PATH: ${{ vars.READER_ANDROID_KEYSTORE_PATH }}
+          READER_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.READER_ANDROID_KEYSTORE_PASSWORD }}
+          READER_ANDROID_KEY_ALIAS: ${{ secrets.READER_ANDROID_KEY_ALIAS }}
+          READER_ANDROID_KEY_PASSWORD: ${{ secrets.READER_ANDROID_KEY_PASSWORD }}
+        run: |
+          temp_keystore=""
+          cleanup_keystore() {
+            if [ -n "$temp_keystore" ] && [ -f "$temp_keystore" ]; then
+              rm -f "$temp_keystore"
+            fi
+          }
+          trap cleanup_keystore EXIT
+
+          if [ -n "${READER_ANDROID_KEYSTORE_BASE64:-}" ]; then
+            temp_keystore="${{ runner.temp }}/reader-android-release.keystore"
+            printf '%s' "$READER_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$temp_keystore"
+            chmod 600 "$temp_keystore"
+            export READER_ANDROID_KEYSTORE_FILE="$temp_keystore"
+          elif [ -n "${READER_ANDROID_KEYSTORE_PATH:-}" ]; then
+            export READER_ANDROID_KEYSTORE_FILE="$READER_ANDROID_KEYSTORE_PATH"
+          fi
+
+          ./Scripts/package-android.sh
+
+      - name: 6. Build and sign mobile release manifest
+        env:
+          READER_UPDATE_SIGNING_KEY: ${{ secrets.READER_UPDATE_SIGNING_KEY }}
+          RELEASE_DIR: ${{ runner.temp }}/mobile-release-dist
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          BUILT_AT: ${{ steps.meta.outputs.built_at }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import hashlib, json, os, pathlib
+
+          release_dir = pathlib.Path(os.environ["RELEASE_DIR"])
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          short_sha = os.environ["SHORT_SHA"]
+          base_dl = f"https://github.com/{repo}/releases/download/{tag}"
+
+          apk_path = release_dir / f"Reader-android-{short_sha}.apk"
+          assert apk_path.is_file(), f"missing Android APK artifact at {apk_path}"
+
+          h = hashlib.sha256()
+          with apk_path.open("rb") as fh:
+              for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                  h.update(chunk)
+
+          manifest = {
+              "schema_version": 1,
+              "channel": "main",
+              "version": os.environ["VERSION"],
+              "build_number": int(os.environ["BUILD_NUMBER"]),
+              "commit_sha": os.environ["COMMIT_SHA"],
+              "published_at": os.environ["BUILT_AT"],
+              "release_url": f"https://github.com/{repo}/releases/tag/{tag}",
+              "notes": os.environ["NOTES"].strip(),
+              "artifacts": {
+                  "android-apk": {
+                      "url": f"{base_dl}/{apk_path.name}",
+                      "sha256": h.hexdigest(),
+                      "size": apk_path.stat().st_size,
+                  }
+              },
+          }
+          manifest_path = release_dir / "manifest.json"
+          manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+
+          swift Scripts/sign-manifest.swift \
+            --manifest "${{ runner.temp }}/mobile-release-dist/manifest.json" \
+            --output "${{ runner.temp }}/mobile-release-dist/manifest.json.sig"
+
+          swift Scripts/sign-manifest.swift \
+            --verify \
+            --manifest "${{ runner.temp }}/mobile-release-dist/manifest.json" \
+            --signature "${{ runner.temp }}/mobile-release-dist/manifest.json.sig" \
+            --public-key "vu0lKVXUkj0Mwdq+MxQSlshl9UFc+vMZwrFbMj5SLd8="
+
+      - name: 7. Publish immutable mobile release and update mobile-main-latest pointer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_DIR: ${{ runner.temp }}/mobile-release-dist
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          assets=(
+            "$RELEASE_DIR/Reader-android-${SHORT_SHA}.apk"
+            "$RELEASE_DIR/manifest.json"
+            "$RELEASE_DIR/manifest.json.sig"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --latest=false --target "$GITHUB_SHA" \
+              --title "Reader Mobile ${VERSION}" \
+              --notes "$NOTES"
+          fi
+
+          # Atomically update the rolling mobile-main-latest pointer AFTER immutable assets exist.
+          git tag -f mobile-main-latest "$GITHUB_SHA"
+          git push -f origin mobile-main-latest
+          if gh release view mobile-main-latest >/dev/null 2>&1; then
+            gh release edit mobile-main-latest \
+              --title "Reader Mobile main (latest: ${VERSION})" \
+              --notes "$NOTES"
+            gh release upload mobile-main-latest \
+              "$RELEASE_DIR/manifest.json" \
+              "$RELEASE_DIR/manifest.json.sig" \
+              --clobber
+          else
+            gh release create mobile-main-latest --latest=false \
+              "$RELEASE_DIR/manifest.json" \
+              "$RELEASE_DIR/manifest.json.sig" \
+              --title "Reader Mobile main (latest: ${VERSION})" \
+              --notes "$NOTES"
+          fi
+
+          # Retain the 10 most recent immutable mobile-main-<N> releases for rollback.
+          old_tags=$(gh release list --limit 50 --json tagName --jq '.[].tagName' \
+            | grep -E '^mobile-main-[0-9]+$' \
+            | sort -t- -k3 -nr \
+            | tail -n +11 || true)
+          for old_tag in $old_tags; do
+            gh release delete "$old_tag" --yes --cleanup-tag || true
+          done
