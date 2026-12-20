@@ -30,7 +30,7 @@ Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `
 
 Tap **Listen** for the device’s speech engine. **Follow** highlights the current passage and moves the document with it. Turn Follow off to browse independently. Pause and resume start at sentence or chunk boundaries. The time display and 15-second skips use estimates. If the voice is unavailable, check the phone’s text-to-speech settings and install a voice.
 
-Tap **Pace** in a PDF or EPUB to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools.
+Tap **Pace** in a PDF, EPUB or Markdown file to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools. In Markdown, both players start at the heading you chose or near the top of the visible text. They skip front matter and Mermaid diagrams.
 
 Native speech and SVG controls require a fresh native build after upgrading dependencies. Restarting Metro alone cannot add these modules.
 

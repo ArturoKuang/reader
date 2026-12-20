@@ -1,3 +1,4 @@
+import { CONTINUOUS_PACER_SCRIPT } from "./playbackScript";
 import { HTML_ARTICLE_SCRIPT } from "./htmlArticle";
 import { MARKDOWN_STYLESHEET } from "../markdown/styles";
 
@@ -30,6 +31,7 @@ let docTitle = "Markdown";
 let listenersBound = false;
 let scrollRaf = 0;
 let lastEmittedKey = "";
+let sectionJump = null;
 let mermaidLoader = null;
 let mermaidRunning = null;
 let mermaidAgain = false;
@@ -38,6 +40,51 @@ let findMarks = [];
 let findIndex = -1;
 let lastFindQuery = "";
 
+${CONTINUOUS_PACER_SCRIPT}
+// Measure once when playback starts. A long note may have no headings.
+function markdownPlaybackStart() {
+  const section = currentMarkdownSection();
+  const box = section.element?.getBoundingClientRect();
+  if (box && box.top < 0) {
+    const caret = document.caretRangeFromPoint?.(box.left + 1, 8);
+    const node = caret?.startContainer;
+    if (node?.nodeType === 3 && section.element.contains(node) && !isExcludedNode(node)) {
+      return { markdownSection: section.index, offset: mdPointIndex(section.element, node, caret.startOffset) };
+    }
+  }
+  return { markdownSection: section.index, offset: 0 };
+}
+function buildPacerPlan() {
+  const sentences = [];
+  for (const section of sections) {
+    for (const sentence of splitPacerSentences(section.text)) {
+      sentence.section = section;
+      sentences.push(sentence);
+    }
+  }
+  const { markdownSection, offset } = markdownPlaybackStart();
+  const first = sentences.findIndex((s) => s.section.index > markdownSection ||
+    (s.section.index === markdownSection && s.end > offset));
+  return { sentences, first: first < 0 ? sentences.length - 1 : first };
+}
+function paintPacer(reveal = revealPassage) {
+  const item = pacer.sentences[pacer.sentenceIndex];
+  if (!pacer.active || !item) return;
+  paintPassage(item.section.element, item, item.words[pacer.wordIndex], pacer.spotlight,
+    document.getElementById("article-wrap"), reveal, isExcludedNode);
+}
+function followMarkdown(message, reveal = revealPassage) {
+  const section = sections.find((s) => s.index === message.markdownSection);
+  if (section) paintPassage(section.element, message, null, false,
+    document.getElementById("article-wrap"), reveal, isExcludedNode);
+}
+function refreshPlayback() {
+  if (!passage) return;
+  const item = passage.item;
+  clearPassage();
+  if (pacer.active) paintPacer(null);
+  else followMarkdown(item, null);
+}
 function isExcludedNode(node) {
   const element = node && (node.nodeType === 1 ? node : node.parentElement);
   return !!(element && element.closest('[data-md-exclude="true"], figure.md-mermaid, details.md-frontmatter'));
@@ -155,6 +202,7 @@ function paint(highlight, ignoreHint) {
   return painted > 0;
 }
 function repaintAll() {
+  refreshPlayback();
   for (const highlight of highlights.values()) paint(highlight, false);
 }
 function mdHintResolves(highlight) {
@@ -240,6 +288,9 @@ function selectionFrom(range) {
 }
 function currentMarkdownSection() {
   if (sections.length === 0) return { index: 0, anchorID: "md-preamble", title: docTitle };
+  // Near the end of a file scrollIntoView can leave the previous heading at the top.
+  if (sectionJump && sectionJump.y === window.scrollY) return sectionJump.section;
+  sectionJump = null;
   let active = sections[0];
   for (const section of sections) {
     const rect = section.element.getBoundingClientRect();
@@ -273,9 +324,11 @@ function onScroll() {
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
     emitMarkdownLocation(false);
+    if (passage?.spotlight) updateSpotlightVeils(document, true, passage.range.getClientRects());
   });
 }
 function gotoMarkdown(anchor, progression) {
+  sectionJump = null;
   let targetEl = null;
   if (anchor) {
     const section = sectionForHint(anchor);
@@ -284,6 +337,8 @@ function gotoMarkdown(anchor, progression) {
   }
   if (targetEl) {
     targetEl.scrollIntoView();
+    const section = sections.find((s) => s.element.contains(targetEl));
+    if (section) sectionJump = { section, y: window.scrollY };
   } else if (typeof progression === "number" && Number.isFinite(progression)) {
     const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     window.scrollTo(0, Math.round(Math.min(1, Math.max(0, progression)) * max));
@@ -567,10 +622,12 @@ ${HTML_ARTICLE_SCRIPT}
 
 function openArticle(content, title, startAnchor, startProgression) {
   const openStartedAt = perfNow();
+  stopPacer(false);
   clearMdFind();
   docTitle = title || "Markdown";
   document.title = docTitle;
   lastEmittedKey = "";
+  sectionJump = null;
   const article = document.getElementById("reader-md-article");
   if (typeof content === "string") article.innerHTML = content;
   else article.replaceChildren(content);
@@ -638,20 +695,20 @@ window.__hostMessage = async (raw) => {
       );
     }
     else if (message.type === "set-appearance") applyMdAppearance(message.appearance);
-    else if (message.type === "find") runMdFind(message.query);
+    else if (message.type === "find") {
+      runMdFind(message.query);
+      refreshPlayback();
+    }
     else if (message.type === "find-step") focusMdFind(findIndex + (message.direction === "prev" ? -1 : 1), lastFindQuery);
     else if (message.type === "find-clear") {
       clearMdFind();
+      refreshPlayback();
       emit({ type: "find-result", query: "", total: 0, active: 0 });
     }
-    else if (message.type === "tts-follow") {
-      const section = sections.find((s) => s.index === message.markdownSection);
-      if (section) {
-        const range = mdRangeFromIndexes(section.element, message.start, message.end);
-        if (range) paintPassage(section.element, message, null, false, document.getElementById("article-wrap"), revealPassage, range);
-      }
-    }
+    else if (message.type === "tts-position") emit({ type: "tts-position", ...markdownPlaybackStart() });
+    else if (message.type === "tts-follow") followMarkdown(message);
     else if (message.type === "tts-stop") clearPassage();
+    else handlePacerMessage(message);
   } catch (error) {
     emit({ type: "error", message: String((error && error.message) || error) });
   }

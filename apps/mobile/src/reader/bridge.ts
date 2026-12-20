@@ -43,6 +43,7 @@ export type HostToViewer =
   | { type: "find"; query: string }
   | { type: "find-step"; direction: "next" | "prev" }
   | { type: "find-clear" }
+  | { type: "tts-position" }
   | { type: "tts-follow"; page?: number; spineIndex?: number; markdownSection?: number; start: number; end: number }
   | { type: "tts-stop" }
   | { type: "pacer-start"; wpm: number; spotlight: boolean; rampEnabled: boolean; rampTargetWpm: number }
@@ -139,6 +140,7 @@ export type ViewerToHost =
   | { type: "toc"; items: TocItem[] }
   | { type: "find-result"; query: string; total: number; active: number }
   | { type: "tap-center" }
+  | { type: "tts-position"; markdownSection: number; offset: number }
   | ViewerPacerStateMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -367,6 +369,10 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
       return { type: "find-result", query: value.query, total: value.total, active: value.active };
     case "tap-center":
       return { type: "tap-center" };
+    case "tts-position":
+      if (typeof value.markdownSection !== "number" || !Number.isSafeInteger(value.markdownSection) || value.markdownSection < 0 ||
+          typeof value.offset !== "number" || !Number.isSafeInteger(value.offset) || value.offset < 0) return null;
+      return { type: "tts-position", markdownSection: value.markdownSection, offset: value.offset };
     case "pacer-state":
       if (
         typeof value.active !== "boolean" ||

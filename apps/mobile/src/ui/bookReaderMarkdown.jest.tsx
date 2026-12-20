@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import * as Speech from "expo-speech";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
@@ -45,6 +46,12 @@ jest.mock("react-native-webview", () => {
   });
   return { __esModule: true, default: MockWebView };
 });
+
+jest.mock("expo-speech", () => ({
+  speak: jest.fn(),
+  stop: jest.fn(async () => {}),
+  getAvailableVoicesAsync: jest.fn(async () => [{ name: "Test voice" }]),
+}));
 
 jest.mock("expo-crypto", () => ({
   getRandomBytes: (count: number) => new Uint8Array(count).fill(9),
@@ -183,6 +190,41 @@ describe("BookReader Markdown support", () => {
     expect([...mockStorage.values()].some((value) => value.includes('"progression":0.5'))).toBe(true);
     expect(updatedPositions).toEqual([]);
     expect(stagedHighlights).toEqual([]);
+  });
+
+  it("starts Listen and Follow at the visible Markdown section and switches to Pace", async () => {
+    await render(wrap(
+      <BookReader book={markdownBook} loadBase64={async () => SAMPLE_MD_BASE64}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await sendViewer({ type: "ready", format: "markdown" });
+    await sendViewer({ type: "corpus", slices: [
+      { markdownSection: 0, anchorID: "intro", section: "Intro", text: "Skipped." },
+      { markdownSection: 1, anchorID: "overview", section: "Overview", text: "\nOverview\nRead this." },
+    ] });
+    await sendViewer({ type: "location", format: "markdown", anchor: "mdloc(s=1,a=overview)", section: "Overview" });
+    await fireEvent.press(screen.getByTestId("reader-tool-tts"));
+    expect(parsedMessages().at(-1)).toEqual({ type: "tts-position" });
+    await sendViewer({ type: "tts-position", markdownSection: 1, offset: 0 });
+    const speak = jest.mocked(Speech.speak);
+    expect(speak.mock.calls[0]?.[0]).toBe("Overview");
+    await act(async () => speak.mock.calls[0]![1]!.onStart?.());
+    expect(parsedMessages().at(-1)).toEqual({ type: "tts-follow", markdownSection: 1, start: 1, end: 9 });
+    await act(async () => speak.mock.calls[0]![1]!.onDone?.());
+    expect(speak.mock.calls[1]?.[0]).toBe("Read this.");
+    await act(async () => speak.mock.calls[1]![1]!.onStart?.());
+    expect(parsedMessages().at(-1)).toEqual({ type: "tts-follow", markdownSection: 1, start: 10, end: 20 });
+    await fireEvent.press(screen.getByTestId("tts-close"));
+    expect(parsedMessages().at(-1)).toEqual({ type: "tts-stop" });
+    await fireEvent.press(screen.getByTestId("reader-tool-tts"));
+    await sendViewer({ type: "tts-position", markdownSection: 1, offset: 14 });
+    expect(speak.mock.calls[2]?.[0]).toBe("Read this.");
+    await fireEvent.press(screen.getByTestId("tts-close"));
+    await fireEvent.press(screen.getByTestId("reader-pacer-toggle"));
+    expect(parsedMessages().at(-1)).toMatchObject({ type: "pacer-start" });
+    await fireEvent.press(screen.getByTestId("pacer-close"));
+    expect(parsedMessages().at(-1)).toEqual({ type: "pacer-stop" });
   });
 
   it("loads markdown.html, renders UTF-8 Markdown on ready, and handles selection + location sync", async () => {

@@ -34,7 +34,9 @@ export function buildTtsPlan(slices: readonly TtsSliceInput[]): TtsChunk[] {
     const cleaned = slice.text.trim();
     let cursor = 0;
     if (!cleaned) continue;
-    const rawSentences = cleaned.split(/(?<=[.!?…])\s+(?=[A-Z0-9"“'(])|(?:\n{2,})/);
+    // The article renderer separates headings, paragraphs and list items with a single newline.
+    const blocks = slice.markdownSection === undefined ? [cleaned] : cleaned.split("\n");
+    const rawSentences = blocks.flatMap((block) => block.split(/(?<=[.!?…])\s+(?=[A-Z0-9"“'(])|(?:\n{2,})/));
     for (const sentence of rawSentences) {
       const trimmed = sentence.trim();
       if (!trimmed) continue;

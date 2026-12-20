@@ -1,6 +1,5 @@
 /** Runs inside the viewer. Keep one text index and one overlay per active passage.
- * PDF text layers and Foliate section text stay stable for the life of the root.
- * Markdown Find edits text nodes, so it supplies its own fresh range instead.
+ * Markdown Find invalidates the index whenever it edits text nodes.
  */
 export const PLAYBACK_SCRIPT = `
 function pdfPlaybackText(root) {
@@ -12,7 +11,7 @@ function pdfPlaybackText(root) {
 }
 let indexedRoot;
 let spans = [];
-function playbackRange(root, start, end) {
+function playbackRange(root, start, end, exclude) {
   const doc = root.ownerDocument;
   if (root !== indexedRoot) {
     indexedRoot = root;
@@ -23,7 +22,7 @@ function playbackRange(root, start, end) {
     let node;
     while ((node = walker.nextNode())) {
       if (node.nodeName === "BR") offset++;
-      if (node.nodeType !== 3 || !node.length) continue;
+      if (node.nodeType !== 3 || !node.length || exclude?.(node)) continue;
       spans.push({ node, offset });
       offset += node.length;
     }
@@ -62,18 +61,21 @@ function revealPassage(rect) {
     window.scrollBy({ top: rect.top - window.innerHeight * 0.3, behavior: "instant" });
   }
 }
-function paintPassage(root, item, word, spotlight, container, reveal, customRange) {
+function paintPassage(root, item, word, spotlight, container, reveal, exclude) {
   const doc = root.ownerDocument;
   const fresh = !passage || passage.item !== item || passage.root !== root;
-  const sentence = fresh ? customRange || playbackRange(root, item.start, item.end) : passage.range;
+  const sentence = fresh ? playbackRange(root, item.start, item.end, exclude) : passage.range;
   if (!sentence) return;
-  const current = word && playbackRange(root, word.start, word.end);
+  const current = word && playbackRange(root, word.start, word.end, exclude);
   // Read geometry before writing any styles. Keep the sentence in place between ticks.
   const refreshSpotlight = fresh || passage.spotlight !== spotlight;
   const rects = refreshSpotlight ? Array.from(sentence.getClientRects()) : [];
   const words = current ? Array.from(current.getClientRects()) : [];
   const origin = container ? container.getBoundingClientRect() : { top: 0, left: 0 };
-  const anchor = words[0] || rects[0];
+  // In a scrolling document, keep the last line of the utterance above the dock too.
+  const anchor = !word && container && rects.length > 1
+    ? { top: rects[0].top, bottom: rects[rects.length - 1].bottom }
+    : words[0] || rects[0];
   const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
   const scale = container && container.offsetWidth ? origin.width / container.offsetWidth : 1;
   if (fresh) {
@@ -175,5 +177,172 @@ function observePdfPages() {
     if (first) await raster(record);
     observer.observe(element);
   };
+}
+`;
+
+/** PDF pages and Markdown sections are available together in one continuous document.
+ * Each viewer supplies buildPacerPlan() and paintPacer(). EPUB loads one chapter at a time.
+ */
+export const CONTINUOUS_PACER_SCRIPT = `
+const pacer = {
+  finished: false,
+  active: false,
+  playing: false,
+  wpm: 320,
+  spotlight: true,
+  rampEnabled: false,
+  rampTargetWpm: 450,
+  elapsedSec: 0,
+  lastTickMs: 0,
+  timer: 0,
+  sentences: [],
+  sentenceIndex: 0,
+  wordIndex: 0,
+};
+function emitPacerState() {
+  const eff = pacerEffectiveWpm(pacer.wpm, pacer.elapsedSec, pacer.rampEnabled, pacer.rampTargetWpm);
+  emit({
+    type: "pacer-state",
+    active: pacer.active,
+    playing: pacer.playing,
+    wpm: pacer.wpm,
+    effectiveWpm: eff,
+    spotlight: pacer.spotlight,
+    rampEnabled: pacer.rampEnabled,
+    sentenceIndex: pacer.sentenceIndex,
+    sentenceCount: pacer.sentences.length,
+  });
+}
+function schedulePacerTick() {
+  if (pacer.timer) {
+    clearTimeout(pacer.timer);
+    pacer.timer = 0;
+  }
+  if (!pacer.active || !pacer.playing) return;
+  const item = pacer.sentences[pacer.sentenceIndex];
+  if (!item) {
+    pacer.playing = false;
+    emitPacerState();
+    return;
+  }
+  const word = item.words[pacer.wordIndex];
+  const now = perfNow();
+  if (pacer.lastTickMs > 0) {
+    pacer.elapsedSec += Math.max(0, (now - pacer.lastTickMs) / 1000);
+  }
+  pacer.lastTickMs = now;
+  const effWpm = pacerEffectiveWpm(pacer.wpm, pacer.elapsedSec, pacer.rampEnabled, pacer.rampTargetWpm);
+  const delay = word
+    ? pacerWordDwellMs(word.word, word.trailing, pacer.wordIndex === item.words.length - 1, effWpm)
+    : 220;
+  pacer.timer = setTimeout(() => {
+    pacer.timer = 0;
+    if (!pacer.active || !pacer.playing) return;
+    if (pacer.wordIndex + 1 < item.words.length) {
+      pacer.wordIndex += 1;
+      paintPacer();
+    } else if (pacer.sentenceIndex + 1 < pacer.sentences.length) {
+      pacer.sentenceIndex += 1;
+      pacer.wordIndex = 0;
+      paintPacer();
+      emitPacerState();
+    } else {
+      pacer.finished = true;
+      pacer.playing = false;
+      emitPacerState();
+      return;
+    }
+    schedulePacerTick();
+  }, delay);
+}
+function startPacer(config) {
+  stopPacer(false);
+  pacer.wpm = clampPacerWpm(config.wpm);
+  pacer.spotlight = Boolean(config.spotlight);
+  pacer.rampEnabled = Boolean(config.rampEnabled);
+  pacer.rampTargetWpm = clampPacerWpm(config.rampTargetWpm);
+  pacer.elapsedSec = 0;
+  pacer.lastTickMs = perfNow();
+  const plan = buildPacerPlan();
+  pacer.sentences = plan.sentences;
+  if (!pacer.sentences.length) {
+    emitPacerState();
+    return;
+  }
+  pacer.sentenceIndex = Math.max(0, plan.first);
+  pacer.wordIndex = 0;
+  pacer.active = true;
+  pacer.playing = true;
+  paintPacer();
+  emitPacerState();
+  schedulePacerTick();
+}
+function pausePacer() {
+  if (!pacer.active) return;
+  if (pacer.timer) { clearTimeout(pacer.timer); pacer.timer = 0; }
+  pacer.playing = false;
+  pacer.lastTickMs = 0;
+  emitPacerState();
+}
+function resumePacer() {
+  if (!pacer.active) return;
+  if (pacer.finished) {
+    pacer.finished = false;
+    pacer.sentenceIndex = 0;
+    pacer.wordIndex = 0;
+    pacer.elapsedSec = 0;
+  }
+  pacer.playing = true;
+  pacer.lastTickMs = perfNow();
+  paintPacer();
+  emitPacerState();
+  schedulePacerTick();
+}
+function stopPacer(shouldEmit) {
+  if (pacer.timer) { clearTimeout(pacer.timer); pacer.timer = 0; }
+  pacer.finished = false;
+  pacer.active = false;
+  pacer.playing = false;
+  pacer.sentences = [];
+  pacer.sentenceIndex = 0;
+  pacer.wordIndex = 0;
+  pacer.elapsedSec = 0;
+  pacer.lastTickMs = 0;
+  clearPassage();
+  if (shouldEmit !== false) emitPacerState();
+}
+function stepPacer(delta) {
+  if (!pacer.active || !pacer.sentences.length) return;
+  if (pacer.timer) { clearTimeout(pacer.timer); pacer.timer = 0; }
+  pacer.finished = false;
+  pacer.sentenceIndex = Math.min(pacer.sentences.length - 1, Math.max(0, pacer.sentenceIndex + delta));
+  pacer.wordIndex = 0;
+  paintPacer();
+  emitPacerState();
+  if (pacer.playing) schedulePacerTick();
+}
+function configurePacer(config) {
+  const prevWpm = pacer.wpm;
+  pacer.wpm = clampPacerWpm(config.wpm);
+  pacer.spotlight = Boolean(config.spotlight);
+  pacer.rampEnabled = Boolean(config.rampEnabled);
+  pacer.rampTargetWpm = clampPacerWpm(config.rampTargetWpm);
+  if (pacer.wpm !== prevWpm || !pacer.rampEnabled) {
+    pacer.elapsedSec = 0;
+    pacer.lastTickMs = pacer.playing ? perfNow() : 0;
+  }
+  if (pacer.active) {
+    paintPacer();
+    emitPacerState();
+    if (pacer.playing) schedulePacerTick();
+  }
+}
+function handlePacerMessage(message) {
+  if (message.type === "pacer-start") startPacer(message);
+  else if (message.type === "pacer-pause") pausePacer();
+  else if (message.type === "pacer-resume") resumePacer();
+  else if (message.type === "pacer-stop") stopPacer(true);
+  else if (message.type === "pacer-step") stepPacer(message.delta);
+  else if (message.type === "pacer-config") configurePacer(message);
 }
 `;
