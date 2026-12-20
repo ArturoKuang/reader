@@ -172,6 +172,8 @@ final class ReaderSession: ObservableObject {
     var isPDF: Bool { bookKind == .pdf }
     var isEPUB: Bool { bookKind == .epub }
     var isMarkdown: Bool { bookKind == .markdown }
+    var isArticle: Bool { bookKind.isArticle }
+    var supportsSync: Bool { bookKind != .html }
     var isWebDocument: Bool { !isPDF }
     /// False outside a vault, and while saving to the vault is paused. Edits then go to the sidecar.
     var writesToVault: Bool { usesVault && vaultEnabled }
@@ -262,6 +264,7 @@ final class ReaderSession: ObservableObject {
         case .pdf: loadPDF()
         case .epub: loadEPUB()
         case .markdown: loadMarkdown()
+        case .html: loadedDocument = .html
         }
         prepareBookText()
     }
@@ -353,10 +356,8 @@ final class ReaderSession: ObservableObject {
 
     /// The stored location of the current section in a web document.
     func currentLocation() -> String? {
-        if let markdown {
-            let index = min(max(page - 1, 0), max(markdown.sections.count - 1, 0))
-            guard markdown.sections.indices.contains(index) else { return nil }
-            return MarkdownAnchor.make(sectionIndex: index, anchorID: markdown.sections[index].anchorID).rawValue
+        if isArticle {
+            return articleAnchor(at: min(max(page - 1, 0), pageCount - 1))?.rawValue
         }
         guard let epub else { return nil }
         let index = min(max(page - 1, 0), max(epub.spine.count - 1, 0))
@@ -437,8 +438,9 @@ final class ReaderSession: ObservableObject {
     func prepareBookText() {
         let env = AppEnvironment.current
         let documentPath = bookURL.path
-        // Markdown parses quickly and changes on disk, so its text is never cached.
-        if isMarkdown {
+        // Articles supply their own text. HTML is indexed once WebKit has parsed it.
+        if isArticle {
+            guard bookText != nil else { return }
             ReaderSignals.emit(
                 ReaderSignals.bookTextReady,
                 object: self,

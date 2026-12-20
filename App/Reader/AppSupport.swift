@@ -381,6 +381,7 @@ enum LoadedDocument {
     case pdf(PDFDocument)
     case epub(book: EPUBBook, root: URL)
     case markdown(MarkdownDocumentModel)
+    case html
     case failed(kind: BookKind, message: String)
 }
 

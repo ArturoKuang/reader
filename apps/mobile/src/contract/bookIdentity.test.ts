@@ -40,3 +40,14 @@ test("format comes from the bytes; other files are not books", () => {
   assert.equal(sniffBookFormat(new Uint8Array([0xff, 0xfe]), "invalid-utf8.md"), null);
   assert.equal(docIdForBook("markdown", new TextEncoder().encode("# Notes")), undefined);
 });
+
+test("HTML requires a recognized filename and valid UTF-8, with binary book signatures taking priority", () => {
+  const bytes = new TextEncoder().encode("<h1>Mon café</h1>");
+  assert.equal(sniffBookFormat(bytes, "Book.HTM"), "html");
+  assert.equal(sniffBookFormat(bytes, "article.html"), "html");
+  assert.equal(sniffBookFormat(bytes, "article.txt"), null);
+  assert.equal(sniffBookFormat(new Uint8Array([0]), "article.html"), null);
+  assert.equal(sniffBookFormat(new Uint8Array([0xff]), "article.htm"), null);
+  assert.equal(sniffBookFormat(new TextEncoder().encode("%PDF-1.4"), "article.htm"), "pdf");
+  assert.equal(docIdForBook("html", bytes), undefined);
+});

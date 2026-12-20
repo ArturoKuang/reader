@@ -77,7 +77,7 @@ enum WebDocumentScript {
           const apply = () => {
             const el = document.querySelector('section[data-index="' + index + '"], section[data-tts-section="' + index + '"]');
             if (el) {
-              const top = (index === 0 && frac <= 0.0005 && document.getElementById("reader-md-article"))
+              const top = (index === 0 && frac <= 0.0005 && document.querySelector("#reader-md-article, #reader-html-article"))
                 ? 0
                 : Math.max(0, el.offsetTop + (el.offsetHeight || 0) * frac);
               window.scrollTo({ top, left: 0, behavior: "auto" });
@@ -105,7 +105,7 @@ enum WebDocumentScript {
         window.readerStyle = function(theme, variables, columns, highlightCSS) {
           if (theme) { document.body.dataset.theme = theme; if (window.readerTTSSetTheme) window.readerTTSSetTheme(theme); }
           Object.entries(variables || {}).forEach(([key, value]) => document.body.style.setProperty(key, value));
-          const article = document.getElementById("reader-md-article");
+          const article = document.querySelector("#reader-md-article, #reader-html-article");
           if (article) {
             article.style.columnCount = columns ? "2" : "auto";
             document.body.style.maxWidth = columns ? "1400px" : "720px";

@@ -56,11 +56,12 @@ export function AppShell() {
   }, [sync]);
 
   const loadBase64 = useCallback(async (book: LibraryBook): Promise<string> => {
-    if (book.source !== "synced") {
+    if (book.source === "sample" || book.source === "both") {
       return readAssetBase64(book.format === "pdf" ? pdfModule : epubModule);
     }
     const cached = await readCachedBookBase64(book.sha256, book.format);
     if (cached) return cached;
+    if (book.source === "local") throw new Error("Add this HTML file again to read it.");
     const controller = syncRef.current;
     if (!controller) throw new Error("Pair this phone to download books from your Mac mini.");
     const downloaded = await controller.downloadBook(book.id);
@@ -114,7 +115,9 @@ export function AppShell() {
         ? ({ format: "pdf", page: mark.page } as const)
         : target.format === "epub" && mark.cfi
           ? ({ format: "epub", cfi: mark.cfi } as const)
-          : undefined;
+          : mark.anchor
+            ? ({ format: "markdown", anchor: mark.anchor, progression: mark.scrollFraction } as const)
+            : undefined;
     void openBook(target, locator ? { locator } : undefined);
   }
 

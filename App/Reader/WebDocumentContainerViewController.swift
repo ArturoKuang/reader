@@ -4,8 +4,7 @@ import ReaderCore
 import SwiftUI
 import WebKit
 
-/// EPUB and Markdown share this WKWebView. The core package parses both on any platform;
-/// WebKit only displays them. Reflow zoom changes the font size. Two-page mode uses CSS
+/// EPUB, Markdown and HTML share this WKWebView. Reflow zoom changes the font size. Two-page mode uses CSS
 /// columns, which is an approximation.
 final class WebDocumentContainerViewController: NSViewController {
     let session: ReaderSession
@@ -82,9 +81,7 @@ final class WebDocumentContainerViewController: NSViewController {
         healthMonitor.hasLoadedDocument = { [weak self] in self?.hasLoadedDocument ?? false }
         healthMonitor.expectsContent = { [weak self] in
             guard let self else { return false }
-            return self.session.isMarkdown
-                ? !(self.session.markdown?.sections.isEmpty ?? true)
-                : !(self.session.epub?.spine.isEmpty ?? true)
+            return self.session.isArticle || !(self.session.epub?.spine.isEmpty ?? true)
         }
         healthMonitor.currentWebView = { [weak self] in self?.webView }
         healthMonitor.onRebuildWebView = { [weak self] in self?.installWebView() }
@@ -247,7 +244,9 @@ final class WebDocumentContainerViewController: NSViewController {
         detachWebView()
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.add(WeakScriptMessageHandler(self), name: "reader")
-        let roots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? []) + (session.epubRoot.map { [$0.path] } ?? [])
+        let isHTML = session.bookKind == .html
+        if isHTML { configuration.defaultWebpagePreferences.allowsContentJavaScript = false }
+        let roots = [documentDirectory] + (isHTML ? [] : session.vaultRoot.map { [$0] } ?? []) + (session.epubRoot.map { [$0.path] } ?? [])
         configuration.setURLSchemeHandler(LocalAssetSchemeHandler { roots }, forURLScheme: LocalAssetSchemeHandler.scheme)
         configuration.setURLSchemeHandler(BundledAssetSchemeHandler(), forURLScheme: BundledAssetSchemeHandler.scheme)
         let initialFrame = view.bounds.width > 0 && view.bounds.height > 0 ? view.bounds : NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -284,7 +283,7 @@ final class WebDocumentContainerViewController: NSViewController {
         let check = forward ? "window.scrollY + window.innerHeight >= document.body.scrollHeight - 8" : "window.scrollY <= 8"
         webView?.evaluateJavaScript("window.scrollBy(0, window.innerHeight * 0.9 * \(direction)); \(check)") { [weak self] result, _ in
             guard let self else { return }
-            if (result as? Bool) == true, !self.session.isMarkdown {
+            if (result as? Bool) == true, self.session.isEPUB {
                 if forward { self.nextPage() } else if self.session.page > 1 { self.previousPage() }
             }
         }
@@ -294,7 +293,7 @@ final class WebDocumentContainerViewController: NSViewController {
     enum PageLayout { case wholeDocument, single, twoPages }
 
     var pageLayout: PageLayout {
-        if session.isMarkdown || session.continuous { return .wholeDocument }
+        if session.isArticle || session.continuous { return .wholeDocument }
         return session.twoPages ? .twoPages : .single
     }
 
@@ -351,7 +350,7 @@ final class WebDocumentContainerViewController: NSViewController {
 
     private func liveStyleScript() -> String {
         let style = appearance
-        if session.isMarkdown {
+        if session.isArticle {
             let variables = (try? JSONEncoder().encode(style.markdownVariables(fontScale: fontScale)))
                 .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return "window.readerStyle && window.readerStyle(\(WebHTMLBuilder.javaScriptString(style.theme)), \(variables), \(session.twoPages), \(WebHTMLBuilder.javaScriptString(style.highlightCSS)));"

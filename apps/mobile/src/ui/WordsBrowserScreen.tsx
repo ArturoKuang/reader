@@ -16,7 +16,7 @@ import {
   type WordSortOption,
 } from "../shared/words";
 import { resolveBookAnnotations } from "../sync/bookAnnotations";
-import type { JumpTo } from "./navigation";
+import { passageLocator, type JumpTo } from "../shared/navigation";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeProvider";
 import { tokens } from "./tokens";
@@ -365,12 +365,7 @@ export function WordsBrowserScreen({
                         <Pressable
                           accessibilityRole="button"
                           onPress={() => {
-                            const locator =
-                              entry.book.format === "pdf" && firstLookup.page
-                                ? ({ format: "pdf", page: firstLookup.page } as const)
-                                : entry.book.format === "epub" && firstLookup.cfi
-                                  ? ({ format: "epub", cfi: firstLookup.cfi } as const)
-                                  : undefined;
+                            const locator = passageLocator(entry.book.format, firstLookup.page, firstLookup.cfi);
                             onJumpToBook(entry.book, locator ? { locator } : undefined);
                           }}
                           style={styles.actionBtn}

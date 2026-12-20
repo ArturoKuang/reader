@@ -196,7 +196,9 @@ export function BookReader({
   onJumpGlobalMark?: (mark: MarkRecord) => void;
   jumpTo?: JumpTo;
 }) {
-  const sync = useSync();
+  const controller = useSync();
+  const sync = book.format === "html" ? null : controller;
+  const isArticle = book.format === "markdown" || book.format === "html";
   const { palette } = useTheme();
   const syncRef = useRef(sync);
   const insets = useSafeAreaInsets();
@@ -387,7 +389,7 @@ export function BookReader({
     if (book.format === "epub" && loc.cfi) {
       return { format: "epub", cfi: loc.cfi, progression: loc.progression };
     }
-    if (book.format === "markdown" && loc.anchor) {
+    if (isArticle && loc.anchor) {
       return { format: "markdown", anchor: loc.anchor, progression: loc.progression };
     }
     return null;
@@ -625,7 +627,7 @@ export function BookReader({
       ? shelfRef.current.highlights.find((item) => item.id === target.highlightId)
       : undefined;
     if (highlight?.page) send({ type: "goto", page: highlight.page });
-    else if (highlight?.cfi && book.format === "markdown") send({ type: "goto", anchor: highlight.cfi });
+    else if (highlight?.cfi && isArticle) send({ type: "goto", anchor: highlight.cfi });
     else if (highlight?.cfi) send({ type: "goto", cfi: highlight.cfi });
     else if (target.locator) gotoLocator(target.locator);
     if (highlight) openSheet(highlight.id);
@@ -640,7 +642,7 @@ export function BookReader({
       applyJump(target);
       return;
     }
-    if (book.format === "markdown") {
+    if (isArticle) {
       resumeSettledRef.current = true;
       return;
     }
@@ -1055,17 +1057,26 @@ export function BookReader({
       } else {
         try {
           const source = decodeUtf8Base64(base64);
-          const model = parseMarkdown(source, book.filename);
-          const html = renderMarkdownArticle(model);
-          setToc(
-            model.headings.map((heading) => ({
-              id: heading.id,
-              label: heading.title,
-              level: heading.level,
-              anchorId: heading.id,
-            })),
-          );
-          send({ type: "open-markdown", html, title: model.title || book.title });
+          if (book.format === "html") {
+            const saved = jumpRef.current ? null : progressRef.current;
+            send({
+              type: "open-html", source, title: book.title,
+              anchor: saved?.progression === undefined ? saved?.anchor : undefined,
+              progression: saved?.progression,
+            });
+          } else {
+            const model = parseMarkdown(source, book.filename);
+            const html = renderMarkdownArticle(model);
+            setToc(
+              model.headings.map((heading) => ({
+                id: heading.id,
+                label: heading.title,
+                level: heading.level,
+                anchorId: heading.id,
+              })),
+            );
+            send({ type: "open-markdown", html, title: model.title || book.title });
+          }
         } catch (cause) {
           setError(cause instanceof Error ? cause.message : String(cause));
         }
@@ -1867,7 +1878,7 @@ export function BookReader({
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Style</Text>
             </Pressable>
 
-            {book.format !== "markdown" ? (
+            {!isArticle ? (
               <Pressable testID="reader-pacer-toggle" accessibilityRole="button" accessibilityLabel="Open Silent Pacer"
                 disabled={!slices.length} onPress={togglePacer} style={[styles.toolBtn, !slices.length && styles.dimmed]}>
                 <Icon name="pace" />

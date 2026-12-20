@@ -168,12 +168,16 @@ public enum BookKind: String, Equatable, Sendable {
     case pdf
     case epub
     case markdown
+    case html
+
+    public var isArticle: Bool { self == .markdown || self == .html }
 
     public static func from(path: String) -> BookKind? {
         let lower = path.lowercased()
         if lower.hasSuffix(".pdf") { return .pdf }
         if lower.hasSuffix(".epub") { return .epub }
         if [".md", ".markdown", ".mdown"].contains(where: lower.hasSuffix) { return .markdown }
+        if lower.hasSuffix(".html") || lower.hasSuffix(".htm") { return .html }
         return nil
     }
 }

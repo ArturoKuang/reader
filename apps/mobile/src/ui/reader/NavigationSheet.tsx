@@ -1,3 +1,4 @@
+import type { BookFileFormat } from "../../contract/bookIdentity";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,7 +33,7 @@ export function NavigationSheet({
   onClose,
 }: {
   initialTab?: NavigationTab;
-  format: "pdf" | "epub" | "markdown";
+  format: BookFileFormat;
   page?: number;
   pageCount?: number;
   toc: readonly TocItem[];

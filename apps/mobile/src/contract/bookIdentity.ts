@@ -2,7 +2,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { readEpubIdentifier, scanPdfId } from "./book";
 import { xmlFirstAttribute } from "./epubXml";
 
-export type BookFileFormat = "pdf" | "epub" | "markdown";
+export type BookFileFormat = "pdf" | "epub" | "markdown" | "html";
 
 /** Strict UTF-8 check, so invalid bytes fail like Swift `String(data:encoding: .utf8)`. */
 function isValidUtf8(bytes: Uint8Array): boolean {
@@ -81,11 +81,15 @@ export function isMarkdownFilename(name: string | undefined): boolean {
   return lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".mdown");
 }
 
+export function isHtmlFilename(name: string): boolean {
+  return /\.html?$/i.test(name.trim());
+}
+
 function hasNulByte(bytes: Uint8Array): boolean {
   return bytes.includes(0);
 }
 
-/** PDF, EPUB, and Markdown by magic bytes and filename. Anything else is not a book. */
+/** Recognize binary signatures first, then UTF-8 articles by filename. Anything else is not a book. */
 export function sniffBookFormat(bytes: Uint8Array, name?: string): BookFileFormat | null {
   const head = String.fromCharCode(...bytes.subarray(0, 64));
   if (head.includes("%PDF-")) return "pdf";
@@ -93,6 +97,7 @@ export function sniffBookFormat(bytes: Uint8Array, name?: string): BookFileForma
   const lower = (name ?? "").trim().toLowerCase();
   if (lower.endsWith(".pdf") && head.includes("%PDF")) return "pdf";
   if (lower.endsWith(".epub") && head.startsWith("PK")) return "epub";
+  if (isHtmlFilename(lower) && bytes.length && !hasNulByte(bytes) && isValidUtf8(bytes)) return "html";
   if (isMarkdownFilename(lower) && !hasNulByte(bytes) && isValidUtf8(bytes)) return "markdown";
   return null;
 }

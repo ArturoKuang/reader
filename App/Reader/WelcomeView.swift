@@ -17,12 +17,12 @@ struct WelcomeView: View {
                 WelcomeUpdateBanner(updater: updater, release: release)
             }
             Text("Reader").font(.largeTitle.weight(.semibold))
-            Text("Open a PDF, EPUB, or Markdown file. Drop one here, or press Return on a recent one.")
+            Text("Open a PDF, EPUB, Markdown, or HTML file. Drop one here, or press Return on a recent one.")
                 .foregroundStyle(.secondary)
             Button("Open…") { NSDocumentController.shared.openDocument(nil) }
-                .help(AppShortcuts.tooltip("Open a PDF, EPUB, or Markdown book", for: .openDocument))
+                .help(AppShortcuts.tooltip("Open a PDF, EPUB, Markdown, or HTML book", for: .openDocument))
             if recentURLs.isEmpty {
-                ContentUnavailableView("No recent books", systemImage: "books.vertical", description: Text("Open a PDF, EPUB, or Markdown file to start reading."))
+                ContentUnavailableView("No recent books", systemImage: "books.vertical", description: Text("Open a PDF, EPUB, Markdown, or HTML file to start reading."))
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 16)], spacing: 16) {
                     ForEach(recentURLs, id: \.path) { url in
@@ -196,7 +196,7 @@ private struct WelcomeTile: View {
             if let cover {
                 Image(nsImage: cover).resizable().scaledToFit()
             } else {
-                Image(systemName: BookKind.from(path: url.path) == .markdown ? "doc.richtext" : "book.closed")
+                Image(systemName: BookKind.from(path: url.path)?.isArticle == true ? "doc.richtext" : "book.closed")
                     .font(.largeTitle)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 88)

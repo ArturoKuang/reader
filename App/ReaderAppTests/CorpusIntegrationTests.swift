@@ -887,14 +887,11 @@ class CorpusIntegrationTestBase: XCTestCase {
             sectionTitle = session.epub?.spine.indices.contains(sectionIndex) == true
                 ? session.epub?.spine[sectionIndex].title
                 : session.sectionTitle
-        case .markdown:
+        case .markdown, .html:
             pdfPage = nil
-            let anchorID = session.markdown?.sections.indices.contains(sectionIndex) == true
-                ? (session.markdown?.sections[sectionIndex].anchorID ?? "")
-                : ""
-            cfi = MarkdownAnchor.make(sectionIndex: sectionIndex, anchorID: anchorID).rawValue
-            sectionTitle = session.markdown?.sections.indices.contains(sectionIndex) == true
-                ? session.markdown?.sections[sectionIndex].title
+            cfi = session.articleAnchor(at: sectionIndex)?.rawValue
+            sectionTitle = session.bookText?.pages.indices.contains(sectionIndex) == true
+                ? session.bookText?.pages[sectionIndex].section
                 : session.sectionTitle
         }
         return SelectionContext(

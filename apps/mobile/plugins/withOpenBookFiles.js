@@ -65,7 +65,9 @@ const HELPER = `
       val lowerSafe = safe.lowercase()
       val hasMarkdownExt =
         lowerSafe.endsWith(".md") || lowerSafe.endsWith(".markdown") || lowerSafe.endsWith(".mdown")
-      if (!hasMarkdownExt && mime in setOf("text/markdown", "text/x-markdown", "text/md", "application/markdown")) {
+      if (!lowerSafe.endsWith(".html") && !lowerSafe.endsWith(".htm") && mime == "text/html") {
+        safe = "$safe.html"
+      } else if (!hasMarkdownExt && mime in setOf("text/markdown", "text/x-markdown", "text/md", "application/markdown")) {
         safe = "$safe.md"
       }
       val inbox = java.io.File(cacheDir, "Inbox").apply { mkdirs() }

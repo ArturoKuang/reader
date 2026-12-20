@@ -1,7 +1,7 @@
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { locationLabel } from "../notebook/items";
-import type { JumpTo } from "../shared/navigation";
+import { passageLocator, type JumpTo } from "../shared/navigation";
 import type { SearchRecord } from "./match";
 
 /** A searchable record plus what the results list needs to show and open it. */
@@ -26,12 +26,7 @@ function jumpFor(
   cfi: string | undefined,
   highlightId?: string,
 ): JumpTo | undefined {
-  const locator =
-    book.format === "pdf" && typeof page === "number" && page > 0
-      ? ({ format: "pdf", page } as const)
-      : book.format === "markdown" && typeof cfi === "string" && cfi.startsWith("mdloc(")
-        ? ({ format: "markdown", anchor: cfi } as const)
-        : undefined;
+  const locator = passageLocator(book.format, page, cfi);
   if (highlightId) return locator ? { highlightId, locator } : { highlightId };
   return locator ? { locator } : undefined;
 }

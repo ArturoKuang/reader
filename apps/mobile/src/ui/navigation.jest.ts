@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
+import { passageLocator } from "../shared/navigation";
 import { backFrom, libraryRoute, notebookRoute, readerRoute } from "./navigation";
 import type { LibraryBook } from "../library/catalog";
 
@@ -21,6 +22,12 @@ const book: LibraryBook = {
 };
 
 describe("v1 navigation", () => {
+  it("jumps to an HTML passage from saved words, notes, and search", () => {
+    const anchor = "mdloc(s=2,a=reader-html-2)";
+    expect(passageLocator("html", undefined, anchor)).toEqual({ format: "markdown", anchor });
+    expect(passageLocator("html", 1, "not-an-anchor")).toBeUndefined();
+  });
+
   it("goes Library → Reader → Notebook and back, and can jump to a passage", () => {
     const reader = readerRoute(book, { highlightId: "h1", locator: { format: "pdf", page: 12 } });
     expect(reader).toEqual({

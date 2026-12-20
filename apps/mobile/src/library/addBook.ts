@@ -1,8 +1,8 @@
-import { docIdForBook, isMarkdownFilename, sniffBookFormat, type BookFileFormat } from "../contract/bookIdentity";
+import { docIdForBook, isHtmlFilename, isMarkdownFilename, sniffBookFormat, type BookFileFormat } from "../contract/bookIdentity";
 import { sha256Hex } from "../sync/blobs";
 import type { RegisterBookRequest } from "../sync/wire";
 
-/** A PDF or EPUB handed to Reader: picked, shared, or opened from Files. */
+/** A book handed to Reader: picked, shared, or opened from Files. */
 export interface IncomingBook {
   uri: string;
   name?: string | null;
@@ -15,7 +15,7 @@ export interface PreparedBook extends RegisterBookRequest {
 
 export class NotABookError extends Error {
   constructor() {
-    super("Reader opens PDF, EPUB, and Markdown files");
+    super("Reader opens PDF, EPUB, Markdown, and HTML files");
   }
 }
 
@@ -35,6 +35,7 @@ export function bookFilename(name: string | null | undefined, uri: string, forma
   const base = raw.replace(/[/\\]/g, "_");
   const ext = format === "markdown" ? ".md" : `.${format}`;
   if (base.length === 0) return `Untitled${ext}`;
+  if (format === "html" && isHtmlFilename(base)) return base;
   if (format === "markdown" && isMarkdownFilename(base)) return base;
   return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
 }

@@ -1,19 +1,20 @@
 # Open books and sidecar storage
 
-Opening a PDF, EPUB, or Markdown book displays the document in a Reader window, creates or pairs its sidecar notes package without altering the book file, records it in the library index, falls back to Application Support when the book folder is read-only, and reports unreadable files cleanly.
+Opening a PDF, EPUB, Markdown, or HTML book displays the document in a Reader window, creates or pairs its sidecar notes package without altering the book file, records it in the library index, falls back to Application Support when the book folder is read-only, and reports unreadable files cleanly.
 
 ## Sub-features
 
 - `open-pdf-sidecar` opens a PDF, displays page count and reading surface, and creates a sibling `<Book>.reader` package with all five sidecar files.
 - `open-epub-sidecar` opens an EPUB document in the WebKit reading surface and pairs its sibling `.reader` package.
 - `open-markdown-sidecar` opens a `.md`, `.markdown`, or `.mdown` document, renders it in the WebKit reading surface, and pairs its sibling `.reader` package.
+- `open-html-sidecar` opens local UTF-8 `.html` and `.htm` files as static pages. Launch with `$RV launch --book /path/to/essay.html`, check `kind=html` in `$RV doctor`, and inspect text with `$RV web bodyText`. Hosted coverage for local assets, headings, selection, saved highlights and reopening lives in `ReaderAppTests/HTMLDocumentTests`.
 - `open-fallback-storage` falls back to `Application Support/Reader/Sidecars/<sha256>.reader` when the book's parent directory is read-only.
-- `open-broken-book` rejects corrupt PDF, broken ZIP/missing-OPF EPUB, or invalid UTF-8 Markdown files without crashing or corrupting state.
+- `open-broken-book` rejects corrupt PDF, broken ZIP/missing-OPF EPUB, or invalid UTF-8 Markdown or HTML files without crashing or corrupting state.
 - `open-book-immutable` leaves every opened book's bytes untouched across open, view, and save operations.
 
 ## How to get to it (user POV)
 
-- Open a PDF, EPUB, Markdown file, or `.reader` package from Finder or pass the file path on launch.
+- Open a PDF, EPUB, Markdown, HTML file, or `.reader` package from Finder or pass the file path on launch.
 - Choose `File` → `Open…` (`⌘O`) or `File` → `Open Recent`.
 - Choose `Window` → `Welcome to Reader` (`⇧⌘1`) and pick a book from the recent list or open button.
 - Follow a `reader://open?…` link pointing at a book by fingerprint or path.

@@ -293,6 +293,35 @@ describe("adding a book on the phone", () => {
     ]);
   });
 
+  it("keeps local HTML through refresh, restart and unpair without queuing uploads or changes", async () => {
+    const bytes = new TextEncoder().encode("<h1>Harbor</h1>");
+    const { prepared, bookId } = await add(env, bytes, "Guide.HTM");
+    expect(prepared).toMatchObject({ format: "html", filename: "Guide.HTM", title: "Guide" });
+    expect(env.engine.uploadState(bookId)).toBeNull();
+    expect((await add(env, bytes, "Guide.html")).existing).toBe(true);
+    await pair(env);
+    env.requests.length = 0;
+    await env.engine.putHighlight(bookId, {
+      id: "h_html", color: 1, cfi: "mdloc(s=0,a=reader-html-0)", quote: "Harbor",
+      prefix: "", suffix: "", rects: [], extras: {},
+    });
+    env.engine.updatePosition(bookId, { format: "markdown", anchor: "mdloc(s=0,a=reader-html-0)" });
+    expect(env.engine.status().pendingCount).toBe(0);
+    await env.engine.flush();
+    expect(env.requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
+
+    const md = await add(env, bytes, "Guide.md");
+    expect(md.bookId).not.toBe(bookId);
+    await env.engine.flush();
+    const refreshed = await env.engine.refreshLibrary();
+    expect(refreshed.map((book) => book.bookId)).toEqual(expect.arrayContaining([bookId, md.bookId]));
+    const restarted = env.make();
+    await restarted.start();
+    expect(restarted.listedBooks().some((book) => book.bookId === bookId)).toBe(true);
+    await restarted.unpair();
+    expect(restarted.listedBooks()).toMatchObject([{ bookId, format: "html" }]);
+  });
+
   it("imports, uploads, registers, and syncs highlights and position for a Markdown file", async () => {
     await pair(env);
     const mdBytes = new TextEncoder().encode("# Field Notes\n\nSyncing markdown works across Mac and phone.\n");

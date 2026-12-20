@@ -31,7 +31,7 @@ import { UpdateBanner } from "./UpdateBanner";
 import { UpdateSheet } from "./UpdateSheet";
 import { tokens } from "./tokens";
 
-type FormatFilter = "all" | "pdf" | "epub" | "markdown";
+type FormatFilter = "all" | LibraryBook["format"];
 
 export function LibraryScreen({
   onOpenBook,
@@ -126,7 +126,7 @@ export function LibraryScreen({
           throw new Error("Reader couldn't read it. Try sharing it again.");
         });
         const prepared = await prepareBook(bytes, file);
-        const known = books.find((book) => book.sha256 === prepared.sha256);
+        const known = books.find((book) => book.sha256 === prepared.sha256 && book.format === prepared.format);
         if (!known?.cached) await writeAddedBook(prepared.sha256, prepared.format, bytes);
         discardIncomingCopy(file.uri);
         if (known) {
@@ -136,7 +136,7 @@ export function LibraryScreen({
           return;
         }
         const { bookId, existing } = await sync.importBook(prepared);
-        const added = addedBook(prepared, bookId, existing ? null : "queued");
+        const added = addedBook(prepared, bookId, existing || prepared.format === "html" ? null : "queued");
         if (openAfter) onOpenBook(added);
         else if (existing) setNotice({ text: "Already in your library", error: false, open: added });
         else setNotice({ text: `Added “${prepared.title}”`, error: false });
@@ -171,7 +171,7 @@ export function LibraryScreen({
 
   async function pickBook() {
     const result = await DocumentPicker.getDocumentAsync({
-      type: ["application/pdf", "application/epub+zip", "text/markdown", "text/x-markdown", "text/plain"],
+      type: ["application/pdf", "application/epub+zip", "text/html", "text/markdown", "text/x-markdown", "text/plain"],
       copyToCacheDirectory: true,
       multiple: false,
     });
@@ -269,7 +269,7 @@ export function LibraryScreen({
           testID="library-add-book"
           accessibilityRole="button"
           accessibilityLabel="Add book"
-          accessibilityHint="Choose a PDF, EPUB, or Markdown file on this phone"
+          accessibilityHint="Choose a PDF, EPUB, Markdown, or HTML file on this phone"
           accessibilityState={{ busy: adding, disabled: adding }}
           disabled={adding}
           onPress={() => void pickBook()}
@@ -310,6 +310,7 @@ export function LibraryScreen({
               { id: "all", label: "All" },
               ...(availableFormats.has("pdf") ? [{ id: "pdf" as const, label: "PDF" }] : []),
               ...(availableFormats.has("epub") ? [{ id: "epub" as const, label: "EPUB" }] : []),
+              ...(availableFormats.has("html") ? [{ id: "html" as const, label: "HTML" }] : []),
               ...(availableFormats.has("markdown") ? [{ id: "markdown" as const, label: "Markdown" }] : []),
             ] as const
           ).map((chip) => {
@@ -509,12 +510,12 @@ function addedBook(prepared: PreparedBook, bookId: string, upload: LibraryBook["
     id: bookId,
     title: prepared.title,
     format: prepared.format,
-    fingerprint: bookId.startsWith("sha256:") ? bookId : `sha256:${prepared.sha256}`,
+    fingerprint: prepared.format === "html" || bookId.startsWith("sha256:") ? bookId : `sha256:${prepared.sha256}`,
     sha256: prepared.sha256,
     size: prepared.size,
     docId: prepared.docId,
     filename: prepared.filename,
-    source: "synced",
+    source: prepared.format === "html" ? "local" : "synced",
     cached: true,
     waitingForSpace: false,
     highlightCount: 0,

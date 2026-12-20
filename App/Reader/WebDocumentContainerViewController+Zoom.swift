@@ -81,7 +81,7 @@ extension WebDocumentContainerViewController {
     /// Lightweight live-pinch update that scales typography without re-rendering Mermaid on every frame
     /// and preserves the reader's vertical scroll position while text reflows.
     private func livePinchZoomScript() -> String {
-        let apply = session.isMarkdown
+        let apply = session.isArticle
             ? "document.body.style.setProperty('--font-scale', '\(fontScale)');"
             : "document.body.style.fontSize = '\(16 * fontScale)px';"
         return """

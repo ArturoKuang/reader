@@ -19,6 +19,7 @@ export interface ViewerHighlight {
 export type HostToViewer =
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
+  | { type: "open-html"; source: string; title: string; anchor?: string; progression?: number }
   | { type: "open-markdown"; html: string; title: string; anchor?: string; progression?: number }
   | { type: "restore"; highlights: ViewerHighlight[] }
   | { type: "paint"; highlight: ViewerHighlight }

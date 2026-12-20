@@ -125,10 +125,11 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
     }
 
     private func ttsSectionTitles() -> (Int) -> String {
-        if let model = session.markdown {
+        if session.isArticle {
+            let titles = session.webSectionTitles
+            let fallback = session.bookText?.title ?? ""
             return { index in
-                let title = model.sections.indices.contains(index) ? model.sections[index].title : ""
-                return title.isEmpty ? model.title : title
+                titles.indices.contains(index) && !titles[index].isEmpty ? titles[index] : fallback
             }
         }
         guard let epub = session.epub else { return { _ in "" } }

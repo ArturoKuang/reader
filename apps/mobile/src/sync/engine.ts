@@ -445,7 +445,8 @@ export class SyncEngine {
   }
 
   private upsertBookInMemory(input: RegisterBookRequest, preferredBookId?: string): string {
-    const provisional = bookIdForSha(input.sha256);
+    // HTML is device-only. Distinguish the same bytes imported as a synced Markdown file.
+    const provisional = input.format === "html" ? localHtmlId(input.sha256) : bookIdForSha(input.sha256);
     let book = this.state.books.find(
       (item) =>
         (preferredBookId !== undefined && item.bookId === preferredBookId) ||
@@ -484,6 +485,13 @@ export class SyncEngine {
    * restart or a retry never makes a second book.
    */
   async importBook(input: RegisterBookRequest): Promise<{ bookId: string; existing: boolean }> {
+    if (input.format === "html") {
+      const bookId = localHtmlId(input.sha256);
+      if (this.state.books.some((item) => item.bookId === bookId)) return { bookId, existing: true };
+      await this.trackBook(input);
+      this.emit();
+      return { bookId, existing: false };
+    }
     const known = this.bookIdForSha(input.sha256);
     if (known) return { bookId: known, existing: true };
     const bookId = await this.trackBook(input);
@@ -505,7 +513,7 @@ export class SyncEngine {
   }
 
   private bookIdForSha(sha256: string): string | null {
-    const local = this.state.books.find((book) => book.sha256 === sha256);
+    const local = this.state.books.find((book) => !isLocalHtml(book.bookId) && book.sha256 === sha256);
     if (local) return local.bookId;
     const listed = this.listed.find((item) => item.sha256 === sha256 || item.files.some((file) => file.sha256 === sha256));
     return listed?.bookId ?? null;
@@ -601,6 +609,7 @@ export class SyncEngine {
 
   /** Push after the page has settled for 2s. Background flushes immediately. */
   updatePosition(bookId: string, locator: Locator): void {
+    if (isLocalHtml(bookId)) return;
     this.positionWait = { bookId, locator };
     this.positionTimer?.cancel();
     this.positionTimer = this.deps.clock.setTimeout(() => {
@@ -630,9 +639,12 @@ export class SyncEngine {
   listedBooks(): BookListItem[] {
     if (this.listed.length === 0) return this.state.books.map((book) => localBookToListItem(book));
     const listed = clone(this.listed);
+    for (const book of this.state.books) {
+      if (isLocalHtml(book.bookId)) listed.push(localBookToListItem(book));
+    }
     for (const bookId of this.uploads) {
       const book = this.state.books.find((item) => item.bookId === bookId);
-      if (book && !listed.some((item) => item.bookId === bookId || item.sha256 === book.sha256)) {
+      if (book && !listed.some((item) => item.bookId === bookId || (!isLocalHtml(item.bookId) && item.sha256 === book.sha256))) {
         listed.push(localBookToListItem(book));
       }
     }
@@ -705,7 +717,8 @@ export class SyncEngine {
     this.deps.session.baseUrl = null;
     this.deps.session.credential = null;
     await this.deps.credentials.delete(CREDENTIAL_KEY);
-    this.state = emptyPersisted();
+    const localBooks = this.state.books.filter((book) => isLocalHtml(book.bookId));
+    this.state = { ...emptyPersisted(), books: localBooks };
     this.recordIndex.clear();
     this.preLoadOps = [];
     this.loaded = true;
@@ -1008,6 +1021,8 @@ export class SyncEngine {
   }
 
   private stage(bookId: string, kind: ClientKind, id: string, payload: JsonObject, deleted: boolean): void {
+    // Device-only edits persist in the normal shelf and progress stores.
+    if (isLocalHtml(bookId)) return;
     let record = this.findRecord(bookId, kind, id);
     if (!record) {
       record = {
@@ -1386,6 +1401,9 @@ function toChangeInput(change: OutboxChange): ChangeInput {
     payload: change.payload,
   };
 }
+
+const localHtmlId = (sha256: string) => "local:html:" + sha256;
+const isLocalHtml = (bookId: string) => bookId.startsWith("local:html:");
 
 function localBookToListItem(book: { bookId: string; sha256: string; size: number; format: string; docId?: string; title: string; filename: string }): BookListItem {
   return {

@@ -79,6 +79,20 @@ describe("buildLibrary", () => {
     expect(librarySubtitle(downloaded)).toBe("On Mac mini · PDF · 48 MB · Tap to download");
   });
 
+  it("labels HTML as local and uses the same key for its progress and highlights", () => {
+    const id = "local:html:" + OTHER;
+    const [article] = buildLibrary({
+      samples: [],
+      remote: [remote({ bookId: id, format: "html", sha256: OTHER, filename: "Harbor.htm", hasBlob: false })],
+      pausedBookIds: [],
+      counts: { [id]: { highlights: 1, notes: 0 } },
+      progress: { [id]: { progression: 0.4, updatedAt: 50 } },
+      cachedSha: new Set([OTHER]),
+    });
+    expect(article).toMatchObject({ source: "local", format: "html", fingerprint: id, notReady: false });
+    expect(librarySubtitle(article)).toBe("40% · 1 highlight · HTML · On this phone only");
+  });
+
   it("supports markdown and ignores unsupported future remote formats instead of misclassifying them as pdf", () => {
     expect(parseBookFormat("PDF")).toBe("pdf");
     expect(parseBookFormat("epub")).toBe("epub");

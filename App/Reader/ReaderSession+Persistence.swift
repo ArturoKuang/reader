@@ -28,6 +28,10 @@ extension ReaderSession {
         let corpus: TextCorpus
         if let model = markdown {
             corpus = model.textCorpus()
+        } else if bookKind == .html, let bookText {
+            corpus = TextCorpus(slices: bookText.pages.enumerated().map { index, page in
+                TextSlice(section: page.section, text: page.text, markdownSection: index, anchorID: articleAnchor(at: index)?.anchorID)
+            })
         } else if let bookText {
             corpus = bookText.corpus()
         } else {

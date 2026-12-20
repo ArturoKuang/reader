@@ -1,8 +1,9 @@
+import type { BookFileFormat } from "../contract/bookIdentity";
 import { progressRatio, type BookProgress } from "./progress";
 import type { BookUploadState } from "../sync/engine";
 import type { BookListItem, KnownBookFormat } from "../sync/wire";
 
-export type LibrarySource = "sample" | "synced" | "both";
+export type LibrarySource = "sample" | "local" | "synced" | "both";
 
 export interface SampleBookSpec {
   title: string;
@@ -18,7 +19,7 @@ export interface SampleBookSpec {
 export interface LibraryBook {
   id: string;
   title: string;
-  format: KnownBookFormat;
+  format: BookFileFormat;
   fingerprint: string;
   sha256: string;
   size: number;
@@ -56,15 +57,16 @@ export interface BuildLibraryInput {
 }
 
 /** Parses formats this phone can render; returns null for unknown future formats instead of misclassifying as PDF. */
-export function parseBookFormat(value: string): KnownBookFormat | null {
+export function parseBookFormat(value: string): BookFileFormat | null {
   const normalized = value.trim().toLowerCase();
   if (normalized === "pdf") return "pdf";
   if (normalized === "epub") return "epub";
+  if (normalized === "html" || normalized === "htm") return "html";
   if (normalized === "markdown" || normalized === "md") return "markdown";
   return null;
 }
 
-export function bookFormatLabel(format: KnownBookFormat): string {
+export function bookFormatLabel(format: BookFileFormat): string {
   if (format === "markdown") return "MD";
   return format.toUpperCase();
 }
@@ -129,12 +131,12 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook |
     id,
     title: item.title || item.filename || "Untitled",
     format,
-    fingerprint: bookIdOf(sha),
+    fingerprint: format === "html" ? id : bookIdOf(sha),
     sha256: sha,
     size: item.size,
     docId: item.docId,
     filename: item.filename,
-    source: "synced",
+    source: format === "html" ? "local" : "synced",
     cached: input.cachedSha.has(sha),
     waitingForSpace: paused,
     highlightCount: counts.highlights,
@@ -144,7 +146,7 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook |
     pageCount: progress?.pageCount,
     lastReadAt: progress?.updatedAt ?? 0,
     upload: input.uploads?.[id] ?? null,
-    notReady: !item.hasBlob && !item.files.some((file) => file.hasBlob),
+    notReady: format !== "html" && !item.hasBlob && !item.files.some((file) => file.hasBlob),
   };
 }
 
@@ -198,6 +200,7 @@ export function librarySubtitle(book: LibraryBook): string {
   counts.push(`${book.highlightCount} highlight${book.highlightCount === 1 ? "" : "s"}`);
   if (book.noteCount > 0) counts.push(`${book.noteCount} note${book.noteCount === 1 ? "" : "s"}`);
   counts.push(format);
+  if (book.source === "local") return book.cached ? counts.concat("On this phone only").join(" · ") : "Add this file again to read it";
   if (book.source !== "sample" && !book.cached && book.notReady) return `On Mac mini · ${format} · Not ready yet`;
   if (book.source !== "sample" && !book.cached) {
     const size = book.size > 0 ? ` · ${formatSize(book.size)}` : "";

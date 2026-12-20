@@ -7,6 +7,11 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === self.webView else { return }
+        if session.bookKind == .html { return indexHTML(in: webView) }
+        finishDocumentLoad(webView)
+    }
+
+    func finishDocumentLoad(_ webView: WKWebView) {
         spineLoaded = true
         if !didEmitFirstDrawn {
             didEmitFirstDrawn = true
@@ -114,20 +119,29 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
         // loadHTMLString arrives as `.other`; same-document fragments scroll in place.
-        let sameDocument = url.fragment != nil && url.path == webView.url?.path && url.scheme == webView.url?.scheme
-        if sameDocument || (navigationAction.navigationType == .other && navigationAction.targetFrame?.isMainFrame != false) {
+        let isHTML = session.bookKind == .html
+        let sameDocument = url.fragment != nil && url.path == webView.url?.path && url.scheme == webView.url?.scheme && url.host == webView.url?.host
+        let initialLoad = navigationAction.navigationType == .other && navigationAction.targetFrame?.isMainFrame != false
+        if isHTML, sameDocument, let fragment = url.fragment {
+            decisionHandler(.cancel)
+            scrollToAnchor(fragment.removingPercentEncoding ?? fragment)
+            return
+        }
+        if sameDocument || (initialLoad && (!isHTML || url == LocalAssetSchemeHandler.url(for: session.bookURL) || url.absoluteString == "about:blank")) {
             return decisionHandler(.allow)
         }
         decisionHandler(.cancel)
         guard navigationAction.navigationType == .linkActivated else { return }
-        switch url.scheme?.lowercased() {
+        let scheme = url.scheme?.lowercased()
+        if isHTML, !["http", "https", "mailto", LocalAssetSchemeHandler.scheme].contains(scheme ?? "") { return }
+        switch scheme {
         case "http", "https", "mailto", "obsidian", "reader":
             NSWorkspace.shared.open(url)
         case "reader-wikilink":
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             openWikiLink(target: items.first { $0.name == "target" }?.value ?? "", heading: items.first { $0.name == "heading" }?.value)
         case LocalAssetSchemeHandler.scheme:
-            // A relative Markdown link, such as [next](chapter-2.md#setup).
+            // A relative link in a Markdown or HTML document.
             guard BookKind.from(path: url.path) != nil else { return session.showToast("Can't open \(url.lastPathComponent)") }
             openWikiLink(target: relativeTarget(url.path), heading: url.fragment)
         case "file":
@@ -187,7 +201,9 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         switch resolution {
         case .localHeading(let anchor):
             scrollToAnchor(anchor)
-        case .file(let path, let anchor):
+        case .file(let path, let resolvedAnchor):
+            // HTML fragment identifiers are case-sensitive, unlike Markdown slugs.
+            let anchor = BookKind.from(path: path) == .html ? heading?.removingPercentEncoding : resolvedAnchor
             NSDocumentController.shared.openDocument(withContentsOf: URL(fileURLWithPath: path), display: true) { [weak self] document, _, error in
                 guard let document = document as? ReaderDocument else {
                     self?.session.showToast(error?.localizedDescription ?? "Couldn't open \(target)")
@@ -276,7 +292,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         let generation = healthMonitor.beginDocumentLoad()
         spineLoaded = false
         loadedLayout = pageLayout
-        if session.isMarkdown { loadMarkdown(generation: generation) } else { loadSpine(generation: generation) }
+        switch session.bookKind {
+        case .html: loadHTML(generation: generation, readerScript: readerScript())
+        case .markdown: loadMarkdown(generation: generation)
+        case .epub: loadSpine(generation: generation)
+        case .pdf: break
+        }
     }
 
     private func markdownOptions() -> MarkdownRenderOptions {
@@ -374,7 +395,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     func reveal(_ position: ReadingPosition) {
         session.finishViewRestoreNow()
         userNavigatedDuringTTS()
-        if session.isMarkdown {
+        if session.isArticle {
             guard spineLoaded else {
                 pendingReveal = position
                 return
@@ -574,13 +595,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             session.rememberScroll(ReadingPosition(page: index + 1, scrollY: targetScroll))
         }
         guard hasLoadedDocument else { return }
-        if let markdown = session.markdown {
-            guard markdown.sections.indices.contains(index) else { return }
+        if let anchor = session.articleAnchor(at: index) {
             if let fraction = pendingChapterScroll {
                 pendingChapterScroll = nil
                 restoreWebScroll(sectionIndex: index, fraction: fraction)
             } else {
-                scrollToAnchor(markdown.sections[index].anchorID)
+                scrollToAnchor(anchor.anchorID)
             }
         } else if let epub = session.epub, epub.spine.indices.contains(index) {
             if session.continuous && spineLoaded {
@@ -609,10 +629,10 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     }
 
     func scrollToCurrentSection() {
-        guard session.isMarkdown || session.continuous else { return }
+        guard session.isArticle || session.continuous else { return }
         let index = min(max(session.page - 1, 0), max(session.pageCount - 1, 0))
         // The top of a Markdown file includes its properties, so section one stays put.
-        if session.isMarkdown && index == 0 { return applySection(0) }
+        if session.isArticle && index == 0 { return applySection(0) }
         showSection(index: index)
     }
 
@@ -640,10 +660,10 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     func applySection(_ index: Int) {
         let count: Int
         let title: String
-        if let markdown = session.markdown {
-            guard markdown.sections.indices.contains(index) else { return }
-            count = markdown.sections.count
-            title = markdown.sections[index].title
+        if session.isArticle, let text = session.bookText {
+            guard text.pages.indices.contains(index) else { return }
+            count = text.pages.count
+            title = text.pages[index].section ?? text.title
         } else if let epub = session.epub, epub.spine.indices.contains(index) {
             let placement = cachedSpinePlacements.indices.contains(index) ? cachedSpinePlacements[index] : SpinePlacement(title: epub.spine[index].title, chapter: nil)
             count = epub.spine.count
