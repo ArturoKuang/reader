@@ -34,7 +34,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 EVIDENCE_ROOT = REPO_ROOT / ".verify-evidence"
 CURRENT_RUN_FILE = EVIDENCE_ROOT / "current-run"
 MANIFEST_PATH = REPO_ROOT / "testdata" / "corpus" / "manifest.json"
-DEFAULT_DERIVED = pathlib.Path(os.environ.get("READER_VERIFY_DERIVED", str(REPO_ROOT / "build")))
+DEFAULT_DERIVED = pathlib.Path(os.environ.get("READER_VERIFY_DERIVED") or os.environ.get("READER_BUILD_DIR", str(REPO_ROOT / "build")))
 TMP_ROOT = pathlib.Path(os.environ.get("READER_QA_TMP_ROOT", "/private/tmp")).resolve()
 
 
@@ -311,22 +311,9 @@ def clean_bundle_state(bundle_id: str) -> None:
 def cmd_build(args: argparse.Namespace) -> None:
     derived = pathlib.Path(args.derived).expanduser().resolve()
     subprocess.run(
-        ["xcodegen", "generate", "--spec", str(REPO_ROOT / "project.yml"), "--project", str(REPO_ROOT)],
-        check=True,
-    )
-    subprocess.run(
-        [
-            "xcodebuild",
-            "-project", str(REPO_ROOT / "Reader.xcodeproj"),
-            "-scheme", "Reader",
-            "-configuration", "Debug",
-            "-destination", "platform=macOS,arch=arm64",
-            "-derivedDataPath", str(derived),
-            "MACOSX_DEPLOYMENT_TARGET=15.0",
-            "CODE_SIGNING_REQUIRED=NO",
-            "CODE_SIGN_IDENTITY=-",
-            "build",
-        ],
+        [str(REPO_ROOT / "Scripts/check.sh"), "app"],
+        env=dict(os.environ, READER_BUILD_DIR=str(derived), READER_APP_BUILD_FOR_TESTING="1",
+                 READER_SKIP_RELEASE_CHECK="1"),
         check=True,
     )
     app = derived / "Build" / "Products" / "Debug" / "Reader.app"

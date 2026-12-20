@@ -18,14 +18,17 @@
 #   app     xcodegen + Debug/Release xcodebuild + Release guard (~60 s clean; ~15 s cached)
 #   apptest hosted XCTest integration + deallocation suite      (~50 s)
 #
-# Full logs go to $READER_CHECK_LOG_DIR (default $TMPDIR/reader-check). Only failures print.
+# Full logs go to $READER_CHECK_LOG_DIR (default build/reader-check). Only failures print.
 # Works with macOS's bash 3.2.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP_ROOT="${TMPDIR:-/tmp}"; TMP_ROOT="${TMP_ROOT%/}"
-LOG_DIR="${READER_CHECK_LOG_DIR:-$TMP_ROOT/reader-check}"
+LOG_DIR="${READER_CHECK_LOG_DIR:-$ROOT/build/reader-check}"
 SPEC_PY="${READER_SPEC_PYTHON:-python3}"
+if [ -z "${READER_SPEC_PYTHON:-}" ] && [ -x "$ROOT/build/deps/spec-venv/bin/python" ]; then
+  SPEC_PY="$ROOT/build/deps/spec-venv/bin/python"
+fi
 mkdir -p "$LOG_DIR"
 
 FAST_CHECKS="lint core sync mobile spec corpus synce2e"
@@ -200,10 +203,10 @@ write_pr_plan() {
   case " $SELECTED " in *" apptest "*) run_apptest=true ;; esac
 
   # shellcheck disable=SC2086
-  python3 - "$LOG_DIR/plan.json" "$short_base" "$changed_count" "$DOCS_ONLY" $SELECTED <<'PY'
+  python3 - "$LOG_DIR/plan.json" "$short_base" "$changed_count" "$DOCS_ONLY" "$RUN_RELEASE_GUARD" $SELECTED <<'PY'
 import json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
-data = {"base": sys.argv[2], "changed_count": int(sys.argv[3]), "docs_only": sys.argv[4] == "1", "selected": sys.argv[5:]}
+data = {"base": sys.argv[2], "changed_count": int(sys.argv[3]), "docs_only": sys.argv[4] == "1", "ci_release_guard": sys.argv[5] == "1" and "app" in sys.argv[6:], "selected": sys.argv[6:]}
 out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 PY
 
@@ -247,6 +250,7 @@ excerpt() {
   local log="$1" name="${2:-}" lines
   lines=$(python3 "$ROOT/Scripts/ci/failure-lines.py" "$log" --root "$ROOT" --max 20 2>&1) || true
   printf '%s\n' "$lines"
+  echo "   Reproduce: Scripts/check.sh $name (log: $log)"
   [ -n "$name" ] && printf '%s\n' "$lines" > "$LOG_DIR/$name.failures.txt"
   echo "   -- last lines:"
   tail -12 "$log" | sed "s#$ROOT/##g" | cut -c1-300
@@ -313,7 +317,7 @@ check_apptest() { READER_CHECK_LOG_DIR="$LOG_DIR" "$ROOT/Scripts/apptest.sh"; }
 check_mobile() {
   local m="$ROOT/apps/mobile"
   [ -d "$m/assets/vendor" ] || ( cd "$m" && node scripts/sync-vendor.mjs ) || return 1
-  local cache_dir="${READER_MOBILE_CACHE_DIR:-$TMP_ROOT/reader-mobile-cache}"
+  local cache_dir="${READER_MOBILE_CACHE_DIR:-$ROOT/build/mobile-cache}"
   mkdir -p "$cache_dir/jest" "$cache_dir/eslint"
   local tmp_dir p_tsc p_tsx p_jest p_lint st=0
   tmp_dir="$(mktemp -d "$TMP_ROOT/reader-mobile-check.XXXXXX")"
@@ -462,7 +466,13 @@ while [ $# -gt 0 ]; do
     --parallel) PARALLEL=1 ;;
     --plan-pr) PLAN_ONLY=1; pr_select ;;
     auto) auto_select ;;
-    pr) pr_select ;;
+    pr)
+      pr_select
+      # ./reader follows the same Release selection as checks.yml. Keep
+      # standalone check.sh pr, app and all at their full local defaults.
+      if [ "${READER_PR_MATCH_CI:-0}" = 1 ] && [ "$RUN_RELEASE_GUARD" = 0 ]; then
+        export READER_SKIP_RELEASE_CHECK=1
+      fi ;;
     all)
       PARALLEL=1
       # shellcheck disable=SC2086
@@ -489,8 +499,18 @@ if [ "$FAST_COUNT" -gt 0 ]; then
   fi
 fi
 
+if [[ " $SELECTED " == *" app "* && " $SELECTED " == *" apptest "* ]]; then
+  export READER_APP_BUILD_FOR_TESTING=1
+fi
 for t in $GUI_CHECKS; do
-  case " $SELECTED " in *" $t "*) run_target "$t" ;; esac
+  case " $SELECTED " in *" $t "*) ;; *) continue ;; esac
+  before=$((FAILED + SKIPPED))
+  run_target "$t"
+  if [ "$t" = app ] && [ "${READER_APP_BUILD_FOR_TESTING:-0}" = 1 ]; then
+    # Never test stale products when this invocation failed to build them.
+    [ $((FAILED + SKIPPED)) -eq "$before" ] || break
+    export READER_APPTEST_SKIP_BUILD=1
+  fi
 done
 
 echo

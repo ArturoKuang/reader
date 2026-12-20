@@ -29,19 +29,7 @@ APP="$DERIVED/Build/Products/Debug/Reader.app"
 if [[ "${READER_SMOKE_SKIP_BUILD:-0}" == "1" && -x "$APP/Contents/MacOS/Reader" ]]; then
   echo "    reusing prebuilt $APP"
 else
-  "$ROOT/Scripts/ci/ensure-xcodeproj.sh"
-  PKG_ARGS=()
-  if [[ -n "${READER_SOURCE_PACKAGES_DIR:-}" ]]; then
-    PKG_ARGS=(-clonedSourcePackagesDirPath "$READER_SOURCE_PACKAGES_DIR")
-    if [[ -d "$READER_SOURCE_PACKAGES_DIR/checkouts" && -f "$ROOT/Reader.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" ]]; then
-      PKG_ARGS+=(-onlyUsePackageVersionsFromResolvedFile)
-    fi
-  fi
-  xcodebuild -project "$ROOT/Reader.xcodeproj" -scheme Reader -configuration Debug \
-    -destination 'platform=macOS,arch=arm64' -derivedDataPath "$DERIVED" \
-    ${PKG_ARGS[@]+"${PKG_ARGS[@]}"} \
-    MACOSX_DEPLOYMENT_TARGET=15.0 CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
-    build >/dev/null
+  READER_APP_BUILD_FOR_TESTING=1 READER_SKIP_RELEASE_CHECK=1 "$ROOT/Scripts/check.sh" app
 fi
 if [[ ! -x "$APP/Contents/MacOS/Reader" ]]; then
   echo "error: built Reader.app not found at $APP" >&2

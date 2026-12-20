@@ -30,14 +30,14 @@ done
 emit_env() {
   local key="$1" val="$2"
   export "$key=$val"
-  [ -n "${GITHUB_ENV:-}" ] && printf '%s=%s\n' "$key" "$val" >> "$GITHUB_ENV"
+  if [ -n "${GITHUB_ENV:-}" ]; then printf '%s=%s\n' "$key" "$val" >> "$GITHUB_ENV"; fi
 }
 
 emit_path() {
   local dir="$1"
   [ -d "$dir" ] || return 0
   case ":$PATH:" in *":$dir:"*) ;; *) PATH="$dir:$PATH" ;; esac
-  [ -n "${GITHUB_PATH:-}" ] && printf '%s\n' "$dir" >> "$GITHUB_PATH"
+  if [ -n "${GITHUB_PATH:-}" ]; then printf '%s\n' "$dir" >> "$GITHUB_PATH"; fi
 }
 
 emit_path "/opt/homebrew/bin"
@@ -85,7 +85,7 @@ if [ "$SKIP_SPEC" = 0 ]; then
   SPEC_PY=""
   for candidate in \
     "${READER_SPEC_PYTHON:-}" \
-    "$HOME/ci/tools/spec-venv/bin/python" \
+    "${RUNNER_SPEC_PYTHON:-$HOME/ci/tools/spec-venv/bin/python}" \
     "$CACHE_ROOT/spec-venv/bin/python"; do
     [ -n "$candidate" ] && [ -x "$candidate" ] || continue
     if "$candidate" -c 'import jsonschema, referencing' 2>/dev/null; then
@@ -116,7 +116,6 @@ if [ "$SKIP_MOBILE" = 0 ] && [ -f "$ROOT/apps/mobile/package-lock.json" ]; then
     node "$ROOT/apps/mobile/scripts/sync-vendor.mjs"
   else
     echo "cache[mobile]: MISS ($CACHE_KEY) -> running npm ci"
-    rm -rf "$NM_TARGET"
     npm ci --prefix "$ROOT/apps/mobile" --no-audit --no-fund
     printf '%s\n' "$CACHE_KEY" > "$STAMP_FILE"
   fi
