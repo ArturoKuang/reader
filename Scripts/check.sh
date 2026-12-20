@@ -466,7 +466,13 @@ while [ $# -gt 0 ]; do
     --parallel) PARALLEL=1 ;;
     --plan-pr) PLAN_ONLY=1; pr_select ;;
     auto) auto_select ;;
-    pr) pr_select ;;
+    pr)
+      pr_select
+      # ./reader follows the same Release selection as checks.yml. Keep
+      # standalone check.sh pr, app and all at their full local defaults.
+      if [ "${READER_PR_MATCH_CI:-0}" = 1 ] && [ "$RUN_RELEASE_GUARD" = 0 ]; then
+        export READER_SKIP_RELEASE_CHECK=1
+      fi ;;
     all)
       PARALLEL=1
       # shellcheck disable=SC2086

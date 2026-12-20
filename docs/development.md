@@ -29,7 +29,7 @@ CLI logs are under `build/reader-check/<timestamp>-<pid>/`. Run `python3 Scripts
 
 ## Finish a change
 
-Use `./reader check --plan` to inspect the PR selection and `./reader check` to run it. Commit only your intended changes. Run `./reader finish --dry-run` for offline branch and clean-tree checks. Run `./reader finish` to publish and **merge into main**. Production Mac changes trigger release. Supply `--title` and `--body` to customize a new PR.
+Use `./reader check --plan` to inspect the PR selection and `./reader check` to run it. The CLI follows the CI Release guard selection in `plan.json`. For an unconditional Release build and guard use `Scripts/check.sh app`. Commit only your intended changes. Run `./reader finish --dry-run` for offline branch and clean-tree checks. Run `./reader finish` to publish and **merge into main**. Production Mac changes trigger release. Supply `--title` and `--body` to customize a new PR.
 
 Finish fetches origin, requires a clean non-main branch based on current main, checks the committed change locally, pushes that commit without force, and creates or reuses the branch's open PR. It waits up to 30 minutes for the Checks job, other reported statuses, reviews and GitHub merge readiness. It pins the head SHA for the merge. A failed check, changed revision or stale base stops the operation. Review the changes, integrate current main as needed and run finish again. No checks or reviews are bypassed.
 
