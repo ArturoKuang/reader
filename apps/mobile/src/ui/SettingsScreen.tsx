@@ -1,24 +1,16 @@
 import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { deleteApiKey, getApiKey, setApiKey } from "../reader/aiKeys";
 import { readShelf } from "../reader/shelfWrites";
-import {
-  DEFAULT_SETTINGS,
-  parseSettings,
-  serializeSettings,
-  SETTINGS_STORAGE_KEY,
-  type AIProviderId,
-  type AppSettings,
-  type ReadingThemeOption,
-} from "../shared/settings";
+import type { AIProviderId, ReadingThemeOption } from "../shared/settings";
 import { TTS_SPEED_PRESETS } from "../shared/ttsPlanner";
 import { exportWordsCsv, exportWordsMarkdown, type ExportableWordRow } from "../shared/words";
 import { resolveBookAnnotations } from "../sync/bookAnnotations";
 import { useSync } from "./sync/SyncProvider";
+import { useAppSettings } from "./AppSettingsProvider";
 import { useTheme } from "./ThemeProvider";
 import { tokens, type ThemeMode } from "./tokens";
 
@@ -45,7 +37,7 @@ export function SettingsScreen({
   const sync = useSync();
   const { mode, setMode, palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const { settings, updateSettings } = useAppSettings();
   const [openaiKey, setOpenaiKey] = useState("");
   const [anthropicKey, setAnthropicKey] = useState("");
   const [hasOpenai, setHasOpenai] = useState(false);
@@ -54,11 +46,6 @@ export function SettingsScreen({
 
   useEffect(() => {
     let cancelled = false;
-    void AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
-      .then((raw) => {
-        if (!cancelled) setSettings(parseSettings(raw));
-      })
-      .catch(() => {});
     void Promise.all([getApiKey("openai"), getApiKey("anthropic")]).then(([o, a]) => {
       if (cancelled) return;
       setHasOpenai(!!o);
@@ -68,11 +55,6 @@ export function SettingsScreen({
       cancelled = true;
     };
   }, []);
-
-  function updateSettings(next: AppSettings) {
-    setSettings(next);
-    void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(next)).catch(() => {});
-  }
 
   async function saveKey(provider: AIProviderId) {
     const value = provider === "openai" ? openaiKey : anthropicKey;

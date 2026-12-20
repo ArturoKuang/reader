@@ -12,7 +12,7 @@ export function buildMarkdownViewer(SHARED_VIEWER_SCRIPT: string): string {
 ${MARKDOWN_STYLESHEET}
 </style>
 </head>
-<body data-theme="original">
+<body>
 <div id="article-wrap">
   <div id="marks"></div>
   <article id="reader-md-article"></article>

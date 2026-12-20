@@ -12,6 +12,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useColorScheme,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -43,19 +44,13 @@ import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
 import type { Locator, RegisterBookRequest } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
+import { useAppSettings } from "./AppSettingsProvider";
 import { tokens } from "./tokens";
+import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
 import type { JumpTo } from "./navigation";
 import { PositionToast } from "./ResumeToast";
 import { applyResume as planResume, priorLocator, type PositionToastView } from "./resumeOffer";
-import {
-  DEFAULT_SETTINGS,
-  parseSettings,
-  serializeSettings,
-  SETTINGS_STORAGE_KEY,
-  type AIProviderId,
-  type AppSettings,
-  type ReadingAppearance,
-} from "../shared/settings";
+import type { AIProviderId, AppSettings, ReadingAppearance } from "../shared/settings";
 import {
   emptyHistory,
   findBookmarkAt,
@@ -251,7 +246,15 @@ export function BookReader({
   const [toc, setToc] = useState<TocItem[]>([]);
   const [globalMarks, setGlobalMarks] = useState<MarkRecord[]>([]);
   const [history, setHistory] = useState<NavigationHistory>(emptyHistory);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const { settings, ready: settingsReady, updateSettings } = useAppSettings();
+  const theme = readingThemes[settings.appearance.theme];
+  const systemScheme = useColorScheme();
+  let backgroundColor = theme.background;
+  if (!settingsReady) backgroundColor = palette.canvas;
+  else if (book.format === "pdf") backgroundColor = theme.canvas;
+  else if (isArticle && theme.id === "original" && systemScheme === "dark") {
+    backgroundColor = ORIGINAL_ARTICLE_DARK_BACKGROUND;
+  }
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
   const [pacerOpen, setPacerOpen] = useState(false);
   const [pacerPrefs, setPacerPrefs] = useState<PacerPreferences>(defaultPacerPreferences);
@@ -354,7 +357,8 @@ export function BookReader({
   const [lookupState, setLookupState] = useState<LookupViewState | null>(null);
 
   // Ask AI state
-  const [askProvider, setAskProvider] = useState<AIProviderId>(DEFAULT_SETTINGS.aiProvider);
+  const [askOverride, setAskOverride] = useState<AIProviderId>();
+  const askProvider = askOverride ?? settings.aiProvider;
   const [configuredProviders, setConfiguredProviders] = useState<Record<AIProviderId, boolean>>({
     openai: false,
     anthropic: false,
@@ -485,17 +489,9 @@ export function BookReader({
     loadBase64Ref.current = loadBase64;
   }, [loadBase64]);
 
-  // Load persisted settings, global marks, and AI provider availability
+  // Load global marks and AI provider availability
   useEffect(() => {
     let cancelled = false;
-    void AsyncStorage.getItem(SETTINGS_STORAGE_KEY)
-      .then((raw) => {
-        if (cancelled) return;
-        const parsed = parseSettings(raw);
-        setSettings(parsed);
-        setAskProvider(parsed.aiProvider);
-      })
-      .catch(() => {});
     void AsyncStorage.getItem(GLOBAL_MARKS_STORAGE_KEY)
       .then((raw) => {
         if (!cancelled) setGlobalMarks(parseGlobalMarks(raw));
@@ -682,10 +678,8 @@ export function BookReader({
   }
 
   function updateAppearance(next: ReadingAppearance) {
-    const updated: AppSettings = { ...settings, appearance: next };
-    setSettings(updated);
+    updateSettings({ ...settings, appearance: next });
     send({ type: "set-appearance", appearance: next });
-    void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(updated)).catch(() => {});
   }
 
   function rotateCurrentPdfPage(delta: 90 | -90) {
@@ -701,9 +695,7 @@ export function BookReader({
 
   // --- Read Aloud controls ---
   function updateSpeech(change: Partial<Pick<AppSettings, "ttsRate" | "ttsFollowAlong">>) {
-    const updated = { ...settings, ...change };
-    setSettings(updated);
-    void AsyncStorage.setItem(SETTINGS_STORAGE_KEY, serializeSettings(updated)).catch(() => {});
+    updateSettings({ ...settings, ...change });
   }
 
   // --- Word Lookup ---
@@ -856,7 +848,7 @@ export function BookReader({
     const hasCurrent = readyMap[askProvider];
     const other: AIProviderId = askProvider === "openai" ? "anthropic" : "openai";
     const chosenProvider = hasCurrent ? askProvider : readyMap[other] ? other : askProvider;
-    setAskProvider(chosenProvider);
+    setAskOverride(chosenProvider);
     setAskState(readyMap.openai || readyMap.anthropic ? { status: "idle" } : { status: "unconfigured" });
     openExclusiveModal({ kind: "ask-ai", initialPrompt });
   }
@@ -1049,6 +1041,7 @@ export function BookReader({
     if (!message) return;
     if (message.type === "ready") {
       if (!base64) return;
+      send({ type: "set-appearance", appearance: settings.appearance });
       if (book.format === "pdf") {
         if (!workerSource) return;
         send({ type: "open-pdf", base64, workerSource });
@@ -1081,7 +1074,6 @@ export function BookReader({
           setError(cause instanceof Error ? cause.message : String(cause));
         }
       }
-      send({ type: "set-appearance", appearance: settings.appearance });
       if (book.format === "pdf" && shelfRef.current.rotations) {
         send({ type: "set-rotations", rotations: shelfRef.current.rotations });
       }
@@ -1456,8 +1448,8 @@ export function BookReader({
         </Text>
       ) : null}
 
-      <View style={styles.surface}>
-        {uri && base64 && (book.format !== "pdf" || workerSource) ? (
+      <View testID="reader-canvas" style={[styles.surface, { backgroundColor }]}>
+        {settingsReady && uri && base64 && (book.format !== "pdf" || workerSource) ? (
           <ReaderWeb
             testID="reader-surface"
             style={styles.web}
@@ -1756,7 +1748,7 @@ export function BookReader({
             turns={askTurns}
             initialPrompt={modal.initialPrompt}
             onSelectProvider={(p) => {
-              setAskProvider(p);
+              setAskOverride(p);
               if (configuredProviders[p]) setAskState({ status: "idle" });
               else if (!configuredProviders.openai && !configuredProviders.anthropic) setAskState({ status: "unconfigured" });
             }}
