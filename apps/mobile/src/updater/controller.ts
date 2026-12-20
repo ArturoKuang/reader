@@ -215,6 +215,8 @@ export class UpdaterController {
   async checkForUpdates({ manual }: { manual: boolean }): Promise<void> {
     if (isUpdateBusy(this.state)) return;
     if (!this.initialized) await this.init();
+    // TestFlight delivers its own builds independently of the signed Android feed.
+    if (this.currentBuild.channel === "testflight") return;
 
     if (manual) {
       this.skippedBuild = 0;

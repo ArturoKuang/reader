@@ -60,6 +60,17 @@ function nativeModule(): ReaderUpdaterNativeModule | null {
 }
 
 function readFallbackBuildInfo(): AppBuildInfo {
+  const iosBuild = process.env.EXPO_PUBLIC_READER_IOS_BUILD_NUMBER;
+  const iosCommit = process.env.EXPO_PUBLIC_READER_IOS_COMMIT;
+  if (Platform.OS === "ios" && iosBuild && iosCommit) {
+    return buildAppBuildInfo({
+      marketingVersion: appConfig.expo.version,
+      buildNumber: Number(iosBuild),
+      channel: "testflight",
+      commitSHA: iosCommit,
+      version: `${appConfig.expo.version} (${iosBuild})`,
+    });
+  }
   const expo = appConfig.expo as {
     version?: string;
     extra?: {

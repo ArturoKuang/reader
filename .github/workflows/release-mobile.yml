@@ -7,6 +7,8 @@ on:
       - "apps/mobile/**"
       - "spec/tokens.json"
       - "Scripts/package-android.sh"
+      - "Scripts/ci/verify-android-release.sh"
+      - "Scripts/sign-manifest.swift"
       - ".github/workflows/release-mobile.yml"
   workflow_dispatch:
 
@@ -19,37 +21,45 @@ concurrency:
 
 jobs:
   signing:
+    if: github.ref == 'refs/heads/main'
     name: Check Android signing configuration
     runs-on: [self-hosted, macOS, ARM64, macmini-ci]
     permissions: {}
     outputs:
-      configured: ${{ steps.check.outputs.configured }}
+      runner: ${{ steps.check.outputs.runner }}
     steps:
       - id: check
         env:
           HAS_KEYSTORE: ${{ secrets.READER_ANDROID_KEYSTORE_BASE64 != '' || vars.READER_ANDROID_KEYSTORE_PATH != '' }}
           HAS_CREDENTIALS: ${{ secrets.READER_ANDROID_KEYSTORE_PASSWORD != '' && secrets.READER_ANDROID_KEY_ALIAS != '' && secrets.READER_ANDROID_KEY_PASSWORD != '' }}
+          HAS_MANIFEST_KEY: ${{ secrets.READER_UPDATE_SIGNING_KEY != '' }}
+          CERT_SHA256: ${{ vars.READER_ANDROID_CERT_SHA256 }}
+          PORTABLE_KEYSTORE: ${{ secrets.READER_ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
-          if [[ "$HAS_KEYSTORE" == true && "$HAS_CREDENTIALS" == true ]]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::No APK published. Configure Android signing as described in apps/mobile/README.md."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 1; fi
+          if [[ "$HAS_KEYSTORE" != true || "$HAS_CREDENTIALS" != true || "$HAS_MANIFEST_KEY" != true || ! "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing Android signing settings, certificate fingerprint or update signing key. See apps/mobile/README.md."
+            exit 1
           fi
+          # The Studio has the Android development toolchain. A path-only
+          # keystore must stay on the Mini where it was configured.
+          runner=macmini-ci
+          if [[ "$PORTABLE_KEYSTORE" == true ]] && [[ ! -x /opt/homebrew/opt/openjdk@17/bin/keytool || ! -x /opt/homebrew/share/android-commandlinetools/build-tools/37.0.0/apksigner ]]; then
+            runner=mac-studio
+          fi
+          echo "runner=$runner" >> "$GITHUB_OUTPUT"
 
   build-and-release-android:
     needs: signing
-    if: needs.signing.outputs.configured == 'true'
     name: Build, Sign & Publish Android APK Release
-    runs-on: [self-hosted, macOS, ARM64, macmini-ci]
+    runs-on: [self-hosted, macOS, ARM64, "${{ needs.signing.outputs.runner }}"]
+    timeout-minutes: 60
     env:
       CI: "true"
       JAVA_HOME: /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
       ANDROID_HOME: /opt/homebrew/share/android-commandlinetools
     steps:
       - name: 1. Checkout full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
           clean: false
@@ -58,7 +68,10 @@ jobs:
         run: |
           git clean -ffdx -e apps/mobile/node_modules
           chmod +x Scripts/ci/setup-caches.sh Scripts/package-android.sh Scripts/sign-manifest.swift
-          Scripts/ci/setup-caches.sh --skip-spec
+          Scripts/ci/setup-caches.sh --skip-spec --skip-swift
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          test -x "$JAVA_HOME/bin/keytool" || { echo "::error::Missing JDK 17 on the Android release runner"; exit 1; }
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner" || { echo "::error::Missing Android SDK build tools 37 on the release runner"; exit 1; }
 
       - name: 3. Run mobile checks & formal tests
         run: |
@@ -114,7 +127,9 @@ jobs:
           READER_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.READER_ANDROID_KEYSTORE_PASSWORD }}
           READER_ANDROID_KEY_ALIAS: ${{ secrets.READER_ANDROID_KEY_ALIAS }}
           READER_ANDROID_KEY_PASSWORD: ${{ secrets.READER_ANDROID_KEY_PASSWORD }}
+          READER_ANDROID_CERT_SHA256: ${{ vars.READER_ANDROID_CERT_SHA256 }}
         run: |
+          umask 077
           temp_keystore=""
           cleanup_keystore() {
             if [ -n "$temp_keystore" ] && [ -f "$temp_keystore" ]; then
@@ -124,9 +139,9 @@ jobs:
           trap cleanup_keystore EXIT
 
           if [ -n "${READER_ANDROID_KEYSTORE_BASE64:-}" ]; then
-            temp_keystore="${{ runner.temp }}/reader-android-release.keystore"
+            temp_keystore="$(mktemp "$RUNNER_TEMP/reader-android.XXXXXX")"
             printf '%s' "$READER_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$temp_keystore"
-            chmod 600 "$temp_keystore"
+            unset READER_ANDROID_KEYSTORE_BASE64
             export READER_ANDROID_KEYSTORE_FILE="$temp_keystore"
           elif [ -n "${READER_ANDROID_KEYSTORE_PATH:-}" ]; then
             export READER_ANDROID_KEYSTORE_FILE="$READER_ANDROID_KEYSTORE_PATH"
@@ -246,3 +261,4 @@ jobs:
           for old_tag in $old_tags; do
             gh release delete "$old_tag" --yes --cleanup-tag || true
           done
+          echo "Published [Reader for Android ${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG})" >> "$GITHUB_STEP_SUMMARY"

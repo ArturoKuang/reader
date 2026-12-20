@@ -32,27 +32,26 @@ Tap **Pace** in a PDF or EPUB to follow the words silently. You can pause, step 
 
 ## Updates
 
-Scroll to the bottom of Library and tap **Check for updates**, or open **App Updates** in the sync sheet. Older installations without these controls need one manual install of a compatible signed build.
+On Android, scroll to the bottom of Library and tap **Check for updates**, or open **App Updates** in the sync sheet. Older installations without these controls need a manual install. If the old app used a debug certificate, save and verify any local books, notes and unsynced changes before replacing it. Android will reject a direct update signed with a different certificate. TestFlight manages updates for iPhone and iPad builds distributed through Apple.
 
-The mobile app checks `mobile-main-latest/manifest.json` on GitHub Releases, verifies the Ed25519 signature (`manifest.json.sig`) against the same pinned public key used by the macOS app, enforces anti-downgrade and trusted URL prefix checks, and on Android downloads the APK with streaming SHA-256 and package-name (`com.reader`) verification before opening Android's native installer (`FileProvider` + `REQUEST_INSTALL_PACKAGES`). On iOS, the sheet displays release notes and opens the GitHub Release page.
+The Android app checks `mobile-main-latest/manifest.json` on GitHub Releases. It verifies the Ed25519 signature against the same pinned public key used by the macOS app and checks the build number and download URL. Before opening the Android installer it checks the APK's SHA-256 and package name (`com.reader`).
 
-### Building and publishing Android releases
+## Automated releases
 
-To package a release APK locally:
+Production paths on `main` select independent GitHub Actions workflows. Each also supports a manual run against `main`. The Mac workflow publishes to `main-latest`. Mobile changes trigger both workflows below.
 
-```bash
-./Scripts/package-android.sh
-```
+### Android
 
-Automated releases run in `.github/workflows/release-mobile.yml` on pushes to `main` touching `apps/mobile/**`, publishing `mobile-main-<N>` and updating `mobile-main-latest`. Android requires updates to be signed by the same keystore certificate as the installed app. Reuse the original signing key for existing installs. Only generate a keystore for a new distribution. Until signing is configured, pushes warn and skip APK publication. Run **Release mobile** manually on main after configuring the following GitHub repository secrets.
+**Release mobile** runs the mobile checks, packages the APK, verifies its package name, version code, release flag, signature and certificate fingerprint, and publishes `mobile-main-<N>` and the signed `mobile-main-latest` manifest. Missing settings or a mismatched certificate fail the release. Keep the original keystore and password backed up separately. Replacing the signing key breaks updates for existing installations.
 
-```bash
-keytool -genkeypair -v -keystore reader-android-release.keystore \
-  -alias reader-release -keyalg RSA -keysize 2048 -validity 10000
-base64 -i reader-android-release.keystore | pbcopy
-```
+Use GitHub Actions secrets `READER_ANDROID_KEYSTORE_BASE64` (base64 of the keystore), `READER_ANDROID_KEYSTORE_PASSWORD`, `READER_ANDROID_KEY_ALIAS`, `READER_ANDROID_KEY_PASSWORD` and the shared `READER_UPDATE_SIGNING_KEY`. A runner-local `READER_ANDROID_KEYSTORE_PATH` variable can replace the base64 secret. Set the repository variable `READER_ANDROID_CERT_SHA256` to the release certificate's lowercase SHA-256 digest without separators. Keep private signing files out of the repository.
 
-- `READER_ANDROID_KEYSTORE_BASE64` (or repo variable `READER_ANDROID_KEYSTORE_PATH` pointing to the keystore file on the self-hosted runner)
-- `READER_ANDROID_KEYSTORE_PASSWORD`
-- `READER_ANDROID_KEY_ALIAS`
-- `READER_ANDROID_KEY_PASSWORD`
+The runner needs JDK 17 and the Expo project's Android SDK, build tools, CMake and NDK. For development, `Scripts/package-android.sh` can build a debug-signed APK. The `main` channel always requires release credentials.
+
+### iOS and iPadOS
+
+**Release iOS** runs the mobile checks, builds an Xcode Release archive for physical devices and verifies the bundle ID, build number, commit, bundled JavaScript and iPhone/iPad support. With no Apple settings, CI verifies an unsigned archive without uploading it. Partial settings fail the job.
+
+To enable internal TestFlight delivery, set up the `com.reader.Reader` app record in App Store Connect and a team API key with permission to manage signing and upload builds. The release runner needs Xcode 26 or later, CocoaPods and access to Apple automatic signing. Set the GitHub Actions variable `READER_IOS_TEAM_ID` and secrets `READER_ASC_KEY_ID`, `READER_ASC_ISSUER_ID` and `READER_ASC_PRIVATE_KEY` (the full multiline contents of the .p8 file). Run **Release iOS** on `main` or merge the next mobile change. Enable automatic distribution in the internal TestFlight group to deliver processed builds. The workflow does not submit the app for public review.
+
+Run `Scripts/package-ios.sh --verify` locally for the unsigned archive. Both platforms use the commit count as the build number, so rerunning an already uploaded Apple build requires a new commit.

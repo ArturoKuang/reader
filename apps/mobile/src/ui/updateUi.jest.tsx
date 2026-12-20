@@ -94,6 +94,16 @@ describe("UpdateSheet", () => {
     };
   }
 
+  it("shows TestFlight instructions without APK or background controls on TestFlight", async () => {
+    const props = { ...baseProps(), canSelfInstall: false, currentBuild: { ...currentBuild, channel: "testflight" } };
+    await render(wrap(<UpdateSheet {...props} state={{ kind: "idle" }} />));
+    expect(screen.getByText(/Open TestFlight/)).toBeTruthy();
+    expect(screen.queryByTestId("update-auto-check-switch")).toBeNull();
+    expect(screen.queryByTestId("update-check-now")).toBeNull();
+    await fireEvent.press(screen.getByText("Done"));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("renders available update with release notes and Download & Install on Android", async () => {
     const props = baseProps();
     await render(wrap(<UpdateSheet {...props} state={{ kind: "available", release }} />));

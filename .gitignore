@@ -7,6 +7,12 @@ dist/
 *.xcuserstate
 *.xcscmblueprint
 .DS_Store
+# Mobile release signing material
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
 # Generated from project.yml by `xcodegen generate`
 Reader.xcodeproj/
 # Screenshots and logs from the verify-reader runs

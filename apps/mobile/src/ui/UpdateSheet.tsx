@@ -73,6 +73,7 @@ export function UpdateSheet({
 }: UpdateSheetProps) {
   const insets = useSafeAreaInsets();
   const busy = isUpdateBusy(state);
+  const testFlight = currentBuild.channel === "testflight";
 
   const releaseDetails = (release: UpdateRelease) => {
     const sizeText = formatBytes(release.artifact.size);
@@ -131,7 +132,16 @@ export function UpdateSheet({
             Installed: {currentBuild.version}
           </Text>
 
-          {state.kind === "idle" ? (
+          {testFlight ? (
+            <View style={styles.block}>
+              <Text style={styles.copy}>
+                Open TestFlight and select Reader to check for updates or enable automatic updates.
+              </Text>
+              <Pressable accessibilityRole="button" onPress={onClose} style={styles.button}>
+                <Text style={styles.buttonLabel}>Done</Text>
+              </Pressable>
+            </View>
+          ) : state.kind === "idle" ? (
             <View style={styles.block}>
               <Text style={styles.copy}>
                 Checks GitHub Releases on main and verifies the release signature before downloading.
@@ -337,15 +347,17 @@ export function UpdateSheet({
             </View>
           ) : null}
 
-          <View style={styles.toggleRow}>
-            <Text style={styles.toggleLabel}>Check for updates automatically</Text>
-            <Switch
-              testID="update-auto-check-switch"
-              accessibilityLabel="Check for updates automatically"
-              value={autoCheckEnabled}
-              onValueChange={onToggleAutoCheck}
-            />
-          </View>
+          {!testFlight && (
+            <View style={styles.toggleRow}>
+              <Text style={styles.toggleLabel}>Check for updates automatically</Text>
+              <Switch
+                testID="update-auto-check-switch"
+                accessibilityLabel="Check for updates automatically"
+                value={autoCheckEnabled}
+                onValueChange={onToggleAutoCheck}
+              />
+            </View>
+          )}
         </View>
       </View>
     </Modal>

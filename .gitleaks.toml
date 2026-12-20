@@ -11,4 +11,7 @@ paths = [
   '''(^|/)\.build/''',
   '''(^|/)node_modules/''',
   '''(^|/)assets/vendor/''',
+  # CocoaPods dependency checksums and signed framework resource inventories.
+  '''(^|/)apps/mobile/ios/(Podfile|Pods/Manifest)\.lock$''',
+  '''(^|/)apps/mobile/ios/Pods/React[^/]+/.*\.xcframework/_CodeSignature/CodeResources$''',
 ]

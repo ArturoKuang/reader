@@ -93,6 +93,23 @@ function createMockBridge(overrides: Partial<NativeUpdaterBridge> = {}): NativeU
 }
 
 describe("UpdaterController", () => {
+  it("leaves TestFlight updates to Apple for both automatic and manual checks", async () => {
+    const fetchBytes = jest.fn(createSignedManifestFixture().fetchBytes);
+    const controller = new UpdaterController({
+      bridge: createMockBridge({
+        platform: "ios",
+        canSelfInstall: false,
+        getBuildInfo: async () => buildAppBuildInfo({ channel: "testflight", buildNumber: 17 }),
+      }),
+      storage: createMemoryStorage(),
+      fetchBytes,
+    });
+    await controller.checkIfDue();
+    await controller.checkForUpdates({ manual: true });
+    expect(fetchBytes).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().state.kind).toBe("idle");
+  });
+
   it("verifies signature, surfaces available update, downloads with progress, and installs APK", async () => {
     const fixture = createSignedManifestFixture(20);
     const bridge = createMockBridge();

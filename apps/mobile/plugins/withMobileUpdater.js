@@ -476,11 +476,17 @@ function withAndroidUpdaterFiles(config) {
 }
 
 function withIosBuildMetadata(config) {
+  const build = process.env.READER_IOS_BUILD_NUMBER;
+  if (build) {
+    if (!/^[1-9]\d*$/.test(build)) throw new Error("Invalid Reader iOS build number");
+    config.ios = { ...config.ios, buildNumber: build };
+  }
   return withInfoPlist(config, (mod) => {
     const channel = process.env.READER_CHANNEL?.trim();
     const commitSha = process.env.READER_COMMIT_SHA?.trim();
     const builtAt = process.env.READER_BUILT_AT?.trim();
     const version = process.env.READER_VERSION?.trim();
+    if (build) mod.modResults.CFBundleVersion = build;
     if (channel) mod.modResults.ReaderChannel = channel;
     if (commitSha) mod.modResults.ReaderCommitSHA = commitSha;
     if (builtAt) mod.modResults.ReaderBuiltAt = builtAt;
