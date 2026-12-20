@@ -161,6 +161,28 @@ describe("BookReader Markdown support", () => {
     jest.clearAllMocks();
   });
 
+  it("opens HTML through the static viewer and saves selections and progress on the phone", async () => {
+    const source = "<h1>Light</h1><p>Harbor</p>";
+    const book = { ...markdownBook, format: "html" as const, filename: "Harbor.htm", source: "local" as const };
+    await render(wrap(
+      <BookReader book={book} loadBase64={async () => Buffer.from(source).toString("base64")}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await sendViewer({ type: "ready", format: "markdown" });
+    expect(parsedMessages()).toContainEqual({ type: "open-html", source, title: book.title });
+    await sendViewer({
+      type: "corpus", slices: [{ markdownSection: 0, anchorID: "reader-html-0", section: "Light", text: "Harbor" }],
+    });
+    const anchor = "mdloc(s=0,a=reader-html-0)";
+    await sendViewer({ type: "location", format: "markdown", anchor, section: "Light", progression: 0.5 });
+    await sendViewer({ type: "selection", quote: "Harbor", before: "", after: "", cfi: anchor, section: "Light", rects: [] });
+    await waitFor(() => expect([...mockStorage.values()].some((value) => value.includes("Harbor"))).toBe(true));
+    expect([...mockStorage.values()].some((value) => value.includes('"progression":0.5'))).toBe(true);
+    expect(updatedPositions).toEqual([]);
+    expect(stagedHighlights).toEqual([]);
+  });
+
   it("loads markdown.html, renders UTF-8 Markdown on ready, and handles selection + location sync", async () => {
     await render(
       wrap(

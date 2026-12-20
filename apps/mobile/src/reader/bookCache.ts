@@ -15,9 +15,7 @@ function addedRoot(): Directory {
 }
 
 function bookExtension(format: BookFileFormat): string {
-  if (format === "epub") return "epub";
-  if (format === "markdown") return "md";
-  return "pdf";
+  return format === "markdown" ? "md" : format;
 }
 
 function bookName(sha256: string, format: BookFileFormat): string {

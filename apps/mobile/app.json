@@ -36,6 +36,13 @@
             "LSItemContentTypes": [
               "net.daringfireball.markdown"
             ]
+          },
+          {
+            "CFBundleTypeName": "HTML Document",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.html"
+            ]
           }
         ]
       }
@@ -80,6 +87,9 @@
             },
             {
               "mimeType": "application/epub"
+            },
+            {
+              "mimeType": "text/html"
             },
             {
               "mimeType": "text/markdown"
@@ -130,6 +140,18 @@
               "pathSuffix": ".EPUB"
             },
             {
+              "pathSuffix": ".html"
+            },
+            {
+              "pathSuffix": ".HTML"
+            },
+            {
+              "pathSuffix": ".htm"
+            },
+            {
+              "pathSuffix": ".HTM"
+            },
+            {
               "pathSuffix": ".md"
             },
             {
@@ -221,6 +243,36 @@
             },
             {
               "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.htm"
             }
           ]
         },
@@ -253,6 +305,18 @@
               "pathSuffix": ".EPUB"
             },
             {
+              "pathSuffix": ".html"
+            },
+            {
+              "pathSuffix": ".HTML"
+            },
+            {
+              "pathSuffix": ".htm"
+            },
+            {
+              "pathSuffix": ".HTM"
+            },
+            {
               "pathSuffix": ".md"
             },
             {
@@ -344,6 +408,36 @@
             },
             {
               "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.mdown"
+            },
+            {
+              "pathPattern": "/.*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.html"
+            },
+            {
+              "pathPattern": "/.*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\.htm"
+            },
+            {
+              "pathPattern": "/.*\\..*\\..*\\..*\\..*\\.htm"
             }
           ]
         },
@@ -364,6 +458,9 @@
             },
             {
               "mimeType": "application/epub"
+            },
+            {
+              "mimeType": "text/html"
             },
             {
               "mimeType": "text/markdown"

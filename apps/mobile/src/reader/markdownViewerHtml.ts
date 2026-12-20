@@ -1,3 +1,4 @@
+import { HTML_ARTICLE_SCRIPT } from "./htmlArticle";
 import { MARKDOWN_STYLESHEET } from "../markdown/styles";
 
 export function buildMarkdownViewer(SHARED_VIEWER_SCRIPT: string): string {
@@ -562,14 +563,17 @@ function runMdFind(query) {
   else emit({ type: "find-result", query: lastFindQuery, total: 0, active: 0 });
 }
 
-function openMarkdown(html, title, startAnchor, startProgression) {
+${HTML_ARTICLE_SCRIPT}
+
+function openArticle(content, title, startAnchor, startProgression) {
   const openStartedAt = perfNow();
   clearMdFind();
   docTitle = title || "Markdown";
   document.title = docTitle;
   lastEmittedKey = "";
   const article = document.getElementById("reader-md-article");
-  article.innerHTML = html;
+  if (typeof content === "string") article.innerHTML = content;
+  else article.replaceChildren(content);
   document.getElementById("marks").replaceChildren();
   sections.length = 0;
   const slices = [];
@@ -617,7 +621,11 @@ function openMarkdown(html, title, startAnchor, startProgression) {
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
   try {
-    if (message.type === "open-markdown") openMarkdown(message.html, message.title, message.anchor, message.progression);
+    if (message.type === "open-html") {
+      const { article, title } = htmlArticle(message.source, message.title);
+      openArticle(article, title, message.anchor, message.progression);
+    }
+    else if (message.type === "open-markdown") openArticle(message.html, message.title, message.anchor, message.progression);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight, false);
     else if (message.type === "remove") removeHighlight(message.id);

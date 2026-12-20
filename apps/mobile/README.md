@@ -1,18 +1,19 @@
 # Reader for iPhone and Android
 
-Read PDF, EPUB and Markdown on a phone or tablet, with optional sync to Reader on Mac. The [mobile design guide](DESIGN.md) covers the library, reading controls, playback and study tools.
+Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown can sync to Reader on Mac. The [mobile design guide](DESIGN.md) covers the library, reading controls, playback and study tools.
 
 ## Features
 
 - **Formats:** PDF (PDF.js), EPUB (foliate-js), and Markdown (`.md`, `.markdown`, `.mdown`; offline CommonMark + GFM tables, task lists, footnotes, YAML frontmatter cards, Obsidian callouts, wikilinks, syntax highlighting, native MathML math, TOC, and bundled Mermaid diagrams with Source toggle). Zero CDN dependencies.
+- **HTML files** (`.html`, `.htm`) open from the Library **Add book** button or the system file picker. Reader shows UTF-8 text, headings, lists, tables, internal links, and embedded raster images in the reading theme. Scripts, page styles, external resources, and sibling files are excluded. HTML books and their annotations stay on this device and are labeled **On this phone only**.
 - **Highlights & Notes:** Long-press to highlight in 6 shared colors (`spec/tokens.json`), attach passage notes or standalone page notes, 8-second Undo on delete, automatic re-anchoring by quote/prefix/suffix.
 - **Word Lookup & Vocabulary:** Look up selected words in context (dictionary + optional AI gloss), automatic word saving with Undo Save, Learned toggle, per-book Words tab, global **All Words Browser**, and Markdown/CSV export.
 - **Ask AI (Editorial Margin Scholar):** Flat typographic marginalia with 2pt margin rules, passage focus pin/unpin, quick prompts (`Explain`, `Summarize`, `Key claims`, `Quiz me`), OpenAI & Anthropic providers (API keys stored in `expo-secure-store`), and Save Answer as Note.
 - **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, one-tap Bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
-- **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, and Markdown.
+- **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, Markdown, and HTML.
 - **Read Aloud:** Native device speech and a docked player with Play/Pause, ±15s skip, speed presets (`0.75×`–`2.0×`), progress tracking, and Follow Along.
 - **Reading Appearance & Themes:** App-wide System/Light/Dark themes plus reading themes (`Original`, `Paper`, `Quiet`, `Night`), font families, font scale, line spacing, margins, justification, PDF Continuous/Single Page layout, zoom, and non-destructive per-page PDF rotation.
-- **Notebook & Sync:** Filter by color/search/learned, sort by page/recent, export annotations as Markdown, and sync books, highlights, notes, words, lookups, and reading positions with Mac via TailDrive.
+- **Notebook & Sync:** Filter by color/search/learned, sort by page/recent, export annotations as Markdown, and sync PDF, EPUB, and Markdown books, highlights, notes, words, lookups, and reading positions with Mac via TailDrive.
 
 ## Run
 

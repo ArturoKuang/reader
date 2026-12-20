@@ -7,6 +7,15 @@
     "guide": "highlights-and-notes",
     "invariant": "Persist color 1–6 and the selected quote without rewriting the book."
   },
+  "html": {
+    "sources": ["Packages/ReaderCore/Sources/ReaderFormats/HTMLDocument.swift", "App/Reader/WebDocumentContainerViewController+HTML.swift", "apps/mobile/src/reader/htmlArticle.ts", "apps/mobile/src/ui/BookReader.tsx"],
+    "core": ["HTMLDocumentTests"],
+    "host": ["HTMLDocumentTests"],
+    "jest": ["src/reader/htmlArticle.jest.ts", "src/ui/bookReaderMarkdown.jest.tsx", "src/library/addBook.jest.ts"],
+    "checks": ["mobile", "synce2e"],
+    "guide": "open-book-and-storage",
+    "invariant": "Read static HTML with section anchors, keep edits on the device and leave the source unchanged."
+  },
   "markdown": {
     "sources": ["Packages/ReaderCore/Sources/ReaderFormats/MarkdownParser.swift", "Packages/ReaderCore/Sources/ReaderFormats/MarkdownHTMLRenderer.swift", "App/Reader/WebDocumentContainerViewController+Navigation.swift", "App/Reader/WebDocumentScript.swift"],
     "core": ["MarkdownTests", "WebDocumentSupportTests"],

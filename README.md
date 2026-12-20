@@ -133,9 +133,11 @@ Markdown uses the same web view. Fenced ` ```mermaid ` blocks (any letter case) 
 
 ### HTML files
 
-Open a local UTF-8 `.html` or `.htm` file with **File → Open…** (⌘O), or drop it on the welcome window. Reader uses headings to build the Contents sidebar. Files without headings open as a single section. Find, Read Aloud, highlights, notes, and Ask AI use the rendered text. Notes follow the usual sidecar or vault settings. HTML books stay out of phone sync.
+Open a local UTF-8 `.html` or `.htm` file with **File → Open…** (⌘O), or drop it on the welcome window. Reader uses headings to build the Contents sidebar. Files without headings open as a single section. Find, Read Aloud, highlights, notes, and Ask AI use the rendered text. On macOS, notes follow the usual sidecar or vault settings.
 
-Reader displays a static page. It can load images, stylesheets, and fonts from the file’s folder and its subfolders. Page scripts, forms, embedded frames, and remote resources are disabled. Click a web link to open it in your browser. Pages that rely on JavaScript to generate their text may appear empty.
+On iPhone, iPad, and Android, tap **Add book** in Library or open the file with Reader. The phone applies its reading theme and keeps text formatting, tables, internal links, and embedded raster images. The picker imports one file, so neighboring assets and author styles are omitted. HTML books, reading positions, and annotations stay on each device. Open the file separately on each device where you want to read it.
+
+Reader displays a static page. On the Mac it can load images, stylesheets, and fonts from the file’s folder and its subfolders. Page scripts, forms, embedded frames, and remote resources are disabled. On the Mac, click a web link to open it in your browser. Pages that rely on JavaScript to generate their text may appear empty.
 
 ### Marks
 

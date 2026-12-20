@@ -14,7 +14,7 @@ import { ConflictCard } from "./sync/ConflictCard";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeProvider";
 import { tokens } from "./tokens";
-import type { JumpTo } from "./navigation";
+import { passageLocator, type JumpTo } from "../shared/navigation";
 
 const TABS: { id: NotebookTab; label: string }[] = [
   { id: "highlights", label: "Highlights" },
@@ -283,12 +283,7 @@ export function NotebookScreen({
                     const firstLookup = wordObj?.lookups[0];
                     const page = item.page ?? firstLookup?.page;
                     const cfi = item.cfi ?? firstLookup?.cfi;
-                    const locator =
-                      book.format === "pdf" && typeof page === "number" && page > 0
-                        ? ({ format: "pdf", page } as const)
-                        : book.format === "epub" && cfi
-                          ? ({ format: "epub", cfi } as const)
-                          : undefined;
+                    const locator = passageLocator(book.format, page, cfi);
                     if (item.tab !== "words") {
                       onJump(locator ? { highlightId: item.id, locator } : { highlightId: item.id });
                     } else if (locator) {
