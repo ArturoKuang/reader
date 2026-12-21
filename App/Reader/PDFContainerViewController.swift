@@ -16,6 +16,7 @@ final class PDFContainerViewController: NSViewController {
     let pdfView = ReaderPDFView()
     let marginRail = MarginRailView()
     let overlay = NoteOverlay()
+    weak var noteEditor: NotePopoverController?
     private let titleStrip = PaneTitleStrip()
     private var findBar: NSSearchField { titleStrip.findField }
     private var stripTop: NSLayoutConstraint?
@@ -29,7 +30,9 @@ final class PDFContainerViewController: NSViewController {
     /// True only while the bridge is inside its own synchronous scroll call.
     var isProgrammaticScrolling = false
     /// Kept so a rebuilt scroll view gets the player's padding back.
-    var ttsBottomInset: CGFloat = 0
+    var ttsBottomInset: CGFloat = 0 {
+        didSet { noteEditor?.updateViewport(bottomInset: ttsBottomInset) }
+    }
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     var ttsFollowPlanner = TTSFollowPlanner()
     var ttsScrollSpring = TTSScrollSpring()
@@ -98,6 +101,11 @@ final class PDFContainerViewController: NSViewController {
         overlay.pdfView = pdfView
         overlay.session = session
         overlay.railView = marginRail
+        overlay.onLayout = { [weak self] in
+            guard let self, let noteEditor = self.noteEditor,
+                  let id = noteEditor.activeID(in: self.pdfView) else { return }
+            noteEditor.updateAnchor(self.noteRect(for: id), in: self.pdfView, bottomInset: self.ttsBottomInset)
+        }
         overlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(overlay)
         findBar.target = self
@@ -171,6 +179,7 @@ final class PDFContainerViewController: NSViewController {
                 return
             }
             self.session.lastAnnotationHit = id
+            if self.noteEditor?.toggleOff(id: id, in: self.pdfView) == true { return }
             self.session.openAnnotation(id)
         }
         pdfView.onClickImageAt = { [weak self] point in
@@ -435,6 +444,7 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func setContactSheet(_ visible: Bool) {
+        if visible { noteEditor?.closeIfShown() }
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         pdfView.isHidden = visible

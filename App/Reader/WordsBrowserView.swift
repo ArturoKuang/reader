@@ -7,7 +7,7 @@ struct WordsBrowser: View {
     @State private var query = ""
     @State private var sort = "page"
     @State private var book = "All"
-    @State private var selected: String?
+    @State private var expanded: Set<String> = []
     @State private var allRows: [WordRow] = []
     @State private var loaded = false
 
@@ -47,38 +47,48 @@ struct WordsBrowser: View {
             }
             .padding(10)
             Divider()
-            HSplitView {
-                List(rows, selection: $selected) { row in
-                    VStack(alignment: .leading) {
-                        Text(row.word).font(.body.weight(.semibold))
-                        Text(row.definition).font(.caption).lineLimit(2)
-                        Text(row.location.isEmpty ? row.book : "\(row.book) · \(row.location)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .tag(row.id)
-                }
-                .frame(minWidth: 280)
-                .accessibilityIdentifier(AccessibilityID.wordsList)
-                if let row = rows.first(where: { $0.id == selected }) ?? rows.first {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(row.word).font(.largeTitle)
-                        Text(row.definition).textSelection(.enabled)
-                        if !row.sentence.isEmpty {
-                            Text("“\(row.sentence)”").italic().textSelection(.enabled)
+            List(rows) { row in
+                let open = expanded.contains(row.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(row.word).font(.system(size: 19, weight: .semibold, design: .serif))
+                                Spacer()
+                                Text(row.location.isEmpty ? row.book : "\(row.book) · \(row.location)")
+                                    .font(.caption.monospacedDigit())
+                                Image(systemName: open ? "chevron.down" : "chevron.right")
+                            }
+                            if !open { Text(row.definition).lineLimit(2) }
                         }
-                        Text(row.location.isEmpty ? row.book : "\(row.book) · \(row.location)")
-                            .foregroundStyle(.secondary)
-                        Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                } else if loaded {
-                    ContentUnavailableView("No words", systemImage: "character.book.closed")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .buttonStyle(.plain)
+                    .accessibilityValue(open ? "Expanded" : "Collapsed")
+                    if open {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(row.definition.isEmpty ? "No definition saved yet." : row.definition)
+                            if !row.sentence.isEmpty { WordSentence(sentence: row.sentence) }
+                        }
+                        .textSelection(.enabled)
+                        .transition(.readerUnfold)
+                    }
+                }
+                .readerCard(.word, selected: open)
+                .animation(ReaderMotion.unfold(opening: open), value: open)
+                .padding(.vertical, 3)
+            }
+            .accessibilityIdentifier(AccessibilityID.wordsList)
+            .overlay {
+                if rows.isEmpty {
+                    if loaded {
+                        ContentUnavailableView("No words", systemImage: "character.book.closed")
+                    } else {
+                        ProgressView()
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {

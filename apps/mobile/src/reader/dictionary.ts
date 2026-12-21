@@ -23,6 +23,16 @@ export function extractLookupTerm(selection: string): string {
   return (match?.[0] ?? trimmed).trim();
 }
 
+/** Use the nearest sentence edges for display. Keep the raw locators intact for jumps. */
+export function lookupSentence(prefix: string, quote: string, suffix: string): string {
+  const before = prefix.split(/[.!?。！？](?:["”’)]*)\s+|\n+/u).pop() ?? "";
+  // In PDF text layers the period and the beginning of the next line can touch.
+  const end = /[.!?。！？]+["”’)]*(?=\s|[A-Z]|$)|\n/u.exec(suffix);
+  const after = /[.!?。！？]["”’)]*$/u.test(quote.trimEnd()) ? ""
+    : end ? suffix.slice(0, end.index + end[0].length) : suffix;
+  return (before + quote + after).replace(/\s+/g, " ").trim();
+}
+
 export async function lookupDictionaryWord(
   term: string,
   options?: { signal?: AbortSignal; fetchImpl?: typeof fetch },

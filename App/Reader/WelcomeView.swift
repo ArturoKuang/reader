@@ -16,7 +16,9 @@ struct WelcomeView: View {
             if updater.shouldShowBanner, let release = updater.state.availableRelease {
                 WelcomeUpdateBanner(updater: updater, release: release)
             }
-            Text("Reader").font(.largeTitle.weight(.semibold))
+            Label("Reader", systemImage: "book")
+                .font(.system(size: 30, weight: .semibold, design: .serif))
+                .foregroundStyle(AITheme.ruleAccent)
             Text("Open a PDF, EPUB, Markdown, or HTML file. Drop one here, or press Return on a recent one.")
                 .foregroundStyle(.secondary)
             Button("Open…") { NSDocumentController.shared.openDocument(nil) }
@@ -53,6 +55,8 @@ struct WelcomeView: View {
         }
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: ReaderCardPalette.paper))
+        .tint(AITheme.ruleAccent)
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -88,7 +92,7 @@ private struct WelcomeUpdateBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: updater.state.stagedAppURL != nil ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.down.circle.fill")
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(AITheme.ruleAccent)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.callout.weight(.medium))
@@ -126,9 +130,9 @@ private struct WelcomeUpdateBanner: View {
             }
         }
         .padding(10)
-        .background(Color.accentColor.opacity(0.1))
+        .background(AITheme.ruleAccent.opacity(0.1))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.accentColor.opacity(0.25)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(AITheme.ruleAccent.opacity(0.25)))
     }
 
     private var title: String {
@@ -182,9 +186,9 @@ private struct WelcomeTile: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? Color.accentColor.opacity(0.18) : Color(nsColor: .quaternaryLabelColor).opacity(0.15))
+        .background(selected ? AITheme.ruleAccent.opacity(0.18) : Color(nsColor: .quaternaryLabelColor).opacity(0.15))
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? AITheme.ruleAccent : .clear, lineWidth: 2))
         .contentShape(Rectangle())
         .onTapGesture {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, _ in }

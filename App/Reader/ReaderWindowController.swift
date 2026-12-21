@@ -238,7 +238,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             guard let self, event.window === self.window, let session = self.session else { return event }
             if event.type == .leftMouseDown {
                 if !self.isImageLightboxPresented {
-                    self.focusPane(at: event.locationInWindow)
+                    self.focusPane(at: self.notePopover.ownerPoint(at: event.locationInWindow) ?? event.locationInWindow)
                 }
                 return event
             }
@@ -256,6 +256,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 if self.activePaneController?.dismissLookupIfShown() == true {
                     return nil
                 }
+                if self.notePopover.handleEscape() { return nil }
                 if self.activePaneController?.isFindVisible == true {
                     self.activePaneController?.dismissFind()
                     return nil
@@ -514,8 +515,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     func applyChrome() {
         guard let session else { return }
         let contact = session.sidebar == .contactSheet
-        sidebarItem?.isCollapsed = session.sidebar == .hidden || contact
-        panelItem?.isCollapsed = !session.panelVisible
+        let animate = window?.isVisible == true && window?.inLiveResize == false
+        ReaderMotion.slide(sidebarItem, collapsed: session.sidebar == .hidden || contact, visible: animate)
+        ReaderMotion.slide(panelItem, collapsed: !session.panelVisible, visible: animate)
         if let toolbar = window?.toolbar {
             if session.isPDF, let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .appearance }) {
                 toolbar.removeItem(at: index)

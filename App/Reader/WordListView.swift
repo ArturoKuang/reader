@@ -119,8 +119,8 @@ struct WordList: View {
                     }
                 }
                 .onChange(of: session.wordSelection) { _, ids in
-                    guard ids.count == 1, let id = ids.first, let word = rows.first(where: { $0.id == id }) else { return }
-                    jumpToWord(word)
+                    guard ids.count == 1, let id = ids.first, !expandedWords.contains(id) else { return }
+                    toggleExpanded(id)
                 }
                 .contextMenu(forSelectionType: String.self) { ids in
                     if ids.count > 1 {
@@ -176,134 +176,78 @@ struct WordList: View {
         let sentence = word.lookups.first?.sentence.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let location = word.lookups.first?.page.map { "p. \($0)" } ?? word.lookups.first?.section ?? ""
 
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(word.word)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
+                    .font(.system(size: 18, weight: .semibold, design: .serif))
+                    .lineLimit(isExpanded ? nil : 1)
+                    .layoutPriority(1)
                 if let pos = word.partOfSpeech, !pos.isEmpty {
-                    Text(pos)
-                        .font(.caption)
-                        .italic()
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text(pos).font(.caption.italic()).lineLimit(1)
                 }
                 if word.learned {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.green)
-                        .help("Marked as learned")
+                    Image(systemName: "checkmark.circle.fill").accessibilityLabel("Learned")
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 0)
                 if !location.isEmpty {
-                    Text(location)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(nsColor: .quaternaryLabelColor).opacity(0.25))
-                        .clipShape(Capsule())
+                    Text(location).font(.caption.monospacedDigit()).lineLimit(1)
                 }
                 if hoveredWordID == word.id || session.wordSelection.contains(word.id) {
                     Button {
                         session.deleteWord(id: word.id)
                     } label: {
                         Image(systemName: "trash")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
                     .help("Remove “\(word.word)”")
                 }
-                Button {
-                    toggleExpanded(word.id)
-                } label: {
+                Button { toggleExpanded(word.id) } label: {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14, height: 14)
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Collapse \(word.word)" : "Expand \(word.word)")
                 .help(isExpanded ? "Hide details" : "Show full definition and context")
             }
-
-            if !definition.isEmpty {
-                Text(definition)
-                    .font(.callout)
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .lineLimit(isExpanded ? nil : 3)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("No definition saved yet.")
-                    .font(.caption)
-                    .italic()
-                    .foregroundStyle(.secondary)
-            }
-
+            Text(definition.isEmpty ? "No definition saved yet." : definition)
+                .font(.system(size: 14))
+                .lineLimit(isExpanded ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
             if isExpanded {
-                if hasDistinctExplanation {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("IN THIS PASSAGE")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Text(explanation)
-                            .font(.caption)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    if hasDistinctExplanation {
+                        Text("In this passage").font(.caption.weight(.semibold))
+                        Text(explanation).fixedSize(horizontal: false, vertical: true)
+                        if let provider = word.explanationProvider, !provider.isEmpty {
+                            Text(provider).font(.caption)
+                        }
                     }
-                    .padding(7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    if !sentence.isEmpty { WordSentence(sentence: sentence) }
+                    Divider()
+                    HStack(spacing: 12) {
+                        Button("Go to Page") { jumpToWord(word) }
+                            .help("Jump to where “\(word.word)” appears in the book")
+                        Spacer(minLength: 0)
+                        Button(word.learned ? "Learning" : "Learned") {
+                            session.setLearned(id: word.id, learned: !word.learned)
+                        }
+                        .help(word.learned ? "Mark as still learning" : "Mark as learned")
+                        Button("Copy") {
+                            copy(definition.isEmpty ? word.word : "\(word.word): \(definition)")
+                        }
+                        .help("Copy word and definition")
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.plain)
                 }
-                if !sentence.isEmpty {
-                    HStack(alignment: .top, spacing: 6) {
-                        Rectangle()
-                            .fill(Color.secondary.opacity(0.4))
-                            .frame(width: 2)
-                        Text("“\(sentence)”")
-                            .font(.caption)
-                            .italic()
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, 1)
-                }
-                HStack(spacing: 10) {
-                    Button {
-                        jumpToWord(word)
-                    } label: {
-                        Label("Go to Page", systemImage: "arrow.up.forward.square")
-                    }
-                    .help("Jump to where “\(word.word)” appears in the book")
-                    Button(word.learned ? "Learning" : "Learned") {
-                        session.setLearned(id: word.id, learned: !word.learned)
-                    }
-                    .help(word.learned ? "Mark as still learning" : "Mark as learned")
-                    Button("Copy") {
-                        copy(definition.isEmpty ? word.word : "\(word.word): \(definition)")
-                    }
-                    .help("Copy word and definition")
-                    Spacer()
-                    if let provider = word.explanationProvider, !provider.isEmpty {
-                        Text(provider)
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                }
-                .font(.caption)
-                .buttonStyle(.borderless)
-                .padding(.top, 2)
-            } else if !sentence.isEmpty {
-                Text("“\(sentence)”")
-                    .font(.caption)
-                    .italic()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                .transition(.readerUnfold)
             }
         }
-        .padding(.vertical, 4)
+        .readerCard(.word, selected: session.wordSelection.contains(word.id))
+        .animation(ReaderMotion.unfold(opening: isExpanded), value: isExpanded)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
         .onHover { hovering in
             hoveredWordID = hovering ? word.id : (hoveredWordID == word.id ? nil : hoveredWordID)
@@ -378,5 +322,19 @@ struct WordList: View {
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+struct WordSentence: View {
+    let sentence: String
+
+    var body: some View {
+        Text("“\(sentence)”")
+            .font(.system(size: 14, design: .serif).italic())
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 9)
+            .overlay(alignment: .leading) {
+                Color(nsColor: ReaderCardPalette.word.rule).frame(width: 2)
+            }
     }
 }

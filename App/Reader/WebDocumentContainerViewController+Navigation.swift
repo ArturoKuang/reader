@@ -244,7 +244,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
                 return
             }
             session.lastAnnotationHit = id
+            if noteEditor?.toggleOff(id: id, in: noteHostView) == true { return }
             session.openAnnotation(id)
+        case .noteAnchor(let id, let rect, let marginX):
+            guard let webView, message.webView === webView,
+                  let noteEditor, noteEditor.activeID(in: webView) == id else { return }
+            noteEditor.updateAnchor(rect.map { viewRect(from: $0, in: webView) }, in: webView, bottomInset: ttsBottomInset, marginX: marginX)
         case .openImage(let payload):
             let allowedRoots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? []) + (session.epubRoot.map { [$0.path] } ?? [])
             if let content = ImageLightboxLoader.load(from: payload, allowedRoots: allowedRoots) {
@@ -288,6 +293,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     // MARK: - Document Loading
 
     func loadDocument() {
+        noteEditor?.closeIfShown()
         hasLoadedDocument = true
         let generation = healthMonitor.beginDocumentLoad()
         spineLoaded = false

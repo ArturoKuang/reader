@@ -3,11 +3,29 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
+import * as Speech from "expo-speech";
+import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { NotebookScreen } from "./NotebookScreen";
 
+jest.mock("expo-speech", () => ({
+  getAvailableVoicesAsync: jest.fn(async () => [{ name: "Voice" }]),
+  speak: jest.fn(),
+  stop: jest.fn(async () => undefined),
+}));
+
 jest.mock("@react-native-async-storage/async-storage", () => {
+  const word = {
+    id: "w_stone", word: "stone", pronunciation: "/stəʊn/", partOfSpeech: "noun",
+    definition: "A piece of rock.", learned: false, explanation: "A pebble on the beach.",
+    lookups: [3, 7].map((page) => ({
+      id: "l_" + page, page, sentence: "He picked up a stone.",
+      quote: "stone", prefix: "", suffix: "", date: "2026-02-03T12:00:00Z", extras: {},
+    })),
+    extras: {},
+  };
   const pdfShelf = JSON.stringify({
     lastColor: 1,
+    words: [word],
     highlights: [
       {
         id: "h1",
@@ -36,6 +54,10 @@ jest.mock("@react-native-async-storage/async-storage", () => {
   });
   const epubShelf = JSON.stringify({
     lastColor: 2,
+    words: [{
+      ...word, definition: "A unit of weight.", explanation: "Fourteen pounds.", learned: true,
+      lookups: [{ ...word.lookups[0], id: "l_weight", page: undefined, cfi: "epubcfi(/6/4!/4,/1:0,/1:22)", sentence: "A stone heavier." }],
+    }],
     highlights: [
       {
         id: "h2",
@@ -115,7 +137,7 @@ describe("notebook rows", () => {
     expect(onJump).toHaveBeenCalledWith({
       highlightId: "h1",
       locator: { format: "pdf", page: 12 },
-    });
+    }, expect.objectContaining({ tab: "highlights", query: "" }));
 
     await fireEvent.press(screen.getByTestId("notebook-tab-notes"));
     expect(screen.getByText("The narrator.")).toBeTruthy();
@@ -131,6 +153,51 @@ describe("notebook rows", () => {
     expect(onJump).toHaveBeenCalledWith({
       highlightId: "h2",
       locator: { format: "epub", cfi: "epubcfi(/6/4!/4,/1:0,/1:22)" },
-    });
+    }, expect.objectContaining({ tab: "highlights", query: "" }));
+  });
+});
+
+describe("word bubbles", () => {
+  it("keeps word details inline, reads on request, and jumps only when a passage is chosen", async () => {
+    const onJump = jest.fn();
+    await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={onJump} />));
+    await fireEvent.press(screen.getByTestId("notebook-tab-words"));
+    await fireEvent.changeText(screen.getByTestId("notebook-search"), "pebble");
+    const row = await screen.findByTestId("notebook-item-w_stone");
+    expect(screen.queryByText("A pebble on the beach.")).toBeNull();
+    await fireEvent.press(row);
+    expect(onJump).not.toHaveBeenCalled();
+    expect(screen.getByText("A pebble on the beach.")).toBeTruthy();
+    expect(screen.getByTestId("word-source-l_3")).toBeTruthy();
+    expect(Speech.speak).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("Hear stone"));
+    expect(Speech.speak).toHaveBeenCalledWith("stone", expect.anything());
+    await fireEvent.press(screen.getByLabelText("Stop pronunciation"));
+    expect(Speech.stop).toHaveBeenCalled();
+    await fireEvent.scroll(screen.getByTestId("notebook-list"), { nativeEvent: { contentOffset: { x: 0, y: 180 } } });
+    await fireEvent.press(screen.getByTestId("word-source-l_7"));
+    expect(onJump).toHaveBeenCalledWith({ locator: { format: "pdf", page: 7 } },
+      expect.objectContaining({ tab: "words", query: "pebble", scrollY: 180, expanded: new Set(["w_stone"]) }));
+    await fireEvent.press(screen.getByLabelText("Close stone"));
+    expect(screen.queryByTestId("word-source-l_7")).toBeNull();
+    expect(screen.getByTestId("notebook-item-w_stone")).toBeTruthy();
+  });
+
+  it("keeps identical word IDs attached to their own book when filtering the word bank", async () => {
+    const onJumpToBook = jest.fn();
+    await render(wrap(<WordsBrowserScreen books={[book, epubBook]} onBack={() => undefined} onJumpToBook={onJumpToBook} />));
+    await screen.findByText("A piece of rock.");
+    await fireEvent.press(screen.getByTestId("words-filter-learned"));
+    expect(screen.queryByText("A piece of rock.")).toBeNull();
+    await fireEvent.press(screen.getByTestId("words-expand-w_stone"));
+    expect(screen.getByText("Fourteen pounds.")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("word-source-l_weight"));
+    expect(onJumpToBook).toHaveBeenCalledWith(epubBook,
+      { locator: { format: "epub", cfi: "epubcfi(/6/4!/4,/1:0,/1:22)" } },
+      expect.objectContaining({ filter: "learned", expanded: new Set(["fp-epub:w_stone"]) }));
+    await fireEvent.press(screen.getByTestId("words-toggle-learned-w_stone"));
+    await waitFor(() => expect(screen.getByTestId("words-empty")).toBeTruthy());
+    await fireEvent.press(screen.getByTestId("words-filter-all"));
+    expect(screen.getByText("Mark learned")).toBeTruthy();
   });
 });

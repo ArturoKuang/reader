@@ -20,7 +20,7 @@ final class SelectionBarController: NSObject {
         dismissing = true
         removeMonitor()
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             bar.animator().alphaValue = 0
         } completionHandler: { [weak self] in
@@ -51,22 +51,14 @@ final class SelectionBarController: NSObject {
         chrome.frame = content.convert(placed.windowFrame, from: nil)
         chrome.alphaValue = 0
         chrome.wantsLayer = true
-        chrome.layer?.transform = CATransform3DMakeScale(0.96, 0.96, 1)
         content.addSubview(chrome)
         self.bar = chrome
         installMonitor()
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.12
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             chrome.animator().alphaValue = 1
         }
-        let scale = CABasicAnimation(keyPath: "transform")
-        scale.fromValue = CATransform3DMakeScale(0.96, 0.96, 1)
-        scale.toValue = CATransform3DIdentity
-        scale.duration = 0.12
-        scale.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        chrome.layer?.add(scale, forKey: "appear")
-        chrome.layer?.transform = CATransform3DIdentity
     }
 
     private func place(chromeSize: NSSize, selection: NSRect, host: NSView) -> (windowFrame: NSRect, arrowX: CGFloat, pointingDown: Bool) {

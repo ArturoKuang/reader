@@ -275,6 +275,7 @@ class CorpusIntegrationTestBase: XCTestCase {
             session.selection = primarySelection
             let priorLookups = session.words.reduce(0) { $0 + $1.lookups.count }
             session.lookUp()
+            session.refreshLookup() // Explicitly request the contextual explanation from the fake.
             // Occurrences are recorded synchronously. A transient popover can
             // dismiss and cancel the request before its fake reply arrives.
             XCTAssertEqual(session.words.reduce(0) { $0 + $1.lookups.count }, priorLookups + 1)

@@ -5,6 +5,7 @@ export interface ThemeContextValue {
   mode: ThemeMode;
   resolved: ResolvedTheme;
   isDark: boolean;
+  reducedMotion: boolean;
   palette: ThemePalette;
   setMode: (mode: ThemeMode) => void;
 }
@@ -13,6 +14,7 @@ const defaultTheme: ThemeContextValue = {
   mode: "light",
   resolved: "light",
   isDark: false,
+  reducedMotion: true,
   palette: paletteFor("light"),
   setMode: () => undefined,
 };

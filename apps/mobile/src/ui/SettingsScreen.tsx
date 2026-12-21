@@ -1,3 +1,5 @@
+import { StudioSettings } from "./StudioSettings";
+import { serif } from "./typography";
 import { Icon } from "./Icon";
 import { useState } from "react";
 import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
@@ -63,7 +65,7 @@ export function SettingsScreen({
 
   return (
     <View testID="settings-screen" style={[styles.screen, { backgroundColor: palette.canvas }]}>
-      <View style={[styles.header, { borderBottomColor: palette.line }]}>
+      <View style={[styles.header, { borderBottomColor: palette.line, backgroundColor: palette.paper }]}>
         <Pressable
           testID="settings-back"
           accessibilityRole="button"
@@ -88,7 +90,7 @@ export function SettingsScreen({
 
         {/* Appearance */}
         <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]}>Appearance</Text>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Appearance</Text>
           <Text style={[styles.fieldLabel, { color: palette.ink }]}>App theme</Text>
           <View style={styles.row}>
             {APP_THEMES.map((opt) => {
@@ -103,12 +105,12 @@ export function SettingsScreen({
                   style={[
                     styles.segment,
                     {
-                      backgroundColor: active ? palette.ink : palette.paper,
-                      borderColor: active ? palette.ink : palette.line,
+                      backgroundColor: active ? palette.accent : palette.paper,
+                      borderColor: active ? palette.accent : palette.line,
                     },
                   ]}
                 >
-                  <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
+                  <Text style={[styles.segmentLabel, { color: active ? palette.accentInk : palette.ink }]}>
                     {opt.label}
                   </Text>
                 </Pressable>
@@ -133,14 +135,14 @@ export function SettingsScreen({
                     })
                   }
                   style={[
-                    styles.segment,
-                    {
-                      backgroundColor: active ? palette.ink : palette.paper,
-                      borderColor: active ? palette.ink : palette.line,
-                    },
+                    styles.segment, styles.themeOption,
+                    { borderColor: active ? palette.accent : palette.line, backgroundColor: palette.paper },
                   ]}
                 >
-                  <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
+                  <View style={[styles.swatch, { backgroundColor: tokens.readingThemes[opt.id].background, borderColor: palette.muted }]}>
+                    {active ? <Text style={[styles.tick, { color: tokens.readingThemes[opt.id].ink }]}>✓</Text> : null}
+                  </View>
+                  <Text style={[styles.segmentLabel, { color: active ? palette.accent : palette.ink }]}>
                     {opt.label}
                   </Text>
                 </Pressable>
@@ -151,7 +153,7 @@ export function SettingsScreen({
 
         {/* Read Aloud */}
         <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]}>Read Aloud</Text>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Read Aloud</Text>
           <Text style={[styles.fieldLabel, { color: palette.ink }]}>Default speed</Text>
           <View style={styles.wrapRow}>
             {TTS_SPEED_PRESETS.map((rate) => {
@@ -166,12 +168,12 @@ export function SettingsScreen({
                   style={[
                     styles.ratePill,
                     {
-                      backgroundColor: active ? palette.ink : palette.paper,
-                      borderColor: active ? palette.ink : palette.line,
+                      backgroundColor: active ? palette.accent : palette.paper,
+                      borderColor: active ? palette.accent : palette.line,
                     },
                   ]}
                 >
-                  <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
+                  <Text style={[styles.segmentLabel, { color: active ? palette.accentInk : palette.ink }]}>
                     {rate}×
                   </Text>
                 </Pressable>
@@ -189,9 +191,11 @@ export function SettingsScreen({
           </View>
         </View>
 
+        <StudioSettings />
+
         {/* Vocabulary Export */}
         <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]}>Vocabulary Export</Text>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Vocabulary Export</Text>
           <View style={styles.row}>
             <Pressable
               testID="settings-export-words-md"
@@ -214,7 +218,7 @@ export function SettingsScreen({
 
         {/* Sync */}
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: palette.inkSecondary }]}>Sync with Mac</Text>
+          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Sync with Mac</Text>
           <Text style={[styles.helper, { color: palette.inkSecondary }]}>
             {sync?.isPaired
               ? `Paired · ${sync.status.pendingCount} pending change${sync.status.pendingCount === 1 ? "" : "s"}`
@@ -247,17 +251,17 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  title: { fontSize: 21, fontWeight: "700", letterSpacing: -0.4 },
+  title: { fontFamily: serif, fontSize: 25, letterSpacing: -0.5 },
   content: { paddingHorizontal: 20, paddingTop: 12, gap: 4 },
   notice: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, fontSize: 13, marginBottom: 8 },
   section: { paddingVertical: 20, gap: 14, borderBottomWidth: StyleSheet.hairlineWidth },
-  sectionTitle: { fontSize: 18, fontWeight: "700", letterSpacing: -0.3 },
-  fieldLabel: { fontSize: 15, fontWeight: "500" },
+  sectionTitle: { fontSize: 17, fontWeight: "600", letterSpacing: -0.3 },
+  fieldLabel: { flexShrink: 1, fontSize: 15, fontWeight: "500" },
   helper: { fontSize: 14, lineHeight: 21 },
-  row: { flexDirection: "row", gap: 8 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   wrapRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   segment: {
-    flex: 1,
+    flexGrow: 1, minWidth: tokens.touchTarget, maxWidth: "100%",
     minHeight: tokens.touchTarget,
     borderRadius: 10,
     borderWidth: 1,
@@ -265,6 +269,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 10,
   },
+  themeOption: { paddingVertical: 8, gap: 6 },
+  swatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  tick: { fontSize: 15, fontWeight: "700" },
   ratePill: {
     minWidth: 56,
     minHeight: tokens.touchTarget,
@@ -274,6 +281,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 10,
   },
-  segmentLabel: { fontSize: 14, fontWeight: "500" },
+  segmentLabel: { fontSize: 14, fontWeight: "500", textAlign: "center" },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: tokens.touchTarget },
 });

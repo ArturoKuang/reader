@@ -13,20 +13,20 @@ enum TTSPlayerTheme: Equatable {
         switch self {
         case .dark:
             return TTSPlayerPalette(
-                tint: rgb(28, 28, 30, 0.76), border: rgb(255, 255, 255, 0.14), primary: rgb(245, 245, 247),
-                secondary: rgb(235, 235, 245, 0.56), track: rgb(255, 255, 255, 0.20), hover: rgb(255, 255, 255, 0.11),
+                tint: rgb(27, 32, 38, 0.96), border: rgb(255, 255, 255, 0.14), primary: rgb(245, 245, 247),
+                secondary: rgb(174, 187, 185), track: rgb(255, 255, 255, 0.20), hover: rgb(255, 255, 255, 0.11),
                 shadow: 0.38
             )
         case .light:
             return TTSPlayerPalette(
-                tint: rgb(248, 248, 250, 0.84), border: rgb(0, 0, 0, 0.10), primary: rgb(28, 28, 30),
-                secondary: rgb(28, 28, 30, 0.54), track: rgb(0, 0, 0, 0.16), hover: rgb(0, 0, 0, 0.07),
+                tint: rgb(252, 251, 248, 0.96), border: rgb(0, 0, 0, 0.10), primary: rgb(28, 28, 30),
+                secondary: rgb(85, 95, 89), track: rgb(0, 0, 0, 0.16), hover: rgb(0, 0, 0, 0.07),
                 shadow: 0.18
             )
         case .paper:
             return TTSPlayerPalette(
-                tint: rgb(249, 243, 230, 0.88), border: rgb(43, 33, 24, 0.12), primary: rgb(43, 33, 24),
-                secondary: rgb(43, 33, 24, 0.56), track: rgb(43, 33, 24, 0.16), hover: rgb(43, 33, 24, 0.07),
+                tint: rgb(249, 243, 230, 0.96), border: rgb(43, 33, 24, 0.12), primary: rgb(43, 33, 24),
+                secondary: rgb(96, 78, 64), track: rgb(43, 33, 24, 0.16), hover: rgb(43, 33, 24, 0.07),
                 shadow: 0.18
             )
         }

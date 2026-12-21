@@ -254,7 +254,7 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
     // AppShell used to pass a new loadBase64 on every render (and whenever sync
     // status changed). Reloading the book reset corpusReady and dropped the hook.
     const secondLoad = jest.fn(async () => "JVBERi0xLjQK");
-    rendered.rerender(
+    await rendered.rerender(
       wrap(
         <BookReader
           book={sampleBook}

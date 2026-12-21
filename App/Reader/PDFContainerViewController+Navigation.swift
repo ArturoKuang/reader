@@ -199,6 +199,8 @@ extension PDFContainerViewController {
     }
 
     func tearDown() {
+        noteEditor?.closeIfShown()
+        overlay.onLayout = nil
         ttsScrollTimer?.invalidate()
         ttsScrollTimer = nil
         findController = nil
@@ -308,20 +310,18 @@ extension PDFContainerViewController {
 
     var noteHostView: NSView { pdfView }
 
-    func noteRect(for id: String) -> NSRect? {
+    func noteRect(for id: String, reveal: Bool = false) -> NSRect? {
         guard let item = session.annotation(matching: id),
               let pageNumber = item.page,
               let page = pdfView.document?.page(at: pageNumber - 1) else { return nil }
         // The stored line rects name this occurrence exactly; a text search finds only the first.
-        let stored = item.rects.filter { $0.count >= 4 }
-        if !stored.isEmpty {
-            let union = stored.dropFirst().reduce(PDFStoredRects.pageRect(stored[0])) { $0.union(PDFStoredRects.pageRect($1)) }
-            return pdfView.convert(union, from: page)
+        let rect = PDFStoredRects.union(item.rects)
+            ?? PDFStoredRects.union(PDFStoredRects.lineRects(forQuote: item.quote, on: page))
+            ?? page.bounds(for: pdfView.displayBox)
+        if reveal, !pdfView.convert(rect, from: page).intersects(pdfView.visibleRect) {
+            pdfView.go(to: rect, on: page)
         }
-        if let string = page.string, let range = string.range(of: item.quote), let selection = page.selection(for: NSRange(range, in: string)) {
-            return pdfView.convert(selection.bounds(for: page), from: page)
-        }
-        return pdfView.convert(page.bounds(for: pdfView.displayBox), from: page)
+        return pdfView.convert(rect, from: page)
     }
 
     func consumePendingJump() {

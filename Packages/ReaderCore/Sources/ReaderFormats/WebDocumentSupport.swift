@@ -352,6 +352,8 @@ public enum WebBridgeMessage: Equatable, Sendable {
     case dismissBar
     case copy(code: String)
     case openAnnotation(id: String, option: Bool)
+    /// A tracked note's current viewport rectangle, or nil when it has scrolled out of view.
+    case noteAnchor(id: String, rect: WebCSSRect?, marginX: Double? = nil)
     case openImage(WebImagePayload)
     case scroll(scrollY: Double?, index: Int?)
     case contextHighlight(id: String?)
@@ -377,6 +379,13 @@ public enum WebBridgeMessage: Equatable, Sendable {
             case "note", "open-highlight":
                 guard let id = bridgeString(body["id"]) else { return nil }
                 return .openAnnotation(id: id, option: body["option"] as? Bool == true)
+            case "note-anchor":
+                guard let id = bridgeString(body["id"]), !id.isEmpty else { return nil }
+                if body["rect"] is NSNull { return .noteAnchor(id: id, rect: nil) }
+                guard let rect = parseRect(body["rect"]),
+                      rect.x.isFinite, rect.y.isFinite, rect.width.isFinite, rect.height.isFinite else { return nil }
+                let marginX = parseDouble(body["marginX"]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+                return .noteAnchor(id: id, rect: rect, marginX: marginX)
             case "open-image":
                 guard let payload = parseImage(body) else { return nil }
                 return .openImage(payload)

@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
-import { Share } from "react-native";
+import { AccessibilityInfo, Animated, Share } from "react-native";
+import * as Speech from "expo-speech";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
+import * as studio from "../reader/studioTutor";
 import { SETTINGS_STORAGE_KEY } from "../shared/settings";
 import { readingThemes } from "./tokens";
-import { shelfKey } from "../shared/shelf";
+import { parseShelf, shelfKey } from "../shared/shelf";
 import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
+import { placeCard } from "./reader/PassageCard";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { ThemeProvider } from "./ThemeProvider";
@@ -30,6 +33,12 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
 
 jest.mock("./sync/SyncProvider", () => ({
   useSync: () => null,
+}));
+
+jest.mock("expo-speech", () => ({
+  getAvailableVoicesAsync: jest.fn(async () => [{ name: "Test voice" }]),
+  speak: jest.fn(),
+  stop: jest.fn(async () => {}),
 }));
 
 jest.mock("../reader/installViewer", () => ({
@@ -106,6 +115,11 @@ describe("Mobile reading features", () => {
     injectedScripts.length = 0;
     webOnMessage = null;
     resetShelfWritesForTests();
+    jest.mocked(Speech.speak).mockClear();
+    jest.mocked(Speech.stop).mockClear();
+    // Assert synchronous controls with Reduce Motion on. cardMotion.jest.tsx
+    // exercises the timings and interrupted transitions with motion enabled.
+    jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
     jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
   });
 
@@ -175,7 +189,7 @@ describe("Mobile reading features", () => {
     });
     await sendViewer({ type: "location", format: "pdf", page: 1, pageCount: 10 });
 
-    expect(screen.queryByText(/Ask AI/i)).toBeNull();
+    expect(screen.queryByTestId("tutor-card")).toBeNull();
 
     // 1. Find bar
     await fireEvent.press(screen.getByTestId("reader-tool-find"));
@@ -207,8 +221,11 @@ describe("Mobile reading features", () => {
     // 4. Standalone Page Note
     await fireEvent.press(screen.getByTestId("reader-tool-page-note"));
     await fireEvent.changeText(screen.getByTestId("page-note-input"), "Key thesis introduced on page 1.");
+    await sendViewer({ type: "location", format: "pdf", page: 2, pageCount: 10 });
     await fireEvent.press(screen.getByTestId("page-note-save"));
     expect(screen.queryByTestId("page-note-sheet")).toBeNull();
+    await waitFor(() => expect(parseShelf(mockStorage.get(shelfKey(pdfBook.fingerprint)) as string).notes[0])
+      .toMatchObject({ page: 1, scope: "page", body: "Key thesis introduced on page 1." }));
 
     // 5. Read Aloud player bar
     await fireEvent.press(screen.getByTestId("reader-tool-tts"));
@@ -219,7 +236,119 @@ describe("Mobile reading features", () => {
     expect(screen.queryByTestId("tts-player-bar")).toBeNull();
   });
 
+  it("anchors below the passage and stays within narrow, keyboard and tablet viewports", () => {
+    const anchor = { top: 0.2, bottom: 0.25, x: 0.8 };
+    const phone = placeCard(390, 600, anchor, 220);
+    expect(phone).toMatchObject({ left: 10, top: 160, width: 370, side: "below" });
+    const tablet = placeCard(1024, 600, { ...anchor, top: 0.8, bottom: 0.98 }, 220);
+    expect(tablet).toMatchObject({ left: 494, top: 250, width: 520, side: "above" });
+    const short = placeCard(320, 156, anchor, 220);
+    expect(short.side).toBe("floating");
+    expect(short.top + short.maxHeight).toBeLessThan(156);
+    expect(placeCard(390, 600, null, 220).side).toBe("floating");
+  });
+
+  it("only asks on request and appends an editable answer to the attached note without replacing it", async () => {
+    const origin = "https://studio.example.ts.net:8443";
+    mockStorage.set(studio.STUDIO_KEY, origin);
+    const request = jest.spyOn(studio, "studioRequest").mockResolvedValue("He wants to lift his spirits.");
+    await render(wrap(
+      <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await screen.findByTestId("reader-surface");
+    expect(screen.queryByTestId("tutor-card")).toBeNull();
+    const anchor = { top: 0.1, bottom: 0.15, x: 0.6 };
+    await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [], anchor });
+    await fireEvent.changeText(screen.getByTestId("highlight-note-input"), "My thought.");
+    await fireEvent.press(screen.getByTestId("highlight-ask"));
+    const explain = await screen.findByText("Explain simply");
+    expect(request).not.toHaveBeenCalled();
+    await fireEvent.press(explain);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[1]).toMatchObject({
+      quote: "spleen", context: "Driving off the spleen.", title: "Moby-Dick", location: "p. 1", word: "",
+    });
+    await fireEvent.press(await screen.findByText("Add to note…"));
+    const load = () => parseShelf(mockStorage.get(shelfKey(pdfBook.fingerprint)) as string);
+    const merged = "My thought.\n\nHe wants to lift his spirits.";
+    expect(screen.getByTestId("highlight-note-input").props.value).toBe(merged);
+    expect(load().notes[0]?.body).toBe("My thought.");
+    await fireEvent.press(screen.getByTestId("save-note"));
+    await waitFor(() => expect(load().notes[0]?.body).toBe(merged));
+    expect(load().notes[0]).toMatchObject({ ai: false });
+    expect(load().notes[0]?.provider).toBeUndefined();
+    expect(screen.getByLabelText("Edit note")).toBeTruthy();
+    const id = load().highlights[0]?.id;
+    await sendViewer({ type: "card-position", id, anchor: null });
+    expect(screen.getByTestId("highlight-sheet")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Close highlight card"));
+    expect(screen.queryByTestId("highlight-sheet")).toBeNull();
+    await sendViewer({ type: "open-highlight", id, anchor });
+    expect(screen.getByTestId("highlight-note-body").props.children).toBe(merged);
+    expect(screen.queryByTestId("highlight-note-input")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Edit note"));
+    expect(screen.getByTestId("highlight-note-input").props.value).toBe(merged);
+    await sendViewer({ type: "open-highlight", id, anchor });
+    expect(screen.queryByTestId("highlight-sheet")).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["save-note", "highlight-sheet-backdrop"])("attributes only a new tutor note on %s", async (action) => {
+    mockStorage.set(studio.STUDIO_KEY, "https://studio.example.ts.net:8443");
+    jest.spyOn(studio, "studioRequest").mockResolvedValue("A low mood.");
+    await render(wrap(
+      <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await screen.findByTestId("reader-surface");
+    await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [] });
+    await fireEvent.press(screen.getByTestId("highlight-ask"));
+    await fireEvent.press(await screen.findByText("Explain simply"));
+    await fireEvent.press(await screen.findByText("Add to note…"));
+    const load = () => parseShelf(mockStorage.get(shelfKey(pdfBook.fingerprint)) as string);
+    expect(load().notes).toHaveLength(0);
+    await fireEvent.changeText(screen.getByTestId("highlight-note-input"), "A low mood. See also chapter 2.");
+    await fireEvent.press(screen.getByTestId(action));
+    await waitFor(() => expect(load().notes[0]).toMatchObject({
+      ai: true, provider: "Mac Studio", quote: "spleen", body: "A low mood. See also chapter 2.",
+    }));
+    await sendViewer({ type: "selection", quote: "Ishmael", before: "Call me ", after: ".", page: 1, rects: [] });
+    await fireEvent.changeText(screen.getByTestId("highlight-note-input"), "New thought.");
+    await fireEvent.press(screen.getByTestId("save-note"));
+    await waitFor(() => expect(load().notes[1]).toMatchObject({ ai: false, quote: "Ishmael", body: "New thought." }));
+    expect(load().notes[1]?.provider).toBeUndefined();
+  });
+
+  it("hands off pronunciation to Listen before the word card finishes closing", async () => {
+    jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValue(false);
+    const completions: (() => void)[] = [];
+    jest.spyOn(Animated, "timing").mockImplementation(() => ({
+      start: (done) => completions.push(() => done?.({ finished: true })),
+      stop: () => undefined, reset: () => undefined,
+    }));
+    jest.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false } as Response);
+    await render(wrap(
+      <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await screen.findByTestId("reader-surface");
+    await sendViewer({ type: "corpus", slices: [{ page: 1, text: "Driving off the spleen." }] });
+    await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [] });
+    await fireEvent.press(screen.getByTestId("highlight-lookup"));
+    await fireEvent.press(await screen.findByLabelText("Hear spleen"));
+    expect(Speech.speak).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByTestId("reader-tool-tts"));
+    expect(Speech.stop).toHaveBeenCalledTimes(1);
+    expect(Speech.speak).toHaveBeenCalledTimes(2);
+    expect(jest.mocked(Speech.stop).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(Speech.speak).mock.invocationCallOrder[1]);
+    await act(async () => completions.forEach((finish) => finish()));
+    expect(Speech.stop).toHaveBeenCalledTimes(1);
+  });
+
   it("looks up only the selected word and keeps save, refresh, and undo available", async () => {
+    mockStorage.set(studio.STUDIO_KEY, "https://studio.example.ts.net:8443");
+    const tutor = jest.spyOn(studio, "studioRequest").mockResolvedValue("Here it means a low mood.");
     const request = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: false } as Response)
       .mockResolvedValue({
         ok: true,
@@ -235,10 +364,10 @@ describe("Mobile reading features", () => {
     ));
     await screen.findByTestId("reader-surface");
     await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [] });
-    expect(screen.queryByText(/Ask AI/i)).toBeNull();
+    expect(screen.queryByTestId("tutor-card")).toBeNull();
     await fireEvent.press(screen.getByTestId("highlight-lookup"));
     await screen.findByTestId("lookup-fallback");
-    expect(screen.queryByText(/Ask AI/i)).toBeNull();
+    expect(screen.queryByTestId("tutor-card")).toBeNull();
     await fireEvent.press(screen.getByTestId("lookup-refresh"));
     await screen.findByText("Bad temper.");
     expect(request).toHaveBeenCalledTimes(2);
@@ -246,6 +375,15 @@ describe("Mobile reading features", () => {
       expect(url).toBe("https://api.dictionaryapi.dev/api/v2/entries/en/spleen");
       expect(options?.body).toBeUndefined();
     }
+    await fireEvent.press(screen.getByTestId("lookup-ask"));
+    const explain = await screen.findByText("Explain simply");
+    expect(tutor).not.toHaveBeenCalled();
+    await fireEvent.press(explain);
+    await screen.findByText("Here it means a low mood.");
+    expect(tutor.mock.calls[0]?.[1]).toMatchObject({ word: "spleen", context: "Driving off the spleen." });
+    await fireEvent.press(screen.getByLabelText("Close tutor"));
+    expect(screen.getByText("Bad temper.")).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(2);
     await fireEvent.press(screen.getByTestId("lookup-undo-save"));
     expect(screen.queryByTestId("lookup-sheet")).toBeNull();
   });

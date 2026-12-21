@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Linking, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Linking, StyleSheet, Text, View } from "react-native";
 import type { MarkRecord } from "../contract/types";
 import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
@@ -8,6 +8,7 @@ import { isBookCached, readCachedBookBase64, writeCachedBook } from "../reader/b
 import { SyncApiError } from "../sync/transport";
 import { useSync } from "./sync/SyncProvider";
 import type { LibraryBook } from "../library/catalog";
+import { Slide } from "./CardMotion";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
@@ -24,6 +25,7 @@ import {
   wordsRoute,
   type AppRoute,
   type JumpTo,
+  type PassageOrigin,
 } from "./navigation";
 import { useTheme } from "./ThemeProvider";
 
@@ -34,6 +36,10 @@ export function AppShell() {
   const { palette } = useTheme();
   const syncRef = useRef(sync);
   const lastBooksRef = useRef<readonly LibraryBook[]>([]);
+  const rememberBooks = useCallback((books: readonly LibraryBook[]) => {
+    // Global marks can be followed from a book opened directly from the shelf.
+    lastBooksRef.current = books;
+  }, []);
   const [route, setRoute] = useState<AppRoute>(libraryRoute);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -49,6 +55,16 @@ export function AppShell() {
     const subscription = Linking.addEventListener("url", (event) => take(event.url));
     return () => subscription.remove();
   }, []);
+  // BookReader owns Back while a draft or a selection is active.
+  useEffect(() => {
+    if (route.name === "library" || route.name === "reader") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setRoute(backFrom(route));
+      return true;
+    });
+    return () => subscription.remove();
+  }, [route]);
+
   const clearIncoming = useCallback(() => setIncoming(null), []);
 
   useEffect(() => {
@@ -77,7 +93,7 @@ export function AppShell() {
     return loadBase64(route.book);
   }, [loadBase64, route]);
 
-  async function openBook(book: LibraryBook, jumpTo?: JumpTo) {
+  async function openBook(book: LibraryBook, jumpTo?: JumpTo, origin?: PassageOrigin) {
     setDownloadError(null);
     if (book.source === "synced" && !book.cached && !isBookCached(book.sha256, book.format)) {
       if (book.notReady) {
@@ -89,7 +105,10 @@ export function AppShell() {
         if (!sync) throw new Error("Pair this phone to download books from your Mac mini.");
         const downloaded = await sync.downloadBook(book.id);
         await writeCachedBook(downloaded.sha256, book.format, downloaded.bytes);
-        setRoute(readerRoute({ ...book, cached: true, size: downloaded.size }, jumpTo));
+        // Leaving a list during a download must not navigate away again when it completes.
+        setRoute((current) => current === route
+          ? readerRoute({ ...book, cached: true, size: downloaded.size }, jumpTo, origin)
+          : current);
       } catch (cause) {
         const notReady = cause instanceof SyncApiError && cause.status === 404;
         setDownloadError(notReady ? NOT_READY : cause instanceof Error ? cause.message : String(cause));
@@ -98,7 +117,7 @@ export function AppShell() {
       }
       return;
     }
-    setRoute(readerRoute(book, jumpTo));
+    setRoute(readerRoute(book, jumpTo, origin));
   }
 
   function handleJumpGlobalMark(mark: MarkRecord) {
@@ -129,24 +148,22 @@ export function AppShell() {
       {route.name === "library" ? (
         <LibraryScreen
           downloadingId={downloadingId}
+          onBooksChange={rememberBooks}
           incoming={incoming}
           onIncomingHandled={clearIncoming}
           onOpenBook={(book) => {
             void openBook(book);
           }}
-          onOpenConflict={(_conflict, book) => setRoute(notebookRoute(book))}
+          onOpenConflict={(_conflict, book) => setRoute(notebookRoute(book, libraryRoute))}
           onOpenSearch={(books) => {
-            lastBooksRef.current = books;
             setDownloadError(null);
             setRoute(searchRoute(books));
           }}
           onOpenWords={(books) => {
-            lastBooksRef.current = books;
             setDownloadError(null);
             setRoute(wordsRoute(books));
           }}
           onOpenSettings={(books) => {
-            lastBooksRef.current = books;
             setDownloadError(null);
             setRoute(settingsRoute(books));
           }}
@@ -158,8 +175,9 @@ export function AppShell() {
           downloadingId={downloadingId}
           error={downloadError}
           onCancel={() => setRoute(libraryRoute)}
-          onOpen={(book, entry) => {
-            void openBook(book, entry.jumpTo);
+          view={route.view}
+          onOpen={(book, entry, view) => {
+            void openBook(book, entry.jumpTo, { ...route, view });
           }}
         />
       ) : null}
@@ -167,8 +185,11 @@ export function AppShell() {
         <WordsBrowserScreen
           books={route.books}
           onBack={() => setRoute(libraryRoute)}
-          onJumpToBook={(book, jumpTo) => {
-            void openBook(book, jumpTo);
+          view={route.view}
+          downloadingId={downloadingId}
+          error={downloadError}
+          onJumpToBook={(book, jumpTo, view) => {
+            void openBook(book, jumpTo, { ...route, view });
           }}
         />
       ) : null}
@@ -184,18 +205,23 @@ export function AppShell() {
           book={route.book}
           jumpTo={route.jumpTo}
           loadBase64={loadOpenBookBase64}
-          onBack={() => setRoute(libraryRoute)}
-          onOpenNotebook={() => setRoute(notebookRoute(route.book))}
+          backLabel={route.origin ? `Back to ${route.origin.name}` : "Library"}
+          onBack={() => setRoute(backFrom(route))}
+          onOpenNotebook={() => setRoute(route.origin?.name === "notebook"
+            ? route.origin : notebookRoute(route.book, route.origin))}
           onJumpGlobalMark={handleJumpGlobalMark}
         />
       ) : null}
-      {route.name === "notebook" ? (
-        <NotebookScreen
-          book={route.book}
-          onBack={() => setRoute(backFrom(route))}
-          onJump={(jumpTo) => setRoute(readerRoute(route.book, jumpTo))}
-        />
-      ) : null}
+      <Slide open={route.name === "notebook"} edge="right" style={StyleSheet.absoluteFill}>
+        {route.name === "notebook" ? (
+          <NotebookScreen
+            book={route.book}
+            view={route.view}
+            onBack={() => setRoute(backFrom(route))}
+            onJump={(jumpTo, view) => setRoute(readerRoute(route.book, jumpTo, { ...route, view }))}
+          />
+        ) : null}
+      </Slide>
     </View>
   );
 }

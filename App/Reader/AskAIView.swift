@@ -172,11 +172,12 @@ struct AskAIView: View {
                     .foregroundStyle(AITheme.inkPrimary.opacity(0.85))
                     .lineLimit(expandedQuote ? 8 : 2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .onTapGesture { expandedQuote.toggle() }
+                    .onTapGesture { withAnimation(ReaderMotion.unfold(opening: !expandedQuote)) { expandedQuote.toggle() } }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(Color(nsColor: ReaderCardPalette.note.surface))
         .fixedSize(horizontal: false, vertical: true)
     }
 

@@ -14,9 +14,18 @@ export interface ViewerHighlight {
   cfi?: string;
   section?: string;
   rects: number[][];
+  hasNote?: boolean;
+}
+
+/** Fractions of the current WebView viewport, never persisted with document anchors. */
+export interface CardAnchor {
+  top: number;
+  bottom: number;
+  x: number;
 }
 
 export type HostToViewer =
+  | { type: "follow-card"; id: string | null; word?: boolean }
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
   | { type: "open-html"; source: string; title: string; anchor?: string; progression?: number }
@@ -123,6 +132,7 @@ export type ViewerToHost =
   | { type: "ready"; format: "pdf" | "epub" | "markdown" }
   | {
       type: "selection";
+      anchor?: CardAnchor;
       quote: string;
       before: string;
       after: string;
@@ -133,7 +143,8 @@ export type ViewerToHost =
     }
   | { type: "corpus"; slices: (TextSlice & { playbackText?: string })[] }
   | ViewerLocatedMessage
-  | { type: "open-highlight"; id: string }
+  | { type: "open-highlight"; id: string; anchor?: CardAnchor }
+  | { type: "card-position"; id: string; anchor: CardAnchor | null }
   | { type: "error"; message: string }
   | ViewerLocationMessage
   | ViewerPerfMessage
@@ -145,6 +156,12 @@ export type ViewerToHost =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAnchor(value: unknown): value is CardAnchor {
+  const fraction = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
+  return isRecord(value) && fraction(value.top) && fraction(value.bottom) &&
+    value.top <= value.bottom && fraction(value.x);
 }
 
 function isOptionalString(value: unknown): value is string | undefined {
@@ -233,6 +250,7 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
       return { type: "ready", format: value.format };
     case "selection":
       if (
+        (value.anchor !== undefined && !isAnchor(value.anchor)) ||
         typeof value.quote !== "string" ||
         typeof value.before !== "string" ||
         typeof value.after !== "string" ||
@@ -288,8 +306,11 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         reason: value.reason,
       };
     case "open-highlight":
-      if (typeof value.id !== "string") return null;
-      return { type: "open-highlight", id: value.id };
+      if (typeof value.id !== "string" || (value.anchor !== undefined && !isAnchor(value.anchor))) return null;
+      return { type: "open-highlight", id: value.id, anchor: value.anchor };
+    case "card-position":
+      if (typeof value.id !== "string" || (value.anchor !== null && !isAnchor(value.anchor))) return null;
+      return { type: "card-position", id: value.id, anchor: value.anchor };
     case "error":
       if (typeof value.message !== "string") return null;
       return { type: "error", message: value.message };

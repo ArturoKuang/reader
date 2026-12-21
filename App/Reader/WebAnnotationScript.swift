@@ -149,7 +149,44 @@ enum WebAnnotationScript {
         parent.normalize();
       }
 
+      // Moving selected text into a highlight span collapses WebKit's live range.
+      // Preserve its exact endpoints so Add Note still sees the same passage after repaint.
+      function rememberSelection() {
+        const selection = document.getSelection();
+        if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+        const text = selection.toString();
+        function endpoint(node, offset) {
+          if (node.nodeType !== Node.TEXT_NODE) return null;
+          let parent = node.parentElement;
+          while (parent && parent.matches("span[data-annotation-id]")) parent = parent.parentElement;
+          if (!parent) return null;
+          const before = document.createRange();
+          before.selectNodeContents(parent);
+          before.setEnd(node, offset);
+          return { parent, offset: before.toString().length };
+        }
+        const anchor = endpoint(selection.anchorNode, selection.anchorOffset);
+        const focus = endpoint(selection.focusNode, selection.focusOffset);
+        if (!anchor || !focus) return null;
+        return function restore() {
+          if (selection.toString() === text) return;
+          function resolve({ parent, offset }) {
+            if (!parent.isConnected) return null;
+            const walker = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+              const node = walker.currentNode;
+              if (offset <= node.length) return [node, offset];
+              offset -= node.length;
+            }
+            return null;
+          }
+          const a = resolve(anchor), b = resolve(focus);
+          if (a && b) selection.setBaseAndExtent(...a, ...b);
+        };
+      }
+
       window.readerPaint = function (marks) {
+        const restore = rememberSelection();
         document.querySelectorAll("span[class^='reader-hl-']").forEach(unwrap);
         const index = pageIndex();
         const claimed = new Map(); // node position -> pieces already taken
@@ -175,10 +212,11 @@ enum WebAnnotationScript {
           }
         });
         claimed.forEach((pieces, node) => wrap(index.nodes[node], pieces));
+        if (restore) restore();
         if (window.readerTTSInvalidate) window.readerTTSInvalidate();
       };
 
-      const NOTE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1.5h8a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H5.6L3 10.8V9H2a1 1 0 0 1-1-1V2.5a1 1 0 0 1 1-1z"/></svg>';
+      const NOTE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 8.2 8.7 1l2.3 2.3-7.2 7.2L1 11Z"/></svg>';
 
       let lastMarginNotes = [];
       let showMarginCards = false;
@@ -442,10 +480,12 @@ enum WebAnnotationScript {
         lastMarginNotes = notes || [];
         if (typeof showCards === "boolean") showMarginCards = showCards;
         document.querySelectorAll(".reader-glyph").forEach(node => node.remove());
+        document.querySelectorAll(".reader-noted").forEach(node => node.classList.remove("reader-noted"));
         const index = pageIndex();
         lastMarginNotes.forEach(note => {
           const spans = document.querySelectorAll("span[data-annotation-id=\"" + CSS.escape(note.id) + "\"]");
           let anchor = spans[spans.length - 1];
+          spans.forEach(span => span.classList.add("reader-noted"));
           if (!anchor) {
             const ranked = rankedOccurrences(index, note);
             const found = ranked.length ? ranked[0].slices : null;
@@ -458,43 +498,84 @@ enum WebAnnotationScript {
           mark.dataset.id = note.id;
           mark.dataset.ttsExclude = "true";
           mark.setAttribute("aria-label", "Open note");
-          mark.style.setProperty("--hl-color", note.color || "#888");
           mark.innerHTML = NOTE_ICON;
           mark.title = (note.body || "").split("\n")[0];
           anchor.after(mark);
         });
         layoutMarginCards();
+        refreshNoteAnchor();
         if (window.readerTTSInvalidate) window.readerTTSInvalidate();
       };
 
       // The on-screen box of a highlight in viewport CSS pixels, or of its note pill when the
       // highlight is not painted. A highlight that is scrolled out of view is brought to the middle.
-      window.readerHighlightRect = function (id) {
+      function noteParts(id) {
         const key = CSS.escape(id);
-        const parts = () => {
-          let nodes = [...document.querySelectorAll("span[data-annotation-id=\"" + key + "\"]")];
-          if (!nodes.length) nodes = [...document.querySelectorAll(".reader-glyph[data-id=\"" + key + "\"]")];
-          return nodes;
-        };
-        let nodes = parts();
+        const nodes = [...document.querySelectorAll("span[data-annotation-id=\"" + key + "\"]")];
+        return nodes.length ? nodes : [...document.querySelectorAll(".reader-glyph[data-id=\"" + key + "\"]")];
+      }
+      window.readerHighlightRect = function (id, reveal = true, nodes = noteParts(id)) {
         if (!nodes.length) return null;
         const onScreen = rect => rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight && rect.right > 0 && rect.left < window.innerWidth;
         const lines = () => nodes.flatMap(node => [...node.getClientRects()]).filter(onScreen);
         let visible = lines();
         if (!visible.length) {
+          if (!reveal) return null;
           nodes[0].scrollIntoView({ block: "center", behavior: "instant" });
-          nodes = parts();
+          nodes = noteParts(id);
           visible = lines();
           if (!visible.length) return null;
         }
         const left = Math.min(...visible.map(r => r.left)), top = Math.min(...visible.map(r => r.top));
         const right = Math.max(...visible.map(r => r.right)), bottom = Math.max(...visible.map(r => r.bottom));
-        // A passage that fills the page is anchored by its first visible line.
+        // A passage that fills the page is anchored by its last visible line.
         if (bottom - top > window.innerHeight * 0.5) {
-          const first = visible[0];
-          return { x: first.left, y: first.top, width: first.width, height: first.height };
+          const last = visible[visible.length - 1];
+          return { x: last.left, y: last.top, width: last.width, height: last.height };
         }
         return { x: left, y: top, width: right - left, height: bottom - top };
+      };
+
+      window.readerNoteAnchor = (id, reveal = true, nodes) => {
+        const rect = window.readerHighlightRect(id, reveal, nodes);
+        const column = document.getElementById("reader-margin-layer")?.firstElementChild;
+        const marginX = column ? column.getBoundingClientRect().left : null;
+        return {kind: "note-anchor", id, rect, marginX};
+      };
+
+      // Tracking never scrolls the page. Include horizontal scrolling inside
+      // tables and code blocks, and remeasure after fonts or images reflow it.
+      let refreshNoteAnchor = () => {};
+      let stopNoteTracking = () => {};
+      window.readerTrackNote = id => {
+        stopNoteTracking();
+        if (!id) return;
+        let frame = 0, last, nodes = noteParts(id);
+        refreshNoteAnchor = () => {
+          if (frame) return;
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            if (!nodes.length || nodes.some(node => !node.isConnected)) nodes = noteParts(id);
+            const anchor = window.readerNoteAnchor(id, false, nodes);
+            const key = JSON.stringify([anchor, window.innerWidth, window.innerHeight]);
+            if (key === last) return;
+            last = key;
+            window.webkit.messageHandlers.reader.postMessage(anchor);
+          });
+        };
+        const observer = new ResizeObserver(refreshNoteAnchor);
+        observer.observe(document.body);
+        window.addEventListener("scroll", refreshNoteAnchor, true);
+        window.addEventListener("resize", refreshNoteAnchor);
+        stopNoteTracking = () => {
+          observer.disconnect();
+          window.removeEventListener("scroll", refreshNoteAnchor, true);
+          window.removeEventListener("resize", refreshNoteAnchor);
+          cancelAnimationFrame(frame);
+          refreshNoteAnchor = () => {};
+          stopNoteTracking = () => {};
+        };
+        refreshNoteAnchor();
       };
 
       let flashSpanTimer = 0;
@@ -787,17 +868,20 @@ enum WebAnnotationScript {
       100% { box-shadow: 0 0 0 0 transparent; filter: none; }
     }
     span[class^="reader-hl-"].reader-hl-flash { animation: reader-hl-pulse 0.9s ease-out; }
+    span.reader-noted { text-decoration: underline 1px currentColor; text-underline-offset: 3px; }
     .reader-glyph {
       display: inline-flex; align-items: center; justify-content: center; float: none;
       width: 15px; height: 15px; margin: 0 0 0 3px; padding: 0; box-sizing: border-box;
       vertical-align: super; line-height: 1; border-radius: 999px; cursor: pointer;
-      border: 1px solid color-mix(in srgb, var(--hl-color, #888) 70%, transparent);
-      background: color-mix(in srgb, var(--hl-color, #888) 26%, transparent);
-      color: var(--hl-color, #888);
-      transition: transform 0.12s ease, background 0.12s ease;
+      border: 1px solid currentColor;
+      background: #e2eee9;
+      color: #21584d;
     }
-    .reader-glyph:hover { transform: scale(1.16); background: color-mix(in srgb, var(--hl-color, #888) 40%, transparent); }
-    .reader-glyph svg { width: 9px; height: 9px; fill: currentColor; }
+    @media (prefers-color-scheme: dark) {
+      .reader-glyph { color: #b4e5d7; background: #233e3a; }
+    }
+    .reader-glyph:hover, .reader-glyph:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+    .reader-glyph svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.6; }
     html.reader-margin-notes-on { position: relative; }
     html.reader-margin-notes-shift body {
       box-sizing: border-box !important;

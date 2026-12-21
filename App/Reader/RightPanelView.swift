@@ -34,6 +34,8 @@ struct RightPanelView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
+        .tint(AITheme.ruleAccent)
+        .background(Color(nsColor: ReaderCardPalette.paper))
     }
 
     private func jumpAnnotation(_ item: Annotation) {

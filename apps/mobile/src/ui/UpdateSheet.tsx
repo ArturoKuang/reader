@@ -1,3 +1,4 @@
+import { useTheme } from "./ThemeContext";
 import {
   ActivityIndicator,
   Modal,
@@ -11,7 +12,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isUpdateBusy, type UpdateState } from "../updater/controller";
 import { shortSHA, type AppBuildInfo, type UpdateRelease } from "../updater/manifest";
-import { tokens } from "./tokens";
+import { themedStyles, tokens } from "./tokens";
 
 export interface UpdateSheetProps {
   visible: boolean;
@@ -71,6 +72,8 @@ export function UpdateSheet({
   onToggleAutoCheck,
   onOpenReleasePage,
 }: UpdateSheetProps) {
+  const { resolved, reducedMotion } = useTheme();
+  const styles = sheets[resolved];
   const insets = useSafeAreaInsets();
   const busy = isUpdateBusy(state);
   const testFlight = currentBuild.channel === "testflight";
@@ -109,7 +112,7 @@ export function UpdateSheet({
   };
 
   return (
-    <Modal transparent animationType="slide" visible={visible} onRequestClose={busy ? undefined : onClose}>
+    <Modal transparent animationType={reducedMotion ? "none" : "slide"} visible={visible} onRequestClose={busy ? undefined : onClose}>
       <View style={styles.modalRoot}>
         <Pressable
           accessibilityRole="button"
@@ -364,14 +367,14 @@ export function UpdateSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const sheets = themedStyles((palette) => StyleSheet.create({
   modalRoot: { flex: 1, justifyContent: "flex-end" },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0, 0, 0, 0.2)",
+    backgroundColor: palette.backdrop,
   },
   sheet: {
-    backgroundColor: tokens.paper,
+    backgroundColor: palette.paper,
     borderTopLeftRadius: tokens.radius.sheet,
     borderTopRightRadius: tokens.radius.sheet,
     padding: tokens.space[3],
@@ -382,42 +385,42 @@ const styles = StyleSheet.create({
     width: 36,
     height: 5,
     borderRadius: 3,
-    backgroundColor: tokens.line,
+    backgroundColor: palette.line,
     marginBottom: tokens.space[1],
   },
-  heading: { fontSize: 17, fontWeight: "600", color: tokens.ink },
-  meta: { fontSize: 12, color: tokens.muted },
-  copy: { fontSize: 14, color: tokens.muted, lineHeight: 20 },
+  heading: { fontSize: 17, fontWeight: "600", color: palette.ink },
+  meta: { fontSize: 12, color: palette.muted },
+  copy: { fontSize: 14, color: palette.muted, lineHeight: 20 },
   block: { gap: 10 },
   inlineRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
   notesBox: {
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
     borderRadius: 10,
     padding: 10,
-    backgroundColor: tokens.canvas,
+    backgroundColor: palette.canvas,
     gap: 4,
   },
-  notesHeading: { fontSize: 12, fontWeight: "600", color: tokens.ink },
+  notesHeading: { fontSize: 12, fontWeight: "600", color: palette.ink },
   notesScroll: { maxHeight: 140 },
-  notesText: { fontSize: 12, color: tokens.ink, lineHeight: 18 },
+  notesText: { fontSize: 12, color: palette.ink, lineHeight: 18 },
   linkButton: { alignSelf: "flex-start", minHeight: 32, justifyContent: "center" },
-  linkLabel: { fontSize: 13, fontWeight: "600", color: tokens.accent },
+  linkLabel: { fontSize: 13, fontWeight: "600", color: palette.accent },
   track: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: tokens.line,
+    backgroundColor: palette.line,
     overflow: "hidden",
   },
   fill: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: tokens.accent,
+    backgroundColor: palette.accent,
   },
   button: {
     minHeight: 44,
     borderRadius: 12,
-    backgroundColor: tokens.ink,
+    backgroundColor: palette.ink,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
@@ -425,27 +428,27 @@ const styles = StyleSheet.create({
   buttonSecondary: {
     minHeight: 44,
     borderRadius: 12,
-    backgroundColor: tokens.paper,
+    backgroundColor: palette.paper,
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
   },
   secondaryRow: { flexDirection: "row", gap: 8 },
   flexButton: { flex: 1 },
-  buttonLabel: { color: tokens.paper, fontWeight: "600" },
-  buttonLabelDark: { color: tokens.ink, fontWeight: "600" },
-  error: { color: tokens.syncStatus.error.dot, fontSize: 14, lineHeight: 20 },
+  buttonLabel: { color: palette.paper, fontWeight: "600" },
+  buttonLabelDark: { color: palette.ink, fontWeight: "600" },
+  error: { color: palette.statusError, fontSize: 14, lineHeight: 20 },
   toggleRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     borderTopWidth: 1,
-    borderTopColor: tokens.line,
+    borderTopColor: palette.line,
     paddingTop: tokens.space[2],
     marginTop: tokens.space[1],
     minHeight: tokens.touchTarget,
   },
-  toggleLabel: { fontSize: 14, color: tokens.ink },
-});
+  toggleLabel: { fontSize: 14, color: palette.ink },
+}));

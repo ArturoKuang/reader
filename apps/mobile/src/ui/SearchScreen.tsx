@@ -18,7 +18,9 @@ import { loadSearchCorpus } from "../search/loadCorpus";
 import { groupByBook, queryTerms, search, type MatchRange, type SearchMatch } from "../search/match";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeProvider";
-import { tokens } from "./tokens";
+import { cardPalette, tokens } from "./tokens";
+import type { SearchView } from "./navigation";
+import { serif } from "./typography";
 
 const DEBOUNCE_MS = 120;
 const SPINNER_AFTER_MS = 300;
@@ -36,8 +38,7 @@ interface Section {
   data: SearchMatch[];
 }
 
-function Marked({ text, ranges }: { text: string; ranges: readonly MatchRange[] }) {
-  const { palette } = useTheme();
+function Marked({ text, ranges, mark, ink }: { text: string; ranges: readonly MatchRange[]; mark: string; ink: string }) {
   const parts: { text: string; on: boolean }[] = [];
   let at = 0;
   for (const [start, end] of ranges) {
@@ -47,9 +48,9 @@ function Marked({ text, ranges }: { text: string; ranges: readonly MatchRange[] 
   }
   if (at < text.length) parts.push({ text: text.slice(at), on: false });
   return (
-    <Text style={[styles.match, { color: palette.ink }]} numberOfLines={2} ellipsizeMode="tail">
+    <Text style={[styles.match, { color: ink }]} numberOfLines={2} ellipsizeMode="tail">
       {parts.map((part, index) => (
-        <Text key={index} style={part.on ? styles.matchOn : null}>
+        <Text key={index} style={part.on ? [styles.matchOn, { backgroundColor: mark }] : undefined}>
           {part.text}
         </Text>
       ))}
@@ -63,19 +64,22 @@ export function SearchScreen({
   error,
   onCancel,
   onOpen,
+  view,
 }: {
   books: readonly LibraryBook[];
   downloadingId?: string | null;
   error?: string | null;
   onCancel: () => void;
-  onOpen: (book: LibraryBook, entry: SearchEntry) => void;
+  onOpen: (book: LibraryBook, entry: SearchEntry, view: SearchView) => void;
+  view?: SearchView;
 }) {
   const sync = useSync();
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
-  const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<SearchFilter>("all");
+  const colors = useMemo(() => cardPalette(palette.paper), [palette.paper]);
+  const [input, setInput] = useState(view?.query ?? "");
+  const [query, setQuery] = useState(view?.query ?? "");
+  const [filter, setFilter] = useState<SearchFilter>(view?.filter ?? "all");
   const [corpus, setCorpus] = useState<SearchEntry[] | null>(null);
   const [slow, setSlow] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
@@ -137,7 +141,7 @@ export function SearchScreen({
     const next = rememberSearch(recent, query);
     setRecent(next);
     void AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next));
-    onOpen(book, entry);
+    onOpen(book, entry, { query, filter });
   }
 
   function pickRecent(value: string) {
@@ -156,7 +160,7 @@ export function SearchScreen({
           testID="search-input"
           value={input}
           onChangeText={setInput}
-          autoFocus
+          autoFocus={!view}
           autoCorrect={false}
           autoCapitalize="none"
           clearButtonMode="while-editing"
@@ -236,18 +240,20 @@ export function SearchScreen({
           renderItem={({ item: match, section }) => {
             const entry = entries.get(`${match.record.kind}:${match.record.bookId}:${match.record.id}`);
             const shown = rowText(match);
-            const color = tokens.highlight.palette.find((swatch) => swatch.id === entry?.color)?.hex ?? tokens.line;
+            const word = match.record.kind === "word";
+            const color = tokens.highlight.palette.find((swatch) => swatch.id === entry?.color)?.hex
+              ?? (word ? colors.wordEdge : colors.noteEdge);
             return (
               <Pressable
                 testID={`search-result-${match.record.kind}-${match.record.id}`}
                 onPress={() => open(section.book, match)}
                 accessibilityRole="button"
                 accessibilityLabel={entry ? accessibilityText(entry, shown.text, section.book.title) : shown.text}
-                style={[styles.row, { borderBottomColor: palette.line }]}
+                style={[styles.row, { backgroundColor: palette.paper, borderBottomColor: palette.line }]}
               >
                 <View style={[styles.colorBar, { backgroundColor: color }]} />
                 <View style={styles.body}>
-                  <Marked text={shown.text} ranges={shown.ranges} />
+                  <Marked text={shown.text} ranges={shown.ranges} ink={colors.ink} mark={word ? colors.wordMark : colors.noteMark} />
                   {entry ? <Text style={[styles.caption, { color: palette.muted }]}>{metaLine(entry)}</Text> : null}
                 </View>
               </Pressable>
@@ -305,8 +311,8 @@ const styles = StyleSheet.create({
   },
   colorBar: { width: 4, borderRadius: tokens.radius.highlightBar },
   body: { flex: 1, gap: 4 },
-  match: { fontSize: 17, lineHeight: 24, color: tokens.ink },
-  matchOn: { fontWeight: "600" },
+  match: { fontFamily: serif, fontSize: 18, lineHeight: 26 },
+  matchOn: { textDecorationLine: "underline" },
   caption: { fontSize: 13 },
   recent: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 14, borderBottomWidth: 1, borderBottomColor: tokens.line },
   recentLabel: { fontSize: 15, color: tokens.ink },

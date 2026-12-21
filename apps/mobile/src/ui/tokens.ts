@@ -15,6 +15,7 @@ import {
 } from "../contract/tokens.generated";
 
 import { readingThemes } from "../shared/readingThemes";
+export { cardPalette } from "../shared/cardPalette";
 export { readingThemes, type ReadingThemeSpec } from "../shared/readingThemes";
 export type { ReadingThemeOption as ReadingThemeId } from "../shared/settings";
 
@@ -48,48 +49,48 @@ export interface ThemePalette {
 
 export const lightPalette: ThemePalette = {
   mode: "light",
-  canvas: "#F4F8F6",
-  paper: "#FFFFFF",
-  subtle: "#E2EEEA",
-  ink: "#132F2D",
-  inkSecondary: "#435C59",
-  muted: "#526966",
-  line: "#CADBD5",
-  accent: "#006B58",
-  accentInk: "#FFFFFF",
-  selection: "rgba(0, 107, 88, 0.16)",
-  statusReady: "#157A42",
-  statusWarn: "#9A5B00",
-  statusError: "#B91C1C",
-  ruleAccent: "#006B58",
-  ruleUser: "#8A8A92",
+  canvas: "#EEEFEA",
+  paper: "#FCFBF8",
+  subtle: "#E6EDE9",
+  ink: "#252B29",
+  inkSecondary: "#434D47",
+  muted: "#555F59",
+  line: "#CED6CF",
+  accent: "#235E59",
+  accentInk: "#FCFBF8",
+  selection: "rgba(70, 153, 129, 0.20)",
+  statusReady: "#206B40",
+  statusWarn: "#884C15",
+  statusError: "#A43C30",
+  ruleAccent: "#235E59",
+  ruleUser: "#6A736E",
   codeBg: "#EFECE6",
   backdrop: "rgba(20, 20, 22, 0.34)",
-  playerSurface: "#FFFFFF",
-  playerBorder: "#BFD4CF",
+  playerSurface: "#FCFBF8",
+  playerBorder: "#C3D1CB",
 };
 
 export const darkPalette: ThemePalette = {
   mode: "dark",
-  canvas: "#101A1B",
-  paper: "#192729",
-  subtle: "#273A3C",
-  ink: "#F4F4F6",
-  inkSecondary: "#B4B4BE",
-  muted: "#9E9EA8",
-  line: "#344849",
-  accent: "#6BE3C2",
-  accentInk: "#0F172A",
-  selection: "rgba(107, 227, 194, 0.22)",
+  canvas: "#11161C",
+  paper: "#1B2026",
+  subtle: "#293239",
+  ink: "#EEF2EF",
+  inkSecondary: "#C8D3D0",
+  muted: "#AEBBB9",
+  line: "#3D4A50",
+  accent: "#93D4C6",
+  accentInk: "#111719",
+  selection: "rgba(70, 153, 129, 0.32)",
   statusReady: "#4ADE80",
   statusWarn: "#FBBF24",
-  statusError: "#F87171",
-  ruleAccent: "#6BE3C2",
-  ruleUser: "#6E6E78",
+  statusError: "#FFAAA1",
+  ruleAccent: "#93D4C6",
+  ruleUser: "#98ABA7",
   codeBg: "#26262D",
   backdrop: "rgba(0, 0, 0, 0.56)",
-  playerSurface: "#192729",
-  playerBorder: "#344849",
+  playerSurface: "#1B2026",
+  playerBorder: "#3D4A50",
 };
 
 export const tokens = {
@@ -150,4 +151,9 @@ export function highlightPaint(hex: string): string {
   const green = Number.parseInt(value.slice(2, 4), 16);
   const blue = Number.parseInt(value.slice(4, 6), 16);
   return `rgba(${red}, ${green}, ${blue}, ${tokens.highlight.opacity})`;
+}
+
+/** Construct the two static StyleSheets once, then select with useTheme().resolved. */
+export function themedStyles<T>(create: (palette: ThemePalette) => T) {
+  return { light: create(lightPalette), dark: create(darkPalette) };
 }

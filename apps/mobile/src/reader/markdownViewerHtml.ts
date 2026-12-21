@@ -193,7 +193,9 @@ function paint(highlight, ignoreHint) {
       mark.style.top = (rect.top - box.top) + "px";
       mark.style.width = rect.width + "px";
       mark.style.height = rect.height + "px";
-      mark.style.background = rgba(highlight.hex);
+      const theme = document.body.dataset.theme || "original";
+      const darkArticle = theme === "original" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+      decorateMark(mark, highlight, darkArticle ? "articleDark" : theme);
       marks.append(mark);
       painted += 1;
     }
@@ -202,6 +204,7 @@ function paint(highlight, ignoreHint) {
   return painted > 0;
 }
 function repaintAll() {
+  refreshCard();
   refreshPlayback();
   for (const highlight of highlights.values()) paint(highlight, false);
 }
@@ -278,6 +281,7 @@ function selectionFrom(range) {
   const gEnd = gStart + graphemeParts(quote).length;
   emit({
     type: "selection",
+    anchor: rangeAnchor(range),
     quote,
     before,
     after,
@@ -655,7 +659,7 @@ function openArticle(content, title, startAnchor, startProgression) {
     watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
       const id = highlightIdAtPoint(clientX, clientY);
       if (id) {
-        emit({ type: "open-highlight", id });
+        emit({ type: "open-highlight", id, anchor: paintedAnchor(id) });
         return;
       }
       const target = document.elementFromPoint(clientX, clientY);
@@ -683,6 +687,7 @@ window.__hostMessage = async (raw) => {
       openArticle(article, title, message.anchor, message.progression);
     }
     else if (message.type === "open-markdown") openArticle(message.html, message.title, message.anchor, message.progression);
+    else if (message.type === "follow-card") watchCard(message.id, () => paintedAnchor(message.id), message.word);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight, false);
     else if (message.type === "remove") removeHighlight(message.id);
