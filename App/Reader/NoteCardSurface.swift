@@ -1,8 +1,8 @@
 import AppKit
 
-/// The card lives in the document pane, in the host's coordinates. The reading
-/// position never changes to make room for it. A short space below a passage can
-/// still fit a scrollable editor, otherwise the card opens above the passage.
+/// The card lives in the document pane, in the host's coordinates. A short
+/// space below a passage can still fit a scrollable editor, otherwise the
+/// card opens above the passage.
 struct NoteCardPlacement {
     let frame: NSRect
     let below: Bool
@@ -13,7 +13,8 @@ struct NoteCardPlacement {
     ) -> Self? {
         let passage = anchor.intersection(viewport)
         guard !passage.isEmpty else { return nil }
-        let minimum = preferredHeight - 34
+        // A compact saved note needs room for the header and at least one line.
+        let minimum = max(84, preferredHeight - 34)
         // A user can drag a split pane down to 120 pt. Let the editor extend
         // across the divider in this case, while tracking only the source pane.
         var area = viewport.insetBy(dx: 8, dy: 8)
@@ -55,6 +56,7 @@ final class NoteCardSurface: NSView {
         CATransaction.setDisableActions(true)
         outline.fillColor = palette.surface.cgColor
         outline.strokeColor = palette.rule.cgColor
+        outline.lineWidth = 0.75
         outline.lineJoin = .round
         CATransaction.commit()
     }
@@ -67,26 +69,32 @@ final class NoteCardSurface: NSView {
         guard x != pointerX || pointsUp != below || outline.frame != bounds else { return }
         pointerX = x
         pointsUp = below
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outline.frame = bounds
+        outline.path = Self.path(in: bounds, pointerX: x, pointsUp: below)
+        CATransaction.commit()
+    }
+
+    /// Shared by the paper selection bar and note so the pointer joins the
+    /// same continuous outline on both surfaces.
+    static func path(in bounds: NSRect, pointerX x: CGFloat?, pointsUp: Bool) -> CGPath {
         let path = CGMutablePath()
         let box = bounds.insetBy(dx: 0.5, dy: 0.5)
         func edge(_ x: CGFloat, _ y: CGFloat) { path.addLine(to: CGPoint(x: x, y: y)) }
         func corner(_ x: CGFloat, _ y: CGFloat, _ endX: CGFloat, _ endY: CGFloat) {
-            path.addArc(tangent1End: CGPoint(x: x, y: y), tangent2End: CGPoint(x: endX, y: endY), radius: 13)
+            path.addArc(tangent1End: CGPoint(x: x, y: y), tangent2End: CGPoint(x: endX, y: endY), radius: 12)
         }
         let l = box.minX, r = box.maxX, t = box.maxY, b = box.minY
-        path.move(to: CGPoint(x: l + 13, y: t))
-        if let x, below { edge(x - 7, t); edge(x, t + 7); edge(x + 7, t) }
+        path.move(to: CGPoint(x: l + 12, y: t))
+        if let x, pointsUp { edge(x - 7, t); edge(x, t + 7); edge(x + 7, t) }
         corner(r, t, r, b)
         corner(r, b, l, b)
-        if let x, !below { edge(x + 7, b); edge(x, b - 7); edge(x - 7, b) }
+        if let x, !pointsUp { edge(x + 7, b); edge(x, b - 7); edge(x - 7, b) }
         corner(l, b, l, t)
         corner(l, t, r, t)
         path.closeSubpath()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        outline.frame = bounds
-        outline.path = path
-        CATransaction.commit()
+        return path
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -538,6 +538,7 @@ enum WebAnnotationScript {
 
       window.readerNoteAnchor = (id, reveal = true, nodes) => {
         const rect = window.readerHighlightRect(id, reveal, nodes);
+        window.readerPositionCard?.(id, nodes || noteParts(id), rect);
         const column = document.getElementById("reader-margin-layer")?.firstElementChild;
         const marginX = column ? column.getBoundingClientRect().left : null;
         return {kind: "note-anchor", id, rect, marginX};
@@ -549,6 +550,7 @@ enum WebAnnotationScript {
       let stopNoteTracking = () => {};
       window.readerTrackNote = id => {
         stopNoteTracking();
+        window.readerBeginCard?.(id);
         if (!id) return;
         let frame = 0, last, nodes = noteParts(id);
         refreshNoteAnchor = () => {
@@ -899,7 +901,7 @@ enum WebAnnotationScript {
       position: absolute; pointer-events: auto; box-sizing: border-box;
       display: flex; flex-direction: column; gap: 3px;
       margin: 0; padding: 4px 6px 4px 10px; text-align: left;
-      font: 12px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font: italic 14px/1.45 Georgia, serif;
       color: var(--reader-mn-fg, inherit);
       background: transparent;
       border: 0;
@@ -917,7 +919,7 @@ enum WebAnnotationScript {
       background: color-mix(in srgb, var(--hl-color, #888) 12%, transparent);
     }
     .reader-margin-cue {
-      display: block; font-size: 10.5px; line-height: 1.3; opacity: 0.6;
+      display: block; font: 11px/1.4 -apple-system, sans-serif;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .reader-margin-body {
@@ -928,7 +930,7 @@ enum WebAnnotationScript {
       position: absolute; pointer-events: none; box-sizing: border-box;
       padding: 4px 6px 4px 10px;
       font: 11px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-      color: var(--reader-mn-fg, inherit); opacity: 0.48;
+      color: var(--fg-muted, var(--reader-mn-fg, inherit));
     }
     .reader-margin-empty-title { font-size: 11.5px; font-weight: 500; margin-bottom: 3px; }
     .reader-margin-empty-detail { font-size: 11px; }

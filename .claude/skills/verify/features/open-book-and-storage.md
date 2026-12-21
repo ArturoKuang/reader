@@ -41,7 +41,7 @@ Preconditions:
 
 - Never test `File` → `Open…` (`⌘O`) in automated runs because the macOS modal Open dialog blocks the main thread; use `$RV launch --book` or `$RV open-book` instead.
 - Never run `open 'reader://…'` from the shell; LaunchServices may route the URL to the user's own running Reader instance.
-- `READER_TEST_MODE=1` suppresses the Welcome window on empty launch (`--no-book`). To exercise the Welcome window explicitly, invoke `$RV menu Window "Welcome to Reader"` after launch.
+- `READER_TEST_MODE=1` suppresses the Welcome window on empty launch (`--no-book`). To exercise the Welcome window explicitly, invoke `$RV menu Window "Welcome to Reader"` after launch. Check the Library with `$RV snapshot library`, press `$RV press library-sample-button` and wait for `$RV wait-settled`. Confirm the local sample matches `apps/mobile/assets/samples/gravity.md` byte for byte. The harness only tracks books staged through launch or open-book. Use `LibrarySampleTests` for the managed sample’s preservation and layout restoration checks.
 - Window snapshots capture offscreen AppKit surfaces; on PDF windows the toolbar and title bar render reliably while layer-backed PDF pages or inspector panes can appear blank in PNGs. Always pair PNG snapshots with `$RV state`, `$RV signals`, and `$RV sidecar` assertions.
 - Fallback mode sets `chmod 555` on `<scratch>/books/readonly`. Always finish with `$RV cleanup` so permissions are restored before removing the scratch directory.
 - Opening a `.reader` package directly pairs with its sibling `.pdf`, `.epub`, or `.md`/`.markdown`/`.mdown` file (or falls back to `index.json`); opening an orphan `.reader` package fails with `This notes package has no book next to it.`

@@ -36,41 +36,20 @@ struct WordList: View {
         let rows = ordered
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Search words or definitions", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    Menu {
-                        Section("Sort") {
-                            ForEach(WordSort.allCases, id: \.self) { option in
-                                Button(option.label) { sort = option }
-                            }
-                        }
-                        Section("Filter") {
-                            ForEach(WordFilter.allCases, id: \.self) { option in
-                                Button(option.label) { filter = option }
-                            }
-                        }
-                    } label: {
-                        Label(wordMenuTitle, systemImage: "line.3.horizontal.decrease")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help("Sort and filter saved words")
-                    Spacer()
+                HStack(spacing: 8) {
+                    NotebookSearch(prompt: "Search words", text: $query).help("Search words or definitions")
                     if !rows.isEmpty {
+                        let shown = Set(rows.map(\.id))
+                        let allExpanded = shown.isSubset(of: expandedWords)
                         Button {
-                            if expandedWords.count == rows.count {
-                                expandedWords.removeAll()
-                            } else {
-                                expandedWords = Set(rows.map(\.id))
-                            }
+                            if allExpanded { expandedWords.subtract(shown) }
+                            else { expandedWords.formUnion(shown) }
                         } label: {
-                            Image(systemName: expandedWords.count == rows.count ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
-                                .font(.caption)
+                            Image(systemName: allExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
                         }
                         .buttonStyle(.borderless)
-                        .help(expandedWords.count == rows.count ? "Collapse all word details" : "Expand all word details")
-
+                        .accessibilityLabel(allExpanded ? "Collapse all word details" : "Expand all word details")
+                        .help(allExpanded ? "Collapse all word details" : "Expand all word details")
                         Menu {
                             Button("Select All (\(rows.count))") {
                                 session.wordSelection = Set(rows.map(\.id))
@@ -91,9 +70,35 @@ struct WordList: View {
                         .help("Batch select or remove words")
                     }
                 }
+                HStack(spacing: 10) {
+                    ForEach(WordFilter.allCases, id: \.self) { option in
+                        Button(option.label) { filter = option }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 12, weight: filter == option ? .semibold : .regular))
+                            .foregroundStyle(filter == option ? Paper.accent : Paper.secondary)
+                            .accessibilityAddTraits(filter == option ? .isSelected : [])
+                    }
+                    Spacer(minLength: 0)
+                    Menu {
+                        Picker("Sort", selection: $sort) {
+                            ForEach(WordSort.allCases, id: \.self) { option in
+                                Text(option.label).tag(option)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label(sort.label, systemImage: "arrow.up.arrow.down")
+                    }
+                    .font(.system(size: 12))
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .accessibilityLabel("Sort words, \(sort.label)")
+                    .help("Sort saved words")
+                }
+                Paper.line.frame(height: 0.5)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
 
             if session.wordSelection.count > 1 {
                 wordSelectionStrip
@@ -111,6 +116,7 @@ struct WordList: View {
                 List(selection: $session.wordSelection) {
                     ForEach(rows) { word in
                         wordRowView(word)
+                            .listRowSeparator(.hidden)
                             .tag(word.id)
                     }
                     .onDelete { offsets in
@@ -118,6 +124,8 @@ struct WordList: View {
                         session.deleteWords(ids: ids)
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .onChange(of: session.wordSelection) { _, ids in
                     guard ids.count == 1, let id = ids.first, !expandedWords.contains(id) else { return }
                     toggleExpanded(id)
@@ -171,66 +179,65 @@ struct WordList: View {
     private func wordRowView(_ word: WordEntry) -> some View {
         let isExpanded = expandedWords.contains(word.id)
         let definition = WordStore.effectiveDefinition(for: word)
-        let explanation = word.explanation?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasDistinctExplanation = !explanation.isEmpty && explanation.caseInsensitiveCompare(definition) != .orderedSame
-        let sentence = word.lookups.first?.sentence.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let location = word.lookups.first?.page.map { "p. \($0)" } ?? word.lookups.first?.section ?? ""
+        let location = word.locationSummary
 
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(word.word)
-                    .font(.system(size: 18, weight: .semibold, design: .serif))
+                    .font(Paper.serif(21))
                     .lineLimit(isExpanded ? nil : 1)
                     .layoutPriority(1)
                 if let pos = word.partOfSpeech, !pos.isEmpty {
-                    Text(pos).font(.caption.italic()).lineLimit(1)
+                    Text(pos).font(Paper.serif(13, italic: true)).lineLimit(1).foregroundStyle(Paper.secondary)
                 }
                 if word.learned {
                     Image(systemName: "checkmark.circle.fill").accessibilityLabel("Learned")
                 }
                 Spacer(minLength: 0)
                 if !location.isEmpty {
-                    Text(location).font(.caption.monospacedDigit()).lineLimit(1)
+                    Text(location).font(.caption.monospacedDigit()).lineLimit(1).foregroundStyle(Paper.secondary)
                 }
-                if hoveredWordID == word.id || session.wordSelection.contains(word.id) {
-                    Button {
-                        session.deleteWord(id: word.id)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.plain)
-                    .help("Remove “\(word.word)”")
+                let showRemove = hoveredWordID == word.id || session.wordSelection.contains(word.id)
+                Button {
+                    session.deleteWord(id: word.id)
+                } label: {
+                    Image(systemName: "trash")
                 }
+                .buttonStyle(.plain)
+                .opacity(showRemove ? 1 : 0)
+                .allowsHitTesting(showRemove)
+                .accessibilityLabel("Remove \(word.word)")
+                .help("Remove “\(word.word)”")
                 Button { toggleExpanded(word.id) } label: {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption.weight(.semibold))
                         .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isExpanded ? "Collapse \(word.word)" : "Expand \(word.word)")
-                .help(isExpanded ? "Hide details" : "Show full definition and context")
+                .help(isExpanded ? "Hide details" : "Show definition and context")
             }
-            Text(definition.isEmpty ? "No definition saved yet." : definition)
-                .font(.system(size: 14))
-                .lineLimit(isExpanded ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
+            if !isExpanded {
+                Text(definition.isEmpty ? "No definition saved yet." : definition)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
-                    if hasDistinctExplanation {
-                        Text("In this passage").font(.caption.weight(.semibold))
-                        Text(explanation).fixedSize(horizontal: false, vertical: true)
-                        if let provider = word.explanationProvider, !provider.isEmpty {
-                            Text(provider).font(.caption)
-                        }
+                    WordDefinition(text: definition)
+                    SavedWordDetails(word: word) { lookup in
+                        var occurrence = word
+                        occurrence.lookups = [lookup]
+                        jumpToWord(occurrence)
                     }
-                    if !sentence.isEmpty { WordSentence(sentence: sentence) }
-                    Divider()
-                    HStack(spacing: 12) {
-                        Button("Go to Page") { jumpToWord(word) }
-                            .help("Jump to where “\(word.word)” appears in the book")
+                    Paper.line.frame(height: 0.5)
+                    HStack(spacing: 10) {
+                        if word.lookups.isEmpty {
+                            Button("Go to Page") { jumpToWord(word) }
+                        }
                         Spacer(minLength: 0)
-                        Button(word.learned ? "Learning" : "Learned") {
+                        Button(word.learned ? "Mark Learning" : "Mark Learned") {
                             session.setLearned(id: word.id, learned: !word.learned)
                         }
                         .help(word.learned ? "Mark as still learning" : "Mark as learned")
@@ -245,7 +252,7 @@ struct WordList: View {
                 .transition(.readerUnfold)
             }
         }
-        .readerCard(.word, selected: session.wordSelection.contains(word.id))
+        .wordBubble(expanded: isExpanded, selected: session.wordSelection.contains(word.id))
         .animation(ReaderMotion.unfold(opening: isExpanded), value: isExpanded)
         .padding(.vertical, 3)
         .contentShape(Rectangle())
@@ -289,20 +296,15 @@ struct WordList: View {
         }
     }
 
-    private var wordMenuTitle: String {
-        "\(sort.label) · \(filter.label)"
-    }
-
     private var ordered: [WordEntry] {
         var rows = session.words.filter { word in
             let def = WordStore.effectiveDefinition(for: word)
             let explanation = word.explanation ?? ""
-            let sentence = word.lookups.first?.sentence ?? ""
             let matchesQuery = query.isEmpty
                 || word.word.localizedCaseInsensitiveContains(query)
                 || def.localizedCaseInsensitiveContains(query)
                 || explanation.localizedCaseInsensitiveContains(query)
-                || sentence.localizedCaseInsensitiveContains(query)
+                || word.lookups.contains { $0.sentence.localizedCaseInsensitiveContains(query) }
             let matchesFilter: Bool
             switch filter {
             case .all: matchesFilter = true
@@ -325,16 +327,139 @@ struct WordList: View {
     }
 }
 
-struct WordSentence: View {
-    let sentence: String
+extension WordEntry {
+    var locationSummary: String {
+        if lookups.count > 1 { return "\(lookups.count) passages" }
+        return lookups.first?.page.map { "p. \($0)" } ?? lookups.first?.section ?? ""
+    }
+}
+
+extension View {
+    func wordBubble(expanded: Bool, selected: Bool) -> some View {
+        let palette = ReaderCardPalette.word
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let border = selected ? Color(nsColor: palette.ink) : expanded ? Color(nsColor: palette.rule) : Paper.line
+        return self
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(Paper.ink)
+            .background(expanded ? Color(nsColor: palette.surface) : Paper.sheet, in: shape)
+            .overlay(shape.strokeBorder(border, lineWidth: selected ? 1.5 : 0.75).allowsHitTesting(false))
+    }
+}
+
+/// Long dictionary entries can contain an entire screen of examples. Keep
+/// the passage accessible and the original entry selectable in the same row.
+struct WordDefinition: View {
+    let text: String
+    @State private var showAll = false
+
+    static func preview(_ text: String) -> String {
+        guard text.prefix(201).count > 200 else { return text }
+        let prefix = String(text.prefix(190))
+        var first: String?
+        prefix.enumerateSubstrings(in: prefix.startIndex..., options: .bySentences) { sentence, range, _, stop in
+            if range.upperBound < prefix.endIndex { first = sentence }
+            stop = true
+        }
+        if let first, first.count >= 24 { return first.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let end = prefix.lastIndex(where: \.isWhitespace) ?? prefix.endIndex
+        let clip = prefix.distance(from: prefix.startIndex, to: end) < 120 ? prefix.endIndex : end
+        return String(prefix[..<clip]) + "…"
+    }
 
     var body: some View {
-        Text("“\(sentence)”")
-            .font(.system(size: 14, design: .serif).italic())
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 9)
-            .overlay(alignment: .leading) {
-                Color(nsColor: ReaderCardPalette.word.rule).frame(width: 2)
+        let brief = Self.preview(text)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(text.isEmpty ? "No definition saved yet." : (showAll ? text : brief))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if brief != text {
+                Button { showAll.toggle() } label: {
+                    Text(showAll ? "Show less" : "Full definition").underline()
+                }
+                    .font(.system(size: 12, weight: .medium))
+                    .buttonStyle(.plain)
             }
+        }
+        .animation(ReaderMotion.unfold(opening: showAll), value: showAll)
+        .onChange(of: text) { _, _ in showAll = false }
+    }
+}
+
+/// The bank and the inspector share each occurrence. A source button navigates
+/// explicitly, leaving the row and its current disclosure state in place.
+struct SavedWordDetails: View {
+    let word: WordEntry
+    var open: (LookupEntry) -> Void
+
+    private func source(_ lookup: LookupEntry) -> String {
+        let parts = [lookup.section, lookup.page.map { "p. \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? "Passage" : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if let pronunciation = word.pronunciation, !pronunciation.isEmpty {
+                Text(pronunciation).font(.callout).foregroundStyle(Paper.secondary)
+            }
+            ForEach(word.lookups) { lookup in
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Paper.kicker(source(lookup))
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Button { open(lookup) } label: {
+                            Label(lookup.page == nil ? "Open in book" : "Go to Page", systemImage: "arrow.right")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .foregroundStyle(Paper.accent)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .font(.caption.weight(.medium))
+                        .help("Open this passage in the book")
+                    }
+                    if !lookup.sentence.isEmpty {
+                        WordSentence(sentence: lookup.sentence, word: word.word)
+                    }
+                }
+            }
+            if let explanation = word.explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !explanation.isEmpty,
+               explanation.caseInsensitiveCompare(WordStore.effectiveDefinition(for: word)) != .orderedSame {
+                Text("In this passage").font(.caption.weight(.semibold)).foregroundStyle(Paper.accent)
+                Text(explanation).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if let provider = word.explanationProvider, !provider.isEmpty {
+                    Text(provider).font(.caption).foregroundStyle(Paper.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct WordSentence: View {
+    let sentence: String
+    let word: String
+
+    private var excerpt: AttributedString {
+        var text = AttributedString(sentence)
+        if !word.isEmpty, let range = text.range(of: word, options: .caseInsensitive) {
+            text[range].underlineStyle = .single
+            text[range].foregroundColor = Color(nsColor: ReaderCardPalette.word.ink)
+        }
+        return text
+    }
+
+    var body: some View {
+        Text(excerpt)
+            .font(Paper.serif(15))
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.leading, 10)
+            .overlay(alignment: .leading) { Paper.rust.frame(width: 1.5) }
     }
 }

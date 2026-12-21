@@ -2,80 +2,54 @@ import AppKit
 import ReaderCore
 import SwiftUI
 
+extension View {
+    /// Keep native macOS controls and keyboard navigation on a shared settings surface.
+    func paperSettingsForm() -> some View {
+        formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(Paper.canvas)
+            .tint(Paper.accent)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject private var updater = AppUpdater.shared
     @State private var settings = AppEnvironment.current.settings.load()
     @State private var suppressSelfNotification = false
     @State private var kokoroStatus: KokoroModelStatus = KokoroEngineService.isModelCachedOnDisk() ? .cached : .notDownloaded
-    @State private var openInspector = UserDefaults.standard.object(forKey: "reader.openInspector") as? Bool ?? true
+    @State private var openInspector = UserDefaults.standard.bool(forKey: "reader.openInspector")
+
+    @State private var tab = AccessibilityID.settingsGeneralTab
+
+    private func tabButton(_ title: String, _ id: AccessibilityID) -> some View {
+        NotebookTabButton(title: title, selected: tab == id, size: 17) { tab = id }
+            .accessibilityIdentifier(id)
+    }
 
     var body: some View {
-        TabView {
-            Form {
-                Section("General") {
-                    Toggle("Show the annotation bar when selecting text", isOn: $settings.showSelectionBar)
-                        .accessibilityIdentifier(AccessibilityID.settingsSelectionBarToggle)
-                    Toggle("Open the inspector for notes and lookups", isOn: $openInspector)
-                        .accessibilityIdentifier(AccessibilityID.settingsOpenInspectorToggle)
-                        .onChange(of: openInspector) { _, value in
-                            UserDefaults.standard.set(value, forKey: "reader.openInspector")
-                        }
+        VStack(spacing: 0) {
+            HStack(spacing: 26) {
+                tabButton("General", .settingsGeneralTab)
+                tabButton("AI", .settingsAITab)
+                tabButton("Vault", .settingsVaultTab)
+                tabButton("Phone", .settingsPhoneTab)
+                tabButton("Shortcuts", .settingsShortcutsTab)
+            }
+            .padding(.top, 6)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AccessibilityID.settingsTabView)
+            Paper.line.frame(height: 0.5)
+            Group {
+                switch tab {
+                case .settingsAITab: AISettingsTab(settings: $settings)
+                case .settingsVaultTab: VaultLibrarySettings()
+                case .settingsPhoneTab: PhoneSettingsView()
+                case .settingsShortcutsTab: ShortcutsView(embedded: true)
+                default: general
                 }
-                Section("Updates") {
-                    Toggle("Automatically check for releases on main", isOn: $updater.autoCheckEnabled)
-                    Toggle("Download updates in background and install on quit", isOn: $updater.autoInstallOnQuit)
-                    LabeledContent("Current version") {
-                        HStack(spacing: 8) {
-                            Text(updater.currentBuild.version)
-                                .font(.system(.body, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if let release = updater.state.availableRelease {
-                                Button(updater.state.stagedAppURL != nil ? "Restart to Update" : "Update & Restart") {
-                                    (NSApp.delegate as? AppDelegate)?.installUpdate(release)
-                                }
-                                .disabled(updater.state.isBusy)
-                            } else {
-                                Button("Check for Updates") {
-                                    updater.checkForUpdates(manual: true)
-                                }
-                                .disabled(updater.state.isBusy)
-                            }
-                        }
-                    }
-                    if let summary = updateStatusSummary {
-                        Text(summary)
-                            .font(.caption)
-                            .foregroundStyle(isUpdateError ? AITheme.statusError : .secondary)
-                    }
-                }
-                readAloudSection
             }
-            .formStyle(.grouped)
-            .onAppear {
-                Task { kokoroStatus = await KokoroEngineService.shared.currentStatus() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .kokoroStatusDidChange)) { _ in
-                Task { kokoroStatus = await KokoroEngineService.shared.currentStatus() }
-            }
-            .tabItem { Text("General") }
-            .accessibilityIdentifier(AccessibilityID.settingsGeneralTab)
-
-            AISettingsTab(settings: $settings)
-                .tabItem { Text("AI") }
-                .accessibilityIdentifier(AccessibilityID.settingsAITab)
-
-            VaultLibrarySettings()
-                .tabItem { Text("Vault") }
-                .accessibilityIdentifier(AccessibilityID.settingsVaultTab)
-            PhoneSettingsView()
-                .tabItem { Text("Phone") }
-                .accessibilityIdentifier(AccessibilityID.settingsPhoneTab)
-            ShortcutsView(embedded: true)
-                .tabItem { Text("Shortcuts") }
-                .accessibilityIdentifier(AccessibilityID.settingsShortcutsTab)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .accessibilityIdentifier(AccessibilityID.settingsTabView)
         .onChange(of: settings) { oldValue, newValue in
             guard !suppressSelfNotification else { return }
             suppressSelfNotification = true
@@ -100,7 +74,7 @@ struct SettingsView: View {
                 DispatchQueue.main.async { suppressSelfNotification = false }
             }
         }
-        // Attached to the TabView so player speed/voice updates apply even while viewing another tab.
+        // Attached to the window content so player speed/voice updates apply even while viewing another tab.
         .onReceive(NotificationCenter.default.publisher(for: .ttsSettingsDidChange)) { notification in
             if (notification.userInfo?["fromSettingsView"] as? Bool) == true { return }
             let saved = SettingsStore.load()
@@ -114,8 +88,59 @@ struct SettingsView: View {
                 DispatchQueue.main.async { suppressSelfNotification = false }
             }
         }
-        .padding()
         .frame(width: 560, height: 620)
+        .tint(Paper.accent)
+        .background(Paper.sheet)
+    }
+
+    private var general: some View {
+        Form {
+            Section(header: Paper.kicker("General")) {
+                Toggle("Show the annotation bar when selecting text", isOn: $settings.showSelectionBar)
+                    .accessibilityIdentifier(AccessibilityID.settingsSelectionBarToggle)
+                Toggle("Open the inspector for notes and lookups", isOn: $openInspector)
+                    .accessibilityIdentifier(AccessibilityID.settingsOpenInspectorToggle)
+                    .onChange(of: openInspector) { _, value in
+                        UserDefaults.standard.set(value, forKey: "reader.openInspector")
+                    }
+            }
+            Section(header: Paper.kicker("Updates")) {
+                Toggle("Automatically check for releases on main", isOn: $updater.autoCheckEnabled)
+                Toggle("Download updates in background and install on quit", isOn: $updater.autoInstallOnQuit)
+                LabeledContent("Current version") {
+                    HStack(spacing: 8) {
+                        Text(updater.currentBuild.version)
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(Paper.secondary)
+                        Spacer()
+                        if let release = updater.state.availableRelease {
+                            Button(updater.state.stagedAppURL != nil ? "Restart to Update" : "Update & Restart") {
+                                (NSApp.delegate as? AppDelegate)?.installUpdate(release)
+                            }
+                            .disabled(updater.state.isBusy)
+                        } else {
+                            Button("Check for Updates") {
+                                updater.checkForUpdates(manual: true)
+                            }
+                            .disabled(updater.state.isBusy)
+                        }
+                    }
+                }
+                if let summary = updateStatusSummary {
+                    Text(summary)
+                        .font(.caption)
+                        .foregroundStyle(isUpdateError ? AITheme.statusError : Paper.secondary)
+                }
+            }
+            readAloudSection
+        }
+        .paperSettingsForm()
+        .onAppear {
+            Task { kokoroStatus = await KokoroEngineService.shared.currentStatus() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .kokoroStatusDidChange)) { _ in
+            Task { kokoroStatus = await KokoroEngineService.shared.currentStatus() }
+        }
     }
 
     private var isUpdateError: Bool {
@@ -157,11 +182,11 @@ struct SettingsView: View {
     }
 
     private var readAloudSection: some View {
-        Section("Read Aloud") {
+        Section(header: Paper.kicker("Read Aloud")) {
             Toggle("Use audiobook when available", isOn: $settings.ttsPreferAudiobook)
             Text("Plays a sibling audio/*.m4b file with word sync (.sync.json or live Parakeet alignment), falling back to Kokoro-82M.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Paper.secondary)
             Picker("Speed", selection: $settings.ttsRateMultiplier) {
                 ForEach(TTSSpeedPreset.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
             }
@@ -177,7 +202,7 @@ struct SettingsView: View {
                 Spacer()
                 Text(kokoroStatus.summaryText)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Paper.secondary)
                 kokoroActionButton
             }
         }
@@ -209,11 +234,22 @@ struct VaultLibrarySettings: View {
     var body: some View {
         Group {
             if books.isEmpty {
-                ContentUnavailableView("No vault books", systemImage: "link", description: Text("Link a book from File, or open one that already lives in a vault."))
+                VStack(spacing: 10) {
+                    Image(systemName: "link").font(.title2).foregroundStyle(Paper.accent)
+                    Text("No vault books").font(Paper.serif(23)).foregroundStyle(Paper.ink)
+                    Text("Link a book from File, or open one that already lives in a vault.")
+                        .foregroundStyle(Paper.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 295)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Paper.sheet)
             } else {
                 List(books, id: \.bookPath) { entry in
-                    VaultBookRow(entry: entry)
+                    VaultBookRow(entry: entry).listRowBackground(Paper.sheet)
                 }
+                .scrollContentBackground(.hidden)
+                .background(Paper.sheet)
             }
         }
         .onAppear {
@@ -231,9 +267,9 @@ private struct VaultBookRow: View {
     private var folder: String { entry.vaultBookFolder ?? entry.sidecarPath }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(entry.title)
-            Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(entry.title).font(Paper.serif(19)).foregroundStyle(Paper.ink)
+            Text(folder).font(.caption).foregroundStyle(Paper.secondary).lineLimit(1)
             Toggle("Save notes here", isOn: $enabled)
                 .onChange(of: enabled) { _, value in
                     if let liveSession = Self.liveSession(for: entry.bookPath) {
@@ -251,6 +287,7 @@ private struct VaultBookRow: View {
             Button("Reveal") { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder) }
                 .buttonStyle(.borderless)
         }
+        .padding(.vertical, 7)
         .onAppear {
             enabled = Self.liveSession(for: entry.bookPath)?.vaultEnabled
                 ?? VaultBookSettings.load(bookFolder: folder, fs: AppEnvironment.current.fs).enabled

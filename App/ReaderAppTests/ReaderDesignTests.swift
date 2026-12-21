@@ -18,6 +18,38 @@ final class ReaderDesignTests: XCTestCase {
         }
     }
 
+    func testPaperRolesStayReadableAcrossDesktopSurfaces() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            var ratios: [Double] = []
+            appearance.performAsCurrentDrawingAppearance {
+                for surface in [ReaderCardPalette.paper, Paper.surface, Paper.quiet] {
+                    for ink in [ReaderCardPalette.primary, ReaderCardPalette.secondary, ReaderCardPalette.accent, Paper.rustInk] {
+                        ratios.append((try? self.contrast(ink, surface)) ?? 0)
+                    }
+                }
+            }
+            XCTAssertEqual(ratios.count, 12)
+            for ratio in ratios { XCTAssertGreaterThanOrEqual(ratio, 4.5) }
+        }
+    }
+
+    func testDefinitionPreviewLeavesRoomForSourceAndHandlesLongUnbrokenText() {
+        let sentence = "An arc bends away from a straight line."
+        XCTAssertEqual(WordDefinition.preview(sentence), sentence)
+        XCTAssertEqual(WordDefinition.preview(sentence + " " + String(repeating: "Additional details. ", count: 20)), sentence)
+        let cluster = "e\u{301}"
+        XCTAssertEqual(WordDefinition.preview(String(repeating: cluster, count: 210)), String(repeating: cluster, count: 190) + "…")
+    }
+
+    func testFolioBoundsDuringLoadAndRestoration() {
+        XCTAssertEqual(ReadingFolio.currentTick(page: 1, count: 0), 0)
+        XCTAssertEqual(ReadingFolio.currentTick(page: 1, count: 1), 0)
+        XCTAssertEqual(ReadingFolio.currentTick(page: 0, count: 10), 0)
+        XCTAssertEqual(ReadingFolio.currentTick(page: 51, count: 101), 4)
+        XCTAssertEqual(ReadingFolio.currentTick(page: 105, count: 100), 8)
+    }
+
     private func contrast(_ ink: NSColor, _ background: NSColor) throws -> Double {
         func luminance(_ color: NSColor) throws -> Double {
             let rgb = try XCTUnwrap(color.usingColorSpace(.sRGB))

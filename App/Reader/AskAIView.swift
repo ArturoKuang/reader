@@ -2,9 +2,7 @@ import AppKit
 import ReaderCore
 import SwiftUI
 
-/// Quiet Editorial Utility ("Editorial Margin Scholar") Ask AI inspector surface.
-/// Flat typographic marginalia separated by 0.5pt hairlines and 2pt left margin rules —
-/// zero chat bubbles, zero sparkle motifs, zero nested tinted cards.
+/// Keep the source visible while reading an answer or composing a follow-up.
 struct AskAIView: View {
     @ObservedObject var session: ReaderSession
     @State private var composerHeight: CGFloat = 32
@@ -15,7 +13,6 @@ struct AskAIView: View {
             topZone
             Divider()
             marginaliaStream
-            Divider()
             composerZone
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -169,7 +166,7 @@ struct AskAIView: View {
 
                 Text("“\(focus.text)”")
                     .font(AITheme.quoteFont)
-                    .foregroundStyle(AITheme.inkPrimary.opacity(0.85))
+                    .foregroundStyle(Color(nsColor: ReaderCardPalette.note.ink))
                     .lineLimit(expandedQuote ? 8 : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .onTapGesture { withAnimation(ReaderMotion.unfold(opening: !expandedQuote)) { expandedQuote.toggle() } }
@@ -177,7 +174,8 @@ struct AskAIView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(nsColor: ReaderCardPalette.note.surface))
+        .background(Color(nsColor: ReaderCardPalette.note.surface), in: RoundedRectangle(cornerRadius: 10))
+        .padding(10)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -217,9 +215,9 @@ struct AskAIView: View {
         action: @escaping () -> Void
     ) -> some View {
         let btn = Button(title, action: action)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.system(size: 12, weight: .medium))
             .buttonStyle(.borderless)
-            .foregroundStyle(AITheme.inkSecondary)
+            .foregroundStyle(Paper.accent)
             .help(help)
         return Group {
             if let id {
@@ -271,13 +269,16 @@ struct AskAIView: View {
                     setupNotice(message: setup)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(session.askFocusState == .none ? "Ask about this book" : "Ask about this passage")
-                        .font(AITheme.proseFont.weight(.medium))
-                        .foregroundStyle(AITheme.inkPrimary)
+                VStack(alignment: .leading, spacing: 9) {
+                    Paper.kicker(session.askFocusState == .none ? "This book" : "Selected passage")
+                    Text("What would you like to understand?")
+                        .font(Paper.serif(23))
+                        .foregroundStyle(Paper.ink)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                    Text("Sent to \(activeTargetLabel) only when you ask · \(AppShortcuts.display(.askAI)) to focus.")
-                        .font(AITheme.metaFont)
+                    Text("Only when you ask, Reader sends your question and book context to \(activeTargetLabel).")
+                        .font(.system(size: 13))
+                        .lineSpacing(2)
                         .foregroundStyle(AITheme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -322,7 +323,7 @@ struct AskAIView: View {
         VStack(alignment: .leading, spacing: 6) {
             AskComposerTextView(
                 text: $session.question,
-                placeholder: session.askTurns.isEmpty ? "Ask a question… (Return to send)" : "Ask a follow-up…",
+                placeholder: session.askTurns.isEmpty ? "Ask a question…" : "Ask a follow-up…",
                 focusToken: session.focusQuestion,
                 history: session.askPromptHistory,
                 onSubmit: {
@@ -338,6 +339,7 @@ struct AskAIView: View {
                 measuredHeight: $composerHeight
             )
             .frame(height: composerHeight)
+            .help("Return to send · Shift-Return for a new line")
 
             HStack(spacing: 8) {
                 Picker("Provider", selection: $session.askTarget) {
@@ -388,8 +390,10 @@ struct AskAIView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(9)
+        .background(Paper.subtle, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Paper.line, lineWidth: 0.7))
+        .padding(12)
         .fixedSize(horizontal: false, vertical: true)
     }
 

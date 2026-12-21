@@ -11,9 +11,9 @@ enum WebDocumentScript {
         theme: String,
         computedVisibility: Bool
     ) -> String {
-        let annotationCSS = WebHTMLBuilder.javaScriptString(WebAnnotationScript.css)
+        let annotationCSS = WebHTMLBuilder.javaScriptString(WebAnnotationScript.css + "\n" + WebReadingSurface.style)
         let themeLiteral = WebHTMLBuilder.javaScriptString(theme)
-        return WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + WebMermaidScript.source + "\n" + """
+        return WebReadingSurface.script + "\n" + WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + WebMermaidScript.source + "\n" + """
         window.__readerTTSComputedVisibility = \(computedVisibility);
         const allSections = () => [...document.querySelectorAll("section[id^='spine-'], section[data-tts-section]")];
         const sectionIndexOf = el => Number(el.dataset.index ?? el.dataset.ttsSection ?? 0);
@@ -24,7 +24,7 @@ enum WebDocumentScript {
         const sectionMetrics = () => {
           if (cachedSections) return cachedSections;
           cachedSections = allSections().map(el => ({
-            index: sectionIndexOf(el),
+            element: el, index: sectionIndexOf(el),
             top: el.offsetTop,
             height: Math.max(el.offsetHeight || 0, 1)
           }));
@@ -63,7 +63,8 @@ enum WebDocumentScript {
             else { hi = mid - 1; }
           }
           const current = items[best];
-          const scrollY = Math.min(1, Math.max(0, (y - current.top) / current.height));
+          const [logicalY, gap] = window.readerNoteOffset?.(y, current.element) || [y, 0];
+          const scrollY = Math.min(1, Math.max(0, (logicalY - current.top) / Math.max(1, current.height - gap)));
           return { index: current.index, scrollY };
         };
         window.readerCurrentScrollState = function() {
@@ -116,7 +117,7 @@ enum WebDocumentScript {
             style.id = "reader-app-style";
             document.head.appendChild(style);
           }
-          const nextCSS = highlightCSS + " " + \(annotationCSS) + " .reader-flash { background: #ffe08a; transition: background 1s; } pre { position: relative; } .reader-copy { position: absolute; right: 8px; bottom: 8px; font: 11px -apple-system, sans-serif; opacity: 0; cursor: pointer; } pre:hover .reader-copy, .reader-copy:focus { opacity: 1; }";
+          const nextCSS = highlightCSS + " " + \(annotationCSS) + " .reader-flash { background: rgba(70,153,129,.28); transition: background .3s; } pre { position: relative; } .reader-copy { position: absolute; right: 8px; bottom: 8px; font: 11px -apple-system, sans-serif; opacity: 0; cursor: pointer; } pre:hover .reader-copy, .reader-copy:focus { opacity: 1; }";
           // Reassigning identical CSS would re-parse the sheet and restyle the whole page.
           if (style.textContent !== nextCSS) style.textContent = nextCSS;
           // Diagrams take their colors and type size from the variables just set.
@@ -143,6 +144,7 @@ enum WebDocumentScript {
           const diagrams = window.readerMermaidCapture();
           article.style.minHeight = article.offsetHeight + "px";
           article.innerHTML = html;
+          window.readerChapterOpenings?.();
           const details = article.querySelectorAll("details");
           if (details.length === open.length) details.forEach((el, i) => { el.open = open[i]; });
           window.readerAddCopyButtons();

@@ -14,7 +14,7 @@ The [mobile design system](../../apps/mobile/DESIGN.md) defines the components, 
 
 ![Running Mac app with the prototype passage, a pointer below the green highlight and the same saved note in the inspector.](screens/mac.png)
 
-The mobile sample **A Field Guide to Gravity** contains the orbital illustration and chapter text. Preserve real documents’ artwork and the reader’s appearance choices. Keep prototype comparison controls outside the app. Mobile Markdown and HTML make room below a nearby paragraph when possible. PDF, paginated EPUB, tight edges and the Mac reader use an overlay to preserve layout and locations. On Mac the editor saves as you write. On the phone use **Edit** and **Save**.
+Open **A Field Guide to Gravity** from either Library. It supplies the orbital illustration and chapter text. Preserve real documents’ artwork and the reader’s appearance choices. Keep prototype comparison controls outside the app. On both platforms, single-column Markdown and HTML can make room for the note below a nearby paragraph. PDF, paginated EPUB and constrained layouts keep a floating card to preserve locations. On Mac, keep autosave and use **Save** to finish editing while the card stays open. On the phone use **Edit** and **Save**. See the [Mac design system](DESKTOP.md) for desktop layout, typography and native controls.
 
 ### Details to check against the reference
 
@@ -44,7 +44,7 @@ The mobile sample **A Field Guide to Gravity** contains the orbital illustration
 | Event | Geometry | Timing and interruption |
 | --- | --- | --- |
 | Unfold note, definition, saved word or answer details | Reveal from the top edge, clip the body to the visible height, fade the contents. Leave type at its final size. | 310 ms in, 210 ms out. Ease out to rest. |
-| Slide navigation or inspector | From the originating edge. The center resizes through the existing split view. Use a native drawer where appropriate. | Mac uses a 250 ms native transition. Phone slides in over 250 ms and out over 210 ms. Reverse from the current state. |
+| Slide navigation or inspector | From the originating edge. The center resizes through the existing split view. Use a native drawer where appropriate. | Use a native split view on Mac. Both platforms slide in over 250 ms and out over 210 ms. Reverse from the current state. |
 | Selection, progress, speech and pacing | Only update the affected item or range. | No looping pulse, no animation on every chunk or word. |
 | Reduce Motion, initial restoration, nonvisible window | Set the final geometry directly. | No timed delay to make controls available. |
 

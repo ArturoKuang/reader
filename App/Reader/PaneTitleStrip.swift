@@ -8,7 +8,7 @@ final class PaneFocusRing: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        layer?.borderColor = ReaderCardPalette.accent.cgColor
         identifier = Self.identifier
     }
 
@@ -19,7 +19,7 @@ final class PaneFocusRing: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        layer?.borderColor = ReaderCardPalette.accent.cgColor
     }
 }
 
@@ -42,7 +42,7 @@ final class PaneTitleStrip: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = ReaderCardPalette.paper.cgColor
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityIdentifier(AccessibilityID.findBar)
         setAccessibilityLabel("Find bar")
@@ -60,7 +60,7 @@ final class PaneTitleStrip: NSView {
         findField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         countLabel.font = .systemFont(ofSize: 11)
-        countLabel.textColor = .secondaryLabelColor
+        countLabel.textColor = ReaderCardPalette.secondary
         countLabel.alignment = .right
         countLabel.setAccessibilityIdentifier(AccessibilityID.findCountLabel)
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -117,7 +117,7 @@ final class PaneTitleStrip: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = ReaderCardPalette.paper.cgColor
     }
 
     func show(title: String, page: String) {

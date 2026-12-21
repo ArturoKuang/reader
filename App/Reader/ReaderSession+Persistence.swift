@@ -302,7 +302,7 @@ extension ReaderSession {
     }
 
     func show(tab: PanelTab, forceOpen: Bool = false) {
-        let opens = UserDefaults.standard.object(forKey: "reader.openInspector") as? Bool ?? true
+        let opens = UserDefaults.standard.bool(forKey: "reader.openInspector")
         guard forceOpen || panelVisible || opens else { return }
         panelVisible = true
         panelTab = tab

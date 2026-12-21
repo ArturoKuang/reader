@@ -173,7 +173,7 @@ final class ReaderSession: ObservableObject {
     var isEPUB: Bool { bookKind == .epub }
     var isMarkdown: Bool { bookKind == .markdown }
     var isArticle: Bool { bookKind.isArticle }
-    var supportsSync: Bool { bookKind != .html }
+    var supportsSync: Bool { bookKind != .html && !ReaderSample.matches(bookURL) }
     var isWebDocument: Bool { !isPDF }
     /// False outside a vault, and while saving to the vault is paused. Edits then go to the sidecar.
     var writesToVault: Bool { usesVault && vaultEnabled }
@@ -220,8 +220,10 @@ final class ReaderSession: ObservableObject {
             ? ReadingPosition(page: max(state.page, 1), scrollY: state.scrollY, zoom: nil)
             : nil
         self.viewRestorePending = open.hasSavedViewState
-        self.sidebar = state.sidebar
-        self.panelVisible = state.panelVisible
+        // A new book starts at the page. Keep stored choices and the shared
+        // sidecar defaults intact, including those from another device.
+        self.sidebar = open.hasSavedViewState ? state.sidebar : .hidden
+        self.panelVisible = open.hasSavedViewState && state.panelVisible
         self.panelTab = state.panelTab
         self.continuous = state.continuous
         self.twoPages = state.twoPages
@@ -232,6 +234,10 @@ final class ReaderSession: ObservableObject {
         self.pageCount = 1
         self.sectionTitle = ""
         self.outline = []
+        if !open.hasSavedViewState {
+            package.state.sidebar = .hidden
+            package.state.panelVisible = false
+        }
         let loadedSettings = env.settings.load()
         self.settings = loadedSettings
         self.provider = loadedSettings.defaultProvider

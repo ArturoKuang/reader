@@ -34,8 +34,8 @@ struct AskComposerTextView: NSViewRepresentable {
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.font = NSFont.systemFont(ofSize: 13)
-        textView.textColor = .labelColor
-        textView.insertionPointColor = .controlAccentColor
+        textView.textColor = ReaderCardPalette.primary
+        textView.insertionPointColor = ReaderCardPalette.accent
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 2, height: 5)
         textView.minSize = NSSize(width: 0, height: 28)
@@ -169,7 +169,7 @@ final class ComposerNSTextView: NSTextView {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.placeholderTextColor,
+            .foregroundColor: ReaderCardPalette.secondary,
             .font: font ?? NSFont.systemFont(ofSize: 13),
         ]
         let pad = textContainer?.lineFragmentPadding ?? 3

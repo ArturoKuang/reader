@@ -13,19 +13,22 @@ enum TTSPlayerTheme: Equatable {
         switch self {
         case .dark:
             return TTSPlayerPalette(
-                tint: rgb(27, 32, 38, 0.96), border: rgb(255, 255, 255, 0.14), primary: rgb(245, 245, 247),
+                tint: rgb(27, 32, 38, 0.98), border: rgb(255, 255, 255, 0.16), primary: rgb(238, 242, 239),
+                accent: rgb(147, 212, 198),
                 secondary: rgb(174, 187, 185), track: rgb(255, 255, 255, 0.20), hover: rgb(255, 255, 255, 0.11),
                 shadow: 0.38
             )
         case .light:
             return TTSPlayerPalette(
-                tint: rgb(252, 251, 248, 0.96), border: rgb(0, 0, 0, 0.10), primary: rgb(28, 28, 30),
+                tint: rgb(252, 251, 248, 0.98), border: rgb(37, 43, 41, 0.18), primary: rgb(37, 43, 41),
+                accent: rgb(35, 94, 89),
                 secondary: rgb(85, 95, 89), track: rgb(0, 0, 0, 0.16), hover: rgb(0, 0, 0, 0.07),
                 shadow: 0.18
             )
         case .paper:
             return TTSPlayerPalette(
-                tint: rgb(249, 243, 230, 0.96), border: rgb(43, 33, 24, 0.12), primary: rgb(43, 33, 24),
+                tint: rgb(249, 243, 230, 0.98), border: rgb(43, 33, 24, 0.18), primary: rgb(43, 33, 24),
+                accent: rgb(35, 94, 89),
                 secondary: rgb(96, 78, 64), track: rgb(43, 33, 24, 0.16), hover: rgb(43, 33, 24, 0.07),
                 shadow: 0.18
             )
@@ -37,6 +40,7 @@ private struct TTSPlayerPalette {
     var tint: NSColor
     var border: NSColor
     var primary: NSColor
+    var accent: NSColor
     var secondary: NSColor
     var track: NSColor
     var hover: NSColor
@@ -46,7 +50,7 @@ private struct TTSPlayerPalette {
 /// The floating Read Aloud pill. It renders `TTSEngineState` and reports intents.
 final class TTSPlayerView: NSView {
     static let height: CGFloat = 104
-    static let cornerRadius: CGFloat = 26
+    static let cornerRadius: CGFloat = 16
 
     static func width(forPane paneWidth: CGFloat) -> CGFloat {
         min(444, max(288, paneWidth - 32))
@@ -91,8 +95,8 @@ final class TTSPlayerView: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowRadius = 18
-        layer?.shadowOffset = NSSize(width: 0, height: -6)
+        layer?.shadowRadius = 12
+        layer?.shadowOffset = NSSize(width: 0, height: -4)
 
         // Blend with the document underneath, not with whatever is behind the window.
         effect.blendingMode = .withinWindow
@@ -109,7 +113,7 @@ final class TTSPlayerView: NSView {
         content.layer?.borderWidth = 0.5
         effect.addSubview(content)
 
-        titleLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        titleLabel.font = NSFont(name: "Georgia-Italic", size: 16) ?? .systemFont(ofSize: 15)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
@@ -194,11 +198,9 @@ final class TTSPlayerView: NSView {
             closeButton.describe("Close Read Aloud (Esc)")
         }
         spotlightButton.isOn = state.spotlightEnabled
-        spotlightButton.contentAlpha = state.spotlightEnabled ? 1 : 0.38
         spotlightButton.describe(state.spotlightEnabled ? "Turn off Focus Spotlight" : "Turn on Focus Spotlight")
         speedButton.describe(state.mode == .pacer ? "Reading speed" : state.isUsingAudiobook ? "Playback speed & voice (Audiobook)" : "Playback speed & voice")
         followButton.isOn = state.autoScrollEnabled
-        followButton.contentAlpha = state.autoScrollEnabled ? 1 : 0.38
         followButton.describe(state.autoScrollEnabled ? "Turn off automatic scrolling" : "Turn on automatic scrolling")
         needsLayout = true
     }
@@ -216,9 +218,11 @@ final class TTSPlayerView: NSView {
         layer?.shadowOpacity = palette.shadow
         titleLabel.textColor = palette.primary
         timeLabel.textColor = palette.secondary
-        scrubber.apply(active: palette.primary, inactive: palette.track)
-        for button in [closeButton, backButton, playButton, forwardButton, speedButton, spotlightButton, followButton] {
-            button.apply(foreground: palette.primary, hover: palette.hover)
+        scrubber.apply(active: palette.accent, inactive: palette.track)
+        playButton.apply(foreground: palette.tint, hover: palette.hover, fill: palette.accent)
+        closeButton.apply(foreground: palette.secondary, hover: palette.hover)
+        for button in [backButton, forwardButton, speedButton, spotlightButton, followButton] {
+            button.apply(foreground: palette.accent, hover: palette.hover)
         }
     }
 
@@ -238,7 +242,7 @@ final class TTSPlayerView: NSView {
 
         let timeWidth = ceil(timeLabel.intrinsicContentSize.width)
         timeLabel.frame = NSRect(x: right - timeWidth, y: row1 + 2, width: timeWidth, height: 16)
-        titleLabel.frame = NSRect(x: left - 2, y: row1 + 1, width: max(0, right - timeWidth - 8 - left + 2), height: 18)
+        titleLabel.frame = NSRect(x: left - 2, y: row1 - 1, width: max(0, right - timeWidth - 8 - left + 2), height: 22)
         scrubber.frame = NSRect(x: left, y: sliderY, width: right - left, height: 18)
         closeButton.frame = NSRect(x: railX + 2, y: row1 - 4, width: 28, height: 28)
 
@@ -492,6 +496,12 @@ final class TTSPlayerHost {
     }
 
     private func animate(duration: TimeInterval, timing: CAMediaTimingFunctionName, alpha: CGFloat, offset: CGFloat, completion: (() -> Void)? = nil) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            view.alphaValue = alpha
+            bottom?.constant = offset
+            completion?()
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: timing)
@@ -522,7 +532,7 @@ private final class TTSPillButton: NSControl {
         }
     }
     var isOn = false { didSet { needsDisplay = true } }
-    var contentAlpha: CGFloat = 1 { didSet { needsDisplay = true } }
+    private var fill: NSColor?
     private let pointSize: CGFloat
     private let weight: NSFont.Weight
     private let radius: CGFloat
@@ -544,7 +554,7 @@ private final class TTSPillButton: NSControl {
     required init?(coder: NSCoder) { nil }
 
     private var titleAttributes: [NSAttributedString.Key: Any] {
-        [.font: NSFont.monospacedDigitSystemFont(ofSize: pointSize, weight: weight), .foregroundColor: foreground.withAlphaComponent(contentAlpha)]
+        [.font: NSFont.monospacedDigitSystemFont(ofSize: pointSize, weight: weight), .foregroundColor: foreground]
     }
 
     var titleWidth: CGFloat { ceil((title as NSString).size(withAttributes: titleAttributes).width) }
@@ -554,8 +564,9 @@ private final class TTSPillButton: NSControl {
         setAccessibilityLabel(text)
     }
 
-    func apply(foreground: NSColor, hover: NSColor) {
+    func apply(foreground: NSColor, hover: NSColor, fill: NSColor? = nil) {
         self.foreground = foreground
+        self.fill = fill
         hoverFill = hover
         needsDisplay = true
     }
@@ -606,11 +617,19 @@ private final class TTSPillButton: NSControl {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hovered || pressed || isOn {
-            (isOn && !hovered ? foreground.withAlphaComponent(0.10) : hoverFill).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        if let fill {
+            fill.withAlphaComponent(hovered ? 0.90 : 1).setFill()
+            shape.fill()
+        } else if hovered || pressed || isOn {
+            (isOn ? foreground.withAlphaComponent(hovered ? 0.18 : 0.12) : hoverFill).setFill()
+            shape.fill()
+            if isOn {
+                foreground.setFill()
+                NSBezierPath(roundedRect: NSRect(x: bounds.midX - 4, y: 2, width: 8, height: 2), xRadius: 1, yRadius: 1).fill()
+            }
         }
-        let alpha = contentAlpha * (pressed ? 0.6 : 1)
+        let alpha: CGFloat = pressed ? 0.6 : 1
         if let symbol {
             let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [foreground]))

@@ -193,9 +193,8 @@ final class MarginRailView: NSView {
     }
 }
 
-/// Flat editorial marginalia entry ("Editorial Margin Scholar"):
-/// 2pt highlight-color left rule, unboxed crisp prose at rest, subtle hover/focus wash,
-/// optional 1-line muted quote/page cue when displaced or in two-page mode, and keyboard support.
+/// A compact copy of a note in the PDF margin. The rule carries the highlight
+/// color, and a short location cue identifies displaced or facing-page notes.
 final class MarginNoteCardView: NSView {
     let annotationID: String
     var onOpen: ((String, Bool) -> Void)?
@@ -208,18 +207,18 @@ final class MarginNoteCardView: NSView {
     private var isHovered = false
     private var hasCue = false
 
-    private static let bodyFont = NSFont.systemFont(ofSize: 12)
-    private static let cueFont = NSFont.systemFont(ofSize: 10.5)
-    private static let leftInset: CGFloat = 10
-    private static let rightInset: CGFloat = 6
-    private static let verticalPadding: CGFloat = 5
+    private static let bodyFont = NSFont(name: "Georgia-Italic", size: 13.5) ?? .systemFont(ofSize: 13.5)
+    private static let cueFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+    private static let leftInset: CGFloat = 12
+    private static let rightInset: CGFloat = 8
+    private static let verticalPadding: CGFloat = 8
     private static let cueSpacing: CGFloat = 3
 
     init(annotationID: String) {
         self.annotationID = annotationID
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 4
+        layer?.cornerRadius = 9
         layer?.masksToBounds = true
         identifier = NSUserInterfaceItemIdentifier(annotationID)
         setAccessibilityIdentifier(AccessibilityID.marginNoteCard(annotationID))
@@ -230,7 +229,7 @@ final class MarginNoteCardView: NSView {
         addSubview(ruleBar)
 
         cueLabel.font = Self.cueFont
-        cueLabel.textColor = .secondaryLabelColor
+        cueLabel.textColor = ReaderCardPalette.note.ink
         cueLabel.maximumNumberOfLines = 1
         cueLabel.lineBreakMode = .byTruncatingTail
         cueLabel.drawsBackground = false
@@ -241,7 +240,7 @@ final class MarginNoteCardView: NSView {
         addSubview(cueLabel)
 
         bodyLabel.font = Self.bodyFont
-        bodyLabel.textColor = .labelColor
+        bodyLabel.textColor = ReaderCardPalette.note.ink
         bodyLabel.maximumNumberOfLines = 5
         bodyLabel.lineBreakMode = .byWordWrapping
         bodyLabel.cell?.wraps = true
@@ -316,7 +315,7 @@ final class MarginNoteCardView: NSView {
             string: text,
             attributes: [
                 .font: Self.bodyFont,
-                .foregroundColor: NSColor.labelColor,
+                .foregroundColor: ReaderCardPalette.note.ink,
                 .paragraphStyle: paragraph,
             ]
         )
@@ -347,7 +346,7 @@ final class MarginNoteCardView: NSView {
         super.layout()
         let textWidth = max(bounds.width - Self.leftInset - Self.rightInset, 0)
         bodyLabel.preferredMaxLayoutWidth = textWidth
-        ruleBar.frame = NSRect(x: 0, y: 3, width: 2, height: max(bounds.height - 6, 4))
+        ruleBar.frame = NSRect(x: 5, y: 9, width: 3, height: max(bounds.height - 18, 4))
         let cueHeight: CGFloat = hasCue ? 14 : 0
         if hasCue {
             cueLabel.frame = NSRect(
@@ -383,21 +382,11 @@ final class MarginNoteCardView: NSView {
 
     private func applyColors() {
         let tint = ReaderColor.nsColor(colorIndex)
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let palette = ReaderCardPalette.note
         let focused = window?.firstResponder === self
-        if focused {
-            layer?.backgroundColor = tint.withAlphaComponent(dark ? 0.16 : 0.12).cgColor
-            layer?.borderWidth = 1
-            layer?.borderColor = tint.withAlphaComponent(0.75).cgColor
-        } else if isHovered {
-            layer?.backgroundColor = tint.withAlphaComponent(dark ? 0.12 : 0.08).cgColor
-            layer?.borderWidth = 0
-            layer?.borderColor = nil
-        } else {
-            layer?.backgroundColor = NSColor.clear.cgColor
-            layer?.borderWidth = 0
-            layer?.borderColor = nil
-        }
+        layer?.backgroundColor = palette.surface.cgColor
+        layer?.borderWidth = focused ? 1.5 : (isHovered ? 1 : 0)
+        layer?.borderColor = palette.rule.cgColor
         ruleBar.layer?.backgroundColor = tint.withAlphaComponent(isHovered || focused ? 1.0 : 0.85).cgColor
     }
 

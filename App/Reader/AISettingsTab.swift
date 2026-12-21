@@ -22,17 +22,17 @@ struct AISettingsTab: View {
 
     var body: some View {
         Form {
-            Section("Default") {
+            Section(header: Paper.kicker("Default")) {
                 Picker("Ask AI provider", selection: $settings.defaultProvider) {
                     ForEach(ProviderID.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .accessibilityIdentifier(AccessibilityID.settingsDefaultProviderPicker)
                 Text("Installed CLIs (Agy, Claude Code, Codex) are detected automatically and run read-only.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Paper.secondary)
             }
 
-            Section("Provider Health") {
+            Section(header: Paper.kicker("Provider Health")) {
                 ForEach(ProviderID.allCases, id: \.self) { provider in
                     providerHealthRow(provider)
                 }
@@ -53,11 +53,11 @@ struct AISettingsTab: View {
                         }
                     TextField("Anthropic model", text: $settings.anthropicModel)
                     if !keyStatus.isEmpty {
-                        Text(keyStatus).font(.caption).foregroundStyle(.secondary)
+                        Text(keyStatus).font(.caption).foregroundStyle(Paper.secondary)
                     }
                     Text("Keys are stored in the login keychain under \(KeychainStore.service) and never written to settings.json.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Paper.secondary)
                 }
 
                 DisclosureGroup("CLI Paths & Detection", isExpanded: $showCLIPaths) {
@@ -76,17 +76,17 @@ struct AISettingsTab: View {
                         if !keyStatus.isEmpty {
                             Text(keyStatus)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Paper.secondary)
                                 .lineLimit(1)
                         }
                     }
                     Text("Checks ~/.local/bin, Homebrew, /usr/local/bin, Bun/Node/nvm/Volta/fnm/mise, and `zsh -lc 'command -v …'`.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Paper.secondary)
                 }
             }
 
-            Section("Word Look Up") {
+            Section(header: Paper.kicker("Word Look Up")) {
                 Toggle("Use fastest available low-effort model (Agy Neon, Sonnet, or Sol)", isOn: $settings.fastLookupEnabled)
                 if settings.fastLookupEnabled {
                     fastLookupCascadeView
@@ -100,14 +100,14 @@ struct AISettingsTab: View {
                 }
             }
 
-            Section("Reading Notes") {
+            Section(header: Paper.kicker("Reading Notes")) {
                 Toggle("Enable Suggested Notes button in note editor", isOn: $settings.suggestedNotes)
-                Text("Off by default. Adds an optional Draft button to the note editor; nothing is sent until you click it.")
+                Text("Off by default. Reader sends text only when you click Draft in the note editor.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Paper.secondary)
             }
         }
-        .formStyle(.grouped)
+        .paperSettingsForm()
         .onAppear {
             settings = SettingsStore.load()
             loadKeysIfNeeded()
@@ -142,7 +142,8 @@ struct AISettingsTab: View {
                 statusDot(for: state)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(provider.label)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(Paper.serif(16))
+                        .foregroundStyle(Paper.ink)
                     Text(statusSubtitle(for: state))
                         .font(AITheme.metaFont)
                         .foregroundStyle(statusSubtitleColor(for: state))
@@ -163,7 +164,7 @@ struct AISettingsTab: View {
                     if !diagnostic.recoveryHint.isEmpty {
                         Text(diagnostic.recoveryHint)
                             .font(AITheme.metaFont)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Paper.secondary)
                     }
                     if let cmd = diagnostic.copyableCommand {
                         Button("Copy `\(cmd)`") {
@@ -172,7 +173,7 @@ struct AISettingsTab: View {
                         }
                         .font(AITheme.metaFont)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(AITheme.ruleAccent)
+                        .foregroundStyle(Paper.accent)
                     }
                 }
                 .padding(.leading, 16)
@@ -222,12 +223,12 @@ struct AISettingsTab: View {
             if lookupCascade.isEmpty {
                 Text("No fast CLI installed — Look Up will fall back to your default API provider.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Paper.secondary)
             } else {
                 HStack(alignment: .center, spacing: 8) {
                     Text(cascadeSummary)
                         .font(AITheme.metaFont)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Paper.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     if lookupCascade.contains(where: { $0.cooldownUntil != nil }) {

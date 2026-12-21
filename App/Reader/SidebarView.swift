@@ -8,60 +8,37 @@ struct SidebarView: View {
     @State private var outlineSelection: String?
     @State private var hoveredMarkID: String?
 
-    private var sidebarPick: Binding<SidebarMode?> {
-        Binding(
-            get: {
-                switch session.sidebar {
-                case .thumbnails, .tableOfContents, .marks:
-                    return session.sidebar
-                default:
-                    return nil
-                }
-            },
-            set: { mode in
-                guard let mode else { return }
-                session.setSidebar(mode)
-            }
-        )
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Picker("Sidebar", selection: sidebarPick) {
-                Text("Pages").tag(Optional(SidebarMode.thumbnails))
-                    .accessibilityIdentifier(AccessibilityID.sidebarTabPages)
-                Text("Contents").tag(Optional(SidebarMode.tableOfContents))
-                    .accessibilityIdentifier(AccessibilityID.sidebarTabContents)
-                Text("Marks").tag(Optional(SidebarMode.marks))
-                    .accessibilityIdentifier(AccessibilityID.sidebarTabMarks)
+            HStack(spacing: 6) {
+                NotebookTabButton(title: "Pages", selected: session.sidebar == .thumbnails, size: 14) {
+                    session.setSidebar(.thumbnails)
+                }
+                .accessibilityIdentifier(AccessibilityID.sidebarTabPages)
+                Spacer(minLength: 0)
+                NotebookTabButton(title: "Contents", selected: session.sidebar == .tableOfContents, size: 14) {
+                    session.setSidebar(.tableOfContents)
+                }
+                .accessibilityIdentifier(AccessibilityID.sidebarTabContents)
+                Spacer(minLength: 0)
+                NotebookTabButton(title: "Marks", selected: session.sidebar == .marks, size: 14) {
+                    session.setSidebar(.marks)
+                }
+                .accessibilityIdentifier(AccessibilityID.sidebarTabMarks)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
+            .padding(.horizontal, 11)
+            .padding(.top, 5)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AccessibilityID.sidebarPicker)
             .accessibilityLabel("Sidebar mode")
             .help("Switch sidebar view between Pages, Contents, and Marks")
-            .background(ClearSegmentSelection(clear: session.sidebar == .highlightsAndNotes))
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
-            .padding(.bottom, 4)
+            Paper.line.frame(height: 0.5)
             if let notice = session.notice {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(notice).font(.caption)
-                    HStack {
-                        if session.needsReanchor {
-                            Button("Re-anchor") { session.reanchor() }
-                                .accessibilityIdentifier(AccessibilityID.sidebarReanchorButton)
-                                .help("Match existing notes and highlights to the updated book text")
-                        }
-                        if session.offerMoveTo != nil {
-                            Button("Move notes") { session.acceptMove() }
-                                .accessibilityIdentifier(AccessibilityID.sidebarMoveNotesButton)
-                                .help("Move sidecar notes next to the book file")
-                        }
-                        Button("Dismiss") { session.dismissNotice() }
-                            .accessibilityIdentifier(AccessibilityID.sidebarDismissNoticeButton)
-                            .help("Dismiss this notice")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { noticeActions }
+                        VStack(alignment: .leading, spacing: 6) { noticeActions }
                     }
                 }
                 .padding(8)
@@ -69,8 +46,10 @@ struct SidebarView: View {
                 .accessibilityIdentifier(AccessibilityID.sidebarNotice)
             }
             switch session.sidebar {
-            case .hidden, .contactSheet:
-                Text(session.sidebar == .contactSheet ? "Contact sheet" : "Sidebar hidden")
+            case .hidden:
+                Color.clear
+            case .contactSheet:
+                Text("Contact sheet")
                     .font(.caption).foregroundStyle(.secondary).padding()
             case .thumbnails:
                 thumbnailList
@@ -87,6 +66,24 @@ struct SidebarView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .tint(Paper.accent)
+        .background(Paper.canvas)
+    }
+
+    @ViewBuilder private var noticeActions: some View {
+        if session.needsReanchor {
+            Button("Re-anchor") { session.reanchor() }
+                .accessibilityIdentifier(AccessibilityID.sidebarReanchorButton)
+                .help("Match existing notes and highlights to the updated book text")
+        }
+        if session.offerMoveTo != nil {
+            Button("Move notes") { session.acceptMove() }
+                .accessibilityIdentifier(AccessibilityID.sidebarMoveNotesButton)
+                .help("Move sidecar notes next to the book file")
+        }
+        Button("Dismiss") { session.dismissNotice() }
+            .accessibilityIdentifier(AccessibilityID.sidebarDismissNoticeButton)
+            .help("Dismiss this notice")
     }
 
     private var thumbnailList: some View {
@@ -94,28 +91,44 @@ struct SidebarView: View {
             LazyVStack(spacing: 14) {
                 if let document = session.pdfDocument {
                     ForEach(0..<document.pageCount, id: \.self) { index in
-                        VStack(spacing: 6) {
-                            PageThumb(document: document, documentID: session.fingerprint, index: index)
-                                .frame(maxWidth: .infinity)
-                                .aspectRatio(pageAspect(document, index), contentMode: .fit)
-                                .background(Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .stroke(session.page == index + 1 ? AITheme.ruleAccent : Color.black.opacity(0.12), lineWidth: session.page == index + 1 ? 2 : 1)
-                                )
-                                .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
-                            Text("\(index + 1)")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                        Button { jump(page: index + 1) } label: {
+                            VStack(spacing: 6) {
+                                PageThumb(document: document, documentID: session.fingerprint, index: index)
+                                    .frame(maxWidth: .infinity)
+                                    .aspectRatio(pageAspect(document, index), contentMode: .fit)
+                                    .background(Color.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                            .stroke(session.page == index + 1 ? Paper.rust : Color.black.opacity(0.12), lineWidth: session.page == index + 1 ? 2 : 1)
+                                    )
+                                    .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
+                                Text("\(index + 1)")
+                                    .font(Paper.serif(15, italic: session.page == index + 1))
+                                    .foregroundStyle(session.page == index + 1 ? Paper.rust : Paper.secondary)
+                            }
+                            .padding(.horizontal, 18)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 18)
-                        .onTapGesture { jump(page: index + 1) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Page \(index + 1)")
+                        .accessibilityAddTraits(session.page == index + 1 ? .isSelected : [])
                     }
                 } else {
-                    ForEach(Array(session.webSectionTitles.enumerated()), id: \.offset) { index, title in
-                        Text(title).font(.callout).padding(.vertical, 6)
-                            .onTapGesture { jump(page: index + 1) }
+                    ForEach(Array(session.webThumbnailTitles.enumerated()), id: \.offset) { index, title in
+                        Button { jump(page: index + 1) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                Text("\(index + 1)").font(Paper.serif(13, italic: true)).foregroundStyle(Paper.rust)
+                                Text(title).font(Paper.serif(15)).lineLimit(3)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(session.page == index + 1 ? Paper.accent : Paper.ink)
+                            .padding(7)
+                            .background(session.page == index + 1 ? Paper.subtle : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(session.page == index + 1 ? .isSelected : [])
                     }
                 }
             }
@@ -128,12 +141,19 @@ struct SidebarView: View {
             ContentUnavailableView("No table of contents", systemImage: "list.bullet", description: Text("This book has no contents to open."))
         } else {
             List(session.outline, selection: $outlineSelection) { row in
-                Text(row.title)
-                    .font(.callout)
-                    .padding(.leading, CGFloat(row.depth) * 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(row.title)
+                        .font(Paper.serif(row.depth == 0 ? 15 : 14))
+                        .padding(.leading, CGFloat(min(row.depth, 4)) * 9)
+                    Spacer(minLength: 0)
+                    if let page = row.page {
+                        Text("\(page)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
             .onChange(of: outlineSelection) { _, id in
                 guard let id, let row = session.outline.first(where: { $0.id == id }) else { return }
                 if let page = row.page {
@@ -147,22 +167,27 @@ struct SidebarView: View {
 
     private var searchList: some View {
         List {
-            Section("\(session.searchHits.count) results") {
+            Section(header: Paper.kicker("\(session.searchHits.count) results")) {
                 ForEach(session.searchHits) { hit in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(hit.snippet).font(AITheme.quoteFont).lineLimit(3)
-                        Text("\(hit.section) · p. \(hit.page)").font(.caption).foregroundStyle(.secondary)
+                    Button { jump(page: hit.page) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(hit.snippet).font(Paper.serif(15)).lineLimit(3)
+                            Text("\(hit.section) · p. \(hit.page)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture { jump(page: hit.page) }
+                    .buttonStyle(.plain)
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     private var annotationList: some View {
         AnnotationBrowser(session: session) { item in jumpAnnotation(item) }
-            .padding(8)
     }
 
     private func jumpAnnotation(_ item: Annotation) {
@@ -224,14 +249,14 @@ struct SidebarView: View {
 
                 List(selection: $session.markSelection) {
                     ForEach(sections) { section in
-                        Section(section.title) {
+                        Section(header: Paper.kicker(section.title)) {
                             ForEach(section.lines) { line in
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                                     Text(line.symbol).font(.body.monospaced().weight(.semibold)).frame(width: 22, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(line.location).font(.callout)
+                                        Text(line.location).font(Paper.serif(15))
                                         if !line.snippet.isEmpty {
-                                            Text(line.snippet).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            Text(line.snippet).font(Paper.serif(13, italic: true)).foregroundStyle(.secondary).lineLimit(2)
                                         }
                                     }
                                     Spacer(minLength: 4)
@@ -257,6 +282,7 @@ struct SidebarView: View {
                     }
                 }
                 .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
                 .onChange(of: session.markSelection) { _, ids in
                     guard ids.count == 1, let id = ids.first else { return }
                     jumpToMark(id: id)
@@ -310,13 +336,13 @@ struct SidebarView: View {
     private var bookmarkList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Bookmarks").font(.system(size: 16, weight: .semibold, design: .serif))
+                Paper.kicker("Bookmarks")
                 if session.bookmarks.isEmpty {
                     ContentUnavailableView("No bookmarks", systemImage: "bookmark", description: Text("Press \(AppShortcuts.display(.bookmarkPage)) to bookmark this page."))
                 }
                 ForEach(session.bookmarks) { bookmark in
                     VStack(alignment: .leading) {
-                        Text(bookmark.title).font(.callout)
+                        Text(bookmark.title).font(Paper.serif(15))
                         Text(bookmark.page.map { "p. \($0)" } ?? bookmark.section ?? "").font(.caption).foregroundStyle(.secondary)
                     }
                     .onTapGesture {
@@ -339,7 +365,7 @@ struct SidebarView: View {
                         Button("Remove") { session.removeBookmark(id: bookmark.id) }
                     }
                 }
-                Text("Marks").font(.system(size: 16, weight: .semibold, design: .serif)).padding(.top, 8)
+                Paper.kicker("Marks").padding(.top, 8)
                 Text("Lowercase marks stay in this book. Uppercase marks open whichever book they were set in. Press m, then a key. Press `, then the key to jump.").font(.caption).foregroundStyle(.secondary)
                 ForEach(session.marks) { mark in
                     markRow(mark, global: false)
@@ -415,49 +441,18 @@ struct SidebarView: View {
     }
 }
 
-/// SwiftUI's segmented picker keeps the last selected segment filled when the
-/// binding is nil. When Highlights/Notes is open, clear that fill so two sidebar
-/// modes don't look selected at once.
-private struct ClearSegmentSelection: NSViewRepresentable {
-    var clear: Bool
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
-        view.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        view.setContentHuggingPriority(.defaultLow, for: .vertical)
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async {
-            guard let control = Self.segmentedControl(from: view) else { return }
-            if clear, control.selectedSegment != -1 {
-                control.selectedSegment = -1
-            }
-        }
-    }
-
-    private static func segmentedControl(from view: NSView) -> NSSegmentedControl? {
-        var current: NSView? = view
-        while let host = current {
-            if let match = findSegmented(in: host) { return match }
-            current = host.superview
-        }
-        return nil
-    }
-
-    private static func findSegmented(in view: NSView) -> NSSegmentedControl? {
-        if let control = view as? NSSegmentedControl, control.segmentCount == 3 {
-            return control
-        }
-        for child in view.subviews {
-            if let found = findSegmented(in: child) { return found }
-        }
-        return nil
-    }
-}
-
 extension ReaderSession {
+    /// An untitled article preamble inherits the book title. Distinguish it
+    /// from the real heading in navigation while keeping speech labels intact.
+    var webThumbnailTitles: [String] {
+        var titles = webSectionTitles
+        guard isArticle, let first = titles.first, titles.dropFirst().contains(first) else { return titles }
+        let preamble = markdown?.sections.first?.level == 0
+            || (bookKind == .html && outline.first?.id == articleAnchor(at: 1)?.anchorID)
+        if preamble { titles[0] = "Opening" }
+        return titles
+    }
+
     /// One title per EPUB spine item or article section.
     var webSectionTitles: [String] {
         if let epub { return epub.spine.map(\.title) }

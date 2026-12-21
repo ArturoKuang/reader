@@ -120,7 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let host = NSHostingController(rootView: WelcomeView())
             let window = NSWindow(contentViewController: host)
             window.title = "Reader"
-            window.setContentSize(NSSize(width: 520, height: 420))
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = ReaderCardPalette.paper
+            window.contentMinSize = NSSize(width: 460, height: 390)
+            window.setContentSize(NSSize(width: 590, height: 530))
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             welcome = window
         }

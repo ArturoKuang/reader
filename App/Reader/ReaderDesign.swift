@@ -29,7 +29,7 @@ struct ReaderCardPalette {
                 blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
-    private static func adaptive(day: Int, night: Int) -> NSColor {
+    fileprivate static func adaptive(day: Int, night: Int) -> NSColor {
         NSColor(name: nil) { appearance in
             color(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day)
         }
@@ -90,6 +90,32 @@ struct ReaderCardPalette {
     }
 }
 
+/// Desktop roles shared with the phone’s Paper components. Keep book-specific ink
+/// and the numbered highlighter swatches separate from interface actions.
+enum Paper {
+    static let ink = Color(nsColor: ReaderCardPalette.primary)
+    static let secondary = Color(nsColor: ReaderCardPalette.secondary)
+    static let accent = Color(nsColor: ReaderCardPalette.accent)
+    static let sheet = Color(nsColor: ReaderCardPalette.paper)
+    static let rustInk = ReaderCardPalette.adaptive(day: 0xa33f26, night: 0xf5a68d)
+    static let surface = ReaderCardPalette.adaptive(day: 0xf5f3ed, night: 0x11161c)
+    static let quiet = ReaderCardPalette.adaptive(day: 0xeeefea, night: 0x293239)
+    static let rust = Color(nsColor: rustInk)
+    static let canvas = Color(nsColor: surface)
+    static let subtle = Color(nsColor: quiet)
+    static let line = Color(nsColor: ReaderCardPalette.adaptive(day: 0xd6d7d0, night: 0x3d4a50))
+
+    static func serif(_ size: CGFloat, italic: Bool = false) -> Font {
+        let face = size >= 19 ? "Baskerville" : "Georgia"
+        return .custom(italic ? face + "-Italic" : face, size: size)
+    }
+
+    static func kicker(_ title: String) -> Text {
+        Text(title.uppercased()).font(.system(size: 10, weight: .semibold))
+            .tracking(1.5).foregroundColor(rust)
+    }
+}
+
 @MainActor
 enum ReaderMotion {
     static func unfoldDuration(opening: Bool) -> TimeInterval {
@@ -110,8 +136,10 @@ enum ReaderMotion {
             return
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.75, 0.2, 1)
+            context.duration = collapsed ? 0.21 : 0.25
+            context.timingFunction = collapsed
+                ? CAMediaTimingFunction(controlPoints: 0.36, 0, 0.5, 1)
+                : CAMediaTimingFunction(controlPoints: 0.22, 0.75, 0.2, 1)
             item.animator().isCollapsed = collapsed
         }
     }
