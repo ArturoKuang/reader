@@ -8,7 +8,7 @@ import type { LibraryBook } from "../library/catalog";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import * as studio from "../reader/studioTutor";
 import { SETTINGS_STORAGE_KEY } from "../shared/settings";
-import { readingThemes } from "./tokens";
+import { paletteFor, readingThemes } from "./tokens";
 import { parseShelf, shelfKey } from "../shared/shelf";
 import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
@@ -140,6 +140,8 @@ describe("Mobile reading features", () => {
     await act(async () => finishSettings(JSON.stringify({ appearance: { theme: "quiet" } })));
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     expect(screen.getByTestId("reader-canvas")).toHaveStyle({ backgroundColor: readingThemes.quiet.canvas });
+    expect(screen.getByTestId("reader-title")).toHaveStyle({ color: paletteFor("dark").ink, fontStyle: "italic" });
+    expect(screen.getByTestId("reader-position")).toHaveStyle({ color: paletteFor("dark").inkSecondary });
     await sendViewer({ type: "ready", format: "pdf" });
     expect(injectedScripts[0]).toContain("set-appearance");
     expect(injectedScripts[0]).toContain("quiet");
@@ -239,9 +241,9 @@ describe("Mobile reading features", () => {
   it("anchors below the passage and stays within narrow, keyboard and tablet viewports", () => {
     const anchor = { top: 0.2, bottom: 0.25, x: 0.8 };
     const phone = placeCard(390, 600, anchor, 220);
-    expect(phone).toMatchObject({ left: 10, top: 160, width: 370, side: "below" });
+    expect(phone).toMatchObject({ left: 28, top: 160, width: 334, side: "below" });
     const tablet = placeCard(1024, 600, { ...anchor, top: 0.8, bottom: 0.98 }, 220);
-    expect(tablet).toMatchObject({ left: 494, top: 250, width: 520, side: "above" });
+    expect(tablet).toMatchObject({ left: 476, top: 250, width: 520, side: "above" });
     const short = placeCard(320, 156, anchor, 220);
     expect(short.side).toBe("floating");
     expect(short.top + short.maxHeight).toBeLessThan(156);

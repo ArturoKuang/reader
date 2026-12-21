@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Text,
   useColorScheme,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,7 +43,8 @@ import { unpairedStatus } from "../sync/controller";
 import type { Locator, RegisterBookRequest } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
 import { useAppSettings } from "./AppSettingsProvider";
-import { tokens } from "./tokens";
+import { paletteFor, tokens } from "./tokens";
+import { serif } from "./typography";
 import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
 import type { JumpTo } from "./navigation";
 import { PositionToast } from "./ResumeToast";
@@ -198,7 +200,8 @@ export function BookReader({
   const controller = useSync();
   const sync = book.format === "html" ? null : controller;
   const isArticle = book.format === "markdown" || book.format === "html";
-  const { palette } = useTheme();
+  const { palette: appPalette } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
   const syncRef = useRef(sync);
   const insets = useSafeAreaInsets();
   const webRef = useRef<ReaderWebHandle>(null);
@@ -252,6 +255,10 @@ export function BookReader({
   const { settings, ready: settingsReady, updateSettings } = useAppSettings();
   const theme = readingThemes[settings.appearance.theme];
   const systemScheme = useColorScheme();
+  const customPaper = settingsReady && theme.id !== "original";
+  const palette = customPaper ? paletteFor(theme.isDark ? "dark" : "light") : appPalette;
+  const chromePaper = customPaper ? theme.background : palette.paper;
+  const wideHeader = width / fontScale >= 390;
   let backgroundColor = theme.background;
   if (!settingsReady) backgroundColor = palette.canvas;
   else if (book.format === "pdf") backgroundColor = theme.canvas;
@@ -1065,6 +1072,7 @@ export function BookReader({
       setLocation({
         section: message.section,
         cfi: message.cfi,
+        scrollFraction: message.progression,
       });
       if (typeof message.cfi === "string") {
         void persistProgress(
@@ -1351,12 +1359,15 @@ export function BookReader({
       : location.section ||
         (book.format === "epub" ? "EPUB" : book.format === "markdown" ? "Markdown" : book.format.toUpperCase());
 
+  const fraction = location.page && location.pageCount && location.pageCount > 1
+    ? (location.page - 1) / (location.pageCount - 1) : location.scrollFraction;
+  const progressMark = fraction === undefined ? null : Math.round(Math.min(1, Math.max(0, fraction)) * 8);
   const currentRotation = location.page ? shelf.rotations?.[String(location.page)] ?? 0 : 0;
 
   return (
     <View style={[styles.reader, { backgroundColor: palette.canvas }]}>
       {chromeVisible ? (
-        <View style={[styles.header, { backgroundColor: palette.canvas, borderBottomColor: palette.line }]}>
+        <View style={[styles.header, { backgroundColor: chromePaper, borderBottomColor: palette.line }]}>
           <Pressable
             testID="reader-library"
             accessibilityRole="button"
@@ -1364,22 +1375,34 @@ export function BookReader({
             onPress={() => {
               leaveReader(onBack);
             }}
-            style={styles.back}
+            style={[styles.back, wideHeader && styles.wideBack]}
           >
-            <Icon name="back" size={26} />
+            <Icon name="back" size={26} color={palette.accent} />
+          </Pressable>
+          <Pressable testID="reader-tool-find" accessibilityRole="button" accessibilityLabel="Find in book"
+            onPress={() => { openExclusiveModal({ kind: "none" }); setFindOpen((prev) => !prev); }} style={styles.back}>
+            <Icon name="search" color={findOpen ? palette.accent : palette.ink} />
           </Pressable>
           <View style={styles.titleGroup}>
             <Text testID="reader-title" style={[styles.readerTitle, { color: palette.ink }]} numberOfLines={1}>
               {book.title}
             </Text>
-            <Text style={[styles.footerPosition, { color: palette.inkSecondary }]} numberOfLines={1} testID="reader-position">
-              {pageLabel}
-            </Text>
+            <View style={styles.folio}>
+              {progressMark !== null && width / fontScale >= 350 ? (
+                <View style={styles.ticks} accessible={false} importantForAccessibility="no-hide-descendants">
+                  {Array.from({ length: 9 }, (_, index) => (
+                    <View key={index} style={{
+                      width: 2, height: progressMark === index ? 10 : 6, borderRadius: 1,
+                      backgroundColor: index <= progressMark ? palette.accent : palette.line,
+                    }} />
+                  ))}
+                </View>
+              ) : null}
+              <Text style={[styles.footerPosition, { color: palette.inkSecondary }]} numberOfLines={1} testID="reader-position">
+                {pageLabel}
+              </Text>
+            </View>
           </View>
-          <Pressable testID="reader-tool-find" accessibilityRole="button" accessibilityLabel="Find in book"
-            onPress={() => { openExclusiveModal({ kind: "none" }); setFindOpen((prev) => !prev); }} style={styles.back}>
-            <Icon name="search" color={findOpen ? palette.accent : palette.ink} />
-          </Pressable>
           <Pressable testID="reader-tool-bookmark" accessibilityRole="button"
             accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark page"}
             accessibilityState={{ selected: isBookmarked }} onPress={handleToggleBookmark} style={styles.back}>
@@ -1387,7 +1410,9 @@ export function BookReader({
           </Pressable>
           <Pressable testID="reader-notebook" accessibilityRole="button" accessibilityLabel="Notebook"
             onPress={() => leaveReader(onOpenNotebook)} style={styles.back}>
-            <Icon name="notebook" />
+            {wideHeader ? (
+              <Text style={[styles.notebook, { color: palette.accent }]}>Notebook</Text>
+            ) : <Icon name="notebook" color={palette.accent} />}
           </Pressable>
         </View>
       ) : null}
@@ -1660,7 +1685,7 @@ export function BookReader({
           style={[
             styles.bottomBar,
             {
-              backgroundColor: palette.canvas,
+              backgroundColor: chromePaper,
               borderTopColor: palette.line,
               paddingBottom: Math.max(insets.bottom, 6),
             },
@@ -1707,7 +1732,7 @@ export function BookReader({
               onPress={() => openExclusiveModal({ kind: "navigation", tab: "contents" })}
               style={styles.toolBtn}
             >
-              <Icon name="contents" />
+              <Icon name="contents" color={palette.ink} />
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Contents</Text>
             </Pressable>
 
@@ -1725,7 +1750,7 @@ export function BookReader({
             {book.format !== "html" ? (
               <Pressable testID="reader-pacer-toggle" accessibilityRole="button" accessibilityLabel="Open Silent Pacer"
                 disabled={!canPace} onPress={togglePacer} style={[styles.toolBtn, !canPace && styles.dimmed]}>
-                <Icon name="pace" />
+                <Icon name="pace" color={palette.ink} />
                 <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Pace</Text>
               </Pressable>
             ) : null}
@@ -1745,7 +1770,7 @@ export function BookReader({
               })}
               style={styles.toolBtn}
             >
-              <Icon name="note" />
+              <Icon name="note" color={palette.ink} />
               <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Note</Text>
             </Pressable>
           </View>
@@ -1769,8 +1794,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
-  titleGroup: { flex: 1, gap: 2 },
-  readerTitle: { fontSize: 16, fontWeight: "600" },
+  wideBack: { width: 68, alignItems: "flex-start", paddingLeft: 12 },
+  titleGroup: { flex: 1, alignItems: "center", gap: 2 },
+  readerTitle: { fontFamily: serif, fontSize: 17, fontStyle: "italic", maxWidth: "100%" },
+  notebook: { fontSize: 14, fontWeight: "600", paddingRight: 5 },
+  folio: { flexDirection: "row", alignItems: "center", gap: 7, maxWidth: "100%" },
+  ticks: { flexDirection: "row", alignItems: "center", gap: 3 },
   surface: { flex: 1, position: "relative" },
   web: { flex: 1, backgroundColor: "transparent" },
   spinner: { marginTop: 48 },
@@ -1788,6 +1817,8 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   pageLabel: {
+    fontFamily: serif,
+    fontStyle: "italic",
     position: "absolute",
     alignSelf: "center",
     fontSize: 12,
@@ -1832,7 +1863,7 @@ const styles = StyleSheet.create({
   historyBtn: { minHeight: 44, justifyContent: "center" },
   historyLabel: { fontSize: 12, fontWeight: "600" },
   dimmed: { opacity: 0.4 },
-  footerPosition: { fontSize: 12, fontVariant: ["tabular-nums"] },
+  footerPosition: { flexShrink: 1, fontSize: 12, fontVariant: ["tabular-nums"] },
   toolbarRow: {
     flexWrap: "wrap",
     flexDirection: "row",
@@ -1848,6 +1879,6 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     minWidth: tokens.touchTarget,
   },
-  toolGlyph: { fontSize: 18, fontWeight: "600" },
+  toolGlyph: { fontSize: 20, fontFamily: serif },
   toolLabel: { fontSize: 12, fontWeight: "500" },
 });

@@ -2,6 +2,25 @@
 
 **Decision**  Unfold cards vertically. Slide navigation and inspector sidebars from their physical edge. Keep the reading surface still at rest. Use one motion vocabulary throughout the app, with system Reduce Motion taking priority.
 
+## Chosen design
+
+Use **Between the lines** as the default. The passage is the starting point, and the note stays attached to it. **In the margin** informs the optional Mac margin and the sliding notebook. **By ear** informs the player and Follow Along. These are ways to use the same book. There is no mode picker.
+
+| Chosen mock | Running iPhone app |
+| --- | --- |
+| <img src="screens/reference.png" width="310" alt="The selected Between the lines prototype with an open note beneath a highlighted sentence."> | <img src="screens/phone.png" width="310" alt="The same note pattern on a PDF in the iOS simulator."> |
+
+![Running Mac app with the prototype passage, a pointer below the green highlight and the same saved note in the inspector.](screens/mac.png)
+
+The mock's orbital illustration, drop cap and chapter layout belong to the example book. Preserve the typography and artwork of each real document and honor the reader's appearance choices. The mock's appearance and animation comparison controls are outside the app. In the production PDF and web readers the card floats over the next lines so opening it preserves pagination, selection, speech and scroll position. Close it to expose the covered text. On Mac, the editor saves as you write. On the phone, use **Edit** and **Save note**.
+
+### Details to check against the reference
+
+- Center the phone title in italic serif type and separate it from location metadata. Show a nine-tick progress indicator when the viewer reports a position and there's room. Keep the current tick taller so it can be identified without color. Hide the ticks first on narrow screens or at large text sizes. Notebook can collapse to its labeled icon. Keep Back, Find and Bookmark within reach.
+- Give notes an edge and pointer that follow the selected line. Keep the pointer away from the rounded corners. Use an italic 20 pt note on mobile, a pencil, a location and an explicit close button. Preserve the six-color editor and the existing sharing, lookup and removal actions. A missing anchor gets no pointer.
+- Keep the phone footer usable for Contents, Style, Pace, Listen and Note. Opening a document must not turn on a tutor, start narration or submit a question. Hide unsupported actions for individual formats.
+- Reserve the blue disclosure rows for vocabulary. The expanded row keeps the word visible, makes its sentence selectable where supported and separates a source jump from closing the row. Back from a source restores the notebook, its filters, scroll and expansion.
+
 ## A reading session
 
 1. Resume a book from the library, a link or a mark. Restore the active page, reading appearance, zoom, panes and visible inspector without an entrance animation. The book title and position orient the reader. Keep toolbar commands reachable at narrow widths and retain the phone's tap-to-hide behavior.
