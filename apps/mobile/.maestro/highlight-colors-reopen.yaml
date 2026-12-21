@@ -94,7 +94,53 @@ env:
 - assertVisible:
     id: notebook-tab-highlights
     text: "Highlights 6"
-- assertVisible: ${QUOTE_1}
+# iOS exposes each tappable row as one accessible element. Check all six
+# page/color/quote combinations, including the restored page-two selection.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: "notebook-item-h_.*"
+            text: "p[.] 1 · Yellow, ${QUOTE_1}"
+          direction: DOWN
+          timeout: 8000
+      - scrollUntilVisible:
+          element:
+            id: "notebook-item-h_.*"
+            text: "p[.] 1 · Green, ${QUOTE_2}"
+          direction: DOWN
+          timeout: 8000
+      - scrollUntilVisible:
+          element:
+            id: "notebook-item-h_.*"
+            text: "p[.] 1 · Blue, ${QUOTE_3}"
+          direction: DOWN
+          timeout: 8000
+      - scrollUntilVisible:
+          element:
+            id: "notebook-item-h_.*"
+            text: "p[.] 1 · Pink, ${QUOTE_4}"
+          direction: DOWN
+          timeout: 8000
+      - scrollUntilVisible:
+          element:
+            id: "notebook-item-h_.*"
+            text: "p[.] 1 · Orange, ${QUOTE_6}"
+          direction: DOWN
+          timeout: 8000
+      - scrollUntilVisible:
+          element:
+            id: "notebook-item-h_.*"
+            text: "p[.] 2 · Purple, ${QUOTE_5}"
+          direction: DOWN
+          timeout: 8000
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible: ${QUOTE_1}
 - tapOn:
     id: notebook-back
 - runFlow: common/close-book.yaml
