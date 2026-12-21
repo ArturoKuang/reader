@@ -121,6 +121,7 @@ describe("passage card positioning", () => {
       { top: -1, bottom: 0.3, x: 0.6 },
       { top: 0.1, bottom: 0.3, x: "1" },
       { top: 0.1, bottom: 0.3, x: 1.2 },
+      { top: 0.1, bottom: 0.3, x: 0.5, inline: "yes" },
     ]) {
       expect(parseViewerMessage(JSON.stringify({ ...tap, anchor }))).toBeNull();
       expect(parseViewerMessage(JSON.stringify({ ...tap, anchor, type: "card-position" }))).toBeNull();

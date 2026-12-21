@@ -1,6 +1,7 @@
-import { Icon } from "../Icon";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { layout, PaperAction, SectionLabel, typeRamp } from "../Paper";
+import { ChoiceRow, ThemeChoices } from "../ThemeChoices";
 import type { BookFileFormat } from "../../contract/bookIdentity";
 import {
   clampFontScale,
@@ -11,12 +12,9 @@ import {
   type ReadingFontOption,
   type ReadingLineSpacing,
   type ReadingMarginOption,
-  type ReadingThemeOption,
 } from "../../shared/settings";
-import { useTheme } from "../ThemeProvider";
-import { readingThemes, tokens } from "../tokens";
+import { useTheme } from "../ThemeContext";
 
-const THEME_OPTIONS: ReadingThemeOption[] = ["original", "paper", "quiet", "night"];
 const FONT_OPTIONS: { id: ReadingFontOption; label: string }[] = [
   { id: "original", label: "Original" },
   { id: "serif", label: "Serif" },
@@ -58,342 +56,115 @@ export function AppearanceSheet({
   const insets = useSafeAreaInsets();
   const isPdf = format === "pdf";
 
+  const scale = isPdf ? appearance.pdfZoom : appearance.fontScale;
+  function adjustScale(direction: -1 | 0 | 1) {
+    onChange(isPdf
+      ? { ...appearance, pdfZoom: direction === 0 ? 1 : clampPdfZoom(scale + 0.15 * direction) }
+      : { ...appearance, fontScale: direction === 0 ? 1 : clampFontScale(scale + 0.1 * direction) });
+  }
+
   return (
-    <View style={styles.overlay} pointerEvents="box-none">
-      <View
-        testID="appearance-sheet"
-        style={[
-          styles.sheet,
-          { backgroundColor: palette.paper, borderColor: palette.line, paddingBottom: Math.max(insets.bottom, 16) },
-        ]}
-      >
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: palette.ink }]}>Appearance</Text>
-          <Pressable
-            testID="appearance-reset"
-            accessibilityRole="button"
-            accessibilityLabel="Reset appearance to defaults"
-            onPress={() => onChange(DEFAULT_APPEARANCE)}
-            style={styles.resetBtn}
-          >
-            <Text style={[styles.resetLabel, { color: palette.accent }]}>Reset</Text>
-          </Pressable>
-          <Pressable testID="appearance-close" accessibilityRole="button" accessibilityLabel="Close appearance settings"
-            style={styles.close} onPress={onClose}>
-            <Icon name="close" color={palette.ink} size={18} />
-          </Pressable>
+    <View testID="appearance-sheet" style={[
+      styles.sheet, { backgroundColor: palette.paper, borderColor: palette.line },
+    ]}>
+      <View style={[styles.header, { borderColor: palette.line }]}>
+        <Text accessibilityRole="header" style={[styles.title, { color: palette.ink }]}>Appearance</Text>
+        <PaperAction label="Reset" testID="appearance-reset" accessibilityLabel="Reset appearance to defaults"
+          onPress={() => onChange(DEFAULT_APPEARANCE)} />
+        <PaperAction label="Close appearance settings" testID="appearance-close" iconOnly icon="close" onPress={onClose} />
+      </View>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, layout.gutter) }]}>
+        <View style={[styles.section, { borderColor: palette.line }]}>
+          <SectionLabel>Theme</SectionLabel>
+          <ThemeChoices value={appearance.theme} testPrefix="appearance-theme"
+            onChange={(theme) => onChange({ ...appearance, theme })} />
+        </View>
+        {isPdf ? (
+          <View style={[styles.section, { borderColor: palette.line }]}>
+            <SectionLabel>Page layout</SectionLabel>
+            <ChoiceRow options={PDF_LAYOUTS} value={appearance.pdfLayout} testPrefix="appearance-pdf-layout"
+              onChange={(pdfLayout) => onChange({ ...appearance, pdfLayout })} />
+          </View>
+        ) : null}
+
+        <View style={[styles.section, { borderColor: palette.line }]}>
+          <SectionLabel>{isPdf ? "Zoom" : "Text size"}</SectionLabel>
+          <View style={styles.stepper}>
+            <PaperAction label={isPdf ? "Zoom out" : "Decrease font size"}
+              testID={isPdf ? "appearance-zoom-out" : "appearance-font-smaller"}
+              icon="minus" iconOnly onPress={() => adjustScale(-1)} />
+            <Pressable
+              testID={isPdf ? "appearance-zoom-reset" : "appearance-font-reset"}
+              accessibilityRole="button"
+              accessibilityLabel={isPdf ? "Reset zoom to fit width" : "Reset font size"}
+              accessibilityValue={{ text: `${Math.round(scale * 100)}%` }}
+              onPress={() => adjustScale(0)} style={styles.value}
+            >
+              <Text style={[styles.percentage, { color: palette.ink }]}>{Math.round(scale * 100)}%</Text>
+            </Pressable>
+            <PaperAction label={isPdf ? "Zoom in" : "Increase font size"}
+              testID={isPdf ? "appearance-zoom-in" : "appearance-font-larger"}
+              icon="add" iconOnly onPress={() => adjustScale(1)} />
+          </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.content}>
-          <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Theme</Text>
-          <View style={styles.row}>
-            {THEME_OPTIONS.map((themeId) => {
-              const spec = readingThemes[themeId];
-              const active = appearance.theme === themeId;
-              return (
-                <Pressable
-                  key={themeId}
-                  testID={`appearance-theme-${themeId}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={`${spec.label} theme`}
-                  onPress={() => onChange({ ...appearance, theme: themeId })}
-                  style={[
-                    styles.themeSwatch,
-                    {
-                      backgroundColor: spec.background,
-                      borderColor: active ? palette.accent : spec.line,
-                      borderWidth: active ? 2 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.themeLabel, { color: spec.ink }]}>{spec.label}</Text>
-                </Pressable>
-              );
-            })}
+        {isPdf && onRotatePdf ? (
+          <View style={[styles.section, { borderColor: palette.line }]}>
+            <SectionLabel>{currentRotation ? `Page rotation · ${currentRotation}°` : "Page rotation"}</SectionLabel>
+            <View style={styles.actions}>
+              <PaperAction testID="appearance-rotate-left" accessibilityLabel="Rotate page left"
+                label="↺ Rotate left" onPress={() => onRotatePdf(-90)} />
+              <PaperAction testID="appearance-rotate-right" accessibilityLabel="Rotate page right"
+                label="↻ Rotate right" onPress={() => onRotatePdf(90)} />
+            </View>
           </View>
+        ) : null}
 
-          {isPdf ? (
-            <>
-              <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Page layout</Text>
-              <View style={styles.row}>
-                {PDF_LAYOUTS.map((option) => {
-                  const active = appearance.pdfLayout === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      testID={`appearance-pdf-layout-${option.id}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => onChange({ ...appearance, pdfLayout: option.id })}
-                      style={[
-                        styles.segment,
-                        {
-                          backgroundColor: active ? palette.ink : palette.subtle,
-                          borderColor: active ? palette.ink : palette.line,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Zoom</Text>
-              <View style={styles.stepperRow}>
-                <Pressable
-                  testID="appearance-zoom-out"
-                  accessibilityRole="button"
-                  accessibilityLabel="Zoom out"
-                  onPress={() => onChange({ ...appearance, pdfZoom: clampPdfZoom(appearance.pdfZoom - 0.15) })}
-                  style={[styles.stepButton, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.stepText, { color: palette.ink }]}>−</Text>
-                </Pressable>
-                <Pressable
-                  testID="appearance-zoom-reset"
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset zoom to fit width"
-                  onPress={() => onChange({ ...appearance, pdfZoom: 1.0 })}
-                  style={styles.valueBadge}
-                >
-                  <Text style={[styles.valueText, { color: palette.ink }]}>
-                    {Math.round(appearance.pdfZoom * 100)}%
-                  </Text>
-                </Pressable>
-                <Pressable
-                  testID="appearance-zoom-in"
-                  accessibilityRole="button"
-                  accessibilityLabel="Zoom in"
-                  onPress={() => onChange({ ...appearance, pdfZoom: clampPdfZoom(appearance.pdfZoom + 0.15) })}
-                  style={[styles.stepButton, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.stepText, { color: palette.ink }]}>+</Text>
-                </Pressable>
-              </View>
-
-              {onRotatePdf ? (
-                <>
-                  <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>
-                    Page rotation{currentRotation ? ` · ${currentRotation}°` : ""}
-                  </Text>
-                  <View style={styles.row}>
-                    <Pressable
-                      testID="appearance-rotate-left"
-                      accessibilityRole="button"
-                      accessibilityLabel="Rotate page left"
-                      onPress={() => onRotatePdf(-90)}
-                      style={[styles.segment, { backgroundColor: palette.subtle, borderColor: palette.line }]}
-                    >
-                      <Text style={[styles.segmentLabel, { color: palette.ink }]}>↺ Rotate left</Text>
-                    </Pressable>
-                    <Pressable
-                      testID="appearance-rotate-right"
-                      accessibilityRole="button"
-                      accessibilityLabel="Rotate page right"
-                      onPress={() => onRotatePdf(90)}
-                      style={[styles.segment, { backgroundColor: palette.subtle, borderColor: palette.line }]}
-                    >
-                      <Text style={[styles.segmentLabel, { color: palette.ink }]}>↻ Rotate right</Text>
-                    </Pressable>
-                  </View>
-                </>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Text size</Text>
-              <View style={styles.stepperRow}>
-                <Pressable
-                  testID="appearance-font-smaller"
-                  accessibilityRole="button"
-                  accessibilityLabel="Decrease font size"
-                  onPress={() => onChange({ ...appearance, fontScale: clampFontScale(appearance.fontScale - 0.1) })}
-                  style={[styles.stepButton, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.stepText, { color: palette.ink }]}>A−</Text>
-                </Pressable>
-                <Pressable
-                  testID="appearance-font-reset"
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset font size"
-                  onPress={() => onChange({ ...appearance, fontScale: 1.0 })}
-                  style={styles.valueBadge}
-                >
-                  <Text style={[styles.valueText, { color: palette.ink }]}>
-                    {Math.round(appearance.fontScale * 100)}%
-                  </Text>
-                </Pressable>
-                <Pressable
-                  testID="appearance-font-larger"
-                  accessibilityRole="button"
-                  accessibilityLabel="Increase font size"
-                  onPress={() => onChange({ ...appearance, fontScale: clampFontScale(appearance.fontScale + 0.1) })}
-                  style={[styles.stepButton, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.stepText, { color: palette.ink }]}>A+</Text>
-                </Pressable>
-              </View>
-
-              <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Font</Text>
-              <View style={styles.wrapRow}>
-                {FONT_OPTIONS.map((option) => {
-                  const active = appearance.font === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      testID={`appearance-font-${option.id}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => onChange({ ...appearance, font: option.id })}
-                      style={[
-                        styles.pill,
-                        {
-                          backgroundColor: active ? palette.ink : palette.subtle,
-                          borderColor: active ? palette.ink : palette.line,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Line spacing</Text>
-              <View style={styles.row}>
-                {SPACING_OPTIONS.map((option) => {
-                  const active = appearance.lineSpacing === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      testID={`appearance-spacing-${option.id}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => onChange({ ...appearance, lineSpacing: option.id })}
-                      style={[
-                        styles.segment,
-                        {
-                          backgroundColor: active ? palette.ink : palette.subtle,
-                          borderColor: active ? palette.ink : palette.line,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.sectionLabel, { color: palette.inkSecondary }]}>Margins</Text>
-              <View style={styles.row}>
-                {MARGIN_OPTIONS.map((option) => {
-                  const active = appearance.margins === option.id;
-                  return (
-                    <Pressable
-                      key={option.id}
-                      testID={`appearance-margins-${option.id}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => onChange({ ...appearance, margins: option.id })}
-                      style={[
-                        styles.segment,
-                        {
-                          backgroundColor: active ? palette.ink : palette.subtle,
-                          borderColor: active ? palette.ink : palette.line,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.segmentLabel, { color: active ? palette.paper : palette.ink }]}>
-                        {option.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <View style={[styles.switchRow, { borderColor: palette.line }]}>
-                <Text style={[styles.switchLabel, { color: palette.ink }]}>Justify text</Text>
-                <Switch
-                  testID="appearance-justify"
-                  accessibilityLabel="Justify text"
-                  value={appearance.justify}
-                  onValueChange={(value) => onChange({ ...appearance, justify: value })}
-                />
-              </View>
-            </>
-          )}
-        </ScrollView>
-      </View>
+        {!isPdf ? (
+          <>
+            <View style={[styles.section, { borderColor: palette.line }]}>
+              <SectionLabel>Font</SectionLabel>
+              <ChoiceRow options={FONT_OPTIONS} value={appearance.font} testPrefix="appearance-font"
+                onChange={(font) => onChange({ ...appearance, font })} />
+            </View>
+            <View style={[styles.section, { borderColor: palette.line }]}>
+              <SectionLabel>Line spacing</SectionLabel>
+              <ChoiceRow options={SPACING_OPTIONS} value={appearance.lineSpacing} testPrefix="appearance-spacing"
+                onChange={(lineSpacing) => onChange({ ...appearance, lineSpacing })} />
+            </View>
+            <View style={[styles.section, { borderColor: palette.line }]}>
+              <SectionLabel>Margins</SectionLabel>
+              <ChoiceRow options={MARGIN_OPTIONS} value={appearance.margins} testPrefix="appearance-margins"
+                onChange={(margins) => onChange({ ...appearance, margins })} />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={[typeRamp.body, { flexShrink: 1, color: palette.ink }]}>Justify text</Text>
+              <Switch testID="appearance-justify" accessibilityLabel="Justify text" hitSlop={8}
+                value={appearance.justify} trackColor={{ true: palette.accent }}
+                onValueChange={(justify) => onChange({ ...appearance, justify })} />
+            </View>
+          </>
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1 },
-  sheet: { flex: 1, paddingTop: 6, paddingHorizontal: 16, borderLeftWidth: 1 },
-  close: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 },
-  title: { flex: 1, fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
-  resetBtn: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 8 },
-  resetLabel: { fontSize: 15, fontWeight: "600" },
-  content: { gap: 10, paddingBottom: 12 },
-  sectionLabel: { fontSize: 12, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.4, marginTop: 4 },
-  row: { flexDirection: "row", gap: 8 },
-  wrapRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  themeSwatch: {
-    flex: 1,
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 6,
+  sheet: { flex: 1, borderLeftWidth: layout.hairline },
+  header: {
+    flexDirection: "row", alignItems: "center", paddingLeft: layout.gutter, paddingRight: 8,
+    minHeight: 56, gap: 6, borderBottomWidth: layout.hairline,
   },
-  themeLabel: { fontSize: 13, fontWeight: "600" },
-  segment: {
-    flex: 1,
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 8,
-  },
-  pill: {
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 14,
-  },
-  segmentLabel: { fontSize: 14, fontWeight: "500" },
-  stepperRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  stepButton: {
-    flex: 1,
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepText: { fontSize: 17, fontWeight: "600" },
-  valueBadge: { minWidth: 72, minHeight: tokens.touchTarget, alignItems: "center", justifyContent: "center" },
-  valueText: { fontSize: 15, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  title: { ...typeRamp.heading, flex: 1 },
+  content: { paddingHorizontal: layout.gutter },
+  section: { gap: 8, paddingVertical: layout.inset, borderBottomWidth: layout.hairline },
+  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-around", columnGap: layout.gap },
+  stepper: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: layout.gap },
+  value: { flexShrink: 1, minWidth: 100, minHeight: layout.target, alignItems: "center", justifyContent: "center" },
+  percentage: { ...typeRamp.title, fontVariant: ["tabular-nums"] },
   switchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingTop: 12,
-    marginTop: 4,
-    borderTopWidth: 1,
-    minHeight: tokens.touchTarget,
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: layout.gap,
+    paddingVertical: layout.inset, minHeight: layout.target,
   },
-  switchLabel: { fontSize: 15, fontWeight: "500" },
 });

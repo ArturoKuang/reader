@@ -1,19 +1,18 @@
 import { StudioSettings } from "./StudioSettings";
-import { serif } from "./typography";
-import { Icon } from "./Icon";
+import { layout, PaperAction, PaperHeader, SectionLabel, typeRamp } from "./Paper";
+import { ChoiceRow, ThemeChoices } from "./ThemeChoices";
 import { useState } from "react";
-import { Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import { ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { readShelf } from "../reader/shelfWrites";
-import type { ReadingThemeOption } from "../shared/settings";
 import { TTS_SPEED_PRESETS } from "../shared/ttsPlanner";
 import { exportWordsCsv, exportWordsMarkdown, type ExportableWordRow } from "../shared/words";
 import { resolveBookAnnotations } from "../sync/bookAnnotations";
 import { useSync } from "./sync/SyncProvider";
 import { useAppSettings } from "./AppSettingsProvider";
-import { useTheme } from "./ThemeProvider";
-import { tokens, type ThemeMode } from "./tokens";
+import { useTheme } from "./ThemeContext";
+import type { ThemeMode } from "./tokens";
 
 const APP_THEMES: { id: ThemeMode; label: string }[] = [
   { id: "system", label: "System" },
@@ -21,12 +20,7 @@ const APP_THEMES: { id: ThemeMode; label: string }[] = [
   { id: "dark", label: "Dark" },
 ];
 
-const READING_THEMES: { id: ReadingThemeOption; label: string }[] = [
-  { id: "original", label: "Original" },
-  { id: "paper", label: "Paper" },
-  { id: "quiet", label: "Quiet" },
-  { id: "night", label: "Night" },
-];
+const RATES = TTS_SPEED_PRESETS.map((id) => ({ id, label: `${id}×` }));
 
 export function SettingsScreen({
   books,
@@ -64,127 +58,32 @@ export function SettingsScreen({
   }
 
   return (
-    <View testID="settings-screen" style={[styles.screen, { backgroundColor: palette.canvas }]}>
-      <View style={[styles.header, { borderBottomColor: palette.line, backgroundColor: palette.paper }]}>
-        <Pressable
-          testID="settings-back"
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-          onPress={onBack}
-          style={styles.back}
-        >
-          <Icon name="back" size={26} />
-        </Pressable>
-        <Text style={[styles.title, { color: palette.ink }]}>Settings</Text>
-      </View>
-
+    <View testID="settings-screen" style={[styles.screen, { backgroundColor: palette.paper }]}>
+      <PaperHeader title="Settings" onBack={onBack} backLabel="Back" backTestID="settings-back" />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 24) }]}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets
       >
-        {notice ? (
-          <Text testID="settings-notice" style={[styles.notice, { backgroundColor: palette.subtle, color: palette.ink }]}>
-            {notice}
-          </Text>
-        ) : null}
-
-        {/* Appearance */}
         <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Appearance</Text>
-          <Text style={[styles.fieldLabel, { color: palette.ink }]}>App theme</Text>
-          <View style={styles.row}>
-            {APP_THEMES.map((opt) => {
-              const active = mode === opt.id;
-              return (
-                <Pressable
-                  key={opt.id}
-                  testID={`settings-theme-${opt.id}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setMode(opt.id)}
-                  style={[
-                    styles.segment,
-                    {
-                      backgroundColor: active ? palette.accent : palette.paper,
-                      borderColor: active ? palette.accent : palette.line,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.segmentLabel, { color: active ? palette.accentInk : palette.ink }]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Text style={[styles.fieldLabel, { color: palette.ink }]}>Default reading theme</Text>
-          <View style={styles.row}>
-            {READING_THEMES.map((opt) => {
-              const active = settings.appearance.theme === opt.id;
-              return (
-                <Pressable
-                  key={opt.id}
-                  testID={`settings-reading-theme-${opt.id}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() =>
-                    updateSettings({
-                      ...settings,
-                      appearance: { ...settings.appearance, theme: opt.id },
-                    })
-                  }
-                  style={[
-                    styles.segment, styles.themeOption,
-                    { borderColor: active ? palette.accent : palette.line, backgroundColor: palette.paper },
-                  ]}
-                >
-                  <View style={[styles.swatch, { backgroundColor: tokens.readingThemes[opt.id].background, borderColor: palette.muted }]}>
-                    {active ? <Text style={[styles.tick, { color: tokens.readingThemes[opt.id].ink }]}>✓</Text> : null}
-                  </View>
-                  <Text style={[styles.segmentLabel, { color: active ? palette.accent : palette.ink }]}>
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SectionLabel>Appearance</SectionLabel>
+          <Text style={[typeRamp.title, { color: palette.ink }]}>App theme</Text>
+          <ChoiceRow options={APP_THEMES} value={mode} testPrefix="settings-theme" onChange={setMode} />
+          <Text style={[typeRamp.title, { color: palette.ink }]}>Default reading theme</Text>
+          <ThemeChoices value={settings.appearance.theme} testPrefix="settings-reading-theme"
+            onChange={(theme) => updateSettings({ ...settings, appearance: { ...settings.appearance, theme } })} />
         </View>
 
-        {/* Read Aloud */}
         <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Read Aloud</Text>
-          <Text style={[styles.fieldLabel, { color: palette.ink }]}>Default speed</Text>
-          <View style={styles.wrapRow}>
-            {TTS_SPEED_PRESETS.map((rate) => {
-              const active = Math.abs(settings.ttsRate - rate) < 0.05;
-              return (
-                <Pressable
-                  key={rate}
-                  testID={`settings-tts-rate-${rate}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => updateSettings({ ...settings, ttsRate: rate })}
-                  style={[
-                    styles.ratePill,
-                    {
-                      backgroundColor: active ? palette.accent : palette.paper,
-                      borderColor: active ? palette.accent : palette.line,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.segmentLabel, { color: active ? palette.accentInk : palette.ink }]}>
-                    {rate}×
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SectionLabel>Read Aloud</SectionLabel>
+          <Text style={[typeRamp.title, { color: palette.ink }]}>Default speed</Text>
+          <ChoiceRow options={RATES} testPrefix="settings-tts-rate"
+            value={TTS_SPEED_PRESETS.find((rate) => Math.abs(settings.ttsRate - rate) < 0.05) ?? settings.ttsRate}
+            onChange={(ttsRate) => updateSettings({ ...settings, ttsRate })} />
           <View style={styles.switchRow}>
-            <Text style={[styles.fieldLabel, { color: palette.ink }]}>Follow along while reading aloud</Text>
+            <Text style={[typeRamp.body, { flexShrink: 1, color: palette.ink }]}>Follow along while reading aloud</Text>
             <Switch
-              testID="settings-tts-follow"
-              accessibilityLabel="Follow along while reading aloud"
+              testID="settings-tts-follow" accessibilityLabel="Follow along while reading aloud" hitSlop={8}
+              trackColor={{ true: palette.accent }}
               value={settings.ttsFollowAlong}
               onValueChange={(value) => updateSettings({ ...settings, ttsFollowAlong: value })}
             />
@@ -193,46 +92,30 @@ export function SettingsScreen({
 
         <StudioSettings />
 
-        {/* Vocabulary Export */}
         <View style={[styles.section, { borderBottomColor: palette.line }]}>
-          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Vocabulary Export</Text>
-          <View style={styles.row}>
-            <Pressable
-              testID="settings-export-words-md"
-              accessibilityRole="button"
-              onPress={() => void exportAllWords("markdown")}
-              style={[styles.segment, { backgroundColor: palette.paper, borderColor: palette.line }]}
-            >
-              <Text style={[styles.segmentLabel, { color: palette.ink }]}>Export Words (Markdown)</Text>
-            </Pressable>
-            <Pressable
-              testID="settings-export-words-csv"
-              accessibilityRole="button"
-              onPress={() => void exportAllWords("csv")}
-              style={[styles.segment, { backgroundColor: palette.paper, borderColor: palette.line }]}
-            >
-              <Text style={[styles.segmentLabel, { color: palette.ink }]}>Export Words (CSV)</Text>
-            </Pressable>
+          <SectionLabel>Vocabulary Export</SectionLabel>
+          <View style={styles.actions}>
+            <PaperAction testID="settings-export-words-md" label="Export Words (Markdown)" icon="share"
+              onPress={() => void exportAllWords("markdown")} />
+            <PaperAction testID="settings-export-words-csv" label="Export Words (CSV)" icon="share"
+              onPress={() => void exportAllWords("csv")} />
           </View>
+          {notice ? (
+            <Text testID="settings-notice" accessibilityLiveRegion="polite" style={[typeRamp.body, { color: palette.inkSecondary }]}>
+              {notice}
+            </Text>
+          ) : null}
         </View>
 
-        {/* Sync */}
-        <View style={styles.section}>
-          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: palette.ink }]}>Sync with Mac</Text>
-          <Text style={[styles.helper, { color: palette.inkSecondary }]}>
+        <View style={styles.lastSection}>
+          <SectionLabel>Sync with Mac</SectionLabel>
+          <Text style={[typeRamp.body, { color: palette.inkSecondary }]}>
             {sync?.isPaired
               ? `Paired · ${sync.status.pendingCount} pending change${sync.status.pendingCount === 1 ? "" : "s"}`
               : "Not paired yet. Use the sync chip in Library to scan the QR code from Reader on your Mac."}
           </Text>
           {sync?.isPaired ? (
-            <Pressable
-              testID="settings-sync-now"
-              accessibilityRole="button"
-              onPress={() => void sync.syncNow()}
-              style={[styles.segment, { backgroundColor: palette.paper, borderColor: palette.line, alignSelf: "flex-start", paddingHorizontal: 18 }]}
-            >
-              <Text style={[styles.segmentLabel, { color: palette.accent }]}>Sync now</Text>
-            </Pressable>
+            <PaperAction testID="settings-sync-now" label="Sync now" onPress={() => void sync.syncNow()} />
           ) : null}
         </View>
       </ScrollView>
@@ -242,45 +125,9 @@ export function SettingsScreen({
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  title: { fontFamily: serif, fontSize: 25, letterSpacing: -0.5 },
-  content: { paddingHorizontal: 20, paddingTop: 12, gap: 4 },
-  notice: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, fontSize: 13, marginBottom: 8 },
-  section: { paddingVertical: 20, gap: 14, borderBottomWidth: StyleSheet.hairlineWidth },
-  sectionTitle: { fontSize: 17, fontWeight: "600", letterSpacing: -0.3 },
-  fieldLabel: { flexShrink: 1, fontSize: 15, fontWeight: "500" },
-  helper: { fontSize: 14, lineHeight: 21 },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  wrapRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  segment: {
-    flexGrow: 1, minWidth: tokens.touchTarget, maxWidth: "100%",
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 10,
-  },
-  themeOption: { paddingVertical: 8, gap: 6 },
-  swatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  tick: { fontSize: 15, fontWeight: "700" },
-  ratePill: {
-    minWidth: 56,
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 10,
-  },
-  segmentLabel: { fontSize: 14, fontWeight: "500", textAlign: "center" },
-  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: tokens.touchTarget },
+  content: { width: "100%", maxWidth: layout.maxWidth, alignSelf: "center", paddingHorizontal: layout.gutter },
+  section: { paddingVertical: layout.gutter, gap: 10, borderBottomWidth: layout.hairline },
+  lastSection: { alignItems: "flex-start", paddingVertical: layout.gutter, gap: 10 },
+  actions: { alignItems: "flex-start" },
+  switchRow: { flexDirection: "row", gap: layout.gap, alignItems: "center", justifyContent: "space-between", minHeight: layout.target },
 });

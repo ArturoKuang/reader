@@ -1,7 +1,8 @@
 import { useTheme } from "./ThemeContext";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { availableReleaseOf, type UpdateState } from "../updater/controller";
-import { themedStyles, tokens } from "./tokens";
+import { layout, PaperAction, typeRamp } from "./Paper";
+import { themedStyles } from "./tokens";
 
 export function UpdateBanner({
   state,
@@ -42,72 +43,24 @@ export function UpdateBanner({
         style={styles.main}
       >
         <View style={styles.dot} />
-        <Text style={styles.label} numberOfLines={1}>
+        <Text style={styles.label} numberOfLines={2}>
           {label}
         </Text>
         <Text style={styles.cta}>{cta}</Text>
       </Pressable>
-      <Pressable
-        testID="update-banner-dismiss"
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss update banner"
-        onPress={onDismiss}
-        hitSlop={8}
-        style={styles.dismiss}
-      >
-        <Text style={styles.dismissLabel}>×</Text>
-      </Pressable>
+      <PaperAction testID="update-banner-dismiss" label="Dismiss update banner" icon="close" iconOnly onPress={onDismiss} />
     </View>
   );
 }
 
 const sheets = themedStyles((palette) => StyleSheet.create({
   banner: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginHorizontal: 14,
-    marginTop: tokens.space[2],
-    paddingLeft: 12,
-    paddingRight: 4,
-    minHeight: tokens.touchTarget,
-    borderRadius: tokens.radius.card,
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
+    flexDirection: "row", alignItems: "center",
+    marginHorizontal: layout.gutter, paddingVertical: 4, minHeight: layout.target,
+    backgroundColor: palette.paper, borderBottomWidth: layout.hairline, borderColor: palette.line,
   },
-  main: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    minHeight: tokens.touchTarget,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 8,
-    backgroundColor: palette.accent,
-  },
-  label: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: "500",
-    color: palette.ink,
-  },
-  cta: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: palette.accent,
-  },
-  dismiss: {
-    minWidth: tokens.touchTarget,
-    minHeight: tokens.touchTarget,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  dismissLabel: {
-    fontSize: 20,
-    lineHeight: 22,
-    color: palette.muted,
-  },
+  main: { flex: 1, flexDirection: "row", alignItems: "center", gap: layout.gap, minHeight: layout.target },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: palette.rust },
+  label: { ...typeRamp.body, flex: 1, color: palette.ink },
+  cta: { ...typeRamp.label, color: palette.accent },
 }));

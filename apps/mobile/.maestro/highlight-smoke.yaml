@@ -19,6 +19,8 @@ tags:
 - tapOn:
     id: highlight-color-2
 - tapOn:
+    id: highlight-more
+- tapOn:
     id: remove-highlight
 - assertNotVisible:
     id: highlight-sheet
@@ -34,6 +36,8 @@ tags:
       OCCURRENCE: "1"
 - tapOn:
     id: highlight-color-3
+- tapOn:
+    id: highlight-more
 - tapOn:
     id: remove-highlight
 - assertNotVisible:

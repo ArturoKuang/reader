@@ -14,7 +14,7 @@ export type WordsView = {
 };
 export type NotebookView = {
   tab: NotebookTab; query: string; colorFilter: number | null; sortOrder: "page" | "recent";
-  wordFilter: WordFilterOption; expanded: Set<string>; scrollY?: number;
+  wordFilter: WordFilterOption; showPassages?: boolean; expanded: Set<string>; scrollY?: number;
 };
 
 type LibraryRoute = { name: "library" };

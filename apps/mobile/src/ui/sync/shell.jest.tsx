@@ -171,6 +171,14 @@ describe("pairing sheet polish", () => {
     expect(screen.getByLabelText("Pair")).toBeTruthy();
   });
 
+  it("keeps pairing optional and leaves the shelf accessible after closing", async () => {
+    await openSheet();
+    expect(screen.getByLabelText("Pairing URL")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Close sync sheet"));
+    expect(screen.queryByTestId("sync-sheet")).toBeNull();
+    expect(screen.getByLabelText("sync unpaired")).toBeTruthy();
+  });
+
   it("keeps Scan code as the only primary button and styles Pair as secondary", async () => {
     await openSheet();
     const scan = StyleSheet.flatten(screen.getByTestId("pair-scan").props.style);

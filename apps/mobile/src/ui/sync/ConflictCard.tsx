@@ -1,6 +1,7 @@
 import { useTheme } from "../ThemeContext";
 import { StyleSheet, Text, View } from "react-native";
-import { themedStyles, tokens } from "../tokens";
+import { layout, SectionLabel, typeRamp } from "../Paper";
+import { themedStyles } from "../tokens";
 import type { OpenConflict } from "../../sync/wire";
 
 /**
@@ -15,7 +16,7 @@ export function ConflictCard({ conflict }: { conflict: OpenConflict }) {
       testID={`conflict-card-${conflict.conflictId}`}
       style={styles.card}
     >
-      <Text style={styles.badge}>Resolve on Mac</Text>
+      <SectionLabel>Resolve on Mac</SectionLabel>
       <Text style={styles.heading}>
         This {kind} changed on {conflict.sides.length} devices
       </Text>
@@ -24,21 +25,12 @@ export function ConflictCard({ conflict }: { conflict: OpenConflict }) {
   );
 }
 
+
 const sheets = themedStyles((palette) => StyleSheet.create({
   card: {
-    padding: 10,
-    backgroundColor: palette.paper,
-    borderRadius: tokens.radius.card,
-    borderWidth: 1,
-    borderColor: tokens.syncStatus.conflict.dot,
-    gap: 4,
+    gap: 6, paddingVertical: layout.inset,
+    borderTopWidth: layout.hairline, borderColor: palette.line,
   },
-  badge: {
-    alignSelf: "flex-start",
-    color: palette.statusWarn,
-    fontSize: tokens.type.caption.size,
-    fontWeight: "600",
-  },
-  heading: { color: palette.ink, fontSize: tokens.type.caption.size, fontWeight: "600" },
-  body: { color: palette.inkSecondary, fontSize: tokens.type.caption.size, lineHeight: tokens.type.caption.lineHeight },
+  heading: { ...typeRamp.title, color: palette.ink },
+  body: { ...typeRamp.body, color: palette.inkSecondary },
 }));

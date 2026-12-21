@@ -1,5 +1,7 @@
 appId: ${APP_ID}
 ---
+- tapOn:
+    id: reader-tools
 - extendedWaitUntil:
     visible:
       id: reader-pacer-toggle

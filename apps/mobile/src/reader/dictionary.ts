@@ -1,3 +1,5 @@
+import { ANCHOR_CONTEXT, type TextSlice } from "../highlight/locate";
+
 export interface DictionaryResult {
   word: string;
   pronunciation?: string;
@@ -24,7 +26,28 @@ export function extractLookupTerm(selection: string): string {
 }
 
 /** Use the nearest sentence edges for display. Keep the raw locators intact for jumps. */
-export function lookupSentence(prefix: string, quote: string, suffix: string): string {
+export function lookupSentence(prefix: string, quote: string, suffix: string, slices: readonly TextSlice[] = []): string {
+  // The 80-grapheme anchor can start mid-word. Expand only an exact,
+  // unambiguous match in the already loaded text, never the stored anchor.
+  if (slices.length && (prefix.length >= ANCHOR_CONTEXT || suffix.length >= ANCHOR_CONTEXT)) {
+    const fragment = prefix + quote + suffix;
+    let source: string | undefined;
+    for (const { text } of slices) {
+      const index = text.indexOf(fragment);
+      if (index === -1) continue;
+      if (source !== undefined || text.indexOf(fragment, index + 1) !== -1) {
+        source = undefined;
+        break;
+      }
+      source = text;
+    }
+    if (source) {
+      const start = source.indexOf(fragment) + prefix.length;
+      const end = start + quote.length;
+      prefix = source.slice(Math.max(0, start - 360), start);
+      suffix = source.slice(end, end + 360);
+    }
+  }
   const before = prefix.split(/[.!?。！？](?:["”’)]*)\s+|\n+/u).pop() ?? "";
   // In PDF text layers the period and the beginning of the next line can touch.
   const end = /[.!?。！？]+["”’)]*(?=\s|[A-Z]|$)|\n/u.exec(suffix);

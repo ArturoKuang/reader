@@ -1,12 +1,11 @@
-import { Icon } from "../Icon";
+import { layout, PaperAction, SectionLabel, typeRamp } from "../Paper";
 import type { BookFileFormat } from "../../contract/bookIdentity";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BookmarkRecord, MarkRecord, TocItem } from "../../contract/types";
 import { isValidMarkKey } from "../../shared/marks";
-import { useTheme } from "../ThemeProvider";
-import { tokens } from "../tokens";
+import { useTheme } from "../ThemeContext";
 
 export type NavigationTab = "contents" | "bookmarks" | "marks";
 
@@ -89,13 +88,10 @@ export function NavigationSheet({
         ]}
       >
         <View style={styles.header}>
-          <Text style={[styles.title, { color: palette.ink }]}>Go to</Text>
-          <Pressable testID="nav-close" accessibilityRole="button" accessibilityLabel="Close navigation"
-            style={styles.close} onPress={onClose}>
-            <Icon name="close" color={palette.ink} size={18} />
-          </Pressable>
+          <Text accessibilityRole="header" style={[styles.title, { color: palette.ink }]}>Go to</Text>
+          <PaperAction testID="nav-close" label="Close navigation" iconOnly icon="close" onPress={onClose} />
         </View>
-        <View style={styles.tabs} accessibilityRole="tablist">
+        <View style={[styles.tabs, { borderColor: palette.line }]} accessibilityRole="tablist">
           {(
             [
               { id: "contents", label: `Contents (${toc.length})` },
@@ -111,9 +107,9 @@ export function NavigationSheet({
                 accessibilityRole="tab"
                 accessibilityState={{ selected: on }}
                 onPress={() => setTab(entry.id)}
-                style={[styles.tab, on && { backgroundColor: palette.subtle }]}
+                style={[styles.tab, { borderBottomColor: on ? palette.rust : "transparent" }]}
               >
-                <Text style={[styles.tabLabel, { color: on ? palette.ink : palette.inkSecondary }, on && styles.bold]}>
+                <Text style={[styles.tabLabel, { color: on ? palette.ink : palette.muted }]}>
                   {entry.label}
                 </Text>
               </Pressable>
@@ -133,21 +129,13 @@ export function NavigationSheet({
               value={pageInput}
               onChangeText={setPageInput}
               onSubmitEditing={submitPage}
-              style={[styles.gotoInput, { backgroundColor: palette.subtle, color: palette.ink }]}
+              style={[styles.gotoInput, { borderColor: palette.muted, color: palette.ink }]}
             />
-            <Pressable
-              testID="nav-goto-page-submit"
-              accessibilityRole="button"
-              accessibilityLabel="Go to page"
-              onPress={submitPage}
-              style={[styles.goButton, { backgroundColor: palette.accent }]}
-            >
-              <Text style={[styles.goLabel, { color: palette.accentInk }]}>Go</Text>
-            </Pressable>
+            <PaperAction testID="nav-goto-page-submit" accessibilityLabel="Go to page" label="Go" icon="arrow" onPress={submitPage} />
           </View>
         ) : null}
 
-        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
           {tab === "contents" ? (
             toc.length === 0 ? (
               <View style={styles.emptyBox}>
@@ -170,10 +158,10 @@ export function NavigationSheet({
                   }}
                   style={[
                     styles.row,
-                    { borderBottomColor: palette.line, paddingLeft: 14 + Math.min(3, Math.max(0, item.level - 1)) * 16 },
+                    { borderBottomColor: palette.line, paddingLeft: Math.min(3, Math.max(0, item.level - 1)) * layout.inset },
                   ]}
                 >
-                  <Text style={[styles.rowTitle, { color: palette.ink }]} numberOfLines={2}>
+                  <Text style={[styles.rowTitle, item.level > 1 && typeRamp.body, { color: palette.ink }]} numberOfLines={2}>
                     {item.label}
                   </Text>
                   {typeof item.page === "number" ? (
@@ -187,16 +175,8 @@ export function NavigationSheet({
           {tab === "bookmarks" ? (
             <>
               <View style={[styles.actionStrip, { borderBottomColor: palette.line }]}>
-                <Pressable
-                  testID="nav-toggle-bookmark"
-                  accessibilityRole="button"
-                  onPress={onToggleBookmark}
-                  style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
-                >
-                  <Text style={[styles.primaryBtnLabel, { color: palette.accentInk }]}>
-                    {isCurrentBookmarked ? "Remove bookmark here" : `Bookmark ${page ? `page ${page}` : "current spot"}`}
-                  </Text>
-                </Pressable>
+                <PaperAction testID="nav-toggle-bookmark" icon="bookmark" onPress={onToggleBookmark}
+                  label={isCurrentBookmarked ? "Remove bookmark here" : `Bookmark ${page ? `page ${page}` : "current spot"}`} />
               </View>
               {bookmarks.length === 0 ? (
                 <View style={styles.emptyBox}>
@@ -222,15 +202,8 @@ export function NavigationSheet({
                         {bm.page ? `Page ${bm.page}` : bm.section || "Saved spot"}
                       </Text>
                     </Pressable>
-                    <Pressable
-                      testID={`nav-bookmark-delete-${bm.id}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove bookmark ${bm.label}`}
-                      onPress={() => onDeleteBookmark(bm.id)}
-                      style={styles.deleteBtn}
-                    >
-                      <Text style={[styles.deleteLabel, { color: palette.statusError }]}>Remove</Text>
-                    </Pressable>
+                    <PaperAction testID={`nav-bookmark-delete-${bm.id}`} label="Remove" color={palette.statusError}
+                      accessibilityLabel={`Remove bookmark ${bm.label}`} onPress={() => onDeleteBookmark(bm.id)} />
                   </View>
                 ))
               )}
@@ -253,15 +226,10 @@ export function NavigationSheet({
                         accessibilityRole="button"
                         accessibilityLabel={`Mark key ${k}`}
                         onPress={() => setMarkKeyInput(k)}
-                        style={[
-                          styles.keyChip,
-                          {
-                            backgroundColor: active ? palette.ink : palette.subtle,
-                            borderColor: active ? palette.ink : palette.line,
-                          },
-                        ]}
+                        accessibilityState={{ selected: active }}
+                        style={[styles.keyChip, { borderColor: active ? palette.rust : "transparent" }]}
                       >
-                        <Text style={[styles.keyLabel, { color: active ? palette.paper : palette.ink }]}>{k}</Text>
+                        <Text style={[styles.keyLabel, { color: active ? palette.rust : palette.ink }]}>{k}</Text>
                       </Pressable>
                     );
                   })}
@@ -274,21 +242,16 @@ export function NavigationSheet({
                     placeholderTextColor={palette.muted}
                     value={markLabelInput}
                     onChangeText={setMarkLabelInput}
-                    style={[styles.gotoInput, { backgroundColor: palette.subtle, color: palette.ink }]}
+                    style={[styles.gotoInput, { borderColor: palette.muted, color: palette.ink }]}
                   />
-                  <Pressable
-                    testID="nav-mark-set"
-                    accessibilityRole="button"
-                    accessibilityLabel={`Set mark ${markKeyInput}`}
-                    onPress={submitMark}
-                    style={[styles.goButton, { backgroundColor: palette.accent }]}
-                  >
-                    <Text style={[styles.goLabel, { color: palette.accentInk }]}>Set {markKeyInput}</Text>
-                  </Pressable>
+                  <PaperAction testID="nav-mark-set" label={`Set ${markKeyInput}`}
+                    accessibilityLabel={`Set mark ${markKeyInput}`} onPress={submitMark} />
                 </View>
               </View>
 
-              <Text style={[styles.groupHead, { color: palette.inkSecondary }]}>This book (a–z)</Text>
+              <View style={styles.groupHead}>
+                <SectionLabel>This book <Text style={styles.localCase}>(a–z)</Text></SectionLabel>
+              </View>
               {localMarks.length === 0 ? (
                 <Text style={[styles.inlineEmpty, { color: palette.muted }]}>No book marks set yet.</Text>
               ) : (
@@ -304,7 +267,7 @@ export function NavigationSheet({
                       style={styles.rowMain}
                     >
                       <View style={styles.markRowHead}>
-                        <Text style={[styles.markBadge, { backgroundColor: palette.subtle, color: palette.ink }]}>
+                        <Text style={[styles.markBadge, { color: palette.rust }]}>
                           {mark.key}
                         </Text>
                         <Text style={[styles.rowTitle, { color: palette.ink }]} numberOfLines={1}>
@@ -315,20 +278,13 @@ export function NavigationSheet({
                         {mark.page ? `p. ${mark.page}` : mark.section || "Location saved"}
                       </Text>
                     </Pressable>
-                    <Pressable
-                      testID={`nav-mark-delete-${mark.key}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove mark ${mark.key}`}
-                      onPress={() => onDeleteMark(mark)}
-                      style={styles.deleteBtn}
-                    >
-                      <Text style={[styles.deleteLabel, { color: palette.statusError }]}>Remove</Text>
-                    </Pressable>
+                    <PaperAction testID={`nav-mark-delete-${mark.key}`} label="Remove" color={palette.statusError}
+                      accessibilityLabel={`Remove mark ${mark.key}`} onPress={() => onDeleteMark(mark)} />
                   </View>
                 ))
               )}
 
-              <Text style={[styles.groupHead, { color: palette.inkSecondary }]}>Global marks (A–Z)</Text>
+              <View style={styles.groupHead}><SectionLabel>Global marks (A–Z)</SectionLabel></View>
               {globalMarks.length === 0 ? (
                 <Text style={[styles.inlineEmpty, { color: palette.muted }]}>
                   No global marks yet. Pick A–D above to jump across books.
@@ -346,7 +302,7 @@ export function NavigationSheet({
                       style={styles.rowMain}
                     >
                       <View style={styles.markRowHead}>
-                        <Text style={[styles.markBadge, { backgroundColor: palette.accent, color: palette.accentInk }]}>
+                        <Text style={[styles.markBadge, { color: palette.accent }]}>
                           {mark.key}
                         </Text>
                         <Text style={[styles.rowTitle, { color: palette.ink }]} numberOfLines={1}>
@@ -357,15 +313,8 @@ export function NavigationSheet({
                         {[mark.label, mark.page ? `p. ${mark.page}` : mark.section].filter(Boolean).join(" · ")}
                       </Text>
                     </Pressable>
-                    <Pressable
-                      testID={`nav-mark-delete-${mark.key}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove global mark ${mark.key}`}
-                      onPress={() => onDeleteMark(mark)}
-                      style={styles.deleteBtn}
-                    >
-                      <Text style={[styles.deleteLabel, { color: palette.statusError }]}>Remove</Text>
-                    </Pressable>
+                    <PaperAction testID={`nav-mark-delete-${mark.key}`} label="Remove" color={palette.statusError}
+                      accessibilityLabel={`Remove global mark ${mark.key}`} onPress={() => onDeleteMark(mark)} />
                   </View>
                 ))
               )}
@@ -379,66 +328,49 @@ export function NavigationSheet({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1 },
-  sheet: { flex: 1, paddingTop: 6, borderRightWidth: 1 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 15 },
-  title: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
-  close: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
-  tabs: { flexDirection: "row", gap: 6, paddingHorizontal: 14, paddingBottom: 10 },
-  tab: { flex: 1, minHeight: tokens.touchTarget, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
-  tabLabel: { fontSize: 13 },
-  bold: { fontWeight: "600" },
-  gotoRow: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingBottom: 10, borderBottomWidth: 1 },
-  gotoInput: { flex: 1, minHeight: tokens.touchTarget, borderRadius: 10, paddingHorizontal: 12, fontSize: 16 },
-  goButton: { minHeight: tokens.touchTarget, minWidth: 64, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
-  goLabel: { fontSize: 15, fontWeight: "600" },
+  sheet: { flex: 1, borderRightWidth: layout.hairline },
+  header: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingLeft: layout.gutter, paddingRight: 8, minHeight: 56,
+  },
+  title: { ...typeRamp.heading, flexShrink: 1 },
+  tabs: {
+    flexDirection: "row", justifyContent: "space-between", alignItems: "stretch", flexWrap: "wrap",
+    columnGap: 6, marginHorizontal: layout.inset, borderBottomWidth: layout.hairline,
+  },
+  tab: { minHeight: layout.target, justifyContent: "center", maxWidth: "100%", borderBottomWidth: 2 },
+  tabLabel: typeRamp.label,
+  gotoRow: {
+    flexDirection: "row", gap: layout.gap, paddingHorizontal: layout.gutter, paddingVertical: layout.gap,
+    borderBottomWidth: layout.hairline,
+  },
+  gotoInput: { ...typeRamp.body, flex: 1, minHeight: layout.target, borderBottomWidth: 1, paddingHorizontal: 0 },
   list: { flex: 1 },
+  listContent: { paddingHorizontal: layout.gutter, paddingBottom: layout.inset },
   row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    minHeight: 50,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: layout.gap,
+    minHeight: 52, paddingVertical: 8, borderBottomWidth: layout.hairline,
   },
-  rowMain: { flex: 1, gap: 2 },
-  rowTitle: { fontSize: 15, fontWeight: "500", flexShrink: 1 },
-  pageNum: { fontSize: 13, fontVariant: ["tabular-nums"] },
-  caption: { fontSize: 13 },
-  actionStrip: { paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1 },
-  primaryBtn: { minHeight: tokens.touchTarget, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
-  primaryBtnLabel: { fontSize: 15, fontWeight: "600" },
-  deleteBtn: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 8 },
-  deleteLabel: { fontSize: 13, fontWeight: "600" },
-  emptyBox: { padding: 24, gap: 6 },
-  emptyTitle: { fontSize: 16, fontWeight: "600" },
-  emptyBody: { fontSize: 14, lineHeight: 20 },
-  markCreator: { paddingHorizontal: 14, paddingVertical: 10, gap: 10, borderBottomWidth: 1 },
-  sectionSub: { fontSize: 12, fontWeight: "600" },
-  quickKeys: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  rowMain: { flex: 1, gap: 2, minHeight: layout.target, justifyContent: "center" },
+  rowTitle: { ...typeRamp.passage, flexShrink: 1 },
+  pageNum: { ...typeRamp.folio, fontVariant: ["tabular-nums"] },
+  caption: { ...typeRamp.meta },
+  actionStrip: { paddingVertical: 6, alignItems: "flex-start", borderBottomWidth: layout.hairline },
+  emptyBox: { paddingVertical: layout.gutter, gap: 6 },
+  emptyTitle: typeRamp.title,
+  emptyBody: typeRamp.body,
+  markCreator: { paddingVertical: layout.inset, gap: 8, borderBottomWidth: layout.hairline },
+  sectionSub: typeRamp.body,
+  quickKeys: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
   keyChip: {
-    minWidth: 36,
-    minHeight: 36,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
+    minWidth: layout.target, minHeight: layout.target, borderBottomWidth: 2,
+    alignItems: "center", justifyContent: "center",
   },
-  keyLabel: { fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  markFormRow: { flexDirection: "row", gap: 8 },
-  groupHead: { fontSize: 12, fontWeight: "600", textTransform: "uppercase", letterSpacing: 0.4, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4 },
-  inlineEmpty: { fontSize: 13, paddingHorizontal: 14, paddingVertical: 8 },
+  keyLabel: typeRamp.title,
+  markFormRow: { flexDirection: "row", gap: layout.gap },
+  groupHead: { paddingTop: layout.gutter, paddingBottom: 4 },
+  localCase: { textTransform: "lowercase" },
+  inlineEmpty: { ...typeRamp.body, paddingVertical: 8 },
   markRowHead: { flexDirection: "row", alignItems: "center", gap: 8 },
-  markBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    textAlign: "center",
-    textAlignVertical: "center",
-    fontSize: 13,
-    fontWeight: "700",
-    overflow: "hidden",
-    lineHeight: 24,
-  },
+  markBadge: { ...typeRamp.title, minWidth: 22, textAlign: "center" },
 });

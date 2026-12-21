@@ -66,7 +66,7 @@ export function lineHeightNumber(spacing: ReadingLineSpacing): number {
     case "loose":
       return 1.88;
     default:
-      return 1.62;
+      return 1.54;
   }
 }
 
@@ -75,9 +75,9 @@ export function marginPx(margins: ReadingMarginOption): number {
     case "narrow":
       return 14;
     case "wide":
-      return 34;
+      return 38;
     default:
-      return 22;
+      return 28;
   }
 }
 

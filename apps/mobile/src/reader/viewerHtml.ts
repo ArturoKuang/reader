@@ -1,3 +1,4 @@
+import { lineHeightNumber, marginPx } from "../shared/settings";
 import { readingThemes } from "../shared/readingThemes";
 import { CARD_ANCHOR_SCRIPT } from "./cardAnchorScript";
 import { buildMarkdownViewer } from "./markdownViewerHtml";
@@ -194,6 +195,8 @@ function highlightIdAtPoint(x, y) {
   for (const mark of marks) {
     const box = mark.getBoundingClientRect();
     if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return mark.dataset.id;
+    const cue = mark.querySelector(".note-cue")?.getBoundingClientRect();
+    if (cue && x >= cue.left - 5 && x <= cue.right + 5 && y >= box.top && y <= box.bottom) return mark.dataset.id;
   }
   return null;
 }
@@ -284,6 +287,7 @@ function rgba(hex, opacity = OPACITY) {
   return "rgba(" + ((value >> 16) & 255) + "," + ((value >> 8) & 255) + "," + (value & 255) + "," + opacity + ")";
 }
 const READING_THEMES = ${JSON.stringify(readingThemes)};
+const READING_SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif";
 const FONT_STACKS = {
   original: "",
   serif: "Georgia, 'New York', 'Iowan Old Style', 'Times New Roman', serif",
@@ -291,8 +295,8 @@ const FONT_STACKS = {
   charter: "Charter, 'Bitstream Charter', Georgia, serif",
   mono: "ui-monospace, 'SF Mono', Menlo, Consolas, monospace",
 };
-const LINE_HEIGHTS = { tight: 1.38, comfortable: 1.62, loose: 1.88 };
-const MARGINS_PX = { narrow: 14, normal: 22, wide: 34 };
+const LINE_HEIGHTS = ${JSON.stringify({ tight: lineHeightNumber("tight"), comfortable: lineHeightNumber("comfortable"), loose: lineHeightNumber("loose") })};
+const MARGINS_PX = ${JSON.stringify({ narrow: marginPx("narrow"), normal: marginPx("normal"), wide: marginPx("wide") })};
 ${PLAYBACK_SCRIPT}
 function clampPacerWpm(wpm) {
   if (typeof wpm !== "number" || !Number.isFinite(wpm)) return 320;
@@ -962,20 +966,22 @@ function applyEpubCssToDoc(doc) {
     doc.head.append(style);
   }
   const theme = READING_THEMES[epubAppearance.theme] || READING_THEMES.original;
-  const font = FONT_STACKS[epubAppearance.font] || "";
+  const font = FONT_STACKS[epubAppearance.font];
   const scale = typeof epubAppearance.fontScale === "number" ? epubAppearance.fontScale : 1.0;
-  const lh = LINE_HEIGHTS[epubAppearance.lineSpacing] || 1.62;
-  const margin = MARGINS_PX[epubAppearance.margins] || 22;
+  const lh = LINE_HEIGHTS[epubAppearance.lineSpacing] || LINE_HEIGHTS.comfortable;
+  const margin = MARGINS_PX[epubAppearance.margins] || MARGINS_PX.normal;
   const align = epubAppearance.justify ? "justify" : "left";
   style.textContent =
     "html, body { background: " + theme.background + " !important; color: " + theme.ink + " !important; " +
-    (font ? "font-family: " + font + " !important; " : "") +
-    "font-size: " + Math.round(scale * 100) + "% !important; " +
-    "line-height: " + lh + " !important; " +
-    "padding-left: " + margin + "px !important; padding-right: " + margin + "px !important; " +
+    (font ? "font-family: " + font + " !important; " : "font-family: " + READING_SERIF + "; ") +
+    "line-height: " + lh + " !important; } " +
+    "html { font-size: " + Math.round(scale * 118.75) + "% !important; } " +
+    "body { font-size: 1rem !important; margin-inline: 0 !important; " +
+    "padding-inline: " + margin + "px !important; " +
     "text-align: " + align + " !important; } " +
     "a { color: " + theme.link + " !important; } " +
-    "pre, code { background: " + theme.codeBg + " !important; }";
+    "pre, code { background: " + theme.codeBg + " !important; } " +
+    ":where(h1,h2) { font-weight: 400; line-height: 1.15; letter-spacing: -.03em; text-align: center; }";
 }
 
 function applyEpubAppearance(app) {

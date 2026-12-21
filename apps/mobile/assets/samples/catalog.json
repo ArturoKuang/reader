@@ -12,5 +12,12 @@
     "format": "epub",
     "fingerprint": "sha256:21667e0af53fc1a270f6ca89c9fddb5131cae5d559c22d5b39fca45cf1700352",
     "epubId": "urn:public-domain:moby-dick-opening"
+  },
+  "markdown": {
+    "title": "A Field Guide to Gravity",
+    "file": "gravity.md",
+    "format": "markdown",
+    "fingerprint": "sha256:9c1d04b0641ba1a46b995ead6eaefd443203642b48011f0e967256f9b5ce7348",
+    "size": 44348
   }
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, Text } from "react-native";
+import { AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Speech from "expo-speech";
 import { Icon } from "./Icon";
-import { tokens } from "./tokens";
+import { layout, typeRamp } from "./Paper";
 
 // Multiple bubbles may be open, but only the latest tap owns pronunciation.
 let stopActive: (() => void) | undefined;
@@ -74,7 +74,10 @@ function PronunciationControl({ word, pronunciation, color }: Props) {
       onPress={toggle}
       style={styles.sound}
     >
-      <Icon name={state === "playing" ? "pause" : "speaker"} color={color} size={19} />
+      <View style={styles.disc}>
+        <View style={[styles.tint, { backgroundColor: color }]} />
+        <Icon name={state === "playing" ? "pause" : "speaker"} color={color} size={17} />
+      </View>
       <Text style={[styles.label, { color }]} accessibilityLiveRegion="polite">
         {state === "failed" ? "Voice unavailable · Retry" : pronunciation || "Listen"}
       </Text>
@@ -83,6 +86,8 @@ function PronunciationControl({ word, pronunciation, color }: Props) {
 }
 
 const styles = StyleSheet.create({
-  sound: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, maxWidth: "100%" },
-  label: { flexShrink: 1, fontSize: 15 },
+  sound: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: layout.target, minWidth: layout.target, maxWidth: "100%" },
+  disc: { width: 30, height: 30, justifyContent: "center", alignItems: "center" },
+  tint: { ...StyleSheet.absoluteFill, borderRadius: 15, opacity: 0.09 },
+  label: { ...typeRamp.meta, fontSize: 15, lineHeight: 21, flexShrink: 1 },
 });

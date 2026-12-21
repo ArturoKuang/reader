@@ -5,8 +5,9 @@ import {
   Pressable,
   RefreshControl,
   FlatList,
-  Platform,
+  ScrollView,
   StyleSheet,
+  useWindowDimensions,
   Text,
   View,
 } from "react-native";
@@ -14,7 +15,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NotABookError, prepareBook, type IncomingBook, type PreparedBook } from "../library/addBook";
-import { buildLibrary, librarySubtitle, parseBookFormat, type LibraryBook, type LibraryCounts } from "../library/catalog";
+import { bookFormatLabel, buildLibrary, librarySubtitle, parseBookFormat, type LibraryBook, type LibraryCounts } from "../library/catalog";
 import { parseProgress, progressKey, type BookProgress } from "../library/progress";
 import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
@@ -29,7 +30,8 @@ import { availableReleaseOf } from "../updater/controller";
 import { useUpdater } from "../updater/UpdaterProvider";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateSheet } from "./UpdateSheet";
-import { serif } from "./typography";
+import { BookCover } from "./BookCover";
+import { FolioTicks, PaperAction, ReaderMark, layout, typeRamp } from "./Paper";
 import { tokens } from "./tokens";
 
 type FormatFilter = "all" | LibraryBook["format"];
@@ -199,287 +201,256 @@ export function LibraryScreen({
   }
 
   const availableFormats = useMemo(() => new Set(books.map((b) => b.format)), [books]);
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 372 || availableFormats.size === 4;
   const visibleBooks = useMemo(
     () => (formatFilter === "all" ? books : books.filter((b) => b.format === formatFilter)),
     [books, formatFilter],
   );
 
-  const samplesOnly = books.length > 0 && books.every((book) => book.source === "sample");
   const recent = visibleBooks.reduce<LibraryBook | undefined>((latest, b) =>
     b.cached && b.progress !== 1 && b.lastReadAt > (latest?.lastReadAt ?? 0) ? b : latest, undefined);
 
   return (
-    <View style={[styles.screen, { backgroundColor: palette.canvas }]} testID="library-screen">
-      <View style={[styles.header, { backgroundColor: palette.paper }]}>
-        <Text accessibilityRole="header" style={[styles.title, { color: palette.ink }]}>Library</Text>
-        {onOpenWords ? (
-          <Pressable
-            testID="library-words"
-            accessibilityRole="button"
-            accessibilityLabel="All saved words"
-            onPress={() => onOpenWords(books)}
-            style={styles.headerIconBtn}
-          >
-            <Icon name="words" color={palette.accent} />
-            <Text style={[styles.wordsLabel, { color: palette.accent }]}>Words</Text>
-          </Pressable>
+    <View style={[styles.screen, { backgroundColor: palette.paper }]} testID="library-screen">
+      <View style={styles.column}>
+        <View style={styles.header}>
+          <View style={styles.masthead}>
+            <ReaderMark />
+            <Text accessibilityRole="header" style={[typeRamp.display, { color: palette.ink }]}>Library</Text>
+          </View>
+          <View style={styles.actions}>
+            {onOpenWords ? (
+              <PaperAction
+                label="Words"
+                testID="library-words"
+                accessibilityLabel="All saved words"
+                onPress={() => onOpenWords(books)}
+              />
+            ) : null}
+            {onOpenSettings ? (
+              <PaperAction
+                testID="library-settings"
+                label="Settings"
+                icon="settings"
+                iconOnly
+                onPress={() => onOpenSettings(books)}
+              />
+            ) : null}
+          </View>
+        </View>
+        {updater?.shouldShowBanner ? (
+          <UpdateBanner
+            state={updater.state}
+            onOpen={() => setUpdatesOpen(true)}
+            onDismiss={() => updater.dismissBanner()}
+          />
         ) : null}
-        {onOpenSettings ? (
+        {onOpenSearch ? (
           <Pressable
-            testID="library-settings"
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-            onPress={() => onOpenSettings(books)}
-            style={styles.headerIconBtn}
+            testID="library-search"
+            onPress={() => onOpenSearch(books)}
+            accessibilityRole="search"
+            accessibilityLabel="Search highlights, notes and words"
+            style={({ pressed }) => [styles.search, { backgroundColor: palette.subtle, opacity: pressed ? 0.72 : 1 }]}
           >
-            <Icon name="settings" />
-          </Pressable>
-        ) : null}
-      </View>
-      <View style={[styles.actionRow, { backgroundColor: palette.paper }]}>
-        <SyncChrome
-          status={status}
-          conflicts={sync?.conflicts ?? []}
-          pairingError={sync?.pairingError}
-          onCheckAgain={() => {
-            void sync?.recheckStorage();
-          }}
-          onRetry={() => {
-            void sync?.retryNow();
-          }}
-          onSyncNow={() => {
-            void sync?.syncNow();
-          }}
-          onPair={(url) => {
-            void sync?.pair(url);
-          }}
-          onUnpair={() => {
-            void sync?.unpair();
-          }}
-          onOpenConflict={(conflict) => {
-            const book = books.find((item) => item.id === conflict.bookId || item.fingerprint === conflict.bookId);
-            if (book) onOpenConflict?.(conflict, book);
-          }}
-          updateSummary={updater?.currentBuild.version}
-          updateAvailable={updater ? availableReleaseOf(updater.state) !== null : false}
-          onOpenUpdates={
-            updater
-              ? () => {
-                  setUpdatesOpen(true);
-                  if (updater.state.kind === "idle") {
-                    void updater.checkForUpdates(true);
-                  }
-                }
-              : undefined
-          }
-        />
-        <Pressable
-          testID="library-add-book"
-          accessibilityRole="button"
-          accessibilityLabel="Add book"
-          accessibilityHint="Choose a PDF, EPUB, Markdown, or HTML file on this phone"
-          accessibilityState={{ busy: adding, disabled: adding }}
-          disabled={adding}
-          onPress={() => void pickBook()}
-          style={({ pressed }) => [styles.addButton, { backgroundColor: palette.accent }, pressed && styles.pressed]}
-        >
-          {adding ? <ActivityIndicator color={palette.accentInk} /> : <><Icon name="add" color={palette.accentInk} size={20} /><Text style={[styles.addLabel, { color: palette.accentInk }]}>Add book</Text></>}
-        </Pressable>
-      </View>
-
-      {updater?.shouldShowBanner ? (
-        <UpdateBanner
-          state={updater.state}
-          onOpen={() => setUpdatesOpen(true)}
-          onDismiss={() => updater.dismissBanner()}
-        />
-      ) : null}
-      {onOpenSearch ? (
-        <Pressable
-          testID="library-search"
-          onPress={() => onOpenSearch(books)}
-          accessibilityRole="search"
-          accessibilityLabel="Search highlights, notes and words"
-          style={[styles.searchWrap, { backgroundColor: palette.paper }]}
-        >
-          <View style={[styles.searchField, { backgroundColor: palette.subtle }]}>
-            <Icon name="search" size={19} color={palette.muted} />
-            <Text style={[styles.searchPlaceholder, { color: palette.muted }]} numberOfLines={1}>
+            <Icon name="search" size={18} color={palette.muted} />
+            <Text style={[styles.searchLabel, { color: palette.muted }]} numberOfLines={1}>
               Search highlights, notes and words
             </Text>
-          </View>
-        </Pressable>
-      ) : null}
+          </Pressable>
+        ) : null}
 
-      {availableFormats.size > 1 ? (
-        <View style={[styles.filterStrip, { borderColor: palette.line, backgroundColor: palette.paper }]}>
-          {(
-            [
-              { id: "all", label: "All" },
-              ...(availableFormats.has("pdf") ? [{ id: "pdf" as const, label: "PDF" }] : []),
-              ...(availableFormats.has("epub") ? [{ id: "epub" as const, label: "EPUB" }] : []),
-              ...(availableFormats.has("html") ? [{ id: "html" as const, label: "HTML" }] : []),
-              ...(availableFormats.has("markdown") ? [{ id: "markdown" as const, label: "Markdown" }] : []),
-            ] as const
-          ).map((chip) => {
-            const active = formatFilter === chip.id;
-            return (
-              <Pressable
-                key={chip.id}
-                testID={`library-filter-${chip.id}`}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setFormatFilter(chip.id)}
-                style={[
-                  styles.filterChip,
-                  {
-                    borderBottomColor: active ? palette.accent : "transparent",
-                  },
-                ]}
-              >
-                <Text style={[styles.filterLabel, { color: active ? palette.accent : palette.inkSecondary }]}>
-                  {chip.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
-
-      <FlatList
-        testID="library-list"
-        key={formatFilter}
-        data={visibleBooks}
-        keyExtractor={(book) => book.id}
-        initialNumToRender={9}
-        windowSize={5}
-        contentContainerStyle={[styles.list, { paddingBottom: Math.max(insets.bottom, 16) }]}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />}
-        ListHeaderComponent={<>
-          {notice ? (
-            <View style={styles.noticeRow}>
-              <Text
-                testID="library-notice"
-                accessibilityLiveRegion="polite"
-                style={[
-                  styles.notice,
-                  styles.noticeText,
-                  { color: notice.error ? palette.statusError : palette.ink },
-                ]}
-              >
-                {notice.text}
-              </Text>
-              {notice.open ? (
+        <View style={[styles.filterStrip, { borderColor: palette.line }]}>
+          <ScrollView horizontal style={{ flex: 1 }} showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: availableFormats.size === 4 ? 1 : width / fontScale < 400 ? 6 : 10 }}>
+            {availableFormats.size > 1 ? (["all", "pdf", "epub", "markdown", "html"] as const).map((format) => {
+              if (format !== "all" && !availableFormats.has(format)) return null;
+              const active = formatFilter === format;
+              const label = format === "all" ? "All" : format === "markdown" && !compact ? "Markdown" : bookFormatLabel(format);
+              return (
                 <Pressable
-                  testID="library-notice-open"
+                  key={format}
+                  testID={`library-filter-${format}`}
+                  accessibilityLabel={format === "markdown" ? "Markdown" : label}
                   accessibilityRole="button"
-                  accessibilityLabel={`Open ${notice.open.title}`}
-                  onPress={() => {
-                    const book = notice.open;
-                    setNotice(null);
-                    if (book) onOpenBook(book);
-                  }}
-                  style={styles.retry}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setFormatFilter(format)}
+                  style={styles.format}
                 >
-                  <Text style={[styles.retryLabel, { color: palette.accent }]}>Open</Text>
+                  <Text style={[typeRamp.label, { color: active ? palette.ink : palette.muted }]}>{label}</Text>
+                  {active ? <View style={[styles.rule, { backgroundColor: palette.rust }]} /> : null}
                 </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-          {!sync?.isPaired && books.some((book) => book.upload) ? (
-            <Text testID="library-pair-banner" style={[styles.notice, { color: palette.ink }]}>
-              Pair with your Mac to back up this book
-            </Text>
-          ) : null}
-          {samplesOnly && !recent ? (
-            <Text style={[styles.empty, { color: palette.inkSecondary }]}>Try a sample or add a book from your device.</Text>
-          ) : null}
-        </>}
-        renderItem={({ item: book }) => {
-          const downloading = downloadingId === book.id;
-          const ratio = book.progress ?? 0;
-          const formatTag = book.format === "markdown" ? "MD" : book.format.toUpperCase();
-          return (
-            <Pressable
-              key={book.id}
-              testID={book.testID ?? `library-book-${book.id}`}
-              onPress={() => onOpenBook(book)}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.row, { borderBottomColor: palette.line,
-                backgroundColor: pressed ? palette.subtle : palette.paper }]}
-            >
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                style={[styles.cover, { backgroundColor: coverColor(book.sha256) }]}>
-                <View style={styles.spine} />
-                <Text style={styles.initial}>{Array.from(book.title.trim())[0]}</Text>
-                <Text style={styles.coverBadge}>{formatTag}</Text>
-              </View>
-              <View style={styles.meta}>
-                {book === recent && <Text style={[styles.resume, { color: palette.accent }]}>Continue reading</Text>}
-                <Text style={[styles.heading, { color: palette.ink }]} numberOfLines={2} ellipsizeMode="tail">
-                  {book.title}
-                </Text>
+              );
+            }) : null}
+          </ScrollView>
+          <Pressable
+            testID="library-add-book"
+            accessibilityRole="button"
+            accessibilityLabel="Add book"
+            accessibilityHint="Choose a PDF, EPUB, Markdown, or HTML file on this phone"
+            accessibilityState={{ busy: adding, disabled: adding }}
+            disabled={adding}
+            onPress={() => void pickBook()}
+            style={({ pressed }) => [styles.addButton, { opacity: pressed ? 0.62 : 1 }]}
+          >
+            {adding ? <ActivityIndicator color={palette.accent} /> : <Icon name="add" color={palette.accent} size={18} />}
+            <Text style={[typeRamp.label, { color: palette.accent }]}>Add book</Text>
+          </Pressable>
+        </View>
+
+        <FlatList
+          testID="library-list"
+          key={formatFilter}
+          data={visibleBooks}
+          keyExtractor={(book) => book.id}
+          initialNumToRender={9}
+          windowSize={5}
+          contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />}
+          ListHeaderComponent={<>
+            {notice ? (
+              <View style={styles.noticeRow}>
                 <Text
+                  testID="library-notice"
+                  accessibilityLiveRegion="polite"
                   style={[
-                    styles.caption,
-                    { color: book.upload === "paused" ? palette.statusError : palette.inkSecondary },
+                    styles.notice,
+                    styles.noticeText,
+                    { color: notice.error ? palette.statusError : palette.ink },
                   ]}
                 >
-                  {librarySubtitle(book)}
+                  {notice.text}
                 </Text>
-                {book.waitingForSpace ? (
-                  <Text style={[styles.badge, { color: palette.statusError }]}>
-                    {tokens.syncStatus.storageFull.badge}
-                  </Text>
-                ) : null}
-                {book.cached && book.progress !== null ? (
-                  <View style={[styles.track, { backgroundColor: palette.subtle }]}>
-                    <View
-                      style={[
-                        styles.fill,
-                        { width: `${Math.round(ratio * 100)}%`, backgroundColor: palette.accent },
-                      ]}
-                    />
-                  </View>
-                ) : null}
-                {downloading || book.upload === "uploading" ? (
-                  <ActivityIndicator style={styles.spinner} color={palette.accent} />
-                ) : null}
-                {book.upload === "failed" ? (
+                {notice.open ? (
                   <Pressable
-                    testID={`library-retry-${book.id}`}
+                    testID="library-notice-open"
                     accessibilityRole="button"
-                    accessibilityLabel={`Retry uploading ${book.title}`}
-                    onPress={() => void sync?.retryNow()}
-                    hitSlop={8}
+                    accessibilityLabel={`Open ${notice.open.title}`}
+                    onPress={() => {
+                      const book = notice.open;
+                      setNotice(null);
+                      if (book) onOpenBook(book);
+                    }}
                     style={styles.retry}
                   >
-                    <Text style={[styles.retryLabel, { color: palette.accent }]}>Retry upload</Text>
+                    <Text style={[styles.retryLabel, { color: palette.accent }]}>Open</Text>
                   </Pressable>
                 ) : null}
               </View>
-            </Pressable>
-          );
-        }}
-        ListFooterComponent={updater ? (
-          <Pressable
-            testID="library-updates-footer"
-            accessibilityRole="button"
-            accessibilityLabel="Check for updates"
-            onPress={() => {
-              setUpdatesOpen(true);
-              if (updater.state.kind === "idle") {
-                void updater.checkForUpdates(true);
-              }
+            ) : null}
+            {!sync?.isPaired && books.some((book) => book.upload) ? (
+              <Text testID="library-pair-banner" style={[styles.notice, { color: palette.ink }]}>
+                Pair with your Mac to back up this book
+              </Text>
+            ) : null}
+          </>}
+          renderItem={({ item: book }) => {
+            const downloading = downloadingId === book.id;
+            const resume = book === recent;
+            const subtitle = librarySubtitle(book);
+            const metadata = book.source === "sample" && book.progress === null && !book.highlightCount && !book.noteCount
+              ? "Sample · " + bookFormatLabel(book.format) : subtitle;
+            return (
+              <Pressable
+                key={book.id}
+                testID={book.testID ?? `library-book-${book.id}`}
+                onPress={() => onOpenBook(book)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.row, { borderBottomColor: palette.line,
+                  backgroundColor: pressed ? palette.subtle : palette.paper }]}
+              >
+                <BookCover book={book} />
+                <View style={styles.meta}>
+                  {resume && <Text style={[typeRamp.kicker, { color: palette.rust }]}>Continue reading</Text>}
+                  <Text style={[typeRamp.title, { color: palette.ink }]} numberOfLines={2} ellipsizeMode="tail">
+                    {book.title}
+                  </Text>
+                  <Text style={[styles.caption, { color: book.upload === "paused" ? palette.statusError : palette.inkSecondary }]}>
+                    {metadata}
+                  </Text>
+                  {book.waitingForSpace ? (
+                    <Text style={[styles.badge, { color: palette.statusError }]}>
+                      {tokens.syncStatus.storageFull.badge}
+                    </Text>
+                  ) : null}
+                  {book.cached && book.progress !== null ? <FolioTicks progress={book.progress} /> : null}
+                  {downloading || book.upload === "uploading" ? (
+                    <ActivityIndicator style={styles.spinner} color={palette.accent} />
+                  ) : null}
+                  {book.upload === "failed" ? (
+                    <Pressable
+                      testID={`library-retry-${book.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Retry uploading ${book.title}`}
+                      onPress={() => void sync?.retryNow()}
+                      hitSlop={8}
+                      style={styles.retry}
+                    >
+                      <Text style={[styles.retryLabel, { color: palette.accent }]}>Retry upload</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          }}
+        />
+        <View style={[styles.footer, { borderTopColor: palette.line, paddingBottom: Math.max(insets.bottom, 6) }]}>
+          <SyncChrome
+            status={status}
+            conflicts={sync?.conflicts ?? []}
+            pairingError={sync?.pairingError}
+            onCheckAgain={() => {
+              void sync?.recheckStorage();
             }}
-            style={styles.updatesFooter}
-          >
-            <Text style={[styles.updatesFooterText, { color: palette.accent }]}>
-              Reader {updater.currentBuild.version} · Check for updates
-            </Text>
-          </Pressable>
-        ) : undefined}
-      />
+            onRetry={() => {
+              void sync?.retryNow();
+            }}
+            onSyncNow={() => {
+              void sync?.syncNow();
+            }}
+            onPair={(url) => {
+              void sync?.pair(url);
+            }}
+            onUnpair={() => {
+              void sync?.unpair();
+            }}
+            onOpenConflict={(conflict) => {
+              const book = books.find((item) => item.id === conflict.bookId || item.fingerprint === conflict.bookId);
+              if (book) onOpenConflict?.(conflict, book);
+            }}
+            updateSummary={updater?.currentBuild.version}
+            updateAvailable={updater ? availableReleaseOf(updater.state) !== null : false}
+            onOpenUpdates={
+              updater
+                ? () => {
+                    setUpdatesOpen(true);
+                    if (updater.state.kind === "idle") {
+                      void updater.checkForUpdates(true);
+                    }
+                  }
+                : undefined
+            }
+          />
+          {updater ? (
+            <Pressable
+              testID="library-updates-footer"
+              accessibilityRole="button"
+              accessibilityLabel="Check for updates"
+              onPress={() => {
+                setUpdatesOpen(true);
+                if (updater.state.kind === "idle") {
+                  void updater.checkForUpdates(true);
+                }
+              }}
+              style={styles.updatesFooter}
+            >
+              <Text style={[styles.updatesFooterText, { color: palette.accent }]}>
+                Reader {updater.currentBuild.version} · Updates
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
       {updater ? (
         <UpdateSheet
           visible={updatesOpen}
@@ -534,79 +505,47 @@ function addedBook(prepared: PreparedBook, bookId: string, upload: LibraryBook["
   };
 }
 
-function coverColor(sha: string) {
-  const colors = ["#285963", "#5C4168", "#995133", "#25534B", "#3A506E", "#824450"];
-  return colors[(parseInt(sha.slice(0, 2), 16) || 0) % colors.length]!;
-}
-
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
+  screen: { flex: 1, alignItems: "center" },
+  column: { flex: 1, width: "100%", maxWidth: layout.maxWidth },
   header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingTop: 10,
+    paddingLeft: layout.gutter, paddingRight: 12, paddingTop: 10, paddingBottom: 14,
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap",
   },
-  title: { flex: 1, fontSize: 36, fontFamily: serif, letterSpacing: -1 },
-  wordsLabel: { fontWeight: "600", fontSize: 14 },
-  actionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center",
-    flexWrap: "wrap", gap: 8, paddingHorizontal: 20, paddingVertical: 12 },
-  headerIconBtn: {
-    flexDirection: "row", gap: 6, paddingHorizontal: 6,
-    minWidth: tokens.touchTarget,
-    minHeight: tokens.touchTarget,
-    alignItems: "center",
-    justifyContent: "center",
+  masthead: { flexDirection: "row", alignItems: "center", gap: 10 },
+  actions: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 9 },
+  search: {
+    marginHorizontal: layout.gutter, minHeight: layout.target, borderRadius: 10, paddingHorizontal: 12,
+    flexDirection: "row", alignItems: "center", gap: 8,
   },
-  searchWrap: { paddingHorizontal: 20, paddingBottom: 6 },
-  searchField: { minHeight: 46, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 10 },
-  searchPlaceholder: { flex: 1, fontSize: 16 },
-  filterStrip: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 14, columnGap: 10, borderBottomWidth: 1 },
-  filterChip: { minHeight: 46, minWidth: 44, borderBottomWidth: 3, alignItems: "center", justifyContent: "center" },
-  filterLabel: { fontSize: 15, fontWeight: "600" },
-  list: { paddingBottom: tokens.space[4] },
-  addButton: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, paddingHorizontal: 16, gap: 6,
-    flexDirection: "row", alignItems: "center", justifyContent: "center", borderRadius: 12 },
-  addLabel: { fontSize: 15, fontWeight: "600" },
-  pressed: { transform: [{ translateY: 1 }] },
-  notice: {
-    fontSize: tokens.type.caption.size,
-    lineHeight: tokens.type.caption.lineHeight,
-    paddingHorizontal: 14,
-    paddingTop: tokens.space[3],
+  searchLabel: { ...typeRamp.body, flex: 1 },
+  filterStrip: {
+    marginHorizontal: layout.gutter, marginTop: 5, borderBottomWidth: layout.hairline,
+    flexDirection: "row", alignItems: "center", gap: 12,
   },
-  noticeRow: { flexDirection: "row", alignItems: "center", gap: tokens.space[2], paddingRight: 14, paddingTop: tokens.space[2] },
-  noticeText: { flexShrink: 1, paddingTop: 0 },
-  retry: { minHeight: tokens.touchTarget, justifyContent: "center", alignSelf: "flex-start" },
-  retryLabel: { fontSize: 13, fontWeight: "600" },
-  empty: { fontSize: 14, paddingHorizontal: 20, paddingTop: 18 },
-  row: { flexDirection: "row", alignItems: "center", gap: 18, paddingHorizontal: 20, paddingVertical: 18,
-    borderBottomWidth: StyleSheet.hairlineWidth },
-  cover: { width: 64, height: 88, borderRadius: 4, alignItems: "center", justifyContent: "center", paddingLeft: 4 },
-  spine: { position: "absolute", left: 4, top: 0, bottom: 0, width: 2, backgroundColor: "rgba(255,255,255,0.25)" },
-  initial: { fontSize: 36, color: "#FFF", fontFamily: Platform.OS === "ios" ? "Georgia" : "serif" },
-  coverBadge: { fontSize: 10, color: "#FFF", fontWeight: "700", letterSpacing: 1 },
-  meta: { flex: 1, minWidth: 0 },
-  resume: { fontSize: 12, fontWeight: "700", letterSpacing: 0.8, marginBottom: 5 },
-  heading: { fontSize: 21, lineHeight: 27, fontFamily: serif, letterSpacing: -0.4 },
-  caption: {
-    fontSize: 14,
-    marginTop: 4,
-    fontVariant: ["tabular-nums"],
+  format: { minWidth: layout.target, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  rule: { position: "absolute", height: 2, bottom: 0, width: "100%" },
+  addButton: {
+    minHeight: layout.target, minWidth: layout.target, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 4,
   },
-  badge: { fontSize: 12, marginTop: 4, fontWeight: "600" },
-  track: { height: 3, borderRadius: 2, marginTop: 6, overflow: "hidden" },
-  fill: { height: 3, borderRadius: 2 },
-  spinner: { marginTop: 8, alignSelf: "flex-start" },
-  updatesFooter: {
-    minHeight: tokens.touchTarget,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 14,
-    paddingTop: tokens.space[3],
+  list: { paddingHorizontal: layout.gutter, paddingBottom: layout.inset },
+  notice: { ...typeRamp.meta, paddingTop: layout.inset, paddingBottom: layout.gap },
+  noticeRow: { flexDirection: "row", alignItems: "center", gap: layout.gap },
+  noticeText: { flex: 1 },
+  retry: { alignSelf: "flex-start", minHeight: layout.target, justifyContent: "center" },
+  retryLabel: typeRamp.label,
+  row: {
+    flexDirection: "row", alignItems: "center", paddingVertical: 19,
+    gap: layout.inset, borderBottomWidth: layout.hairline,
   },
-  updatesFooterText: {
-    color: tokens.muted,
-    fontSize: 12,
+  meta: { flex: 1, gap: 5 },
+  caption: { ...typeRamp.meta, fontVariant: ["tabular-nums"] },
+  badge: typeRamp.label,
+  spinner: { alignSelf: "flex-start" },
+  footer: {
+    marginHorizontal: layout.gutter, borderTopWidth: layout.hairline, flexDirection: "row",
+    alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", paddingTop: 4,
   },
+  updatesFooter: { minHeight: layout.target, justifyContent: "center" },
+  updatesFooterText: typeRamp.meta,
 });

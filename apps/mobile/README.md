@@ -1,12 +1,16 @@
 # Reader for iPhone and Android
 
-Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown can sync to Reader on Mac. The [mobile design guide](DESIGN.md) covers the library, reading controls, playback and study tools.
+Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown can sync to Reader on Mac. The [mobile design system](DESIGN.md) covers the library, reading controls, playback and study tools.
 
 ## On the page
 
-Open a highlight, write a note and tap **Save note**. The card stays beside the passage until you close it. Open **Notebook** to see all the notes in a book. In the Word Bank, tap a word to expand it, then choose a source to jump to the text. Back returns to the list with the same filters.
+Try **A Field Guide to Gravity** in the Library. Select a sentence, choose a color, write a note and tap **Save**. The card stays open until you close it with **×**. Tap the pencil or highlight to reopen it. Markdown and HTML make room after a nearby paragraph when possible. PDF, EPUB and tight spaces use a floating card.
 
-To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Select a passage and tap **Ask**, or choose **Explain in context** from a lookup. Sending a question shares the title, location, excerpt, nearby text, question and any preceding exchange with the Studio and its provider. Use **Add to note…** to review the reply before saving. **Stop** ends your wait, though the Mac may finish the request. Reading and notes work with the tutor disconnected.
+Open **Notebook → Notes** for the book’s notes. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. The Library’s **Words** button searches across books.
+
+Tap the position at the bottom for Contents, bookmarks and marks. Use **…** beside Back for Find, reading appearance, bookmarks, page notes and Silent Pacer. Tap the center of the page to hide or restore the controls.
+
+To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Select a passage and tap **… → Ask** in the card, or choose **Explain in context** from a lookup. Sending a question shares the title, location, excerpt, nearby text, question and any preceding exchange with the Studio and its provider. Use **Add to note…** to review the reply before saving. **Stop** ends your wait, though the Mac may finish the request. Reading and notes work with the tutor disconnected.
 
 ## Features
 
@@ -14,7 +18,7 @@ To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studi
 - **HTML files** (`.html`, `.htm`) open from the Library **Add book** button or the system file picker. Reader shows UTF-8 text, headings, lists, tables, internal links, and embedded raster images in the reading theme. Scripts, page styles, external resources, and sibling files are excluded. HTML books and their annotations stay on this device and are labeled **On this phone only**.
 - **Highlights & Notes:** Long-press to highlight in 6 shared colors (`spec/tokens.json`), attach passage notes or standalone page notes, 8-second Undo on delete, automatic re-anchoring by quote/prefix/suffix.
 - **Word Lookup & Vocabulary:** Look Up sends the selected word to the dictionary service and saves it with the source sentence. Undo Save, mark words as learned, browse by book or across the library, and export Markdown or CSV. Saved notes and word explanations from the Mac remain available through sync.
-- **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, one-tap Bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
+- **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
 - **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, Markdown, and HTML.
 - **Read Aloud:** Native device speech and a docked player with Play/Pause, ±15s skip, speed presets (`0.75×`–`2.0×`), progress tracking, and Follow Along.
 - **Reading Appearance & Themes:** App-wide System/Light/Dark themes plus reading themes (`Original`, `Paper`, `Quiet`, `Night`), font families, font scale, line spacing, margins, justification, PDF Continuous/Single Page layout, zoom, and non-destructive per-page PDF rotation.
@@ -36,7 +40,7 @@ Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `
 
 Tap **Listen** for the device’s speech engine. **Follow** highlights the current passage and moves the document with it. Turn Follow off to browse independently. Pause and resume start at sentence or chunk boundaries. The time display and 15-second skips use estimates. If the voice is unavailable, check the phone’s text-to-speech settings and install a voice.
 
-Tap **Pace** in a PDF, EPUB or Markdown file to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools. In Markdown, both players start at the heading you chose or near the top of the visible text. They skip front matter and Mermaid diagrams.
+Tap **… → Silent Pacer** in a PDF, EPUB or Markdown file to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools. In Markdown, both players start at the heading you chose or near the top of the visible text. They skip front matter and Mermaid diagrams.
 
 Native speech and SVG controls require a fresh native build after upgrading dependencies. Restarting Metro alone cannot add these modules.
 

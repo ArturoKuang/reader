@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Easing, StyleSheet, View, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, StyleSheet, useWindowDimensions, type StyleProp, type ViewStyle } from "react-native";
 import { useTheme } from "./ThemeContext";
 
 interface MotionProps {
@@ -67,13 +67,15 @@ function useReveal(kind: keyof typeof durations, open: boolean, onClosed?: () =>
 }
 
 /** Measure the uncompressed card inside a clip so text never shrinks as the next line moves. */
-export function Unfold({ open, children, style, contentStyle, onClosed, animateOnMount }: MotionProps & {
+export function Unfold({ open, children, style, contentStyle, onClosed, animateOnMount, origin = "top" }: MotionProps & {
   contentStyle?: StyleProp<ViewStyle>;
   animateOnMount?: boolean;
+  origin?: "top" | "bottom";
 }) {
   const { mounted, progress, reduced } = useReveal("unfold", open, onClosed, animateOnMount);
   const [height, setHeight] = useState(0);
   if (!mounted) return null;
+  const bottom = origin === "bottom";
   return (
     <Animated.View
       pointerEvents={open ? "auto" : "none"}
@@ -82,15 +84,18 @@ export function Unfold({ open, children, style, contentStyle, onClosed, animateO
       style={[style, !reduced && {
         height: Animated.multiply(progress, height),
         overflow: "hidden",
-        opacity: progress.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 1, 1] }),
+        opacity: progress.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }),
       }]}
     >
-      <View
-        style={[!reduced && styles.body, contentStyle]}
+      <Animated.View
+        style={[!reduced && styles.body, !reduced && {
+          ...(bottom ? { bottom: 0 } : { top: 0 }),
+          transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [bottom ? 8 : -8, 0] }) }],
+        }, contentStyle]}
         onLayout={(event) => setHeight(Math.ceil(event.nativeEvent.layout.height))}
       >
         <MotionBody open={open}>{children}</MotionBody>
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -118,5 +123,5 @@ export function Slide({ open, edge = "right", children, style, onClosed }: Motio
 }
 
 const styles = StyleSheet.create({
-  body: { position: "absolute", top: 0, left: 0, right: 0 },
+  body: { position: "absolute", left: 0, right: 0 },
 });

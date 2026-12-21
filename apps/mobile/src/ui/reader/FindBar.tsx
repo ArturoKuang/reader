@@ -1,6 +1,6 @@
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { useTheme } from "../ThemeProvider";
-import { tokens } from "../tokens";
+import { StyleSheet, Text, View } from "react-native";
+import { useTheme } from "../ThemeContext";
+import { layout, PaperAction, PaperField, typeRamp } from "../Paper";
 
 export interface FindState {
   open: boolean;
@@ -31,108 +31,47 @@ export function FindBar({
   const countLabel = !hasQuery ? "" : total === 0 ? "0 / 0" : `${active} / ${total}`;
 
   return (
-    <View
-      testID="reader-find-bar"
-      style={[styles.bar, { backgroundColor: palette.paper, borderBottomColor: palette.line }]}
-    >
-      <TextInput
-        testID="reader-find-input"
-        accessibilityLabel="Find in book"
-        autoFocus
-        autoCorrect={false}
-        autoCapitalize="none"
-        returnKeyType="search"
-        placeholder="Find in book…"
-        placeholderTextColor={palette.muted}
-        value={query}
-        onChangeText={onChangeQuery}
-        onSubmitEditing={onNext}
-        style={[styles.input, { backgroundColor: palette.subtle, color: palette.ink }]}
-      />
-      {countLabel ? (
-        <Text
-          testID="reader-find-count"
-          style={[styles.count, { color: total === 0 ? palette.statusError : palette.inkSecondary }]}
-        >
-          {countLabel}
-        </Text>
-      ) : null}
-      <Pressable
-        testID="reader-find-prev"
-        accessibilityRole="button"
-        accessibilityLabel="Previous match"
-        disabled={total === 0}
-        onPress={onPrev}
-        style={[styles.stepBtn, total === 0 && styles.disabled]}
-      >
-        <Text style={[styles.stepLabel, { color: palette.ink }]}>↑</Text>
-      </Pressable>
-      <Pressable
-        testID="reader-find-next"
-        accessibilityRole="button"
-        accessibilityLabel="Next match"
-        disabled={total === 0}
-        onPress={onNext}
-        style={[styles.stepBtn, total === 0 && styles.disabled]}
-      >
-        <Text style={[styles.stepLabel, { color: palette.ink }]}>↓</Text>
-      </Pressable>
-      <Pressable
-        testID="reader-find-close"
-        accessibilityRole="button"
-        accessibilityLabel="Close find"
-        onPress={onClose}
-        style={styles.doneBtn}
-      >
-        <Text style={[styles.doneLabel, { color: palette.accent }]}>Done</Text>
-      </Pressable>
+    <View testID="reader-find-bar" style={[styles.bar, { backgroundColor: palette.paper, borderBottomColor: palette.line }]}>
+      <View style={styles.search}>
+        <PaperField
+          testID="reader-find-input"
+          accessibilityLabel="Find in book"
+          autoFocus
+          returnKeyType="search"
+          placeholder="Find in book…"
+          value={query}
+          onChangeText={onChangeQuery}
+          onSubmitEditing={onNext}
+        />
+      </View>
+      <View style={styles.controls}>
+        <View style={styles.countSlot}>
+          {countLabel ? (
+            <Text
+              testID="reader-find-count" accessibilityLiveRegion="polite"
+              style={[styles.count, { color: total === 0 ? palette.statusError : palette.inkSecondary }]}
+            >
+              {countLabel}
+            </Text>
+          ) : null}
+        </View>
+        <PaperAction testID="reader-find-prev" label="Previous match" iconOnly icon="up"
+          disabled={total === 0} onPress={onPrev} />
+        <PaperAction testID="reader-find-next" label="Next match" iconOnly icon="down"
+          disabled={total === 0} onPress={onNext} />
+        <PaperAction testID="reader-find-close" accessibilityLabel="Close find" label="Done" onPress={onClose} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
+    flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", columnGap: 8,
+    paddingHorizontal: layout.inset, paddingVertical: 8, borderBottomWidth: layout.hairline,
   },
-  input: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    fontSize: 16,
-  },
-  count: {
-    fontSize: 13,
-    fontWeight: "600",
-    fontVariant: ["tabular-nums"],
-    minWidth: 40,
-    textAlign: "right",
-  },
-  stepBtn: {
-    minWidth: tokens.touchTarget,
-    minHeight: tokens.touchTarget,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepLabel: {
-    fontSize: 18,
-    fontWeight: "600",
-  },
-  doneBtn: {
-    minHeight: tokens.touchTarget,
-    justifyContent: "center",
-    paddingHorizontal: 6,
-  },
-  doneLabel: {
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  disabled: {
-    opacity: 0.35,
-  },
+  search: { flexGrow: 1, flexBasis: 144, minWidth: 128 },
+  controls: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" },
+  countSlot: { minWidth: 36 },
+  count: { ...typeRamp.meta, fontVariant: ["tabular-nums"], textAlign: "right" },
 });

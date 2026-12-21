@@ -1,3 +1,4 @@
+import { ARTICLE_CARDS } from "./articleCards";
 import { CONTINUOUS_PACER_SCRIPT } from "./playbackScript";
 import { HTML_ARTICLE_SCRIPT } from "./htmlArticle";
 import { MARKDOWN_STYLESHEET } from "../markdown/styles";
@@ -169,7 +170,9 @@ function sectionForHint(cfi) {
     null
   );
 }
+${ARTICLE_CARDS}
 function paint(highlight, ignoreHint) {
+  paragraphById.delete(highlight.id);
   highlights.set(highlight.id, highlight);
   const marks = document.getElementById("marks");
   const wrap = document.getElementById("article-wrap");
@@ -184,6 +187,7 @@ function paint(highlight, ignoreHint) {
     if (!span) continue;
     const range = mdRangeFromIndexes(section.element, span.start, span.end);
     if (!range) continue;
+    rememberParagraph(highlight.id, range);
     for (const rect of range.getClientRects()) {
       if (rect.width <= 0 || rect.height <= 0) continue;
       const mark = document.createElement("div");
@@ -195,11 +199,23 @@ function paint(highlight, ignoreHint) {
       mark.style.height = rect.height + "px";
       const theme = document.body.dataset.theme || "original";
       const darkArticle = theme === "original" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-      decorateMark(mark, highlight, darkArticle ? "articleDark" : theme);
+      const mode = darkArticle ? "articleDark" : theme;
+      decorateMark(mark, highlight, mode);
+      mark.style.color = (passageInks[mode] || passageInks.original).noteInk;
       marks.append(mark);
       painted += 1;
     }
-    if (painted > 0) break;
+    if (painted > 0) {
+      const last = marks.lastElementChild;
+      if (highlight.hasNote && last && parseFloat(last.style.left) >= 22) {
+        const cue = document.createElement("span");
+        cue.className = "note-cue";
+        cue.style.left = (5 - parseFloat(last.style.left)) + "px";
+        cue.style.backgroundColor = last.style.color;
+        last.append(cue);
+      }
+      break;
+    }
   }
   return painted > 0;
 }
@@ -261,6 +277,7 @@ function restoreHighlight(highlight) {
 }
 function removeHighlight(id) {
   highlights.delete(id);
+  paragraphById.delete(id);
   document.querySelectorAll('#marks [data-id="' + escapeAttrValue(id) + '"]').forEach((node) => node.remove());
 }
 function selectionFrom(range) {
@@ -304,9 +321,9 @@ function currentMarkdownSection() {
   return active;
 }
 function scrollProgression() {
-  const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const max = Math.max(0, document.documentElement.scrollHeight - (cardGap?.height || 0) - window.innerHeight);
   if (max <= 0) return 0;
-  return Math.min(1, Math.max(0, window.scrollY / max));
+  return Math.min(1, Math.max(0, readingOffset(window.scrollY) / max));
 }
 function emitMarkdownLocation(force) {
   const section = currentMarkdownSection();
@@ -559,7 +576,7 @@ function applyMdAppearance(app) {
   if (!app) return;
   document.body.dataset.theme = app.theme || "original";
   const root = document.documentElement.style;
-  root.setProperty("--md-font", FONT_STACKS[app.font] || '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", sans-serif');
+  root.setProperty("--md-font", FONT_STACKS[app.font] || READING_SERIF);
   root.setProperty("--md-scale", String(app.fontScale || 1));
   root.setProperty("--md-lh", String(LINE_HEIGHTS[app.lineSpacing] || 1.6));
   root.setProperty("--md-margin", (MARGINS_PX[app.margins] || 18) + "px");
@@ -636,6 +653,17 @@ function openArticle(content, title, startAnchor, startProgression) {
   if (typeof content === "string") article.innerHTML = content;
   else article.replaceChildren(content);
   document.getElementById("marks").replaceChildren();
+  // Give a short chapter number immediately before a major heading a distinct
+  // typographic role. Never insert labels or change the book's text.
+  for (const heading of article.querySelectorAll("section > h1:first-child")) {
+    const label = heading.parentElement.previousElementSibling?.lastElementChild;
+    if (label?.matches("p") && /^(chapter|part|book) +([ivxlcdm]+|[0-9]+)$/i.test(label.textContent.trim())) {
+      label.classList.add("chapter-label");
+      heading.parentElement.classList.add("chapter-opening");
+    }
+  }
+  paragraphById.clear();
+  cardGap = null;
   sections.length = 0;
   const slices = [];
   for (const element of article.querySelectorAll(":scope > section[data-section-index]")) {
@@ -669,6 +697,7 @@ function openArticle(content, title, startAnchor, startProgression) {
     });
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", () => requestAnimationFrame(repaintAll));
+    article.addEventListener("load", () => requestAnimationFrame(repaintAll), true);
     document.addEventListener("toggle", () => requestAnimationFrame(repaintAll), true);
     if (window.matchMedia) {
       window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void renderMermaid());
@@ -687,7 +716,8 @@ window.__hostMessage = async (raw) => {
       openArticle(article, title, message.anchor, message.progression);
     }
     else if (message.type === "open-markdown") openArticle(message.html, message.title, message.anchor, message.progression);
-    else if (message.type === "follow-card") watchCard(message.id, () => paintedAnchor(message.id), message.word);
+    else if (message.type === "follow-card") followArticleCard(message.id, message.word);
+    else if (message.type === "card-space") setCardSpace(message.id, message.height, message.reduced);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight, false);
     else if (message.type === "remove") removeHighlight(message.id);

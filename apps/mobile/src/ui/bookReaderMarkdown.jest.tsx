@@ -178,11 +178,13 @@ describe("BookReader Markdown support", () => {
     ));
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     await sendViewer({ type: "ready", format: "markdown" });
+    expect(screen.getByLabelText("Opening book")).toBeTruthy();
     expect(parsedMessages().map((message) => message.type)).toEqual(["set-appearance", "open-html"]);
     expect(parsedMessages()).toContainEqual({ type: "open-html", source, title: book.title });
     await sendViewer({
       type: "corpus", slices: [{ markdownSection: 0, anchorID: "reader-html-0", section: "Light", text: "Harbor" }],
     });
+    expect(screen.queryByLabelText("Opening book")).toBeNull();
     const anchor = "mdloc(s=0,a=reader-html-0)";
     await sendViewer({ type: "location", format: "markdown", anchor, section: "Light", progression: 0.5 });
     await sendViewer({ type: "selection", quote: "Harbor", before: "", after: "", cfi: anchor, section: "Light", rects: [] });
@@ -221,6 +223,7 @@ describe("BookReader Markdown support", () => {
     await sendViewer({ type: "tts-position", markdownSection: 1, offset: 14 });
     expect(speak.mock.calls[2]?.[0]).toBe("Read this.");
     await fireEvent.press(screen.getByTestId("tts-close"));
+    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-pacer-toggle"));
     expect(parsedMessages().at(-1)).toMatchObject({ type: "pacer-start" });
     await fireEvent.press(screen.getByTestId("pacer-close"));

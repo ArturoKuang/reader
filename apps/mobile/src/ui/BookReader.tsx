@@ -10,7 +10,6 @@ import {
   StyleSheet,
   Text,
   useColorScheme,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -43,7 +42,8 @@ import { unpairedStatus } from "../sync/controller";
 import type { Locator, RegisterBookRequest } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
 import { useAppSettings } from "./AppSettingsProvider";
-import { paletteFor, tokens } from "./tokens";
+import { tokens } from "./tokens";
+import { readingPaper } from "./ReadingPaper";
 import { serif } from "./typography";
 import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
 import type { JumpTo } from "./navigation";
@@ -68,7 +68,7 @@ import {
   type NavigationHistory,
 } from "../shared/marks";
 import type { TextSlice } from "../highlight/locate";
-import { Icon } from "./Icon";
+import { ReaderHeader, ReaderFolio, ReaderTools } from "./reader/ReaderChrome";
 import {
   recordWordLookup,
   toggleWordLearned,
@@ -160,6 +160,7 @@ interface RemovedHighlight {
 
 type ActiveModal =
   | { kind: "none" }
+  | { kind: "tools" }
   | { kind: "navigation"; tab: NavigationTab }
   | { kind: "appearance" }
   | { kind: "lookup" }
@@ -200,8 +201,7 @@ export function BookReader({
   const controller = useSync();
   const sync = book.format === "html" ? null : controller;
   const isArticle = book.format === "markdown" || book.format === "html";
-  const { palette: appPalette } = useTheme();
-  const { width, fontScale } = useWindowDimensions();
+  const { palette: appPalette, reducedMotion } = useTheme();
   const syncRef = useRef(sync);
   const insets = useSafeAreaInsets();
   const webRef = useRef<ReaderWebHandle>(null);
@@ -239,6 +239,7 @@ export function BookReader({
   const [removed, setRemoved] = useState<RemovedHighlight | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [renderedBook, setRenderedBook] = useState<string | null>(null);
   const [toast, setToast] = useState<PositionToastView | null>(null);
   const [location, setLocation] = useState<{
     page?: number;
@@ -255,10 +256,8 @@ export function BookReader({
   const { settings, ready: settingsReady, updateSettings } = useAppSettings();
   const theme = readingThemes[settings.appearance.theme];
   const systemScheme = useColorScheme();
-  const customPaper = settingsReady && theme.id !== "original";
-  const palette = customPaper ? paletteFor(theme.isDark ? "dark" : "light") : appPalette;
-  const chromePaper = customPaper ? theme.background : palette.paper;
-  const wideHeader = width / fontScale >= 390;
+  const palette = readingPaper(settingsReady ? book.format : undefined, theme.id, appPalette, systemScheme);
+  const chromePaper = palette.paper;
   let backgroundColor = theme.background;
   if (!settingsReady) backgroundColor = palette.canvas;
   else if (book.format === "pdf") backgroundColor = theme.canvas;
@@ -380,6 +379,7 @@ export function BookReader({
   const [ttsPosition, setTtsPosition] = useState<NarrationPosition | null>(null);
   const waitingForPosition = useRef(false);
   const status = sync?.status ?? unpairedStatus;
+  const showSyncWarning = !["unpaired", "synced", "syncing"].includes(status.state);
 
   const send = useCallback((message: HostToViewer) => {
     const payload = JSON.stringify(message);
@@ -588,6 +588,9 @@ export function BookReader({
   const activeNote = shelf.notes.find((note) => note.id === active?.id);
   const passage = shelf.highlights.find((highlight) => highlight.id === passageId);
   const followedId = active?.id ?? (modal.kind === "lookup" || modal.kind === "tutor" ? passage?.id : undefined);
+  function reserveSpace(height: number) {
+    if (isArticle && followedId) send({ type: "card-space", id: followedId, height, reduced: reducedMotion });
+  }
   const followsWord = modal.kind === "lookup" || (modal.kind === "tutor" && modal.from === "word");
 
   useEffect(() => {
@@ -1171,6 +1174,7 @@ export function BookReader({
       return;
     }
     if (message.type === "perf") {
+      setRenderedBook(book.fingerprint);
       recordViewerPerfMark({
         mark: message.mark,
         format: message.format,
@@ -1183,6 +1187,7 @@ export function BookReader({
       return;
     }
     if (message.type === "corpus") {
+      setRenderedBook(book.fingerprint);
       corpusReadyRef.current = true;
       setSlices(message.slices.map((slice) => (
         slice.playbackText ? { ...slice, text: slice.playbackText } : slice
@@ -1361,60 +1366,17 @@ export function BookReader({
 
   const fraction = location.page && location.pageCount && location.pageCount > 1
     ? (location.page - 1) / (location.pageCount - 1) : location.scrollFraction;
-  const progressMark = fraction === undefined ? null : Math.round(Math.min(1, Math.max(0, fraction)) * 8);
+
   const currentRotation = location.page ? shelf.rotations?.[String(location.page)] ?? 0 : 0;
 
   return (
     <View style={[styles.reader, { backgroundColor: palette.canvas }]}>
       {chromeVisible ? (
-        <View style={[styles.header, { backgroundColor: chromePaper, borderBottomColor: palette.line }]}>
-          <Pressable
-            testID="reader-library"
-            accessibilityRole="button"
-            accessibilityLabel={backLabel ?? "Library"}
-            onPress={() => {
-              leaveReader(onBack);
-            }}
-            style={[styles.back, wideHeader && styles.wideBack]}
-          >
-            <Icon name="back" size={26} color={palette.accent} />
-          </Pressable>
-          <Pressable testID="reader-tool-find" accessibilityRole="button" accessibilityLabel="Find in book"
-            onPress={() => { openExclusiveModal({ kind: "none" }); setFindOpen((prev) => !prev); }} style={styles.back}>
-            <Icon name="search" color={findOpen ? palette.accent : palette.ink} />
-          </Pressable>
-          <View style={styles.titleGroup}>
-            <Text testID="reader-title" style={[styles.readerTitle, { color: palette.ink }]} numberOfLines={1}>
-              {book.title}
-            </Text>
-            <View style={styles.folio}>
-              {progressMark !== null && width / fontScale >= 350 ? (
-                <View style={styles.ticks} accessible={false} importantForAccessibility="no-hide-descendants">
-                  {Array.from({ length: 9 }, (_, index) => (
-                    <View key={index} style={{
-                      width: 2, height: progressMark === index ? 10 : 6, borderRadius: 1,
-                      backgroundColor: index <= progressMark ? palette.accent : palette.line,
-                    }} />
-                  ))}
-                </View>
-              ) : null}
-              <Text style={[styles.footerPosition, { color: palette.inkSecondary }]} numberOfLines={1} testID="reader-position">
-                {pageLabel}
-              </Text>
-            </View>
-          </View>
-          <Pressable testID="reader-tool-bookmark" accessibilityRole="button"
-            accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark page"}
-            accessibilityState={{ selected: isBookmarked }} onPress={handleToggleBookmark} style={styles.back}>
-            <Icon name="bookmark" filled={isBookmarked} color={isBookmarked ? palette.accent : palette.ink} />
-          </Pressable>
-          <Pressable testID="reader-notebook" accessibilityRole="button" accessibilityLabel="Notebook"
-            onPress={() => leaveReader(onOpenNotebook)} style={styles.back}>
-            {wideHeader ? (
-              <Text style={[styles.notebook, { color: palette.accent }]}>Notebook</Text>
-            ) : <Icon name="notebook" color={palette.accent} />}
-          </Pressable>
-        </View>
+        <ReaderHeader palette={palette} paper={chromePaper} title={book.title} backLabel={backLabel}
+          onBack={() => leaveReader(onBack)} onNotebook={() => leaveReader(onOpenNotebook)}
+          position={ttsPosition || pacerOpen ? pageLabel : undefined}
+          bookmarked={isBookmarked} toolsOpen={modal.kind === "tools"}
+          onTools={() => modal.kind === "tools" ? closeModal() : openExclusiveModal({ kind: "tools" })} />
       ) : null}
 
       {findOpen ? (
@@ -1454,12 +1416,16 @@ export function BookReader({
             allowFileAccessFromFileURLs
             allowUniversalAccessFromFileURLs
             allowingReadAccessToURL={uri.slice(0, uri.lastIndexOf("/") + 1)}
+            onError={(event) => setError(event.nativeEvent.description || "Unable to open this book.")}
             onMessage={(event: WebViewMessageEvent) => onViewerMessage(event.nativeEvent.data)}
             ref={webRef}
           />
-        ) : (
-          <ActivityIndicator style={styles.spinner} color={palette.accent} />
-        )}
+        ) : null}
+        {!error && renderedBook !== book.fingerprint ? (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <ActivityIndicator accessibilityLabel="Opening book" style={styles.spinner} color={palette.accent} />
+          </View>
+        ) : null}
 
         {notice ? (
           <Text
@@ -1531,7 +1497,23 @@ export function BookReader({
           </View>
         ) : null}
 
+        <ReaderTools palette={palette} paper={chromePaper} open={modal.kind === "tools"} onClose={closeModal}
+          tools={[
+            { id: "tool-find", name: "search", label: "Find in book", onPress: () => { closeModal(); setFindOpen(true); } },
+            { id: "tool-appearance", name: "settings", label: "Reading appearance", onPress: () => openExclusiveModal({ kind: "appearance" }) },
+            { id: "tool-bookmark", name: "bookmark", label: isBookmarked ? "Remove bookmark" : "Bookmark page",
+              selected: isBookmarked, onPress: () => { closeModal(); handleToggleBookmark(); } },
+            { id: "tool-page-note", name: "note", label: "Add page note", onPress: () => openExclusiveModal({
+              kind: "page-note", label: pageLabel, page: location.page,
+              cfi: location.cfi ?? location.anchor, section: location.section,
+            }) },
+            ...book.format !== "html" && !pacerOpen ? [{ id: "pacer-toggle", name: "pace" as const,
+              label: "Silent Pacer", disabled: !canPace, onPress: togglePacer }] : [],
+          ]}
+        />
+
         <PassageCard
+          onReserveSpace={reserveSpace}
           ref={card}
           paper={backgroundColor}
           kind={modal.kind === "lookup" ? "word" : modal.kind === "tutor" ? "tutor" : modal.kind === "page-note" ? "page" : "note"}
@@ -1541,6 +1523,7 @@ export function BookReader({
               key={active.id}
               paper={backgroundColor}
               highlight={active}
+              onOpenNotebook={() => leaveReader(onOpenNotebook)}
               note={activeNote}
               draft={draft}
               onDraft={setDraft}
@@ -1549,7 +1532,7 @@ export function BookReader({
               onRemove={removeActive}
               onClose={dismissSheet}
               onLookup={() => void startWordLookup({
-                ...active, sentence: lookupSentence(active.prefix, active.quote, active.suffix),
+                ...active, sentence: lookupSentence(active.prefix, active.quote, active.suffix, slices),
               })}
               onShare={() => void Share.share({ message: "“" + active.quote + "” — " + book.title })}
               onAsk={() => openExclusiveModal({ kind: "tutor", from: "note" })}
@@ -1686,12 +1669,11 @@ export function BookReader({
             styles.bottomBar,
             {
               backgroundColor: chromePaper,
-              borderTopColor: palette.line,
               paddingBottom: Math.max(insets.bottom, 6),
             },
           ]}
         >
-          {history.back.length || history.forward.length || status.state !== "unpaired" ? (
+          {history.back.length || history.forward.length || showSyncWarning ? (
             <View style={styles.bottomStatusRow}>
               {history.back.length > 0 || history.forward.length > 0 ? (
                 <View style={styles.historyRow}>
@@ -1720,60 +1702,13 @@ export function BookReader({
               ) : (
                 <View />
               )}
-              {status.state !== "unpaired" ? <SyncStatusChip status={status} /> : null}
+              {showSyncWarning ? <SyncStatusChip status={status} /> : null}
             </View>
           ) : null}
 
-          <View style={styles.toolbarRow}>
-            <Pressable
-              testID="reader-tool-contents"
-              accessibilityRole="button"
-              accessibilityLabel="Contents, bookmarks and marks"
-              onPress={() => openExclusiveModal({ kind: "navigation", tab: "contents" })}
-              style={styles.toolBtn}
-            >
-              <Icon name="contents" color={palette.ink} />
-              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Contents</Text>
-            </Pressable>
-
-            <Pressable
-              testID="reader-tool-appearance"
-              accessibilityRole="button"
-              accessibilityLabel="Reading appearance"
-              onPress={() => openExclusiveModal({ kind: "appearance" })}
-              style={styles.toolBtn}
-            >
-              <Text style={[styles.toolGlyph, { color: palette.ink }]}>Aa</Text>
-              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Style</Text>
-            </Pressable>
-
-            {book.format !== "html" ? (
-              <Pressable testID="reader-pacer-toggle" accessibilityRole="button" accessibilityLabel="Open Silent Pacer"
-                disabled={!canPace} onPress={togglePacer} style={[styles.toolBtn, !canPace && styles.dimmed]}>
-                <Icon name="pace" color={palette.ink} />
-                <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Pace</Text>
-              </Pressable>
-            ) : null}
-            <Pressable testID="reader-tool-tts" accessibilityRole="button" accessibilityLabel="Read Aloud"
-              disabled={articleUnavailable} onPress={startNarration} style={[styles.toolBtn, articleUnavailable && styles.dimmed]}>
-              <Icon name="listen" color={palette.accent} />
-              <Text style={[styles.toolLabel, { color: palette.accent }]}>Listen</Text>
-            </Pressable>
-
-            <Pressable
-              testID="reader-tool-page-note"
-              accessibilityRole="button"
-              accessibilityLabel="Add page note"
-              onPress={() => openExclusiveModal({
-                kind: "page-note", label: pageLabel, page: location.page,
-                cfi: location.cfi ?? location.anchor, section: location.section,
-              })}
-              style={styles.toolBtn}
-            >
-              <Icon name="note" color={palette.ink} />
-              <Text style={[styles.toolLabel, { color: palette.inkSecondary }]}>Note</Text>
-            </Pressable>
-          </View>
+          <ReaderFolio palette={palette} position={pageLabel} progress={fraction}
+            onContents={() => openExclusiveModal({ kind: "navigation", tab: "contents" })}
+            onListen={startNarration} disabled={articleUnavailable} />
         </View>
       ) : null}
     </View>
@@ -1786,20 +1721,6 @@ const ReaderWeb = WebView as unknown as ComponentType<WebViewProps & { ref?: Ref
 
 const styles = StyleSheet.create({
   reader: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 6,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
-  wideBack: { width: 68, alignItems: "flex-start", paddingLeft: 12 },
-  titleGroup: { flex: 1, alignItems: "center", gap: 2 },
-  readerTitle: { fontFamily: serif, fontSize: 17, fontStyle: "italic", maxWidth: "100%" },
-  notebook: { fontSize: 14, fontWeight: "600", paddingRight: 5 },
-  folio: { flexDirection: "row", alignItems: "center", gap: 7, maxWidth: "100%" },
-  ticks: { flexDirection: "row", alignItems: "center", gap: 3 },
   surface: { flex: 1, position: "relative" },
   web: { flex: 1, backgroundColor: "transparent" },
   spinner: { marginTop: 48 },
@@ -1848,11 +1769,10 @@ const styles = StyleSheet.create({
   undoAction: { fontSize: 14, fontWeight: "700" },
   drawer: { position: "absolute", zIndex: 25, top: 0, bottom: 0, width: "92%", maxWidth: 460 },
   bottomBar: {
-    borderTopWidth: 1,
-    paddingTop: 4,
-    paddingHorizontal: 6,
+    paddingTop: 1,
   },
   bottomStatusRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1863,22 +1783,4 @@ const styles = StyleSheet.create({
   historyBtn: { minHeight: 44, justifyContent: "center" },
   historyLabel: { fontSize: 12, fontWeight: "600" },
   dimmed: { opacity: 0.4 },
-  footerPosition: { flexShrink: 1, fontSize: 12, fontVariant: ["tabular-nums"] },
-  toolbarRow: {
-    flexWrap: "wrap",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  toolBtn: {
-    flex: 1,
-    minHeight: tokens.touchTarget,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: 5,
-    minWidth: tokens.touchTarget,
-  },
-  toolGlyph: { fontSize: 20, fontFamily: serif },
-  toolLabel: { fontSize: 12, fontWeight: "500" },
 });

@@ -104,6 +104,15 @@ describe("UpdateSheet", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("disables both sheet dismissals while downloading and exposes accessible progress", async () => {
+    const props = baseProps();
+    await render(wrap(<UpdateSheet {...props} state={{ kind: "downloading", release, progress: 0.64 }} />));
+    expect(screen.getByRole("progressbar").props.accessibilityValue).toEqual({ min: 0, max: 100, now: 64 });
+    await fireEvent.press(screen.getByLabelText("Close update sheet"));
+    await fireEvent.press(screen.getByLabelText("Dismiss update sheet"));
+    expect(props.onClose).not.toHaveBeenCalled();
+  });
+
   it("renders available update with release notes and Download & Install on Android", async () => {
     const props = baseProps();
     await render(wrap(<UpdateSheet {...props} state={{ kind: "available", release }} />));
