@@ -142,6 +142,14 @@ describe("notebook rows", () => {
     await fireEvent.press(screen.getByTestId("notebook-tab-notes"));
     expect(screen.getByText("The narrator.")).toBeTruthy();
     expect(screen.queryByText(/Note: /)).toBeNull();
+    expect(screen.queryByText("Call me Ishmael.")).toBeNull();
+    await fireEvent.press(screen.getByTestId("notebook-show-passages"));
+    expect(screen.getByText("Call me Ishmael.")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("notebook-item-h1"));
+    expect(onJump).toHaveBeenLastCalledWith(
+      { highlightId: "h1", locator: { format: "pdf", page: 12 } },
+      expect.objectContaining({ tab: "notes", showPassages: true }),
+    );
   });
 
   it("jumps with structured EPUB CFI locator when tapping an EPUB highlight", async () => {
@@ -181,6 +189,25 @@ describe("word bubbles", () => {
     await fireEvent.press(screen.getByLabelText("Close stone"));
     expect(screen.queryByTestId("word-source-l_7")).toBeNull();
     expect(screen.getByTestId("notebook-item-w_stone")).toBeTruthy();
+  });
+
+  it("keeps book and sort options together and remembers the scope on a passage jump", async () => {
+    const onJumpToBook = jest.fn();
+    await render(wrap(<WordsBrowserScreen books={[book, epubBook]} onBack={() => undefined} onJumpToBook={onJumpToBook} />));
+    await screen.findByText("A piece of rock.");
+    expect(screen.queryByTestId("words-sort-alpha")).toBeNull();
+    await fireEvent.press(screen.getByTestId("words-filter-sort"));
+    await fireEvent.press(screen.getByTestId("words-sort-alpha"));
+    await fireEvent.press(screen.getByTestId("words-book-fp"));
+    expect(screen.queryByTestId("words-sort-alpha")).toBeNull();
+    expect(screen.queryByText("A unit of weight.")).toBeNull();
+    await fireEvent.press(screen.getByTestId("words-expand-w_stone"));
+    await fireEvent.press(screen.getByTestId("word-source-l_3"));
+    expect(onJumpToBook).toHaveBeenCalledWith(book,
+      { locator: { format: "pdf", page: 3 } },
+      expect.objectContaining({ sort: "alpha", selectedBookId: "fp" }));
+    await fireEvent.press(screen.getByTestId("words-clear-book"));
+    expect(screen.getByText("A unit of weight.")).toBeTruthy();
   });
 
   it("keeps identical word IDs attached to their own book when filtering the word bank", async () => {

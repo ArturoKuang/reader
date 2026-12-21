@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -228,7 +228,11 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
       expect(screen.getByTestId(`highlight-color-${color}`)).toBeTruthy();
     }
     expect(screen.getByTestId("highlight-note-input")).toBeTruthy();
+    expect(screen.getByTestId("highlight-lookup")).toBeTruthy();
+    expect(screen.queryByTestId("remove-highlight")).toBeNull();
+    await fireEvent.changeText(screen.getByTestId("highlight-note-input"), "A first impression");
     expect(screen.getByTestId("save-note")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("highlight-more"));
     expect(screen.getByTestId("remove-highlight")).toBeTruthy();
 
     await rendered.unmount();

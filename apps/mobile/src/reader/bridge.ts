@@ -19,12 +19,14 @@ export interface ViewerHighlight {
 
 /** Fractions of the current WebView viewport, never persisted with document anchors. */
 export interface CardAnchor {
+  inline?: boolean;
   top: number;
   bottom: number;
   x: number;
 }
 
 export type HostToViewer =
+  | { type: "card-space"; id: string; height: number; reduced: boolean }
   | { type: "follow-card"; id: string | null; word?: boolean }
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
@@ -161,7 +163,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAnchor(value: unknown): value is CardAnchor {
   const fraction = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
   return isRecord(value) && fraction(value.top) && fraction(value.bottom) &&
-    value.top <= value.bottom && fraction(value.x);
+    value.top <= value.bottom && fraction(value.x) &&
+    (value.inline === undefined || typeof value.inline === "boolean");
 }
 
 function isOptionalString(value: unknown): value is string | undefined {

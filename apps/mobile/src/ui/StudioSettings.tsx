@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import { STUDIO_KEY, studioOrigin, studioRequest } from "../reader/studioTutor";
+import { layout, PaperAction, SectionLabel, typeRamp } from "./Paper";
 import { useTheme } from "./ThemeContext";
 
 export function StudioSettings() {
@@ -53,26 +54,23 @@ export function StudioSettings() {
 
   return (
     <View style={[styles.section, { borderColor: palette.line }]}>
-      <Text style={[styles.title, { color: palette.ink }]}>Mac Studio tutor</Text>
-      <Text style={[styles.body, { color: palette.inkSecondary }]}>
+      <SectionLabel>Mac Studio tutor</SectionLabel>
+      <Text style={[typeRamp.body, { color: palette.inkSecondary }]}>
         {saved ? "Connected address · " + saved : "Optional. Connect over Tailscale to ask about selected text."}
       </Text>
       <TextInput
-        style={[styles.input, { color: palette.ink, backgroundColor: palette.paper, borderColor: palette.muted }]}
+        style={[styles.input, { color: palette.ink, borderBottomColor: palette.muted }]}
         accessibilityLabel="Mac Studio Tailscale name" placeholder="studio.example.ts.net" placeholderTextColor={palette.muted}
         value={address} editable={!pending} onChangeText={(text) => { setAddress(text); setStatus(""); }}
         autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="done"
       />
       <View style={styles.row}>
-        <Pressable disabled={pending} accessibilityRole="button" onPress={() => void update(false)} style={styles.button}>
-          <Text style={[styles.action, { color: palette.accent }]}>Check &amp; save</Text>
-        </Pressable>
-        {saved ? <Pressable disabled={pending} accessibilityRole="button" onPress={() => void update(true)} style={styles.button}>
-          <Text style={[styles.action, { color: palette.ink }]}>Disconnect</Text>
-        </Pressable> : null}
+        <PaperAction label="Check & save" icon="check" disabled={pending} onPress={() => void update(false)} />
+        {saved ? <PaperAction label="Disconnect" color={palette.statusError}
+          disabled={pending} onPress={() => void update(true)} /> : null}
       </View>
-      {status ? <Text accessibilityLiveRegion="polite" style={[styles.body, { color: palette.ink }]}>{status}</Text> : null}
-      <Text style={[styles.body, { color: palette.inkSecondary }]}>
+      {status ? <Text accessibilityLiveRegion="polite" style={[typeRamp.body, { color: palette.ink }]}>{status}</Text> : null}
+      <Text style={[typeRamp.meta, { color: palette.inkSecondary }]}>
         Only when you ask, the Mac forwards your question, the title, selected text, nearby lines and the last exchange to its AI provider.
       </Text>
     </View>
@@ -80,11 +78,7 @@ export function StudioSettings() {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 8, paddingVertical: 20, borderBottomWidth: StyleSheet.hairlineWidth },
-  title: { fontSize: 17, fontWeight: "600" },
-  body: { fontSize: 14, lineHeight: 20 },
-  input: { fontSize: 16, minHeight: 46, paddingHorizontal: 12, borderWidth: 1, borderRadius: 12 },
-  row: { flexDirection: "row", gap: 22, flexWrap: "wrap" },
-  button: { minHeight: 44, justifyContent: "center" },
-  action: { fontSize: 16, fontWeight: "600" },
+  section: { gap: 10, paddingVertical: layout.gutter, borderBottomWidth: layout.hairline },
+  input: { ...typeRamp.body, minHeight: layout.target, paddingHorizontal: 0, borderBottomWidth: 1 },
+  row: { flexDirection: "row", gap: layout.gutter, flexWrap: "wrap" },
 });

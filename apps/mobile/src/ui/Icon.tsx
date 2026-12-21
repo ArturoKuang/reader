@@ -2,6 +2,14 @@ import Svg, { Path } from "react-native-svg";
 import { useTheme } from "./ThemeContext";
 
 const paths = {
+  more: "M4 12h.3M11.9 12h.3M19.5 12h.3",
+  check: "M4 12l5 5L20 6",
+  arrow: "M3 12h17m-7-7 7 7-7 7",
+  waveform: "M2 10v4M7 6v12M12 2v20M17 7v10M22 10v4",
+  share: "M12 15V2M7 7l5-5 5 5M6 10H4v11h16V10h-2",
+  filter: "M3 5h18M6 12h12M9 19h6",
+  sort: "M7 21V3m-4 4 4-4 4 4M17 3v18m-4-4 4 4 4-4",
+  trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
   speaker: "M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q7 7 0 14",
   spark: "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z",
   down: "M5 9l7 7 7-7",
@@ -26,6 +34,8 @@ const paths = {
   forward: "M20 9a9 9 0 1 0 0 7M20 4v5h-5",
 };
 
+export type IconName = keyof typeof paths;
+
 export function Icon({ name, size = 22, color, filled = false }: {
   name: keyof typeof paths; size?: number; color?: string; filled?: boolean;
 }) {
@@ -33,7 +43,7 @@ export function Icon({ name, size = 22, color, filled = false }: {
   const ink = color ?? palette.ink;
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
-      <Path d={paths[name]} fill={filled ? ink : "none"} stroke={ink} strokeWidth={1.8}
+      <Path d={paths[name]} fill={filled ? ink : "none"} stroke={ink} strokeWidth={name === "more" ? 3 : 1.65}
         strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );

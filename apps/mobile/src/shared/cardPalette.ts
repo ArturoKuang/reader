@@ -38,8 +38,8 @@ export function cardPalette(paper: string) {
   const tint = (accent: string, amount: number) =>
     adjust(mix(paper, accent, amount), dark ? "#12161a" : "#ffffff", (color) =>
       dark ? luminance(color) <= 0.118 : luminance(color) >= 0.308);
-  const note = tint("#469981", dark ? 0.21 : 0.145);
-  const word = tint("#6287c8", dark ? 0.19 : 0.115);
+  const note = tint("#469981", dark ? 0.21 : 0.13);
+  const word = tint("#6287c8", dark ? 0.19 : 0.10);
   const noteMark = tint("#469981", dark ? 0.42 : 0.32);
   const wordMark = tint("#6287c8", dark ? 0.37 : 0.29);
   const surfaces = [paper, note, word, noteMark, wordMark].map(luminance);

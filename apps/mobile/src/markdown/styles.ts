@@ -7,18 +7,18 @@ import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readi
 export const MARKDOWN_STYLESHEET = `
 :root, body[data-theme="original"] {
   --bg: ${readingThemes.original.background};
-  --fg: #1c1c1e;
+  --fg: ${readingThemes.original.ink};
   --fg-muted: #636366;
   --border: rgba(0, 0, 0, 0.10);
   --surface: #f5f5f7;
   --surface-elev: #efeff2;
-  --accent: #007aff;
+  --accent: ${readingThemes.original.link};
   --code-bg: #f4f5f7;
   --code-fg: #1f2328;
-  --md-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Roboto", sans-serif;
+  --md-font: "Iowan Old Style", Palatino, Georgia, serif;
   --md-scale: 1;
-  --md-lh: 1.6;
-  --md-margin: 18px;
+  --md-lh: 1.54;
+  --md-margin: 28px;
   --md-align: left;
   --tok-kw: #9a348e;
   --tok-str: #116329;
@@ -79,7 +79,7 @@ body[data-theme="night"] {
     --border: rgba(255, 255, 255, 0.12);
     --surface: #28282b;
     --surface-elev: #323236;
-    --accent: #0a84ff;
+    --accent: #93d4c6;
     --code-bg: #252528;
     --code-fg: #e6edf3;
     --tok-kw: #ff7b72;
@@ -101,7 +101,7 @@ html, body {
   margin: 0;
   color: var(--fg);
   font-family: var(--md-font);
-  font-size: calc(16px * var(--md-scale));
+  font-size: calc(19px * var(--md-scale));
   line-height: var(--md-lh);
   -webkit-font-smoothing: antialiased;
   -webkit-user-select: none;
@@ -133,6 +133,15 @@ mark.reader-find.active { background: rgba(29, 99, 216, 0.38); outline: 2px soli
   border-radius: 2px;
 }
 
+.note-cue {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 16L17 3l4 4L8 20l-5 1ZM14 6l4 4M13 21h8' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 #reader-md-article {
   position: relative;
   z-index: 2;
@@ -145,10 +154,43 @@ h1, h2, h3, h4, h5, h6 {
   margin: 1.35em 0 0.55em;
   letter-spacing: -0.015em;
 }
-h1 { font-size: 1.75em; margin-top: 0.2em; }
+h1 {
+  font-size: 1.82em;
+  font-weight: 400;
+  font-family: Baskerville, var(--md-font);
+  margin: 0.18em 0 0.58em;
+  letter-spacing: -0.036em;
+  line-height: 1.12;
+  text-align: center;
+}
+section[data-section-index] > p:has(> img:only-child) { text-align: center; }
+section[data-section-index] > p:has(> img:only-child) > img { display: block; margin: auto; }
+section[data-section-index]:first-child > p:first-child:has(> img:only-child) { margin-top: 0; }
+.chapter-label {
+  font: 600 11px/1.4 -apple-system, Roboto, sans-serif;
+  color: var(--chapter-ink);
+  text-transform: uppercase;
+  letter-spacing: 2.2px;
+  text-align: center;
+  margin: 12px 0 5px;
+}
+.chapter-label em { font-style: normal; }
+.chapter-opening > h1 + p::first-letter {
+  float: left;
+  font-family: Baskerville, Georgia, serif;
+  font-size: 3em;
+  line-height: .93;
+  padding-right: .08em;
+  color: var(--chapter-ink);
+}
+body { --chapter-ink: #a33f26; }
+body:is([data-theme="quiet"],[data-theme="night"]) { --chapter-ink: #f5a68d; }
+@media (prefers-color-scheme: dark) {
+  body[data-theme="original"] { --chapter-ink: #f5a68d; }
+}
 h2 { font-size: 1.38em; padding-bottom: 0.25em; border-bottom: 1px solid var(--border); }
 h3 { font-size: 1.15em; }
-p { margin: 0.8em 0; }
+p { margin: 0.68em 0; }
 a { color: var(--accent); text-decoration: none; }
 blockquote {
   margin: 1em 0;

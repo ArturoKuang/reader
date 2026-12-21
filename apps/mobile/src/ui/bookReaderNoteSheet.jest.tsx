@@ -257,6 +257,11 @@ async function openHighlight(id: string) {
   await waitFor(() => expect(screen.getByTestId("highlight-sheet")).toBeTruthy());
 }
 
+async function removeHighlightFromCard() {
+  await fireEvent.press(screen.getByTestId("highlight-more"));
+  await fireEvent.press(screen.getByTestId("remove-highlight"));
+}
+
 async function typeNote(text: string) {
   const edit = screen.queryByLabelText("Edit note");
   if (edit) await fireEvent.press(edit);
@@ -430,9 +435,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     seed({ notes: [savedNote] });
     const rendered = await openReader();
     await openHighlight("h_first");
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("remove-highlight"));
-    });
+    await removeHighlightFromCard();
     await settle();
     expect(screen.queryByTestId("highlight-sheet")).toBeNull();
     expect(stored().highlights.map((item) => item.id)).toEqual(["h_second"]);
@@ -465,9 +468,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     await typeNote("Typed, never saved");
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("remove-highlight"));
-    });
+    await removeHighlightFromCard();
     await settle();
     expect(stored().notes).toEqual([]);
     await act(async () => {
@@ -483,9 +484,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("remove-highlight"));
-    });
+    await removeHighlightFromCard();
     expect(screen.getByTestId("undo-remove-toast")).toBeTruthy();
     await act(async () => {
       jest.advanceTimersByTime(UNDO_REMOVE_MS + 1);
@@ -502,9 +501,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     mockHoldWrites = true;
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("remove-highlight"));
-    });
+    await removeHighlightFromCard();
     await settle();
     // Undo is enabled while the removal's write is still on its way to disk; this undo write is not held.
     mockHoldWrites = false;
@@ -528,9 +525,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     mockHoldWrites = true;
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("remove-highlight"));
-    });
+    await removeHighlightFromCard();
     await act(async () => {
       fireEvent.press(screen.getByTestId("undo-remove-highlight"));
     });
@@ -581,9 +576,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     mockHoldWrites = true;
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("remove-highlight"));
-    });
+    await removeHighlightFromCard();
     await openHighlight("h_second");
     await typeNote("Saved on background");
     await act(async () => {
@@ -642,9 +635,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       mockHoldPublish = true;
       const rendered = await openReader();
       await openHighlight("h_first");
-      await act(async () => {
-        fireEvent.press(screen.getByTestId("remove-highlight"));
-      });
+      await removeHighlightFromCard();
       await waitFor(() => expect(screen.getByTestId("undo-remove-highlight")).toBeTruthy());
       await act(async () => {
         fireEvent.press(screen.getByTestId("undo-remove-highlight"));

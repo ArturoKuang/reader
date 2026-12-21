@@ -64,6 +64,15 @@ jest.mock("../library/samples", () => ({
       filename: "long.pdf",
       testID: "library-long-title",
     },
+    {
+      title: "A Field Guide to Gravity",
+      format: "markdown",
+      fingerprint: "fp-guide",
+      sha256: "cd".repeat(32),
+      size: 120,
+      filename: "gravity.md",
+      testID: "library-guide",
+    },
   ],
 }));
 
@@ -100,14 +109,19 @@ describe("add book", () => {
 });
 
 describe("library search field", () => {
-  it("opens search with the books on screen", async () => {
+  it("filters the shelf while keeping search scoped to the whole library", async () => {
     const onOpenSearch = jest.fn();
     await render(wrap(<LibraryScreen onOpenBook={() => undefined} onOpenSearch={onOpenSearch} />));
     await waitFor(() => expect(screen.getByTestId("library-long-title")).toBeTruthy());
+    const markdown = screen.getByRole("button", { name: "Markdown" });
+    await fireEvent.press(markdown);
+    expect(markdown.props.accessibilityState.selected).toBe(true);
+    expect(screen.getByTestId("library-guide")).toBeTruthy();
+    expect(screen.queryByTestId("library-long-title")).toBeNull();
     expect(screen.getByText("Search highlights, notes and words")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("library-search"));
     expect(onOpenSearch).toHaveBeenCalledTimes(1);
-    expect((onOpenSearch.mock.calls[0]![0] as { id: string }[]).map((book) => book.id)).toHaveLength(1);
+    expect((onOpenSearch.mock.calls[0]![0] as { id: string }[]).map((book) => book.id).sort()).toEqual(["fp-guide", "fp-long"]);
   });
 });
 

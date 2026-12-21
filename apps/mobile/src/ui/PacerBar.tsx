@@ -1,3 +1,4 @@
+import { typeRamp } from "./Paper";
 import { Icon } from "./Icon";
 import { useTheme } from "./ThemeContext";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -42,8 +43,8 @@ export function PacerBar({
         ] as const).map(([id, text, label, selected, press]) => (
           <Pressable key={id} testID={`pacer-${id}-toggle`} accessibilityRole="switch"
             accessibilityState={{ checked: selected }} accessibilityLabel={label} onPress={press} style={styles.button}>
-            <Text style={[styles.toggle, { color: selected ? palette.accentInk : palette.inkSecondary,
-              backgroundColor: selected ? palette.accent : palette.subtle }]}>{text}</Text>
+            <Text style={[styles.toggle, { color: selected ? palette.accent : palette.inkSecondary,
+              borderBottomColor: selected ? palette.rust : "transparent" }]}>{text}</Text>
           </Pressable>
         ))}
         <Pressable testID="pacer-close" accessibilityRole="button" accessibilityLabel="Close Silent Pacer"
@@ -83,6 +84,6 @@ const styles = StyleSheet.create({
   group: { flexDirection: "row", alignItems: "center" },
   button: { minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" },
   play: { height: 52, width: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
-  label: { fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  toggle: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, overflow: "hidden", fontWeight: "600" },
+  label: { ...typeRamp.folio, fontVariant: ["tabular-nums"] },
+  toggle: { ...typeRamp.label, paddingHorizontal: 6, paddingVertical: 7, borderBottomWidth: 2 },
 });

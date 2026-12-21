@@ -4,12 +4,13 @@ import type { Locator, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { locationLabel } from "../notebook/items";
 import { passageLocator } from "../shared/navigation";
-import { serif } from "./typography";
+import type { WordFilterOption } from "../shared/words";
+import { layout, PaperAction, typeRamp } from "./Paper";
 import { Unfold } from "./CardMotion";
 import { Icon } from "./Icon";
 import { PronounceWord } from "./PronounceWord";
 import { useTheme } from "./ThemeContext";
-import { cardPalette, tokens } from "./tokens";
+import { cardPalette } from "./tokens";
 
 export function useExpandedWords(initial?: Set<string>) {
   const [expanded, setExpanded] = useState(() => initial ?? new Set<string>());
@@ -24,7 +25,7 @@ export function useExpandedWords(initial?: Set<string>) {
   return { expanded, toggle };
 }
 
-function Quotation({ sentence, word, mark, ink }: { sentence: string; word: string; mark: string; ink: string }) {
+export function Quotation({ sentence, word, mark, ink }: { sentence: string; word: string; mark: string; ink: string }) {
   const start = sentence.toLowerCase().indexOf(word.toLowerCase());
   const end = start + word.length;
   return (
@@ -56,11 +57,7 @@ export function WordBubble({
   const { palette } = useTheme();
   const colors = useMemo(() => cardPalette(palette.paper), [palette.paper]);
   const first = word.lookups[0];
-  const subtitle = [
-    inNotebook ? "" : book.title, first ? locationLabel(first) : "",
-    word.lookups.length > 1 ? `${word.lookups.length} passages` : "",
-  ].filter(Boolean).join(" · ");
-  const title = expanded ? colors.wordInk : colors.ink;
+  const where = word.lookups.length > 1 ? `${word.lookups.length} passages` : first ? locationLabel(first) : "";
   return (
     <View
       testID={inNotebook ? undefined : `words-row-${word.id}`}
@@ -75,74 +72,86 @@ export function WordBubble({
         accessibilityState={{ expanded }}
         accessibilityHint={expanded ? "Hide word details" : "Show saved passages and word actions"}
         onPress={onToggle}
-        style={styles.trigger}
+        style={({ pressed }) => [styles.trigger, pressed && { opacity: 0.7 }]}
       >
         <View style={styles.heading}>
           <View style={styles.term}>
-            <Text style={[styles.headword, { color: title }]}>{word.word}</Text>
-            {word.partOfSpeech ? <Text style={[styles.pos, { color: colors.muted }]}>{word.partOfSpeech}</Text> : null}
-            {word.learned ? <Text style={[styles.meta, { color: colors.noteInk }]}>Learned ✓</Text> : null}
+            <Text style={[typeRamp.heading, { color: colors.ink }]}>{word.word}</Text>
+            {word.partOfSpeech ? <Text style={[typeRamp.folio, { color: colors.muted }]}>{word.partOfSpeech}</Text> : null}
           </View>
-          <Icon name={expanded ? "up" : "down"} size={18} color={colors.wordInk} />
+          {word.learned ? <Text accessibilityLabel="Learned" style={[typeRamp.label, { color: colors.noteInk }]}>✓</Text> : null}
+          {where ? <Text style={[styles.where, { color: colors.muted }]} numberOfLines={1}>{where}</Text> : null}
+          <Icon name={expanded ? "up" : "down"} size={16} color={colors.wordInk} />
         </View>
         {word.definition ? (
-          <Text style={[styles.definition, { color: colors.ink }]} numberOfLines={expanded ? undefined : 2}>{word.definition}</Text>
+          <Text style={[styles.definition, { color: palette.inkSecondary }]} numberOfLines={expanded ? undefined : 2}>
+            {word.definition}
+          </Text>
         ) : null}
-        {subtitle ? <Text style={[styles.meta, { color: colors.muted }]} numberOfLines={1}>{subtitle}</Text> : null}
+        {!inNotebook ? <Text style={[typeRamp.folio, { color: colors.muted }]} numberOfLines={1}>{book.title}</Text> : null}
       </Pressable>
       <Unfold open={expanded} animateOnMount={false}>
         {expanded ? (
           <View style={styles.body}>
-            <View style={[styles.actions, { borderTopColor: colors.wordEdge }]}>
+            <View style={[styles.actions, { borderTopColor: palette.line }]}>
               <PronounceWord word={word.word} pronunciation={word.pronunciation} color={colors.wordInk} />
-              <Pressable
+              <PaperAction
                 testID={inNotebook ? `notebook-word-learned-${word.id}` : `words-toggle-learned-${word.id}`}
-                accessibilityRole="button"
+                icon="check"
+                color={colors.noteInk}
+                selected={word.learned}
+                label={word.learned ? "Learned" : "Mark learned"}
+                accessibilityLabel={word.learned ? "Mark learning" : "Mark learned"}
                 onPress={onLearn}
-                style={styles.button}
-              >
-                <Text style={[styles.label, { color: colors.wordInk }]}>{word.learned ? "Mark learning" : "Mark learned"}</Text>
-              </Pressable>
+              />
             </View>
-            {word.explanation ? <Text style={[styles.explanation, { color: colors.ink }]}>{word.explanation}</Text> : null}
             {word.lookups.map((lookup) => {
               const locator = passageLocator(book.format, lookup.page, lookup.cfi);
               const location = locationLabel(lookup);
+              const source = [lookup.section, lookup.page ? location : undefined].filter(Boolean).join(" · ");
+              const sentence = lookup.sentence || [lookup.prefix, lookup.quote, lookup.suffix].join("");
               return (
-                <View key={lookup.id} style={[styles.passage, { borderLeftColor: colors.wordEdge }]}>
-                  {location ? <Text style={[styles.meta, { color: colors.muted }]}>{location}</Text> : null}
-                  {lookup.sentence ? (
-                    <Quotation sentence={lookup.sentence} word={word.word} mark={colors.wordMark} ink={colors.ink} />
-                  ) : null}
-                  {locator ? (
-                    <Pressable
-                      testID={`word-source-${lookup.id}`}
-                      accessibilityLabel={location ? `Open in book, ${location}` : "Open in book"}
-                      accessibilityRole="button"
-                      onPress={() => onJump(locator)}
-                      style={styles.button}
-                    >
-                      <Text style={[styles.label, { color: colors.wordInk }]}>Open in book</Text>
-                      <Icon name="next" color={colors.wordInk} size={15} />
-                    </Pressable>
+                <View key={lookup.id} style={styles.passage}>
+                  <View style={styles.sourceRow}>
+                    <Text style={[typeRamp.kicker, styles.source, { color: palette.rust }]}>{source || book.title}</Text>
+                    {locator ? (
+                      <Pressable
+                        testID={`word-source-${lookup.id}`}
+                        accessibilityLabel={location ? `Open in book, ${location}` : "Open in book"}
+                        accessibilityRole="button"
+                        onPress={() => onJump(locator)}
+                        style={styles.jump}
+                      >
+                        <Text style={[typeRamp.meta, { color: colors.wordInk }]}>Open in book</Text>
+                        <Icon name="arrow" color={colors.wordInk} size={15} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {sentence ? (
+                    <View style={[styles.quotation, { borderLeftColor: palette.rust }]}>
+                      <Quotation sentence={sentence} word={lookup.quote || word.word} mark={colors.wordMark} ink={colors.ink} />
+                    </View>
                   ) : null}
                 </View>
               );
             })}
+            {word.explanation ? (
+              <View style={styles.explanation}>
+                <Icon name="spark" size={15} color={palette.rust} />
+                <Text style={[styles.definition, { flex: 1, color: colors.ink }]}>{word.explanation}</Text>
+              </View>
+            ) : null}
             <View style={[styles.actions, { borderTopColor: palette.line }]}>
-              <Pressable
+              <PaperAction
                 testID={inNotebook ? `notebook-word-delete-${word.id}` : `words-delete-${word.id}`}
-                accessibilityRole="button"
+                label="Remove"
                 accessibilityLabel={`Remove ${word.word}`}
+                icon="trash"
+                iconOnly
+                color={colors.error}
                 onPress={onRemove}
-                style={styles.button}
-              >
-                <Text style={[styles.label, { color: colors.error }]}>Remove</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Close ${word.word}`} onPress={onToggle} style={styles.button}>
-                <Text style={[styles.label, { color: colors.wordInk }]}>Close</Text>
-                <Icon name="up" color={colors.wordInk} size={15} />
-              </Pressable>
+              />
+              <PaperAction label="Close" icon="up" accessibilityLabel={`Close ${word.word}`} color={colors.wordInk} onPress={onToggle} />
             </View>
           </View>
         ) : null}
@@ -151,23 +160,49 @@ export function WordBubble({
   );
 }
 
+export function WordFilters({ filter, onChange, inNotebook }: {
+  filter: WordFilterOption; onChange: (filter: WordFilterOption) => void; inNotebook?: boolean;
+}) {
+  const { palette } = useTheme();
+  return (
+    <View style={styles.filters} accessibilityRole="tablist">
+      {(["all", "learning", "learned"] as const).map((item) => (
+        <Pressable
+          key={item}
+          testID={inNotebook ? `notebook-word-filter-${item}` : `words-filter-${item}`}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: filter === item }}
+          onPress={() => onChange(item)}
+          style={styles.filter}
+        >
+          <Text style={[typeRamp.label, {
+            color: filter === item ? palette.accent : palette.muted, fontWeight: filter === item ? "700" : "400",
+          }]}>{item === "all" ? "All" : item === "learning" ? "Learning" : "Learned"}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  bubble: { marginHorizontal: 14, marginTop: 10, borderRadius: tokens.radius.card, borderWidth: 1 },
-  trigger: { paddingHorizontal: 15, paddingVertical: 12, gap: 4, minHeight: tokens.touchTarget },
-  heading: { flexDirection: "row", alignItems: "center", gap: 8 },
-  term: { flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 9 },
-  headword: { maxWidth: "100%", fontSize: 23, fontFamily: serif, letterSpacing: -0.4 },
-  pos: { fontSize: 15, fontFamily: serif, fontStyle: "italic" },
-  meta: { fontSize: 13, fontWeight: "500", fontVariant: ["tabular-nums"] },
-  definition: { fontSize: 15, lineHeight: 21 },
-  body: { paddingHorizontal: 15, gap: 8, paddingBottom: 2 },
+  bubble: { marginHorizontal: layout.gutter - 6, marginTop: 8, borderRadius: 16, borderWidth: 1 },
+  trigger: { paddingHorizontal: 14, paddingVertical: 10, gap: 3, minHeight: layout.target },
+  heading: { flexDirection: "row", alignItems: "center", gap: 6 },
+  term: { flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 },
+  where: { ...typeRamp.meta, maxWidth: "36%", fontVariant: ["tabular-nums"] },
+  definition: { ...typeRamp.body, fontSize: 15, lineHeight: 21 },
+  body: { paddingHorizontal: 14, paddingBottom: 2 },
   actions: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-    flexWrap: "wrap", borderTopWidth: StyleSheet.hairlineWidth, columnGap: 12,
+    flexWrap: "wrap", borderTopWidth: layout.hairline, columnGap: layout.gap,
   },
-  button: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: tokens.touchTarget, alignSelf: "flex-start" },
-  label: { fontSize: 14, fontWeight: "600" },
-  explanation: { fontSize: 15, lineHeight: 21, marginBottom: 8 },
-  passage: { borderLeftWidth: 2, paddingLeft: 12, gap: 4, marginBottom: 6 },
-  quote: { fontFamily: serif, fontSize: 18, lineHeight: 25 },
+  jump: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: layout.target },
+  explanation: { flexDirection: "row", gap: 7, marginVertical: 10 },
+  passage: { marginBottom: layout.gap },
+  sourceRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 5, minHeight: 28 },
+  source: { flexGrow: 1, flexBasis: 120 },
+  quotation: { borderLeftWidth: 1.5, paddingLeft: 11 },
+  quote: typeRamp.passage,
+  filters: { flexDirection: "row", flexWrap: "wrap", columnGap: 14 },
+  filter: { minHeight: layout.target, minWidth: layout.target, justifyContent: "center" },
 });

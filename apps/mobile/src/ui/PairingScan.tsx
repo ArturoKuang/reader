@@ -1,7 +1,8 @@
 import { useTheme } from "./ThemeContext";
 import { useEffect, useState, type ComponentType } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { themedStyles, tokens } from "./tokens";
+import { StyleSheet, Text, View } from "react-native";
+import { layout, PaperAction, typeRamp } from "./Paper";
+import { themedStyles } from "./tokens";
 
 type Permission = { granted: boolean } | null;
 type RequestPermission = () => Promise<{ granted: boolean }>;
@@ -74,25 +75,13 @@ export function PairingScan({ onCode, onCancel }: { onCode: (url: string) => voi
       ) : (
         <Text style={styles.copy}>Camera is not available on this device. Paste the pairing link instead.</Text>
       )}
-      <Pressable accessibilityRole="button" accessibilityLabel="Cancel scan" onPress={onCancel} style={styles.button}>
-        <Text style={styles.buttonLabel}>Paste a link instead</Text>
-      </Pressable>
+      <PaperAction accessibilityLabel="Cancel scan" label="Paste a link instead" onPress={onCancel} />
     </View>
   );
 }
 
 const sheets = themedStyles((palette) => StyleSheet.create({
-  block: { gap: 8 },
-  preview: { width: "100%", height: 220, borderRadius: 16, overflow: "hidden" },
-  copy: { fontSize: 14, color: palette.inkSecondary, lineHeight: 20 },
-  button: {
-    minHeight: tokens.touchTarget,
-    borderRadius: tokens.radius.card,
-    backgroundColor: palette.paper,
-    borderWidth: 1,
-    borderColor: palette.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  buttonLabel: { color: palette.ink, fontWeight: "600" },
+  block: { gap: layout.gap, alignItems: "flex-start" },
+  preview: { width: "100%", height: 220, borderRadius: layout.radius, overflow: "hidden" },
+  copy: { ...typeRamp.body, color: palette.inkSecondary },
 }));

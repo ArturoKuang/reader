@@ -1,3 +1,4 @@
+import catalog from "../../assets/samples/catalog.json";
 import { epubBook, pdfBook, sampleFilenames, sampleTitles } from "../reader/samples";
 import { sha256OfFingerprint } from "../sync/controller";
 import type { SampleBookSpec } from "./catalog";
@@ -7,6 +8,15 @@ export const SAMPLE_PDF_SIZE = 1397;
 export const SAMPLE_EPUB_SIZE = 2284;
 
 export const sampleBooks: SampleBookSpec[] = [
+  {
+    title: catalog.markdown.title,
+    format: "markdown",
+    sha256: sha256OfFingerprint(catalog.markdown.fingerprint),
+    fingerprint: catalog.markdown.fingerprint,
+    size: catalog.markdown.size,
+    filename: catalog.markdown.file,
+    testID: "library-gravity",
+  },
   {
     title: sampleTitles.pdf,
     format: "pdf",

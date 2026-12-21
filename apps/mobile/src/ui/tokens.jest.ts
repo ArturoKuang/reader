@@ -79,11 +79,12 @@ describe("reading surface contrast", () => {
   it("keeps text legible on each chrome surface", () => {
     for (const theme of Object.values(tokens.themes)) {
       for (const bg of [theme.paper, theme.canvas, theme.subtle]) {
-        for (const ink of [theme.ink, theme.inkSecondary, theme.muted, theme.accent,
+        for (const ink of [theme.ink, theme.inkSecondary, theme.muted, theme.accent, theme.rust,
           theme.statusReady, theme.statusWarn, theme.statusError]) {
           expect(contrast(bg, ink)).toBeGreaterThanOrEqual(4.5);
         }
       }
+      expect(contrast(theme.rust, cardPalette(theme.paper).word)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(theme.accent, theme.accentInk)).toBeGreaterThanOrEqual(4.5);
     }
   });

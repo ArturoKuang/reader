@@ -7,6 +7,7 @@ const MAESTRO_DIR = resolve(__dirname, "../../.maestro");
 
 const REQUIRED_FLOWS = [
   "highlight-smoke.yaml",
+  "reading-cards.yaml",
   "playback.yaml",
   "common/check-pace.yaml",
   "notebook-smoke.yaml",

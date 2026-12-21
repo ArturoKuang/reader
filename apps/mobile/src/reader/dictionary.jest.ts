@@ -5,6 +5,14 @@ describe("source sentence in the word bank", () => {
     expect(lookupSentence("Call me ", "Ishmael", ".Some years ago, never mind how long")).toBe("Call me Ishmael.");
   });
 
+  it("recovers a complete source sentence when the anchor starts mid-word", () => {
+    const sentence = "Over a short distance the Earth looks flat, but a traveller who goes far enough can see it curve away.";
+    const [before, after] = sentence.split("curve");
+    expect(lookupSentence(before.slice(-80), "curve", after, [
+      { text: "The secret is in the shape of the ground. " + sentence + " More text." },
+    ])).toBe(sentence);
+  });
+
   it("keeps the selected expression and closing punctuation", () => {
     expect(lookupSentence("Far away. “Can he ", "see", " the sky?” I asked.")).toBe("“Can he see the sky?”");
     expect(lookupSentence("Read\none ", "line.", " Next line.")).toBe("one line.");

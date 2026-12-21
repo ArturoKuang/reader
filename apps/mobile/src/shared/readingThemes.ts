@@ -20,13 +20,13 @@ export const readingThemes: Record<ReadingThemeOption, ReadingThemeSpec> = {
   original: {
     id: "original",
     label: "Original",
-    background: "#FFFFFF",
+    background: "#FCFBF8",
     canvas: "#F6F5F3",
-    ink: "#1C1C1E",
+    ink: "#252B29",
     secondary: "#525258",
     line: "#E5E3DF",
     codeBg: "#F4F3EF",
-    link: "#1D63D8",
+    link: "#235E59",
     isDark: false,
   },
   paper: {

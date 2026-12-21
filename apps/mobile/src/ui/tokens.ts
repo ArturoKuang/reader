@@ -34,6 +34,7 @@ export interface ThemePalette {
   muted: string;
   line: string;
   accent: string;
+  rust: string;
   accentInk: string;
   selection: string;
   statusReady: string;
@@ -49,14 +50,15 @@ export interface ThemePalette {
 
 export const lightPalette: ThemePalette = {
   mode: "light",
-  canvas: "#EEEFEA",
+  canvas: "#F5F3ED",
   paper: "#FCFBF8",
-  subtle: "#E6EDE9",
+  subtle: "#EEEFEA",
   ink: "#252B29",
   inkSecondary: "#434D47",
   muted: "#555F59",
-  line: "#CED6CF",
+  line: "#D6D7D0",
   accent: "#235E59",
+  rust: "#A33F26",
   accentInk: "#FCFBF8",
   selection: "rgba(70, 153, 129, 0.20)",
   statusReady: "#206B40",
@@ -80,6 +82,7 @@ export const darkPalette: ThemePalette = {
   muted: "#AEBBB9",
   line: "#3D4A50",
   accent: "#93D4C6",
+  rust: "#F5A68D",
   accentInk: "#111719",
   selection: "rgba(70, 153, 129, 0.32)",
   statusReady: "#4ADE80",

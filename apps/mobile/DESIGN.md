@@ -1,44 +1,82 @@
-# Reader mobile design
+# Reader mobile design system
 
-[Product context](PRODUCT.md) · [Production design](../../docs/tutor-design/PRODUCTION.md) · [Implementation tokens](src/ui/tokens.ts)
+[Product](PRODUCT.md) · [Cross-platform spec and original mock](../../docs/tutor-design/PRODUCTION.md) · [Components](src/ui/Paper.tsx) · [Tokens](src/ui/tokens.ts)
 
-## Library and navigation
+**Between the lines** is the default. Open the book at the last passage, keep the page quiet, and let a tap reveal the reader’s own writing. The book supplies the illustration and chapter structure. The app supplies consistent typography, controls, motion and a route back.
 
-Use a single column with the book title as the strongest signal in each row. A colored spine, serif initial and format distinguish files without downloading cover art. Pick a deterministic color from the book fingerprint. Keep the actual format in the subtitle for screen readers. Give the latest unfinished local book a Continue reading label in place, with no duplicate row.
+| Library · Android | Reading · Android | Night · iPhone |
+| --- | --- | --- |
+| <img src="design/library.png" width="246" alt="Illustrated Library with an unfinished book, search, filters and sync status"> | <img src="design/reading.png" width="246" alt="An open note between the highlighted sentence and the next paragraph"> | <img src="design/night.png" width="246" alt="The same passage with a dark eucalyptus note, light lettering and dark safe areas"> |
 
-Pair Add book with connection status. Keep Words and Settings in the header, search visible and format filters underlined. Use the same tab treatment for the notebook and search. Keep book titles to two lines on the shelf. Use system text for controls and metadata, tabular digits for progress, and a serif for book titles, quotations, notes and headwords.
+These captures show the running app on an emulator and simulator. **A Field Guide to Gravity** is a bundled Markdown sample. The note, marks and word in these examples were created during QA. A fresh copy opens unmarked.
 
-Use Back for navigation. Following a source from Search, Notebook or Words remembers the originating list, including its query and filters. Restore expanded words and the scroll position in Notebook and Words. Returning from conflict review goes back to the shelf. Use Close or a disclosure chevron to dismiss details in place. Keep Android hardware Back consistent with the visible control.
+## Foundations
 
-## Reading
+Use [Paper](src/ui/Paper.tsx) for typography, geometry, the book mark, controls, tabs, fields and progress ticks. Use [Icon](src/ui/Icon.tsx) for strokes and [PaperSheet](src/ui/PaperSheet.tsx) for panels. Reuse these components when adding a screen. Read shared highlight IDs, sync states, dimensions and base text sizes from [generated tokens](src/contract/tokens.generated.ts). Change those values at [the source](../../spec/tokens.json).
 
-The title and position share a compact header. The document gets the remaining space between header and tools. Center tap hides reading chrome. Keep Listen and Pace adjacent and label both. When either is active, replace the toolbar with its transport dock, respecting the bottom inset. Give Play the strongest contrast, keep Close accessible and wrap controls on narrow screens. Playback controls stay available when reading chrome is hidden.
+| Role | Size / line | Use |
+| --- | --- | --- |
+| Display, heading | 36 / 42, 26 / 32 | Library, panel titles. Baskerville on iOS, system serif on Android |
+| Title, passage | 21 / 27, 18 / 26 | Book names, headwords, excerpts. Georgia on iOS, system serif on Android |
+| Note, folio | 20 / 26, 16 / 21 | Italic personal writing, centered book title and position |
+| Body, label | 16 / 23, 14 / 19 | System text for explanations, inputs and actions |
+| Meta, kicker | 13 / 18, 11 / 16 | Source and counts, short uppercase section labels with 1.8 tracking |
 
-A translucent green wash marks a spoken passage or paced sentence. A stronger tint indicates the paced word. Spotlight dims the area above and below the sentence. These effects are temporary and separate from saved highlights. Keep motion tied to actual progress. Avoid continuous animations, polling and layout changes on word ticks.
+Use a single column up to 720 wide. The list gutter is 22, the card inset 16, the standard gap 12, and the card radius 12. Use fine rules between rows. Reserve a filled card for information that opens in context. Keep controls at least 44 logical units, transport targets 48, and primary Play 52. Allow labels to wrap or collapse to named icons when text grows. Keep the title centered independently of the controls on each side.
+
+### Ink, paper and contrast
+
+| Role | Light | Dark | Meaning |
+| --- | --- | --- | --- |
+| Canvas | `#F5F3ED` | `#11161C` | Behind the reading surface |
+| Paper | `#FCFBF8` | `#1B2026` | Default app surface |
+| Ink | `#252B29` | `#EEF2EF` | Primary text |
+| Teal | `#235E59` | `#93D4C6` | Actions |
+| Rust | `#A33F26` | `#F5A68D` | Chapter labels, active rules, current tick |
+
+App appearance is System, Light or Dark. Book appearance is Original, Paper, Quiet or Night. [ReadingPaper](src/ui/ReadingPaper.tsx) carries the book surface through the reader controls, status bar, safe areas and player. Returning to a list restores the app theme. Original Markdown and HTML follow the system. Keep the author’s PDF layout and EPUB artwork intact.
+
+Resolve [cardPalette](src/shared/cardPalette.ts) against the current background. Blend eucalyptus (`#469981`) for notes and muted blue (`#6287C8`) for words. Adjust the final opaque colors to keep ink legible, including emphasis inside a sentence. Keep the six saved highlighter IDs and their ordering intact. A pencil, underline, check, taller tick, label or disclosure gives each color cue a second signal.
+
+[Contrast tests](src/ui/tokens.jest.ts) measure unrounded sRGB contrast across app and reading themes, every gray and a color grid. Target at least 4.5:1 for ordinary text and 3:1 for essential graphics. Give controls a spoken name, role and relevant selected or expanded state. Keep controls inside safe areas and reachable above the keyboard.
+
+## Reading and navigation
+
+| Surface | First action | Additional controls |
+| --- | --- | --- |
+| Library | Resume from a single **Continue reading** row or open a book | Search annotations, filter by format, add or download books, open Words and Settings. Keep connection status, conflicts and updates accessible from the shelf |
+| Header | Back returns to the place that opened this book. **Notebook** opens the current book’s annotations | **…** opens Find, Reading appearance, Bookmark page, Add page note and Silent Pacer where supported |
+| Page | Tap the center to hide or restore the bars. Select text to annotate | Open an existing highlight or pencil to see the saved note. Use **Edit**, **Save**, **…** or **×** |
+| Footer | Contents or current location opens navigation. **Listen** starts device speech | Keep page jump, history, bookmarks and local and global marks together. Hide progress ticks first when space is tight |
+| Playback | The transport replaces the footer and the position moves up | Keep playback available when the bars hide. Preserve Follow, speed, skips and voice recovery. Silent Pacer supports stepping, WPM, Ramp and Spotlight |
+| Settings | App appearance, reading defaults and listening | Pairing, storage and conflict recovery, Mac Studio setup and check. HTML stays local |
+
+Draw [cloth covers](src/ui/BookCover.tsx) locally and keep their appearance stable across renames. Put the format and meaningful counts in the subtitle. Separate file transfer and storage errors from ordinary metadata. Use underlined tabs consistently in search, appearance and Notebook.
+
+[Article styles](src/markdown/styles.ts) start at 19 px with 1.54 line spacing and 28 px normal margins. Honor typography controls. Give recognized chapter openings a small rust label, serif heading and drop cap. Keep ordinary headings, code, diagrams, math, tables and embedded images readable. Show loading feedback until the first render or an error.
 
 ## Notes, words and tutor
 
-Anchor a note or definition below the relevant text. Prefer above when there is too little room. A bounded, scrollable card keeps the actions usable when the keyboard or a page edge constrains the viewport. Keep the card open until the reader acts. Preserve the page geometry beneath the overlay. Use a pencil and writing-first layout on Notes, and lead with the passage in Highlights. Keep page notes, the six highlight filters, sorting, conflict labels and Markdown sharing available.
+| Notebook · Android | Words · Android |
+| --- | --- |
+| <img src="design/notebook.png" width="266" alt="Notes grouped by chapter with source passages visible"> | <img src="design/words.png" width="266" alt="The expanded curve row with pronunciation, source sentence, learned action and Open in book"> |
 
-Reuse [WordBubble](src/ui/WordBubble.tsx) in the book's Words tab and the library word bank. The collapsed row includes the headword, definition preview and source. Expand the same row to see the full definition, pronunciation, saved explanation and each source sentence. Underline the word in context. Use a separate Open in book control per navigable occurrence. Retain learned state, removal, filters, per-book Markdown export, and library Markdown and CSV export. Keep entries from different books distinct even when they share a word ID.
+1. **Keep writing in context.** [PassageCard](src/ui/reader/PassageCard.tsx) points to the selected line. In scrollable Markdown and HTML, [reserve room](src/reader/articleCards.ts) after a nearby top-level paragraph. Keep the source text, saved offsets and speech ranges unchanged. For PDF, paginated EPUB, zoom, long paragraphs or tight edges, anchor a bounded overlay below or above the selection. Hide the pointer if the anchor is unavailable. Scroll long content inside the card.
+2. **Leave the saved card open.** Close with **×**. Keep the pencil beside the highlight so the reader can reopen it. **My note** links to Notebook. **Notes** groups writing by chapter and can show the source passages. Preserve standalone page notes, color filters, sorting, conflicts, undo and Markdown sharing.
+3. **Expand a word in place.** Share [WordBubble](src/ui/WordBubble.tsx) between the library bank and the book’s Words tab. Show the headword and a definition preview. Expand to reveal pronunciation, explanations, each source sentence, learned state and removal. Preserve per-book Markdown export and library Markdown and CSV export. Keep the same word in different books distinct.
+4. **Give Back a destination.** Only **Open in book** navigates from a word. Restore the originating list, query, filters, expansion and scroll position on return. Collapse with the row or **Close**. Back from a source in Search or Notebook also restores the originating view. Android system Back follows the visible navigation.
+5. **Wait for the reader to ask.** Keep **Ask** under the passage’s **…**, and **Explain in context** in lookup. Show what goes to Mac Studio before sending. Offer Stop, retry and an editable **Add to note**. Preserve reading, writing and saved vocabulary offline. Never send a question from a selection or opening a book.
 
-Keep tutor help in the selected passage or lookup. Nothing runs until the reader asks. Keep the source and destination clear, offer Stop and retry, and make saving an answer an explicit edit. Set the Mac Studio address in Settings. Preserve reading, note taking and saved vocabulary when the tutor is unavailable.
+## Motion and regression checks
 
-## Motion
-
-Use the shared [Unfold and Slide components](src/ui/CardMotion.tsx). Unfold reveals the measured height from the top and fades the contents over 310 ms, reversing over 210 ms. Keep text at its final size. Slide brings navigation in from the left and appearance and notebook panels in from the right over 250 ms. Exit takes 210 ms. Animate only the moving panel.
-
-Dismissed content can finish closing visually while hidden from touch and accessibility navigation. Reversing a transition cancels the previous completion. Restore expanded rows at their natural size. The shared theme listens for the system's Reduce Motion setting. Apply final geometry immediately while that preference is enabled or unknown.
-
-## Color and controls
-
-| Role | Day | Night |
+| Transition | Enter / exit | Behavior |
 | --- | --- | --- |
-| Canvas | `#EEEFEA` | `#11161C` |
-| Paper | `#FCFBF8` | `#1B2026` |
-| Primary text | `#252B29` | `#EEF2EF` |
-| Actions | `#235E59` | `#93D4C6` |
+| Unfold | 310 / 210 ms | Reveal measured content from the attached edge. Fade in at full text size. Move the next paragraph with the card and its actions |
+| Slide | 250 / 210 ms | Contents enters from the left. Appearance and Notebook enter from the right. Keep the underlying page still |
+| Restore or Reduce Motion | Immediate | Use final geometry while the preference is unknown or enabled. Skip entrance motion for restored word rows |
 
-Reading themes Original, Paper, Quiet and Night remain independent of app chrome. Resolve [cardPalette](src/shared/cardPalette.ts) against the actual page background in the reader and against app paper in lists. It blends eucalyptus (`#469981`) for notes and blue (`#6287C8`) for words, then adjusts the final opaque colors for contrast. Keep the six saved highlight colors and sync status contract from `spec/tokens.json`.
+[CardMotion](src/ui/CardMotion.tsx) cancels stale completions on reversal. Hide closing controls from touch and accessibility as soon as dismissal starts. Keep Follow and Pacer tints transient. Avoid idle motion and layout changes on word ticks.
 
-Use at least 4.5:1 contrast for text and 3:1 for essential icons and edges. Pair color with a label, underline, check or disclosure cue. [Contrast tests](src/ui/tokens.jest.ts) measure rendered sRGB values across app and reading themes, all grays and a color grid. Keep controls at least 44 points, playback controls at least 48 and Play at least 52. Inputs use at least 16-point text. Expose meaningful names, roles and selected or expanded state to assistive technology.
+- Run `Scripts/check.sh mobile` and the local two-client sync test when changing stored locations. Check [card motion](src/ui/cardMotion.jest.tsx), [article offsets](src/reader/articleCards.jest.ts) and [contrast](src/ui/tokens.jest.ts).
+- Run [reading-cards](.maestro/reading-cards.yaml) on a disposable install. It clears app data. Save and reopen the reference note, reveal the tutor without sending, visit Notebook and check Night. Also run playback, notebook, highlight and six-color reopen flows.
+- Compare the live chapter with the [prototype](../../docs/tutor-design/screens/reference.png). Check opening and reversing a card, keyboard clearance, long notes, narrow widths, large text, reduced motion, source jumps and Back. Verify stored annotations after reopening the book.

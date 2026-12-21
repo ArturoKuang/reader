@@ -1,5 +1,6 @@
 import { useTheme } from "./ThemeContext";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { layout, typeRamp } from "./Paper";
 import { themedStyles, tokens } from "./tokens";
 import type { PositionToastView } from "./resumeOffer";
 
@@ -36,7 +37,7 @@ const sheets = themedStyles((palette) => StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: tokens.radius.card,
     backgroundColor: palette.paper,
-    borderWidth: 1,
+    borderWidth: layout.hairline,
     borderColor: palette.line,
     flexDirection: "row",
     alignItems: "center",
@@ -44,7 +45,7 @@ const sheets = themedStyles((palette) => StyleSheet.create({
     gap: 8,
   },
   button: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
-  lead: { flex: 1, fontSize: 13, color: palette.ink },
-  action: { color: palette.accent, fontWeight: "600", fontSize: 13 },
+  lead: { ...typeRamp.folio, flex: 1, color: palette.ink },
+  action: { ...typeRamp.label, color: palette.accent },
   dismiss: { color: palette.inkSecondary, fontSize: 13 },
 }));

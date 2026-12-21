@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, Linking, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Linking, StyleSheet, Text } from "react-native";
 import type { MarkRecord } from "../contract/types";
 import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
-import { epubModule, pdfModule } from "../reader/samples";
+import { epubModule, gravityModule, pdfModule } from "../reader/samples";
 import { isBookCached, readCachedBookBase64, writeCachedBook } from "../reader/bookCache";
 import { SyncApiError } from "../sync/transport";
 import { useSync } from "./sync/SyncProvider";
 import type { LibraryBook } from "../library/catalog";
 import { Slide } from "./CardMotion";
+import { ReadingPaper } from "./ReadingPaper";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
@@ -73,7 +74,7 @@ export function AppShell() {
 
   const loadBase64 = useCallback(async (book: LibraryBook): Promise<string> => {
     if (book.source === "sample" || book.source === "both") {
-      return readAssetBase64(book.format === "pdf" ? pdfModule : epubModule);
+      return readAssetBase64(book.format === "markdown" ? gravityModule : book.format === "pdf" ? pdfModule : epubModule);
     }
     const cached = await readCachedBookBase64(book.sha256, book.format);
     if (cached) return cached;
@@ -141,7 +142,7 @@ export function AppShell() {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: palette.canvas }]}>
+    <ReadingPaper format={route.name === "reader" ? route.book.format : undefined}>
       {downloadError && route.name === "library" ? (
         <Text style={[styles.error, { color: palette.statusError }]}>{downloadError}</Text>
       ) : null}
@@ -222,11 +223,10 @@ export function AppShell() {
           />
         ) : null}
       </Slide>
-    </View>
+    </ReadingPaper>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
   error: { paddingHorizontal: 14, paddingTop: 8 },
 });

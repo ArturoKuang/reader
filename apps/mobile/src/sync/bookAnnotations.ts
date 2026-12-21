@@ -26,6 +26,7 @@ function lookupFromPayload(id: string, payload: LocalRecord["payload"]): { wordI
     extras: {},
   };
   if (typeof payload.page === "number") lookup.page = payload.page;
+  if (typeof payload.cfi === "string") lookup.cfi = payload.cfi;
   if (typeof payload.section === "string") lookup.section = payload.section;
   return { wordId, lookup };
 }

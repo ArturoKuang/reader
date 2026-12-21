@@ -1,3 +1,4 @@
+import { layout, typeRamp } from "../Paper";
 import { Icon } from "../Icon";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { formatDuration } from "../../shared/ttsPlanner";
@@ -63,8 +64,13 @@ export function TTSPlayerBar({
         </Pressable>
       </View>
 
-      <View style={[styles.track, { backgroundColor: palette.subtle }]}>
-        <View style={[styles.fill, { width: `${Math.round(fraction * 100)}%`, backgroundColor: palette.accent }]} />
+      <View style={styles.track} accessible={false} importantForAccessibility="no-hide-descendants">
+        {Array.from({ length: 58 }, (_, index) => (
+          <View key={index} style={[styles.tick, {
+            height: index % 5 === 0 ? 11 : 5,
+            backgroundColor: index <= Math.round(fraction * 57) ? palette.accent : palette.line,
+          }]} />
+        ))}
       </View>
 
       <View style={styles.controls}>
@@ -85,7 +91,7 @@ export function TTSPlayerBar({
           onPress={onSkipBack}
           style={styles.ctrlBtn}
         >
-          <Icon name="rewind" size={30} />
+          <Icon name="rewind" size={27} />
           <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15</Text>
         </Pressable>
 
@@ -106,7 +112,7 @@ export function TTSPlayerBar({
           onPress={onSkipForward}
           style={styles.ctrlBtn}
         >
-          <Icon name="forward" size={30} />
+          <Icon name="forward" size={27} />
           <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15</Text>
         </Pressable>
 
@@ -116,7 +122,7 @@ export function TTSPlayerBar({
           accessibilityState={{ selected: state.followAlong }}
           accessibilityLabel={state.followAlong ? "Follow along enabled" : "Follow along disabled"}
           onPress={onToggleFollow}
-          style={[styles.ctrlBtn, state.followAlong && { backgroundColor: palette.subtle, borderRadius: 8 }]}
+          style={[styles.ctrlBtn, state.followAlong && { borderBottomColor: palette.rust, borderBottomWidth: 2 }]}
         >
           <Text style={[styles.followLabel, { color: state.followAlong ? palette.accent : palette.inkSecondary }]}>
             Follow
@@ -129,17 +135,17 @@ export function TTSPlayerBar({
 
 const styles = StyleSheet.create({
   bar: {
-    paddingHorizontal: 16,
+    paddingHorizontal: layout.inset,
     paddingBottom: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 8,
+    gap: 5,
   },
   topRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  preview: { flex: 1, fontSize: 15, lineHeight: 20 },
-  time: { fontSize: 12, fontVariant: ["tabular-nums"] },
+  preview: { ...typeRamp.folio, flex: 1 },
+  time: { ...typeRamp.meta, fontVariant: ["tabular-nums"] },
   closeBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  track: { height: 3, borderRadius: 2, overflow: "hidden" },
-  fill: { height: 3, borderRadius: 2 },
+  track: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 12 },
+  tick: { width: 2, borderRadius: 1 },
   controls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   ctrlBtn: {
     minWidth: 48,
@@ -148,9 +154,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 4,
   },
-  speedLabel: { fontSize: 15, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  speedLabel: { ...typeRamp.label, fontVariant: ["tabular-nums"] },
   ctrlLabel: { position: "absolute", fontSize: 11, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  followLabel: { fontSize: 14, fontWeight: "600" },
+  followLabel: typeRamp.label,
   playBtn: {
     width: 52,
     height: 52,

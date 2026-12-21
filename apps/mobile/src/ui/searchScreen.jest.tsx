@@ -102,7 +102,7 @@ describe("SearchScreen", () => {
     expect(screen.getByTestId("search-input").props.placeholder).toBe("Search highlights, notes and words");
     await type("ATTENTION");
     const headers = screen.getAllByRole("header").map((node) => node.props.children);
-    expect(headers).toEqual(["Newer Book", "Older Book"]);
+    expect(headers).toEqual(["Search", "Newer Book", "Older Book"]);
     expect(screen.getByText("Highlight · p. 42")).toBeTruthy();
     expect(screen.getByText("Note · p. 42")).toBeTruthy();
     expect(screen.getByText("Word")).toBeTruthy();
@@ -143,6 +143,15 @@ describe("SearchScreen", () => {
     await fireEvent.press(screen.getByTestId("search-result-word-w_attentive"));
     expect(onOpen.mock.calls[1]![1].jumpTo).toEqual({ locator: { format: "pdf", page: 9 } });
     expect(JSON.parse(mockStore.get("reader.search.recent")!)).toEqual(["attentive", "rare"]);
+  });
+
+  it("uses a saved word as a search term without navigating away", async () => {
+    const onOpen = jest.fn();
+    await render(wrap(<SearchScreen books={books} onCancel={() => undefined} onOpen={onOpen} />));
+    await fireEvent.press(await screen.findByLabelText("Search for attentive"));
+    expect(screen.getByTestId("search-input").props.value).toBe("attentive");
+    expect(screen.getByTestId("search-result-word-w_attentive")).toBeTruthy();
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("shows recent searches before typing and cancels", async () => {

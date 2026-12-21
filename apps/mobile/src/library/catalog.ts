@@ -195,7 +195,8 @@ export function librarySubtitle(book: LibraryBook): string {
   if (book.upload === "failed") return `${format} · Upload failed`;
   if (book.waitingForSpace) return `${format} · Waiting for space`;
   const counts: string[] = [];
-  if (book.progress !== null) counts.push(`${Math.round(book.progress * 100)}%`);
+  // A book still marked Continue reading should never appear finished.
+  if (book.progress !== null) counts.push(`${book.progress === 1 ? 100 : Math.min(99, Math.round(book.progress * 100))}%`);
   else if (book.page) counts.push(`p. ${book.page}`);
   counts.push(`${book.highlightCount} highlight${book.highlightCount === 1 ? "" : "s"}`);
   if (book.noteCount > 0) counts.push(`${book.noteCount} note${book.noteCount === 1 ? "" : "s"}`);

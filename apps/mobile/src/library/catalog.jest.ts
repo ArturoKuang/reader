@@ -57,6 +57,8 @@ describe("buildLibrary", () => {
     expect(books[0]?.highlightCount).toBe(2);
     expect(books[0]?.noteCount).toBe(1);
     expect(books[0]?.progress).toBe(0.5);
+    expect(librarySubtitle({ ...books[0]!, progress: 0.997 })).toMatch(/^99%/);
+    expect(librarySubtitle({ ...books[0]!, progress: 1 })).toMatch(/^100%/);
     expect(librarySubtitle(books[0]!)).toBe("50% · 2 highlights · 1 note · PDF");
   });
 

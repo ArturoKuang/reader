@@ -2,6 +2,7 @@
 import type { BookIdentity } from "../contract/types";
 import catalog from "../../assets/samples/catalog.json";
 
+export const gravityModule = require("../../assets/samples/gravity.md") as number;
 export const pdfModule = require("../../assets/samples/ishmael-pdf.pdf") as number;
 export const epubModule = require("../../assets/samples/ishmael-epub.epub") as number;
 

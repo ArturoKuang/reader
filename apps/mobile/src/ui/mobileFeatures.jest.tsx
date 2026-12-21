@@ -147,6 +147,7 @@ describe("Mobile reading features", () => {
     expect(injectedScripts[0]).toContain("quiet");
     expect(injectedScripts[1]).toContain("open-pdf");
 
+    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
     await fireEvent.press(screen.getByTestId("appearance-theme-night"));
     injectedScripts.length = 0;
@@ -194,6 +195,7 @@ describe("Mobile reading features", () => {
     expect(screen.queryByTestId("tutor-card")).toBeNull();
 
     // 1. Find bar
+    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-find"));
     expect(screen.getByTestId("reader-find-bar")).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId("reader-find-input"), "Ishmael");
@@ -203,6 +205,7 @@ describe("Mobile reading features", () => {
     expect(screen.queryByTestId("reader-find-bar")).toBeNull();
 
     // 2. Appearance & PDF rotation
+    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
     expect(screen.getByTestId("appearance-sheet")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("appearance-theme-paper"));
@@ -211,6 +214,7 @@ describe("Mobile reading features", () => {
     await fireEvent.press(screen.getByTestId("appearance-sheet-backdrop"));
 
     // 3. Bookmark toggle + Navigation Sheet (TOC / Bookmarks / Marks)
+    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-bookmark"));
     await fireEvent.press(screen.getByTestId("reader-tool-contents"));
     expect(screen.getByTestId("nav-sheet")).toBeTruthy();
@@ -221,6 +225,7 @@ describe("Mobile reading features", () => {
     await fireEvent.press(screen.getByTestId("nav-sheet-backdrop"));
 
     // 4. Standalone Page Note
+    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-page-note"));
     await fireEvent.changeText(screen.getByTestId("page-note-input"), "Key thesis introduced on page 1.");
     await sendViewer({ type: "location", format: "pdf", page: 2, pageCount: 10 });
@@ -232,6 +237,7 @@ describe("Mobile reading features", () => {
     // 5. Read Aloud player bar
     await fireEvent.press(screen.getByTestId("reader-tool-tts"));
     expect(screen.getByTestId("tts-player-bar")).toBeTruthy();
+    expect(screen.getByTestId("reader-position").props.children).toBe("p. 2 of 10");
     await fireEvent.press(screen.getByTestId("tts-speed"));
     expect(screen.getByText("1.25×")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("tts-close"));
@@ -263,6 +269,8 @@ describe("Mobile reading features", () => {
     const anchor = { top: 0.1, bottom: 0.15, x: 0.6 };
     await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [], anchor });
     await fireEvent.changeText(screen.getByTestId("highlight-note-input"), "My thought.");
+    expect(screen.queryByTestId("highlight-ask")).toBeNull();
+    await fireEvent.press(screen.getByTestId("highlight-more"));
     await fireEvent.press(screen.getByTestId("highlight-ask"));
     const explain = await screen.findByText("Explain simply");
     expect(request).not.toHaveBeenCalled();
@@ -281,6 +289,10 @@ describe("Mobile reading features", () => {
     expect(load().notes[0]).toMatchObject({ ai: false });
     expect(load().notes[0]?.provider).toBeUndefined();
     expect(screen.getByLabelText("Edit note")).toBeTruthy();
+    expect(screen.getByTestId("highlight-open-notebook")).toBeTruthy();
+    expect(screen.queryByTestId("highlight-lookup")).toBeNull();
+    expect(screen.queryByTestId("highlight-share-quote")).toBeNull();
+    expect(screen.queryByTestId("remove-highlight")).toBeNull();
     const id = load().highlights[0]?.id;
     await sendViewer({ type: "card-position", id, anchor: null });
     expect(screen.getByTestId("highlight-sheet")).toBeTruthy();
@@ -305,6 +317,8 @@ describe("Mobile reading features", () => {
     ));
     await screen.findByTestId("reader-surface");
     await sendViewer({ type: "selection", quote: "spleen", before: "Driving off the ", after: ".", page: 1, rects: [] });
+    expect(screen.queryByTestId("highlight-ask")).toBeNull();
+    await fireEvent.press(screen.getByTestId("highlight-more"));
     await fireEvent.press(screen.getByTestId("highlight-ask"));
     await fireEvent.press(await screen.findByText("Explain simply"));
     await fireEvent.press(await screen.findByText("Add to note…"));
@@ -386,6 +400,10 @@ describe("Mobile reading features", () => {
     await fireEvent.press(screen.getByLabelText("Close tutor"));
     expect(screen.getByText("Bad temper.")).toBeTruthy();
     expect(request).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("lookup-undo-save")).toBeNull();
+    await fireEvent.press(screen.getByTestId("lookup-more"));
+    expect(screen.getByTestId("lookup-toggle-learned")).toBeTruthy();
+    expect(screen.getByTestId("lookup-refresh")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("lookup-undo-save"));
     expect(screen.queryByTestId("lookup-sheet")).toBeNull();
   });
@@ -432,8 +450,12 @@ describe("Mobile reading features", () => {
       ),
     );
     await waitFor(() => expect(screen.getByTestId("words-row-w_spleen")).toBeTruthy());
+    await fireEvent.press(screen.getByTestId("words-share"));
     await fireEvent.press(screen.getByTestId("words-export-md"));
-    expect(Share.share).toHaveBeenCalled();
+    expect(Share.share).toHaveBeenCalledWith(expect.objectContaining({ title: "Vocabulary.md" }));
+    await fireEvent.press(screen.getByTestId("words-share"));
+    await fireEvent.press(screen.getByTestId("words-export-csv"));
+    expect(Share.share).toHaveBeenCalledWith(expect.objectContaining({ title: "Vocabulary.csv" }));
   });
 
   it("offers themes without provider settings or API keys", async () => {
