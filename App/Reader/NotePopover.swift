@@ -132,6 +132,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             colors.spacing = compact ? 2 : 4
         }
         if card.frame != next { card.frame = next }
+        card.point(to: card.convert(passage.intersection(viewport), from: host), below: below)
         card.isHidden = false
     }
 
@@ -145,8 +146,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         guard let session else { return }
         card.effectiveAppearance.performAsCurrentDrawingAppearance {
             let palette: ReaderCardPalette = session.isPDF ? .note : .note(on: ReaderCardPalette.bookPaper(session.package.state))
-            card.layer?.backgroundColor = palette.surface.cgColor
-            card.layer?.borderColor = palette.rule.cgColor
+            card.style(palette)
             for field in [location, saved, title] { field.textColor = palette.ink }
             for button in [more, closeButton, draftButton] { button.contentTintColor = palette.ink }
             pencil.contentTintColor = palette.ink
@@ -221,9 +221,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
     private func build() {
         let root = card
         root.wantsLayer = true
-        root.layer?.cornerRadius = 13
-        root.layer?.borderWidth = 1
-        root.layer?.masksToBounds = true
+        root.layer?.masksToBounds = false
         root.setAccessibilityIdentifier(AccessibilityID.notePopover)
         root.setAccessibilityLabel("Note editor")
         title.font = .systemFont(ofSize: 13, weight: .semibold)

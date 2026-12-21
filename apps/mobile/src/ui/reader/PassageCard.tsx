@@ -10,9 +10,11 @@ export interface CardHandle {
 
 export function placeCard(width: number, height: number, anchor: CardAnchor | null, contentHeight: number) {
   const inset = 10;
-  const cardWidth = Math.max(1, Math.min(width - 2 * inset, 520));
+  // Match the reading margin while retaining room for all six 44 pt swatches.
+  const margin = Math.max(inset, Math.min(28, (width - 300) / 3));
+  const cardWidth = Math.max(1, Math.min(width - 2 * margin, 520));
   const x = (anchor?.x ?? 0.5) * width;
-  const left = Math.max(inset, Math.min(width - cardWidth - inset, x - cardWidth / 2));
+  const left = Math.max(margin, Math.min(width - cardWidth - margin, x - cardWidth / 2));
   const below = anchor ? height * (1 - anchor.bottom) - 2 * inset : 0;
   const above = anchor ? height * anchor.top - 2 * inset : 0;
   // Keep the selected line fixed. Near a page edge prefer a fully usable scroll

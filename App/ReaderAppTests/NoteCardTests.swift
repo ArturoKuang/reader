@@ -6,6 +6,19 @@ import XCTest
 @testable import Reader
 
 final class NoteCardTests: XCTestCase {
+    @MainActor
+    func testCardPointerFollowsThePassageWithoutCrossingTheCorners() {
+        let card = NoteCardSurface(frame: NSRect(x: 0, y: 0, width: 320, height: 160))
+        card.wantsLayer = true
+        card.style(.note)
+        card.point(to: NSRect(x: 100, y: 168, width: 60, height: 10), below: true)
+        XCTAssertEqual(card.pointerX, 130)
+        card.point(to: NSRect(x: 314, y: -22, width: 6, height: 10), below: false)
+        XCTAssertEqual(card.pointerX, 299)
+        card.point(to: card.bounds, below: false)
+        XCTAssertNil(card.pointerX)
+    }
+
     func testUnfoldFitsBelowAndFlipsAboveOnlyAtTheEdge() throws {
         let viewport = NSRect(x: 0, y: 0, width: 450, height: 500)
         for flipped in [true, false] {

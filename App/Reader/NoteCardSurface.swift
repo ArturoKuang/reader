@@ -45,6 +45,49 @@ final class NoteCardSurface: NSView {
     var onAppearanceChange: (() -> Void)?
     private var transition = 0
     private var closing = false
+    private let outline = CAShapeLayer()
+    private(set) var pointerX: CGFloat?
+    private var pointsUp = true
+
+    func style(_ palette: ReaderCardPalette) {
+        if outline.superlayer == nil { layer?.insertSublayer(outline, at: 0) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outline.fillColor = palette.surface.cgColor
+        outline.strokeColor = palette.rule.cgColor
+        outline.lineJoin = .round
+        CATransaction.commit()
+    }
+
+    /// Trace one continuous edge to avoid a seam across the base of the pointer.
+    /// The 7 pt tip occupies the gap between the editor and the selected line.
+    func point(to anchor: NSRect, below: Bool) {
+        let x: CGFloat? = !bounds.intersects(anchor) && anchor.maxX >= 0 && anchor.minX <= bounds.width
+            ? min(max(anchor.midX, 21), bounds.width - 21) : nil
+        guard x != pointerX || pointsUp != below || outline.frame != bounds else { return }
+        pointerX = x
+        pointsUp = below
+        let path = CGMutablePath()
+        let box = bounds.insetBy(dx: 0.5, dy: 0.5)
+        func edge(_ x: CGFloat, _ y: CGFloat) { path.addLine(to: CGPoint(x: x, y: y)) }
+        func corner(_ x: CGFloat, _ y: CGFloat, _ endX: CGFloat, _ endY: CGFloat) {
+            path.addArc(tangent1End: CGPoint(x: x, y: y), tangent2End: CGPoint(x: endX, y: endY), radius: 13)
+        }
+        let l = box.minX, r = box.maxX, t = box.maxY, b = box.minY
+        path.move(to: CGPoint(x: l + 13, y: t))
+        if let x, below { edge(x - 7, t); edge(x, t + 7); edge(x + 7, t) }
+        corner(r, t, r, b)
+        corner(r, b, l, b)
+        if let x, !below { edge(x + 7, b); edge(x, b - 7); edge(x - 7, b) }
+        corner(l, b, l, t)
+        corner(l, t, r, t)
+        path.closeSubpath()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        outline.frame = bounds
+        outline.path = path
+        CATransaction.commit()
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -74,13 +117,14 @@ final class NoteCardSurface: NSView {
         let mask = CALayer()
         let fromTop = below != layer.isGeometryFlipped
         mask.anchorPoint = NSPoint(x: 0, y: fromTop ? 1 : 0)
-        mask.position = NSPoint(x: 0, y: fromTop ? bounds.height : 0)
-        mask.bounds = bounds
+        mask.position = NSPoint(x: 0, y: fromTop ? bounds.height + 8 : -8)
+        let maskHeight = bounds.height + 8
+        mask.bounds = NSRect(x: 0, y: 0, width: bounds.width, height: maskHeight)
         mask.backgroundColor = NSColor.black.cgColor
         let reveal = CABasicAnimation(keyPath: "bounds.size.height")
         reveal.duration = duration
-        reveal.fromValue = previous?.bounds.height ?? (opening ? 0 : bounds.height)
-        reveal.toValue = opening ? bounds.height : 0
+        reveal.fromValue = previous?.bounds.height ?? (opening ? 0 : maskHeight)
+        reveal.toValue = opening ? maskHeight : 0
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.duration = duration
         fade.fromValue = previous?.opacity ?? (opening ? 0 : 1)
