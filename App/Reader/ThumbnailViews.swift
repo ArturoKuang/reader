@@ -143,7 +143,7 @@ struct ContactSheetView: View {
             }
             .padding(20)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Paper.canvas)
     }
 
     private func pageAspect(_ index: Int) -> CGFloat {
@@ -159,11 +159,23 @@ struct WebContactSheet: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 12) {
-                ForEach(Array(session.webSectionTitles.enumerated()), id: \.offset) { index, title in
-                    Text(title).frame(maxWidth: .infinity, minHeight: 80).padding().background(Color(nsColor: .controlBackgroundColor)).onTapGesture { select(index) }
+                ForEach(Array(session.webThumbnailTitles.enumerated()), id: \.offset) { index, title in
+                    Button { select(index) } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Paper.kicker("Section \(index + 1)")
+                            Text(title).font(Paper.serif(18)).foregroundStyle(Paper.ink)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
+                        .padding(14)
+                        .background(Paper.sheet, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Paper.line, lineWidth: 0.75))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(20)
         }
+        .background(Paper.canvas)
     }
 }

@@ -28,6 +28,8 @@ targets:
           - Reader.entitlements
           - ReaderDebug.entitlements
           - Resources/Mermaid
+      - path: apps/mobile/assets/samples/gravity.md
+        buildPhase: resources
     postCompileScripts:
       - name: Unpack Bundled Mermaid Asset
         script: |

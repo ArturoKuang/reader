@@ -53,6 +53,7 @@ extension ReaderWindowController {
         if state.isPresented { ttsPlayer.view.render(state) }
         guard state.isPresented != ttsPlayer.isVisible else { return }
         if state.isPresented { updateTTSTheme() }
+        paneHost.showFolio(!state.isPresented && session?.sidebar != .contactSheet)
         ttsPlayer.setVisible(state.isPresented)
         toastBottom?.animator().constant = state.isPresented ? -TTSEngine.bottomInset : -32
         updateReadAloudToolbarItem()

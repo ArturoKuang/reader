@@ -307,12 +307,14 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
     }
 
     private func markdownOptions() -> MarkdownRenderOptions {
-        appearance.markdownOptions(
+        var options = appearance.markdownOptions(
             documentDirectory: documentDirectory,
             vaultRoot: session.vaultRoot,
             fontScale: fontScale,
             twoPages: session.twoPages
         )
+        if appearance.fontCSS.isEmpty { options.fontFamily = "Iowan" }
+        return options
     }
 
     private func loadMarkdown(generation: Int) {

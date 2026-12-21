@@ -2,9 +2,7 @@ import AppKit
 import ReaderCore
 import SwiftUI
 
-/// Quiet Editorial Utility word lookup popover:
-/// New York serif headword & gloss, 2pt margin rule for contextual meaning,
-/// 0ms cached recall with Refresh (⌘R), fallback attribution, and Ask AI → handoff.
+/// Dictionary first. Only an explicit request uses the configured lookup provider.
 struct LookupCard: View {
     @ObservedObject var session: ReaderSession
     var dismiss: () -> Void
@@ -26,43 +24,37 @@ struct LookupCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if let lookup = session.lookup {
                 headerRow(lookup)
-                Divider()
-
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         statusBody(lookup)
-
-                        if !lookup.sentence.isEmpty {
-                            HStack(alignment: .top, spacing: 8) {
-                                Rectangle()
-                                    .fill(Color(nsColor: palette.rule))
-                                    .frame(width: 2)
-                                Text("“\(lookup.sentence)”\(lookup.location.isEmpty ? "" : " · \(lookup.location)")")
-                                    .font(AITheme.quoteFont)
-                                    .foregroundStyle(ink)
-                                    .lineLimit(3)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
+                        if !lookup.sentence.isEmpty { source(lookup) }
+                        if lookup.status.offersContext {
+                            Button("Explain in context") { session.refreshLookup() }
+                                .font(.system(size: 12, weight: .semibold))
+                                .buttonStyle(.borderless)
+                                .readerKeyboardShortcut(.refreshLookup)
+                                .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
+                                .help("Ask your AI lookup provider about this passage")
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 260)
-
-                Divider()
+                Rectangle().fill(Color(nsColor: palette.rule).opacity(0.45)).frame(height: 0.75)
                 footerRow(lookup)
             }
         }
-        .padding(14)
-        .frame(width: 360, alignment: .leading)
+        .padding(.horizontal, 17)
+        .padding(.vertical, 14)
+        .frame(width: 364, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.lookupCard)
         .tint(ink)
+        .foregroundStyle(ink)
         .background(Color(nsColor: palette.surface))
         .modifier(UnfoldMask(fraction: presented ? 1 : 0))
         .onAppear { withAnimation(ReaderMotion.unfold(opening: true)) { presented = true } }
@@ -70,57 +62,66 @@ struct LookupCard: View {
     }
 
     private func headerRow(_ lookup: LookupPresentation) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Text(lookup.word)
-                .font(.system(size: 22, weight: .semibold, design: .serif))
-                .foregroundStyle(ink)
-                .textSelection(.enabled)
-                .lineLimit(2)
-
-            if !lookup.partOfSpeech.isEmpty {
-                Text(lookup.partOfSpeech)
-                    .font(.system(size: 13, design: .serif).italic())
-                    .foregroundStyle(ink)
-            }
-
-            if let times = session.words.first(where: { $0.word.caseInsensitiveCompare(lookup.word) == .orderedSame })?.count, times > 1 {
-                Text("\(times)×")
-                    .font(AITheme.metaFont.weight(.medium))
-                    .foregroundStyle(ink)
-                    .help("Looked up \(times) times in this book")
-            }
-
-            Spacer(minLength: 4)
-
-            if case .dictionary = lookup.status {
-                Button("Explain in context") { session.refreshLookup() }
-                    .font(AITheme.metaFont.weight(.semibold))
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(lookup.word)
+                    .font(Paper.serif(30))
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                if !lookup.partOfSpeech.isEmpty {
+                    Text(lookup.partOfSpeech)
+                        .font(Paper.serif(14, italic: true))
+                }
+                Spacer(minLength: 4)
+                if !lookup.status.offersContext {
+                    Button { session.refreshLookup() } label: {
+                        Image(systemName: "arrow.clockwise").frame(width: 22, height: 22)
+                    }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(ink)
+                    .readerKeyboardShortcut(.refreshLookup)
+                    .accessibilityLabel("Refresh definition")
                     .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
-                    .help("Ask your AI lookup provider about this passage")
-            } else {
-                Button {
-                    session.refreshLookup()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(ink)
+                    .help(AppShortcuts.tooltip("Refresh definition for this passage", for: .refreshLookup))
+                }
+                Button(action: closeCard) {
+                    Image(systemName: "xmark").frame(width: 22, height: 22)
                 }
                 .buttonStyle(.borderless)
-                .readerKeyboardShortcut(.refreshLookup)
-                .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
-                .help(AppShortcuts.tooltip("Refresh definition for this passage", for: .refreshLookup))
+                .accessibilityLabel("Close word")
+                .help(AppShortcuts.tooltip("Close", for: .dismissOverlay))
             }
-
-            Button(action: closeCard) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(ink)
+            HStack(spacing: 6) {
+                provenanceLabel(lookup)
+                if let times = session.words.first(where: { $0.word.caseInsensitiveCompare(lookup.word) == .orderedSame })?.count, times > 1 {
+                    Text("· \(times) lookups").font(AITheme.metaFont)
+                }
             }
-            .buttonStyle(.borderless)
-            .help(AppShortcuts.tooltip("Close", for: .dismissOverlay))
         }
+    }
+
+    private func source(_ lookup: LookupPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !lookup.location.isEmpty {
+                Text(lookup.location)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            sentence(lookup)
+                .font(Paper.serif(15, italic: true))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, 11)
+        .overlay(alignment: .leading) {
+            Capsule().fill(Color(nsColor: palette.rule)).frame(width: 2)
+        }
+    }
+
+    private func sentence(_ lookup: LookupPresentation) -> Text {
+        let text = lookup.sentence
+        guard let match = text.range(of: lookup.word, options: .caseInsensitive) else { return Text(text) }
+        return Text("\(text[..<match.lowerBound])\(Text(text[match]).underline())\(text[match.upperBound...])")
     }
 
     @ViewBuilder
@@ -129,7 +130,7 @@ struct LookupCard: View {
         case .dictionary(let definition):
             if definition.isEmpty {
                 Text("No dictionary definition found. Saved with its sentence.")
-                    .font(AITheme.proseFont)
+                    .font(Paper.serif(16))
                     .foregroundStyle(ink)
             } else {
                 definitionAndContext(definition: definition, explanation: "")
@@ -149,7 +150,7 @@ struct LookupCard: View {
             }
             if let preliminary, !preliminary.isEmpty {
                 Text(preliminary)
-                    .font(AITheme.proseFont)
+                    .font(Paper.serif(16))
                     .lineSpacing(3.5)
                     .foregroundStyle(ink)
                     .lineLimit(4)
@@ -179,7 +180,7 @@ struct LookupCard: View {
         case .failed(let diagnostic, let fallbackDefinition):
             if let fallbackDefinition, !fallbackDefinition.isEmpty {
                 Text(fallbackDefinition)
-                    .font(AITheme.proseFont)
+                    .font(Paper.serif(16))
                     .lineSpacing(3.5)
                     .foregroundStyle(ink)
                     .lineLimit(4)
@@ -226,12 +227,9 @@ struct LookupCard: View {
     @ViewBuilder
     private func definitionAndContext(definition: String, explanation: String) -> some View {
         if !definition.isEmpty {
-            Text(definition)
-                .font(AITheme.proseFont)
-                .lineSpacing(3.5)
+            WordDefinition(text: definition)
+                .font(Paper.serif(16))
                 .foregroundStyle(ink)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
         }
         let cleanExplanation = explanation.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanExplanation.isEmpty && cleanExplanation.caseInsensitiveCompare(definition) != .orderedSame {
@@ -245,7 +243,7 @@ struct LookupCard: View {
                         .tracking(0.5)
                         .foregroundStyle(ink)
                     Text(cleanExplanation)
-                        .font(.system(size: 13, design: .serif))
+                        .font(Paper.serif(15))
                         .lineSpacing(3)
                         .foregroundStyle(ink)
                         .textSelection(.enabled)
@@ -259,24 +257,12 @@ struct LookupCard: View {
 
     private func footerRow(_ lookup: LookupPresentation) -> some View {
         HStack(spacing: 10) {
-            provenanceLabel(lookup)
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            Button("Ask AI →") {
-                session.handoffLookupToAskAI()
-                dismiss()
-            }
-            .buttonStyle(.borderless)
-            .font(AITheme.metaFont.weight(.medium))
-            .foregroundStyle(ink)
-            .accessibilityIdentifier(AccessibilityID.lookupAskAIButton)
-            .help("Continue asking about this word in the Ask AI inspector")
-
-            Button("Words") {
+            Button {
                 session.show(tab: .words, forceOpen: true)
                 dismiss()
+            } label: {
+                Label("Saved in Words", systemImage: "checkmark")
+                    .font(.system(size: 12, weight: .semibold))
             }
             .buttonStyle(.borderless)
             .font(AITheme.metaFont)
@@ -290,7 +276,19 @@ struct LookupCard: View {
             .buttonStyle(.borderless)
             .font(AITheme.metaFont)
             .foregroundStyle(ink)
-            .help("Remove this word from saved vocabulary")
+            .help("Undo this lookup")
+
+            Spacer(minLength: 4)
+
+            Button("Ask AI") {
+                session.handoffLookupToAskAI()
+                dismiss()
+            }
+            .buttonStyle(.borderless)
+            .font(AITheme.metaFont.weight(.medium))
+            .foregroundStyle(ink)
+            .accessibilityIdentifier(AccessibilityID.lookupAskAIButton)
+            .help("Continue asking about this word in the Ask AI inspector")
 
             Button {
                 var allowed = CharacterSet.alphanumerics
@@ -305,6 +303,7 @@ struct LookupCard: View {
                     .foregroundStyle(ink)
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("Open in Apple Dictionary")
             .help("Open in Apple Dictionary")
         }
     }
@@ -332,5 +331,12 @@ struct LookupCard: View {
                 .font(AITheme.metaFont)
                 .foregroundStyle(ink)
         }
+    }
+}
+
+private extension LookupStatus {
+    var offersContext: Bool {
+        if case .dictionary = self { return true }
+        return false
     }
 }

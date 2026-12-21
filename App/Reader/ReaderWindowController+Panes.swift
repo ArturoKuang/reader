@@ -118,6 +118,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
         let activeSessionID = ObjectIdentifier(activeSession)
         if displayedSessionID != activeSessionID {
             displayedSessionID = activeSessionID
+            updateFolio(activeSession)
             sidebarHost.rootView = SidebarView(session: activeSession)
             panelHost.rootView = RightPanelView(session: activeSession)
         }

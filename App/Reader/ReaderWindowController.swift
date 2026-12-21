@@ -50,6 +50,19 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     let sidebarHost: NSHostingController<SidebarView>
     let panelHost: NSHostingController<RightPanelView>
     let paneHost = PaneHostController()
+    private(set) var folioView: NSHostingView<ReadingFolio>?
+
+    func updateFolio(_ book: ReaderSession) {
+        let folio = ReadingFolio(session: book, controller: { [weak self] in self })
+        if let folioView {
+            folioView.rootView = folio
+        } else {
+            let strip = NSHostingView(rootView: folio)
+            strip.sizingOptions = []
+            paneHost.installFolio(strip)
+            folioView = strip
+        }
+    }
     var paneChord = false
     var activePaneController: (any ReadingPaneContent)? {
         guard readingPanes.indices.contains(paneHost.activeIndex) else { return nil }
@@ -99,6 +112,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             defer: false
         )
         window.titlebarAppearsTransparent = true
+        window.backgroundColor = ReaderCardPalette.paper
         window.titleVisibility = .visible
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
@@ -106,6 +120,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         paneHost.adopt(readingPanes[0].viewController)
         window.delegate = self
         window.minSize = NSSize(width: 720, height: 480)
+        updateFolio(session)
         configureSplit()
         configureToolbar()
         installToast()
@@ -491,6 +506,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         window?.delegate = nil
         window?.toolbar?.delegate = nil
         window?.toolbar = nil
+        folioView = nil
         window?.contentViewController = nil
     }
 
@@ -519,6 +535,18 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         ReaderMotion.slide(sidebarItem, collapsed: session.sidebar == .hidden || contact, visible: animate)
         ReaderMotion.slide(panelItem, collapsed: !session.panelVisible, visible: animate)
         if let toolbar = window?.toolbar {
+            let sync = toolbar.items.firstIndex { $0.itemIdentifier == .syncStatus }
+            if let sync, !session.supportsSync { toolbar.removeItem(at: sync) }
+            if session.supportsSync, sync == nil {
+                let divider = toolbar.items.firstIndex { $0.itemIdentifier == .vault || $0.itemIdentifier == .inspectorTrackingSeparator }
+                toolbar.insertItem(withItemIdentifier: .syncStatus, at: divider ?? toolbar.items.count)
+            }
+            let vault = toolbar.items.firstIndex { $0.itemIdentifier == .vault }
+            if let vault, !session.usesVault { toolbar.removeItem(at: vault) }
+            if session.usesVault, vault == nil {
+                let divider = toolbar.items.firstIndex { $0.itemIdentifier == .inspectorTrackingSeparator }
+                toolbar.insertItem(withItemIdentifier: .vault, at: divider ?? toolbar.items.count)
+            }
             if session.isPDF, let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .appearance }) {
                 toolbar.removeItem(at: index)
             } else if !session.isPDF, !toolbar.items.contains(where: { $0.itemIdentifier == .appearance }) {
@@ -526,6 +554,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 toolbar.insertItem(withItemIdentifier: .appearance, at: min(zoom + 1, toolbar.items.count))
             }
         }
+        paneHost.showFolio(!contact && !isTTSPresented)
         activePaneController?.setContactSheet(contact)
         ttsPlayer.bringToFront()
         updateTTSTheme()

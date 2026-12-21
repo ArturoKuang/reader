@@ -10,6 +10,10 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
     private let pencil = NSImageView()
     private let closeButton = NSButton()
     private let more = NSButton()
+    private let edit = NoteEditButton()
+    private var editing = false
+    private var trayBottom: NSLayoutConstraint?
+    private var measuredWidth: CGFloat?
     private weak var host: NSView?
     private var passage: NSRect?
     private var marginX: Double?
@@ -18,6 +22,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
     private var preferredHeight = NotePopoverController.baseHeight
     private(set) var presentation = 0
     var stopTracking: (() -> Void)?
+    var onLayout: ((CGFloat) -> Void)?
+    var spaceBelow: CGFloat { below && !card.isHidden ? card.frame.height + 16 : 0 }
     private let textView = PlaceholderTextView()
     private let saved = NSTextField(labelWithString: "Saved")
     private let location = NSTextField(labelWithString: "")
@@ -64,11 +70,10 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         textView.string = item?.body ?? ""
         textView.placeholder = "Write a note…"
         location.stringValue = item?.page.map { "p. \($0)" } ?? item?.section ?? ""
-        // A standalone note has no highlight, so there is no color to pick.
-        colors.isHidden = item?.highlight == nil
         updateSwatches(selected: item?.color ?? session.package.state.lastHighlightColor)
         let hasQuote = !(item?.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         draftButton.isHidden = !(session.settings.suggestedNotes && hasQuote)
+        setEditing(textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         applySuggestionState(.hidden)
         suppressChange = false
         savedTimer?.invalidate()
@@ -79,10 +84,47 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         applyPalette()
         reposition()
         card.layoutSubtreeIfNeeded()
+        textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         card.unfold(opening: true, below: below)
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.token == token, !self.card.isHidden else { return }
+            guard let self, self.token == token, self.editing, !self.card.isHidden else { return }
             self.textView.window?.makeFirstResponder(self.textView)
+        }
+    }
+
+    /// Keep one text view so selection, VoiceOver, direct typing and undo all
+    /// continue to work when the writing tools appear.
+    private func setEditing(_ value: Bool) {
+        editing = value
+        measuredWidth = nil
+        edit.title = value ? "Save" : "Edit"
+        edit.setAccessibilityLabel(value ? "Save note" : "Edit note")
+        edit.toolTip = value ? "Save and keep this note open" : "Edit this note"
+        let item = session.flatMap { annotationID.flatMap($0.annotation(matching:)) }
+        colors.isHidden = !value || item?.highlight == nil
+        footer.isHidden = !value
+        trayBottom?.constant = value ? -36 : -5
+        preferredHeight = Self.baseHeight + (draftTrayHeightConstraint?.constant ?? 0)
+    }
+
+    @objc private func toggleEditing() {
+        guard token != nil else { return }
+        if editing {
+            guard !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                closeCard()
+                return
+            }
+            hideCompletion()
+            session?.flushNoteBodies()
+            returnFocusToHost()
+        }
+        setEditing(!editing)
+        reposition()
+        card.layoutSubtreeIfNeeded()
+        if editing {
+            textView.window?.makeFirstResponder(textView)
+        } else {
+            textView.scrollRangeToVisible(NSRange(location: 0, length: 0))
         }
     }
 
@@ -112,7 +154,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         center.size.height = max(0, center.height - bottomInset)
         if !host.isFlipped { center.origin.y += bottomInset }
         let viewport = host.visibleRect.intersection(center)
-        guard let passage, let placement = NoteCardPlacement.place(
+        guard let passage, var placement = NoteCardPlacement.place(
             anchor: passage, viewport: viewport, flipped: host.isFlipped, preferredHeight: preferredHeight,
             fallback: center, marginX: marginX
         ) else {
@@ -121,6 +163,20 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             card.isHidden = true
             session?.flushNoteBodies()
             return
+        }
+        if !editing, measuredWidth != placement.frame.width {
+            measuredWidth = placement.frame.width
+            // Match the scroll view margins, text inset and line fragment padding.
+            let width = placement.frame.width - 16 - textView.textContainerInset.width * 2
+                - (textView.textContainer?.lineFragmentPadding ?? 5) * 2
+            let body = textView.attributedString().boundingRect(
+                with: NSSize(width: width, height: 192), options: [.usesLineFragmentOrigin, .usesFontLeading]
+            )
+            preferredHeight = min(250, max(84, ceil(body.height) + 60))
+            if let fitted = NoteCardPlacement.place(
+                anchor: passage, viewport: viewport, flipped: host.isFlipped, preferredHeight: preferredHeight,
+                fallback: center, marginX: marginX
+            ) { placement = fitted }
         }
         below = placement.below
         let next = host.convert(placement.frame, to: parent)
@@ -134,6 +190,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         if card.frame != next { card.frame = next }
         card.point(to: card.convert(passage.intersection(viewport), from: host), below: below)
         card.isHidden = false
+        onLayout?(spaceBelow)
     }
 
     private func returnFocusToHost() {
@@ -148,7 +205,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             let palette: ReaderCardPalette = session.isPDF ? .note : .note(on: ReaderCardPalette.bookPaper(session.package.state))
             card.style(palette)
             for field in [location, saved, title] { field.textColor = palette.ink }
-            for button in [more, closeButton, draftButton] { button.contentTintColor = palette.ink }
+            for button in [edit, more, closeButton, draftButton] { button.contentTintColor = palette.ink }
             pencil.contentTintColor = palette.ink
             textView.textColor = palette.ink
             textView.insertionPointColor = palette.ink
@@ -205,6 +262,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
 
     private func closeNow(animated: Bool) {
         presentation += 1
+        onLayout = nil
         stopTracking?()
         stopTracking = nil
         returnFocusToHost()
@@ -227,7 +285,15 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.translatesAutoresizingMaskIntoConstraints = false
         pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
+        pencil.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         pencil.translatesAutoresizingMaskIntoConstraints = false
+        edit.isBordered = false
+        edit.font = .systemFont(ofSize: 12, weight: .semibold)
+        edit.setAccessibilityIdentifier(AccessibilityID.notePopoverEditButton)
+        edit.target = self
+        edit.action = #selector(toggleEditing)
+        edit.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(edit)
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close note")
         closeButton.isBordered = false
         closeButton.toolTip = "Close Note (Esc)"
@@ -273,10 +339,11 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: card.frame.width - 16, height: 84))
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         textView.frame = NSRect(origin: .zero, size: scroll.contentSize)
         textView.isRichText = false
-        textView.font = NSFont(name: "Georgia-Italic", size: 16) ?? .systemFont(ofSize: 16)
+        textView.font = NSFont(name: "Georgia-Italic", size: 17) ?? .systemFont(ofSize: 17)
         textView.drawsBackground = false
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
@@ -335,8 +402,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         draftButton.translatesAutoresizingMaskIntoConstraints = false
         draftButton.isHidden = true
 
-        more.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Note actions")
-        more.toolTip = "Note Actions (Copy Link, Reveal in Obsidian, Remove)"
+        more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Note actions")
+        more.toolTip = "More note actions"
         more.bezelStyle = .inline
         more.isBordered = false
         more.contentTintColor = .secondaryLabelColor
@@ -360,6 +427,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         root.addSubview(more)
         let trayHeight = draftTray.heightAnchor.constraint(equalToConstant: 0)
         draftTrayHeightConstraint = trayHeight
+        let trayPosition = draftTray.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -36)
+        trayBottom = trayPosition
         NSLayoutConstraint.activate([
             pencil.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             pencil.widthAnchor.constraint(equalToConstant: 16),
@@ -367,8 +436,12 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             title.leadingAnchor.constraint(equalTo: pencil.trailingAnchor, constant: 5),
             title.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             location.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 8),
-            location.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4),
+            location.trailingAnchor.constraint(equalTo: edit.leadingAnchor, constant: -4),
             location.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            edit.trailingAnchor.constraint(equalTo: more.leadingAnchor),
+            edit.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            edit.widthAnchor.constraint(equalToConstant: 40),
+            edit.heightAnchor.constraint(equalToConstant: 28),
             closeButton.topAnchor.constraint(equalTo: root.topAnchor, constant: 5),
             closeButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -7),
             closeButton.widthAnchor.constraint(equalToConstant: 30),
@@ -388,7 +461,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             completion.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             draftTray.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             draftTray.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            draftTray.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -36),
+            trayPosition,
             trayHeight,
             footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -15),
             footer.centerYAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
@@ -397,6 +470,12 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard !suppressChange, let token else { return }
+        if !editing {
+            // Ending field editing can report a final change after Save.
+            if let id = annotationID, session?.annotation(matching: id)?.body == textView.string { return }
+            setEditing(true)
+            reposition()
+        }
         session?.queueNoteBody(token, body: textView.string)
         markSaving()
         updateCompletion()
@@ -456,11 +535,18 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
 
     @objc private func showMenu(_ sender: NSButton) {
         let menu = NSMenu()
+        let annotation = session.flatMap { annotationID.flatMap($0.annotation(matching:)) }
+        if let annotation, !annotation.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            menu.addItem(item("Ask About Passage…", #selector(askAboutPassage)))
+            if !editing, !draftButton.isHidden {
+                menu.addItem(item("Draft Note with AI…", #selector(triggerDraft(_:))))
+            }
+            menu.addItem(.separator())
+        }
         menu.addItem(item("Copy Link", #selector(copyLink)))
         if session?.usesVault == true {
             menu.addItem(item("Reveal in Obsidian", #selector(reveal)))
         }
-        let annotation = session.flatMap { annotationID.flatMap($0.annotation(matching:)) }
         if annotation?.highlight == nil {
             // A standalone note: removing it is the only removal.
             if annotation?.hasNote == true { menu.addItem(item("Remove Note", #selector(removeBoth))) }
@@ -473,6 +559,19 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             }
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+    }
+
+    @objc private func askAboutPassage() {
+        guard let session, let id = annotationID, let item = session.annotation(matching: id),
+              !item.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Pin this note's source, even if the reader has made a new selection.
+        // Leave the question untouched and wait for the reader to send it.
+        let position = item.readingPosition
+        session.openAskAI(pinSelection: SelectionContext(
+            text: item.quote, page: item.page, cfi: item.cfi, section: item.section,
+            prefix: position.prefix ?? "", suffix: position.suffix ?? "",
+            sentence: item.quote, rects: item.rects, ttsStart: nil
+        ))
     }
 
     @objc private func copyLink() {
@@ -547,6 +646,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
 
     @objc private func triggerDraft(_ sender: Any?) {
         guard let session, let token, let id = annotationID, let item = session.annotation(matching: id) else { return }
+        if !editing { setEditing(true) }
         session.suggestNote(quote: item.quote, page: item.page, section: item.section) { [weak self] state in
             guard let self, self.token == token else { return }
             self.applySuggestionState(state)
@@ -676,6 +776,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             draftTrayHeightConstraint?.constant = 56
         }
         draftBottomConstraint?.isActive = !draftTray.isHidden
+        edit.isEnabled = draftTray.isHidden
         preferredHeight = Self.baseHeight + (draftTrayHeightConstraint?.constant ?? 0)
         reposition()
     }
@@ -686,6 +787,12 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         button.font = .systemFont(ofSize: 11, weight: semibold ? .semibold : .regular)
         button.contentTintColor = tint
         return button
+    }
+}
+
+private final class NoteEditButton: NSButton {
+    override func accessibilityPerformPress() -> Bool {
+        isEnabled && sendAction(action, to: target)
     }
 }
 

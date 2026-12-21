@@ -357,7 +357,9 @@ final class WebDocumentContainerViewController: NSViewController {
     private func liveStyleScript() -> String {
         let style = appearance
         if session.isArticle {
-            let variables = (try? JSONEncoder().encode(style.markdownVariables(fontScale: fontScale)))
+            var values = style.markdownVariables(fontScale: fontScale)
+            if style.fontCSS.isEmpty { values["--font-family"] = "\"Iowan Old Style\", Georgia, serif" }
+            let variables = (try? JSONEncoder().encode(values))
                 .map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             return "window.readerStyle && window.readerStyle(\(WebHTMLBuilder.javaScriptString(style.theme)), \(variables), \(session.twoPages), \(WebHTMLBuilder.javaScriptString(style.highlightCSS)));"
         }
@@ -376,7 +378,7 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     private func pageBackgroundColor() -> NSColor {
-        guard let hex = appearance.backgroundHex else { return .textBackgroundColor }
+        guard let hex = appearance.backgroundHex else { return session.isArticle ? ReaderCardPalette.paper : .textBackgroundColor }
         return NSColor(
             srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
             green: CGFloat(hex >> 8 & 0xFF) / 255,
@@ -559,6 +561,13 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     var noteHostView: NSView { webView ?? view }
+
+    func reserveNoteSpace(_ height: CGFloat, for id: String) {
+        guard session.isArticle, spineLoaded, height.isFinite,
+              noteEditor?.activeID(in: noteHostView) == id else { return }
+        webView?.callAsyncJavaScript("window.readerNoteSpace?.(id, height);",
+            arguments: ["id": id, "height": Double(height)], in: nil, in: .page, completionHandler: nil)
+    }
 
     func trackNote(_ id: String?) {
         guard spineLoaded else { return }

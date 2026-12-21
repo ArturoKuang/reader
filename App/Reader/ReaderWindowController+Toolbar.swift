@@ -26,7 +26,11 @@ extension ReaderWindowController {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarModes, .sidebarTrackingSeparator, .backForward, .highlight, .zoomOut, .zoomIn, .appearance, .listen, .flexibleSpace, .syncStatus, .vault, .inspectorTrackingSeparator, .toggleInspector]
+        var items: [NSToolbarItem.Identifier] = [.sidebarModes, .sidebarTrackingSeparator, .backForward,
+            .flexibleSpace, .highlight, .zoomOut, .zoomIn, .appearance, .listen]
+        if session?.supportsSync == true { items.append(.syncStatus) }
+        if session?.usesVault == true { items.append(.vault) }
+        return items + [.inspectorTrackingSeparator, .toggleInspector]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -57,6 +61,7 @@ extension ReaderWindowController {
         case .listen:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.image = readAloudImage()
+            item.title = "Listen"
             item.action = #selector(toggleReadAloud(_:))
             item.target = self
             item.label = "Read Aloud"
@@ -318,6 +323,7 @@ extension ReaderWindowController {
     /// Restyles the page, saves shortly after, and moves the checkmarks at once.
     func appearanceDidChange(from sender: NSMenuItem) {
         webController?.applyLiveStyle()
+        if let session { updateFolio(session) }
         session?.scheduleViewStateSave()
         let toolbarMenu = (window?.toolbar?.items.first { $0.itemIdentifier == .appearance } as? NSMenuToolbarItem)?.menu
         for menu in [sender.menu, toolbarMenu].compactMap({ $0 }) { menuNeedsUpdate(menu) }

@@ -45,6 +45,16 @@ final class NoteCardTests: XCTestCase {
         XCTAssertEqual(placement.frame, NSRect(x: 33, y: 190, width: 246, height: 168))
     }
 
+    func testCompactNotePrefersAboveWhenOnlyTheHeaderFitsBelow() throws {
+        let placement = try XCTUnwrap(NoteCardPlacement.place(
+            anchor: NSRect(x: 50, y: 412, width: 112, height: 18),
+            viewport: NSRect(x: 0, y: 0, width: 450, height: 500),
+            flipped: true, preferredHeight: 84
+        ))
+        XCTAssertFalse(placement.below)
+        XCTAssertEqual(placement.frame.height, 84)
+    }
+
     func testTinySplitUsesCenterAreaOnlyForVisiblePassage() throws {
         let pane = NSRect(x: 380, y: 0, width: 120, height: 540)
         let center = NSRect(x: 0, y: 0, width: 500, height: 540)
@@ -109,19 +119,44 @@ final class NoteCardTests: XCTestCase {
         let close = try XCTUnwrap(card.subviews.compactMap { $0 as? NSButton }.first {
             $0.accessibilityIdentifier() == AccessibilityID.notePopoverCloseButton.rawValue
         })
+        let edit = try XCTUnwrap(card.subviews.compactMap { $0 as? NSButton }.first {
+            $0.accessibilityIdentifier() == AccessibilityID.notePopoverEditButton.rawValue
+        })
+        let colors = try XCTUnwrap(card.subviews.compactMap { $0 as? NSStackView }.first {
+            $0.arrangedSubviews.first is SwatchControl
+        })
         XCTAssertEqual(editor.string, "First thought")
         XCTAssertFalse(card.isHidden)
+        XCTAssertEqual(edit.title, "Edit")
+        XCTAssertTrue(colors.isHidden)
+        let compactHeight = card.frame.height
         let window = try XCTUnwrap(host.window)
-        window.makeFirstResponder(host)
-        XCTAssertEqual(wc.notePopover.activeID(in: host), id)
-        let revision = "The beacon gives the crew a warning even when the sound of a bell cannot reach them."
-        editor.insertText(revision, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        edit.performClick(nil)
+        XCTAssertEqual(edit.title, "Save")
+        XCTAssertFalse(colors.isHidden)
+        XCTAssertGreaterThan(card.frame.height, compactHeight)
+        let sample = "Would a faster throw keep the stone up longer?"
+        editor.insertText(sample, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        XCTAssertTrue(edit.accessibilityPerformPress())
+        XCTAssertTrue(colors.isHidden)
+        XCTAssertEqual(edit.title, "Edit")
+        XCTAssertEqual(session.annotation(matching: id)?.body, sample)
         card.layoutSubtreeIfNeeded()
         let scroll = try XCTUnwrap(editor.enclosingScrollView)
-        XCTAssertEqual(editor.frame.width, scroll.contentSize.width, accuracy: 1)
-        XCTAssertEqual(scroll.contentView.bounds.minX, 0, accuracy: 1)
         let textContainer = try XCTUnwrap(editor.textContainer)
         let layout = try XCTUnwrap(editor.layoutManager)
+        layout.ensureLayout(for: textContainer)
+        XCTAssertLessThanOrEqual(layout.usedRect(for: textContainer).height, scroll.contentSize.height)
+        window.makeFirstResponder(host)
+        XCTAssertEqual(wc.notePopover.activeID(in: host), id)
+        // Text entry in a compact card starts editing without a second click.
+        let revision = "The beacon gives the crew a warning even when the sound of a bell cannot reach them."
+        editor.insertText(revision, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        XCTAssertEqual(edit.title, "Save")
+        XCTAssertFalse(colors.isHidden)
+        card.layoutSubtreeIfNeeded()
+        XCTAssertEqual(editor.frame.width, scroll.contentSize.width, accuracy: 1)
+        XCTAssertEqual(scroll.contentView.bounds.minX, 0, accuracy: 1)
         layout.ensureLayout(for: textContainer)
         XCTAssertGreaterThan(layout.usedRect(for: textContainer).height, 25)
         let point = card.convert(NSPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
@@ -138,6 +173,8 @@ final class NoteCardTests: XCTestCase {
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 8) { wc.notePopover.activeID(in: host) == id })
         XCTAssertTrue(surface() === card)
         XCTAssertEqual(editor.string, revision)
+        XCTAssertTrue(colors.isHidden)
+        XCTAssertEqual(edit.title, "Edit")
         try clickNote(wc, id: id, viaGlyph: false)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 4) { wc.notePopover.activeID(in: host) == nil })
         try clickNote(wc, id: id, viaGlyph: false)

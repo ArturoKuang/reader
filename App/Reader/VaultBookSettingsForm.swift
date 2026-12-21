@@ -20,13 +20,15 @@ struct VaultBookSettingsForm: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Vault Settings")
-                    .font(.headline)
+                    .font(Paper.serif(25))
+                    .foregroundStyle(Paper.ink)
                 Text(folderCaption)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Paper.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
+            Rectangle().fill(Paper.line).frame(height: 1)
             Toggle("Write notes into this vault", isOn: $session.vaultEnabled)
                 .accessibilityIdentifier(AccessibilityID.vaultEnabledToggle)
                 .onChange(of: session.vaultEnabled) { _, _ in session.vaultBridge?.saveVaultState(for: session) }
@@ -44,7 +46,7 @@ struct VaultBookSettingsForm: View {
             }
             Text("Paths are relative to the book folder. An empty vocabulary file uses learner/vocabulary.md when it exists, otherwise words.md.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Paper.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -59,6 +61,8 @@ struct VaultBookSettingsForm: View {
         }
         .padding(20)
         .frame(width: 400)
+        .tint(Paper.accent)
+        .background(Paper.sheet)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.vaultSettingsSheet)
         .onAppear {

@@ -117,7 +117,11 @@ Lookups are saved automatically (word, dictionary definition, sentence, section,
 
 ## Reading
 
-Open a highlight’s note to edit it on the page. The card stays open while you read. Close it with **×** or Escape. The Notes inspector keeps all the highlights and notes together, with filters for notes or color. Select a saved word to expand its definition, sentence and actions in place. **Go to Page** and a double-click return to the word in the book. Cards unfold and sidebars slide, respecting Reduce Motion. See the [production design](docs/tutor-design/PRODUCTION.md).
+Open the Library with **Window → Welcome to Reader** (⇧⌘1). Try **A Field Guide to Gravity**, the same illustrated chapter as on the phone. The Library makes a local copy the first time you open the sample. You can keep notes on it. That copy stays on the Mac.
+
+New books open with the page in focus. The bottom strip opens Contents, toggles a bookmark, jumps to a location or opens **Notebook**. The notebook keeps all the book’s highlights and notes together. Search, filter by color or select notes only. Use **Show passages** to read the quotations alongside them. Reader remembers your sidebar choices for each book.
+
+Click a highlight’s pencil to unfold its note. **Edit** reveals the color controls. **Save** leaves the card open, and **×** or Escape closes it. Notes also save as you type. To ask about the source, choose **… → Ask About Passage…** and enter a question. In **Words**, expand a row to see its definition and sentence together. **Full definition** reveals long entries in place. **Open in book** or **Go to Page** returns to a passage. Cards unfold and sidebars slide, respecting Reduce Motion. See the [Mac design and screenshots](docs/tutor-design/DESKTOP.md) and [cross-platform spec](docs/tutor-design/PRODUCTION.md).
 
 The [phone companion](apps/mobile/README.md) can optionally reach a [private Mac Studio tutor](Scripts/studio/README.md) over Tailscale. It uses a separate address from sync and sends an excerpt only when you ask a question.
 

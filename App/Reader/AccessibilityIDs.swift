@@ -15,6 +15,10 @@ struct DynamicAccessibilityID: RawRepresentable, Hashable, Sendable {
 /// Implemented as a `String, CaseIterable` enum so duplicate identifiers are compile-time
 /// errors and every static ID is automatically included in `AccessibilityID.allCases`.
 enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
+    // MARK: - Library
+    case libraryOpenButton = "library-open-button"
+    case librarySampleButton = "library-sample-button"
+
     // MARK: - Reading Surface
     case readerSurface = "reader-surface"
 
@@ -25,6 +29,10 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     case toolbarZoomOut = "toolbar-zoom-out"
     case toolbarZoomIn = "toolbar-zoom-in"
     case toolbarAppearance = "toolbar-appearance"
+    case folioContents = "folio-contents"
+    case folioPosition = "folio-position"
+    case folioBookmark = "folio-bookmark"
+    case folioNotebook = "folio-notebook"
     case toolbarReadAloud = "toolbar-read-aloud"
     case toolbarVault = "toolbar-vault"
     case toolbarInspector = "toolbar-inspector"
@@ -73,6 +81,7 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     // MARK: - Note Popover & Margin Rail
     case notePopover = "note-popover"
     case notePopoverEditor = "highlight-note-input"
+    case notePopoverEditButton = "note-popover-edit-button"
     case notePopoverCloseButton = "note-popover-close-button"
     case notePopoverSavedLabel = "note-popover-saved-label"
     case notePopoverMoreButton = "note-popover-more-button"

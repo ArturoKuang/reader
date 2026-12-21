@@ -91,6 +91,53 @@ final class MarkdownScrollAndHighlightTests: XCTestCase {
         return (doc, wc, session, web)
     }
 
+    func testChapterNoteLeavesSourceAndSpeechTextIntactAndMovesFollowingProse() throws {
+        let caseDir = try makeCaseDir("note-opening")
+        defer { try? FileManager.default.removeItem(at: caseDir) }
+        let quote = "With each throw it lands a little farther away."
+        let paragraph = "Imagine throwing a stone from the top of a mountain. " + quote
+        let content = "*Chapter IV*\n\n# Falling sideways\n\n" + paragraph + "\n\nThe Moon is falling too."
+        let (_, _, _, controller) = try openMarkdown(named: "Chapter.md", content: content, in: caseDir)
+        let web = try XCTUnwrap(controller.webView)
+        let selection: [String]? = eval(web, """
+            (() => {
+                const p = document.querySelector('h1.reader-opening + p');
+                const initial = p.querySelector('.reader-initial');
+                document.body.dataset.theme = 'night';
+                const ink = getComputedStyle(initial).color;
+                const text = p.lastChild;
+                const selection = document.getSelection();
+                selection.setBaseAndExtent(text, text.data.indexOf("With each"), text, text.data.length);
+                const result = [window.readerSelection().text, p.textContent, ink];
+                selection.setBaseAndExtent(initial.firstChild, 0, text, 6);
+                result.push(window.readerSelection().text);
+                selection.removeAllRanges();
+                window.readerPaint([{id:'test', quote:'\(quote)', color:2}]);
+                window.readerTrackNote('test');
+                return result;
+            })()
+            """)
+        XCTAssertEqual(selection, [quote, paragraph, "rgb(245, 166, 141)", "Imagine"])
+        let values: [String]? = eval(web, """
+            (() => {
+                const p = document.querySelector('h1.reader-opening + p');
+                const next = p.nextElementSibling;
+                const before = next.offsetTop;
+                window.readerNoteAnchor('test', false);
+                window.readerNoteSpace('test', 160);
+                const after = next.offsetTop;
+                window.readerNoteSpace('stale', 240);
+                const unchanged = next.offsetTop;
+                const end = p.getBoundingClientRect().bottom + window.scrollY;
+                const [y, gap] = window.readerNoteOffset(end, p.parentElement);
+                window.readerTrackNote(null);
+                return [p.textContent, String(after - before), String(unchanged - after),
+                        String(gap), String(Math.round(end - y)), String(next.offsetTop - before)];
+            })()
+            """)
+        XCTAssertEqual(values, [paragraph, "160", "0", "160", "160", "0"])
+    }
+
     // MARK: - 1. Scroll Performance & Zero Redundant SwiftUI / IPC Storm
 
     func testMarkdownScrollingWithinSectionAvoidsRedundantSessionPublishesAndIPCStorm() throws {

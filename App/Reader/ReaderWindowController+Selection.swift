@@ -46,7 +46,18 @@ extension ReaderWindowController {
                       self.notePopover.presentation == request,
                       self.showNote(id, relativeTo: rect, of: host, bottomInset: web.ttsBottomInset, marginX: marginX) else { return }
                 web.noteEditor = self.notePopover
-                if rect != nil { web.trackNote(id) }
+                if rect != nil {
+                    web.trackNote(id)
+                    if web.session.isArticle {
+                        var previous: CGFloat?
+                        self.notePopover.onLayout = { [weak web] height in
+                            guard height != previous else { return }
+                            previous = height
+                            web?.reserveNoteSpace(height, for: id)
+                        }
+                        self.notePopover.onLayout?(self.notePopover.spaceBelow)
+                    }
+                }
                 self.notePopover.stopTracking = { [weak web] in
                     web?.trackNote(nil)
                     web?.noteEditor = nil

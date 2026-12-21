@@ -6,100 +6,67 @@ struct WordsBrowser: View {
     var books: [LibraryEntry]
     @State private var query = ""
     @State private var sort = "page"
-    @State private var book = "All"
+    @State private var bookPath = ""
     @State private var expanded: Set<String> = []
     @State private var allRows: [WordRow] = []
     @State private var loaded = false
 
     private var filteredRows: [WordRow] {
         let matched = allRows.filter { row in
-            (book == "All" || row.book == book)
+            (bookPath.isEmpty || row.path == bookPath)
                 && (query.isEmpty
-                    || row.word.localizedCaseInsensitiveContains(query)
+                    || row.entry.word.localizedCaseInsensitiveContains(query)
                     || row.definition.localizedCaseInsensitiveContains(query)
-                    || row.sentence.localizedCaseInsensitiveContains(query))
+                    || row.entry.explanation?.localizedCaseInsensitiveContains(query) == true
+                    || row.entry.lookups.contains { $0.sentence.localizedCaseInsensitiveContains(query) })
         }
-        return matched.sorted { sort == "az" ? $0.word.localizedCaseInsensitiveCompare($1.word) == .orderedAscending : $0.page < $1.page }
+        return matched.sorted {
+            sort == "az" ? $0.entry.word.localizedCaseInsensitiveCompare($1.entry.word) == .orderedAscending : $0.page < $1.page
+        }
     }
 
     var body: some View {
         let rows = filteredRows
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                TextField("Search words or definitions", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier(AccessibilityID.wordsSearchField)
-                    .accessibilityLabel("Search words or definitions")
-                Picker("Book", selection: $book) {
-                    Text("All books").tag("All")
-                    ForEach(Array(Set(books.map(\.title))).sorted(), id: \.self) { title in
-                        Text(title).tag(title)
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Word Bank").font(Paper.serif(29)).foregroundStyle(Paper.ink)
+                Text("\(rows.count)").font(Paper.serif(19, italic: true)).foregroundStyle(Paper.rust)
+                Spacer()
+                Button {
+                    (NSApp.delegate as? AppDelegate)?.exportAllWords(nil)
+                } label: {
+                    Label("Export…", systemImage: "square.and.arrow.up")
                 }
-                .frame(maxWidth: 220)
-                Picker("Sort", selection: $sort) {
-                    Text("Page").tag("page")
-                    Text("A–Z").tag("az")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 110)
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Export all books’ words")
+                .help("Export all books’ words")
             }
-            .padding(10)
-            Divider()
+            .padding(.top, 16)
+            controls.padding(.vertical, 12)
+            Paper.line.frame(height: 0.5)
             List(rows) { row in
-                let open = expanded.contains(row.id)
-                VStack(alignment: .leading, spacing: 8) {
-                    Button {
-                        if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(row.word).font(.system(size: 19, weight: .semibold, design: .serif))
-                                Spacer()
-                                Text(row.location.isEmpty ? row.book : "\(row.book) · \(row.location)")
-                                    .font(.caption.monospacedDigit())
-                                Image(systemName: open ? "chevron.down" : "chevron.right")
-                            }
-                            if !open { Text(row.definition).lineLimit(2) }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(open ? "Expanded" : "Collapsed")
-                    if open {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(row.definition.isEmpty ? "No definition saved yet." : row.definition)
-                            if !row.sentence.isEmpty { WordSentence(sentence: row.sentence) }
-                        }
-                        .textSelection(.enabled)
-                        .transition(.readerUnfold)
-                    }
-                }
-                .readerCard(.word, selected: open)
-                .animation(ReaderMotion.unfold(opening: open), value: open)
-                .padding(.vertical, 3)
+                wordRow(row)
+                    .listRowSeparator(.hidden)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .accessibilityIdentifier(AccessibilityID.wordsList)
             .overlay {
                 if rows.isEmpty {
-                    if loaded {
-                        ContentUnavailableView("No words", systemImage: "character.book.closed")
-                    } else {
+                    if !loaded {
                         ProgressView()
+                    } else if !query.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else {
+                        ContentUnavailableView("No words", systemImage: "character.book.closed")
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Text("\(rows.count) words").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Export all books’ words…") { (NSApp.delegate as? AppDelegate)?.exportAllWords(nil) }
-                }
-                .padding(8)
-            }
         }
+        .padding(.horizontal, 20)
+        .frame(minWidth: 460, minHeight: 280)
+        .tint(Paper.accent)
+        .background(Paper.sheet)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.wordsBrowser)
         .task {
@@ -109,19 +76,8 @@ struct WordsBrowser: View {
                 var rows: [WordRow] = []
                 for entry in entries {
                     let directory = entry.vaultBookFolder ?? entry.sidecarPath
-                    let words = WordLibrary.words(in: directory, fs: fs)
-                    for word in words {
-                        let lookup = word.lookups.first
-                        let location = lookup?.page.map { "p. \($0)" } ?? lookup?.section ?? ""
-                        rows.append(WordRow(
-                            id: "\(entry.bookPath)::\(word.id)",
-                            word: word.word,
-                            definition: WordStore.effectiveDefinition(for: word),
-                            sentence: lookup?.sentence ?? "",
-                            book: entry.title,
-                            location: location,
-                            page: lookup?.page ?? Int.max
-                        ))
+                    for word in WordLibrary.words(in: directory, fs: fs) {
+                        rows.append(WordRow(entry: word, book: entry.title, path: entry.bookPath, fingerprint: entry.fingerprint))
                     }
                 }
                 return rows
@@ -130,14 +86,91 @@ struct WordsBrowser: View {
             loaded = true
         }
     }
+
+    private var controls: some View {
+        HStack(spacing: 14) {
+            NotebookSearch(prompt: "Search words or definitions", text: $query, identifier: .wordsSearchField)
+            Picker("Book", selection: $bookPath) {
+                Text("All books").tag("")
+                ForEach(books.sorted { $0.title < $1.title }, id: \.bookPath) { book in
+                    Text(book.title).tag(book.bookPath)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(minWidth: 90, maxWidth: 200)
+            .layoutPriority(-1)
+            HStack(spacing: 12) {
+                NotebookTabButton(title: "Page", selected: sort == "page", size: 16) { sort = "page" }
+                NotebookTabButton(title: "A–Z", selected: sort == "az", size: 16) { sort = "az" }
+            }
+            .fixedSize()
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Sort")
+        }
+    }
+
+    private func wordRow(_ row: WordRow) -> some View {
+        let open = expanded.contains(row.id)
+        return VStack(alignment: .leading, spacing: 9) {
+            Button {
+                if open { expanded.remove(row.id) } else { expanded.insert(row.id) }
+            } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text(row.entry.word).font(Paper.serif(22)).layoutPriority(1)
+                        if let pos = row.entry.partOfSpeech {
+                            Text(pos).font(Paper.serif(14, italic: true)).foregroundStyle(Paper.secondary)
+                        }
+                        if row.entry.learned {
+                            Image(systemName: "checkmark").foregroundStyle(Paper.accent).accessibilityLabel("Learned")
+                        }
+                        Spacer(minLength: 4)
+                        Text(row.source)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(Paper.secondary)
+                            .lineLimit(2)
+                        Image(systemName: open ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Paper.accent)
+                    }
+                    if !open { Text(row.definition).lineLimit(2) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                VStack(alignment: .leading, spacing: 9) {
+                    WordDefinition(text: row.definition)
+                    SavedWordDetails(word: row.entry) { lookup in
+                        let location = lookup.cfi ?? lookup.page.map { "page=\($0)" }
+                        let link = ReaderLink(path: row.path, location: location, fingerprint: row.fingerprint)
+                        if let url = URL(string: link.url) {
+                            (NSApp.delegate as? AppDelegate)?.application(NSApp, open: [url])
+                        }
+                    }
+                }
+                .transition(.readerUnfold)
+            }
+        }
+        .wordBubble(expanded: open, selected: false)
+        .animation(ReaderMotion.unfold(opening: open), value: open)
+        .padding(.vertical, 4)
+    }
 }
 
-private struct WordRow: Identifiable {
-    var id: String
-    var word: String
-    var definition: String
-    var sentence: String
+private struct WordRow: Identifiable, Sendable {
+    var entry: WordEntry
     var book: String
-    var location: String
-    var page: Int
+    var path: String
+    var fingerprint: String
+    var id: String { "\(path)::\(entry.id)" }
+    var definition: String { WordStore.effectiveDefinition(for: entry) }
+    var page: Int { entry.lookups.first?.page ?? Int.max }
+    var source: String {
+        let location = entry.locationSummary
+        return location.isEmpty ? book : "\(book) · \(location)"
+    }
 }

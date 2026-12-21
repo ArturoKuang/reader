@@ -13,6 +13,26 @@ final class PaneHostController: NSViewController, NSSplitViewDelegate {
     static let minPaneThickness: CGFloat = 120
 
     let split = NSSplitView()
+    private var lowerEdge: NSLayoutConstraint?
+    private weak var folio: NSView?
+
+    func installFolio(_ strip: NSView) {
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(strip)
+        folio = strip
+        NSLayoutConstraint.activate([
+            strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            strip.heightAnchor.constraint(equalToConstant: 38),
+        ])
+        showFolio(true)
+    }
+
+    func showFolio(_ visible: Bool) {
+        folio?.isHidden = !visible
+        lowerEdge?.constant = visible ? -38 : 0
+    }
     private(set) var panes: [NSViewController] = []
     private(set) var activeIndex = 0
     /// User-chosen split orientation: `true` for side by side, `false` for horizontal (top/bottom) stack.
@@ -28,11 +48,13 @@ final class PaneHostController: NSViewController, NSSplitViewDelegate {
         split.translatesAutoresizingMaskIntoConstraints = false
         let container = NSView()
         container.addSubview(split)
+        let lower = split.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        lowerEdge = lower
         NSLayoutConstraint.activate([
             split.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             split.topAnchor.constraint(equalTo: container.topAnchor),
-            split.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            lower,
         ])
         view = container
     }

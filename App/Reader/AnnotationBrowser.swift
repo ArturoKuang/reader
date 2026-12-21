@@ -7,52 +7,44 @@ struct AnnotationBrowser: View {
     var onJump: (Annotation) -> Void
     @State private var editing: InlineEdit?
     @State private var suppressJump = false
+    @State private var showPassages = false
     @State private var conceptCache = ConceptLabelCache()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Search notes…", text: $session.annotationQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier(AccessibilityID.annotationSearchField)
-                    .accessibilityLabel("Search notes")
-                Menu {
-                    Section("Show") {
-                        Button("All") { session.annotationFilter = .all }
-                        Button("Notes Only") { session.annotationFilter = .notes }
-                        ForEach(HighlightColor.allCases) { swatch in
-                            Button("\(swatch.name) (\(session.annotations.filter { $0.color == swatch.rawValue && $0.highlight != nil }.count))") {
-                                session.annotationFilter = .color(swatch.rawValue)
-                            }
-                        }
+                NotebookSearch(prompt: "Search notes", text: $session.annotationQuery, identifier: .annotationSearchField)
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        filterMenu
+                        Spacer(minLength: 6)
+                        passageButton
                     }
-                    Section("Sort") {
-                        Button("Page Order") { session.annotationSortRecent = false }
-                        Button("Recently Edited") { session.annotationSortRecent = true }
+                    VStack(alignment: .leading, spacing: 5) {
+                        filterMenu
+                        passageButton
                     }
-                } label: {
-                    Label(filterTitle, systemImage: "line.3.horizontal.decrease")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityIdentifier(AccessibilityID.annotationFilterMenu)
-                .accessibilityLabel("Filter and sort annotations")
-                .help("Filter and sort highlights and notes")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Paper.accent)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
             if session.annotationSelection.count > 1 {
                 selectionStrip
             }
+            Paper.line.frame(height: 0.5).padding(.horizontal, 14)
             if listed.isEmpty {
                 Group {
                     if session.annotationQuery.isEmpty && session.annotationFilter == .all {
                         VStack(spacing: 8) {
-                            Image(systemName: "highlighter")
-                                .font(.system(size: 28))
-                                .foregroundStyle(.secondary)
+                            Image(systemName: "pencil.line")
+                                .font(.system(size: 22))
+                                .foregroundStyle(Paper.rust)
                             Text("No highlights or notes yet")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(Paper.serif(19))
+                                .foregroundStyle(Paper.ink)
+                                .multilineTextAlignment(.center)
                             Text("Select text, then press \(AppShortcuts.display(.highlight1))–6 to highlight or \(AppShortcuts.display(.addNote)) to add a note.")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
@@ -68,7 +60,7 @@ struct AnnotationBrowser: View {
             } else {
                 List(selection: $session.annotationSelection) {
                     ForEach(AnnotationIndex.grouped(listed)) { group in
-                        Section(group.title) {
+                        Section(header: Paper.kicker(group.title)) {
                             ForEach(group.items) { item in
                                 row(item)
                                     .tag(item.id)
@@ -76,6 +68,8 @@ struct AnnotationBrowser: View {
                         }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
                 .onChange(of: session.annotationSelection) { _, ids in
                     if let editing = activeEdit, !ids.contains(editing.itemID) { finishEditing(editing.token) }
                     guard !suppressJump, ids.count == 1, let id = ids.first, let item = session.visibleAnnotations.first(where: { $0.id == id }) else { return }
@@ -155,6 +149,40 @@ struct AnnotationBrowser: View {
         return AnnotationIndex.holding(items, order: editing.order)
     }
 
+    private var filterMenu: some View {
+        Menu {
+            Section("Show") {
+                Button("All") { session.annotationFilter = .all }
+                Button("Notes Only") { session.annotationFilter = .notes }
+                ForEach(HighlightColor.allCases) { swatch in
+                    Button("\(swatch.name) (\(session.annotations.filter { $0.color == swatch.rawValue && $0.highlight != nil }.count))") {
+                        session.annotationFilter = .color(swatch.rawValue)
+                    }
+                }
+            }
+            Section("Sort") {
+                Button("Page Order") { session.annotationSortRecent = false }
+                Button("Recently Edited") { session.annotationSortRecent = true }
+            }
+        } label: {
+            Label(filterTitle, systemImage: "line.3.horizontal.decrease")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityIdentifier(AccessibilityID.annotationFilterMenu)
+        .accessibilityLabel("Filter and sort annotations")
+        .help("Filter and sort highlights and notes")
+    }
+
+    @ViewBuilder private var passageButton: some View {
+        if session.annotations.contains(where: { !$0.body.isEmpty && !$0.quote.isEmpty }) {
+            Button(showPassages ? "Hide passages" : "Show passages") { showPassages.toggle() }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Include the selected text beneath each written note")
+        }
+    }
+
     private var filterTitle: String {
         let sort = session.annotationSortRecent ? "Recent" : "Page"
         switch session.annotationFilter {
@@ -165,14 +193,18 @@ struct AnnotationBrowser: View {
     }
 
     private func row(_ item: Annotation) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color(nsColor: ReaderColor.nsColor(item.color)))
-                .frame(width: 3)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.quote)
-                    .font(.system(size: 14, design: .serif).italic())
-                    .lineLimit(3)
+        let hasNote = !item.body.isEmpty
+        let editingRow = activeEdit?.itemID == item.id
+        let matchedQuote = !session.annotationQuery.isEmpty && item.quote.localizedCaseInsensitiveContains(session.annotationQuery)
+        return HStack(alignment: .firstTextBaseline, spacing: 7) {
+            if item.highlight != nil {
+                Circle()
+                    .fill(Color(nsColor: ReaderColor.nsColor(item.color)))
+                    .overlay(Circle().strokeBorder(Paper.line, lineWidth: 0.5))
+                    .frame(width: 8, height: 8)
+                    .accessibilityLabel(HighlightColor.clamping(item.color).name)
+            }
+            VStack(alignment: .leading, spacing: 5) {
                 if let editing = activeEdit, editing.itemID == item.id {
                     NoteDraftEditor(initial: item.body) { text in
                         session.queueNoteBody(editing.token, body: text)
@@ -181,16 +213,18 @@ struct AnnotationBrowser: View {
                     }
                     .id(editing.token)
                     .transition(.readerUnfold)
-                } else if !item.body.isEmpty {
-                    Text(item.body).font(.system(size: 14))
+                } else if hasNote {
+                    Text(item.body)
+                        .font(Paper.serif(16))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack {
-                    Text(item.page.map { "p. \($0)" } ?? item.section ?? "")
-                    if item.ai { Text("AI") }
-                    if !item.body.isEmpty { Image(systemName: "pencil").accessibilityLabel("Note") }
+                if !item.quote.isEmpty && (!hasNote || showPassages || editingRow || matchedQuote) {
+                    Text(item.quote)
+                        .font(Paper.serif(hasNote ? 14 : 16, italic: hasNote))
+                        .foregroundStyle(hasNote ? .secondary : .primary)
+                        .lineLimit(hasNote && showPassages ? nil : 4)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
                 if session.usesVault {
                     let labels = conceptCache.labels(id: item.id, quote: item.quote, concepts: session.concepts, chapter: ChapterFiles.number(in: item.section ?? ""))
                     if !labels.isEmpty {
@@ -198,10 +232,17 @@ struct AnnotationBrowser: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 4) {
+                if item.section != nil, let page = item.page { Text("p. \(page)") }
+                if item.ai { Text("AI") }
+                if hasNote { Image(systemName: "pencil").accessibilityLabel("Note") }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
         }
-        .readerCard(.note, selected: session.annotationSelection.contains(item.id))
         .animation(ReaderMotion.unfold(opening: activeEdit?.itemID == item.id), value: activeEdit?.itemID == item.id)
-        .padding(.vertical, 3)
+        .padding(.vertical, 7)
         .contentShape(Rectangle())
     }
 
@@ -315,7 +356,7 @@ private struct NoteDraftEditor: View {
 
     var body: some View {
         TextEditor(text: $draft)
-            .font(.body)
+            .font(Paper.serif(16))
             .frame(minHeight: 64)
             .focused($focused)
             .onAppear { DispatchQueue.main.async { focused = true } }

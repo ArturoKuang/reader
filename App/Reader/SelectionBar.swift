@@ -2,8 +2,7 @@ import AppKit
 import QuartzCore
 import ReaderCore
 
-/// A small material bar above a finished text selection. It is not an NSPopover:
-/// the system popover sat on the line above the selection and drew a heavy capsule.
+/// A small paper bar anchored to a finished text selection.
 final class SelectionBarController: NSObject {
     private weak var session: ReaderSession?
     private var bar: SelectionChrome?
@@ -179,7 +178,6 @@ private enum SelectionBarSize {
 private final class SelectionChrome: NSView {
     var pointingDown = true
     var arrowX: CGFloat = 0
-    private let effect = NSVisualEffectView()
     private let border = CAShapeLayer()
     private let controls: NSView
     private let padding: CGFloat
@@ -199,20 +197,12 @@ private final class SelectionChrome: NSView {
         wantsLayer = true
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 10
-        layer?.shadowOffset = NSSize(width: 0, height: -1)
-        effect.material = .popover
-        // Blend with the document underneath, not with whatever is behind the window.
-        effect.blendingMode = .withinWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.masksToBounds = true
-        border.fillColor = nil
-        border.lineWidth = 0.5
+        layer?.shadowOpacity = 0.12
+        layer?.shadowRadius = 7
+        layer?.shadowOffset = NSSize(width: 0, height: -2)
+        border.lineWidth = 0.75
         layer?.addSublayer(border)
-        addSubview(effect)
-        effect.addSubview(controls)
+        addSubview(controls)
     }
 
     @available(*, unavailable)
@@ -226,40 +216,24 @@ private final class SelectionChrome: NSView {
         } else {
             body = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - arrowHeight)
         }
-        effect.frame = bounds
         controls.frame = body.insetBy(dx: padding, dy: 4)
-        let path = bubblePath(body: body)
-        let mask = CAShapeLayer()
-        mask.path = path
-        effect.layer?.mask = mask
+        let x = min(max(arrowX, 21), bounds.width - 21)
+        let path = NoteCardSurface.path(in: body, pointerX: x, pointsUp: !pointingDown)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         border.frame = bounds
         border.path = path
+        layer?.shadowPath = path
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            border.strokeColor = NSColor.separatorColor.cgColor
+            border.fillColor = ReaderCardPalette.paper.cgColor
+            border.strokeColor = ReaderCardPalette.secondary.withAlphaComponent(0.45).cgColor
         }
+        CATransaction.commit()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsLayout = true
-    }
-
-    private func bubblePath(body: NSRect) -> CGPath {
-        let path = CGMutablePath()
-        path.addRoundedRect(in: body, cornerWidth: 10, cornerHeight: 10)
-        let width = bounds.width
-        let base = min(max(arrowX, 18), width - 18)
-        if pointingDown {
-            path.move(to: CGPoint(x: base - 6, y: body.minY))
-            path.addLine(to: CGPoint(x: base, y: 0))
-            path.addLine(to: CGPoint(x: base + 6, y: body.minY))
-        } else {
-            path.move(to: CGPoint(x: base - 6, y: body.maxY))
-            path.addLine(to: CGPoint(x: base, y: bounds.maxY))
-            path.addLine(to: CGPoint(x: base + 6, y: body.maxY))
-        }
-        path.closeSubpath()
-        return path
     }
 
     private static func makeRow(size: SelectionBarSize, currentColor: Int?, target: SelectionBarController) -> NSView {
@@ -292,17 +266,17 @@ private final class SelectionChrome: NSView {
         }
         views.append(DividerLine(frame: NSRect(x: 0, y: 0, width: size.divider, height: 24)))
         let actions: [(String, String, String, AccessibilityID, Selector)] = [
-            ("note.text", "Note", AppShortcuts.tooltip("Add Note", for: .addNote), AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
+            ("pencil", "Note", AppShortcuts.tooltip("Add Note", for: .addNote), AccessibilityID.selectionNoteButton, #selector(SelectionBarController.noteClicked(_:))),
             ("character.book.closed", "Look Up", AppShortcuts.tooltip("Look Up Word", for: .lookUp), AccessibilityID.selectionLookupButton, #selector(SelectionBarController.lookUpClicked(_:))),
-            ("text.bubble", "Ask AI", AppShortcuts.tooltip("Ask AI about Selection", for: .askAI), AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
             ("speaker.wave.2", "Listen", AppShortcuts.tooltip("Read from Here", for: .readAloud), AccessibilityID.selectionListenButton, #selector(SelectionBarController.listenClicked(_:))),
             ("doc.on.doc", "Copy", AppShortcuts.tooltip("Copy Selection", for: .copy), AccessibilityID.selectionCopyButton, #selector(SelectionBarController.copyClicked(_:))),
+            ("text.bubble", "Ask", AppShortcuts.tooltip("Ask AI about Selection", for: .askAI), AccessibilityID.selectionAIButton, #selector(SelectionBarController.askClicked(_:))),
         ]
         for action in actions {
             let button = BarButton(symbol: action.0, title: action.1, showsTitle: size.showsTitles, iconWidth: size.iconButton)
             button.toolTip = action.2
             button.setAccessibilityIdentifier(action.3)
-            button.setAccessibilityLabel(action.1)
+            button.setAccessibilityLabel(action.3 == .selectionAIButton ? "Ask AI" : action.1)
             button.target = target
             button.action = action.4
             views.append(button)
@@ -505,21 +479,23 @@ private final class BarButton: NSControl {
 
     override func draw(_ dirtyRect: NSRect) {
         if hovered {
-            NSColor.quaternaryLabelColor.setFill()
+            Paper.quiet.setFill()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
         }
         let isChevron = symbol == "chevron.down"
         let symbolPointSize: CGFloat = isChevron ? 9 : 12
-        let tint: NSColor = isChevron ? .secondaryLabelColor : .labelColor
+        let tint = isChevron ? ReaderCardPalette.secondary : ReaderCardPalette.primary
+        let iconTint = symbol == "pencil" ? ReaderCardPalette.note.ink
+            : (symbol == "character.book.closed" ? ReaderCardPalette.word.ink : tint)
         let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [tint]))
+            .applying(NSImage.SymbolConfiguration(paletteColors: [iconTint]))
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: titleText)?.withSymbolConfiguration(config)
         let iconSide: CGFloat = isChevron ? 10 : 14
         let icon = NSRect(x: showsTitle ? 10 : (bounds.width - iconSide) / 2, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
         image?.draw(in: icon)
         guard showsTitle else { return }
         let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint]
         let textSize = (titleText as NSString).size(withAttributes: attributes)
         let textRect = NSRect(x: 28, y: (bounds.height - textSize.height) / 2, width: textSize.width, height: textSize.height)
         (titleText as NSString).draw(in: textRect, withAttributes: attributes)

@@ -15,7 +15,8 @@ Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rot
 
 ## How to get to it (user POV)
 
-- Choose sidebar modes from `View` (`Hide Sidebar` `⌥⌘1`, `Thumbnails` `⌥⌘2`, `Table of Contents` `⌥⌘3`, `Highlights and Notes` `⌥⌘4`, `Bookmarks` `⌥⌘5`, `Contact Sheet` `⌥⌘6`, `Marks` `⌥⌘7`), the toolbar sidebar button/dropdown, or the sidebar segmented control (`Pages`, `Contents`, `Marks`).
+- On a fresh book check `folio-contents`, `folio-bookmark`, `folio-position` and `folio-notebook` at the foot of the page. Toggle the bookmark, save and inspect `bookmarks` in `state.json`. Start the Silent Visual Pacer and verify the player replaces the strip. Dismiss the player and check the strip returns.
+- Choose sidebar modes from `View` (`Hide Sidebar` `⌥⌘1`, `Thumbnails` `⌥⌘2`, `Table of Contents` `⌥⌘3`, `Highlights and Notes` `⌥⌘4`, `Bookmarks` `⌥⌘5`, `Contact Sheet` `⌥⌘6`, `Marks` `⌥⌘7`), the toolbar sidebar button/dropdown, or the sidebar tabs (`Pages`, `Contents`, `Marks`).
 - Choose page layouts from `View` (`Continuous Scroll` `⌘1`, `Single Page` `⌘2`, `Two Pages` `⌘3`) and zoom/rotation from `View` (`Actual Size` `⌘0`, `Zoom to Fit` `⌘9`, `Fit Width` `⌘8`, `Zoom In` `⌘+`/`⌘=`, `Zoom Out` `⌥⌘-`, `Zoom to Selection` `⌘*`, `Rotate Left` `⌘L`, `Rotate Right` `⌘R`) or the toolbar zoom buttons.
 - Navigate using `Go` (`Back` `⌘[`, `Forward` `⌘]`, `Go to Page…` `⌥⌘G`, `Next Page` `⌥⌘↓`, `Previous Page` `⌥⌘↑`, `Next Chapter` `⌥⌘→`, `Previous Chapter` `⌥⌘←`) or the toolbar Back/Forward control.
 - Search with `Edit` → `Find…` (`⌘F`), `Find Next` (`⌘G`), `Find Previous` (`⇧⌘G`), or the Find bar controls.
