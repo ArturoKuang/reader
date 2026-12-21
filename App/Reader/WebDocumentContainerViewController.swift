@@ -43,7 +43,9 @@ final class WebDocumentContainerViewController: NSViewController {
     var onManualScrollDuringTTS: (() -> Void)?
     /// The open document changed under the player, so its plan no longer matches the page.
     var onTTSContentInvalidated: (() -> Void)?
-    var ttsBottomInset: CGFloat = 0
+    var ttsBottomInset: CGFloat = 0 {
+        didSet { noteEditor?.updateViewport(bottomInset: ttsBottomInset) }
+    }
     var ttsActiveHighlight: TTSWebHighlight?
     /// The spine item a single-page EPUB is loading so the voice can continue there.
     /// Set while a page loads because the voice moved to a section the old page lacked.
@@ -52,6 +54,7 @@ final class WebDocumentContainerViewController: NSViewController {
     var loadedSpineIndices: Set<Int> = []
     var ttsViewport: (section: Int, offset: Int)?
     var lastSelectionRect: NSRect?
+    weak var noteEditor: NotePopoverController?
     private let lookupPopover = LookupPopoverController()
     lazy var cachedSpinePlacements: [SpinePlacement] = {
         guard let epub = session.epub else { return [] }
@@ -223,6 +226,7 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     private func detachWebView() {
+        noteEditor?.closeIfShown()
         healthMonitor.didDetachWebView()
         spineLoaded = false
         NSLayoutConstraint.deactivate(webViewConstraints)
@@ -313,6 +317,7 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     func setContactSheet(_ visible: Bool) {
+        if visible { noteEditor?.closeIfShown() }
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         webView?.isHidden = visible
@@ -342,6 +347,7 @@ final class WebDocumentContainerViewController: NSViewController {
     func applyLiveStyle() {
         if spineLoaded { webView?.evaluateJavaScript(liveStyleScript()) }
         webView?.underPageBackgroundColor = pageBackgroundColor()
+        noteEditor?.applyPalette()
         let windowStyle = windowAppearance()
         if let window = view.window, window.appearance?.name != windowStyle?.name {
             window.appearance = windowStyle
@@ -403,6 +409,7 @@ final class WebDocumentContainerViewController: NSViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        noteEditor?.updateViewport(bottomInset: ttsBottomInset)
         guard let window = view.window, let constraint = stripTop else { return }
         let topInWindow = view.convert(view.bounds, to: nil).maxY
         let overlap = topInWindow - window.contentLayoutRect.maxY
@@ -553,6 +560,12 @@ final class WebDocumentContainerViewController: NSViewController {
 
     var noteHostView: NSView { webView ?? view }
 
+    func trackNote(_ id: String?) {
+        guard spineLoaded else { return }
+        let key = id.map(WebHTMLBuilder.javaScriptString) ?? "null"
+        webView?.evaluateJavaScript("window.readerTrackNote?.(\(key));", completionHandler: nil)
+    }
+
     @discardableResult
     func dismissLookupIfShown() -> Bool {
         lookupPopover.dismissIfShown(session: session)
@@ -565,18 +578,18 @@ final class WebDocumentContainerViewController: NSViewController {
 
     /// Where the highlight for `id` is, in the web view's own coordinates. Scrolls it into view when
     /// it is off screen. Nil when the page does not show it.
-    func noteRect(for id: String, completion: @escaping (NSRect?) -> Void) {
-        guard let webView, spineLoaded else { return completion(nil) }
+    func noteRect(for id: String, completion: @escaping (NSRect?, Double?) -> Void) {
+        guard let webView, spineLoaded else { return completion(nil, nil) }
         let key = session.annotation(matching: id)?.id ?? id
         webView.callAsyncJavaScript(
-            "return window.readerHighlightRect ? window.readerHighlightRect(id) : null;",
+            "return window.readerNoteAnchor?.(id);",
             arguments: ["id": key], in: nil, in: .page
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self, let webView = self.webView,
-                      case .success(let value) = result,
-                      let cssRect = WebBridgeMessage.parseRect(value) else { return completion(nil) }
-                completion(self.viewRect(from: cssRect, in: webView))
+                      case .success(let value) = result, let body = value as? [String: Any],
+                      case .noteAnchor(_, let rect?, let marginX) = WebBridgeMessage.parse(body) else { return completion(nil, nil) }
+                completion(self.viewRect(from: rect, in: webView), marginX)
             }
         }
     }

@@ -4,14 +4,11 @@ import {
   ActivityIndicator,
   AppState,
   Keyboard,
-  KeyboardAvoidingView,
   Linking,
-  Platform,
   Pressable,
   Share,
   StyleSheet,
   Text,
-  TextInput,
   useColorScheme,
   View,
 } from "react-native";
@@ -20,12 +17,12 @@ import WebView, { type WebViewMessageEvent, type WebViewProps } from "react-nati
 import type { HighlightRecord, MarkRecord, NoteRecord, ReadingLocator, TocItem } from "../contract/types";
 import { captureAnchor } from "../highlight/selection";
 import { normalizeEpubSection } from "../highlight/epubSection";
-import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHighlight, saveNote } from "../highlight/store";
+import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHighlight } from "../highlight/store";
 import { parseViewerMessage } from "../reader/bridge";
 import { recordViewerPerfMark } from "../reader/perfMarks";
 import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
 import { isTestSelectEnabled } from "../shared/devFlags";
-import type { HostToViewer, ViewerHighlight } from "../reader/bridge";
+import type { CardAnchor, HostToViewer, ViewerHighlight, ViewerLocationMessage } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../shared/shelf";
@@ -77,7 +74,12 @@ import {
   updateWordDefinition,
   type WordUndoSnapshot,
 } from "../shared/words";
-import { extractLookupTerm, lookupDictionaryWord } from "../reader/dictionary";
+import { extractLookupTerm, lookupDictionaryWord, lookupSentence } from "../reader/dictionary";
+import { HighlightCard } from "./reader/HighlightCard";
+import { PassageCard, type CardHandle } from "./reader/PassageCard";
+import { TutorCard } from "./reader/TutorCard";
+import { Slide } from "./CardMotion";
+import { stopPronunciation } from "./PronounceWord";
 import { FindBar } from "./reader/FindBar";
 import { AppearanceSheet } from "./reader/AppearanceSheet";
 import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
@@ -121,8 +123,14 @@ function hexFor(color: number): string {
   return tokens.highlight.palette.find((swatch) => swatch.id === color)?.hex ?? "#F2C94C";
 }
 
-function toViewer(highlight: HighlightRecord): ViewerHighlight {
+function viewerHighlights(shelf: BookShelf): ViewerHighlight[] {
+  const notes = new Set(shelf.notes.map((note) => note.id));
+  return shelf.highlights.map((highlight) => toViewer(highlight, notes.has(highlight.id)));
+}
+
+function toViewer(highlight: HighlightRecord, hasNote = false): ViewerHighlight {
   return {
+    hasNote,
     id: highlight.id,
     color: highlight.color,
     hex: hexFor(highlight.color),
@@ -153,7 +161,8 @@ type ActiveModal =
   | { kind: "navigation"; tab: NavigationTab }
   | { kind: "appearance" }
   | { kind: "lookup" }
-  | { kind: "page-note" };
+  | { kind: "tutor"; from: "note" | "word" }
+  | { kind: "page-note"; label: string; page?: number; cfi?: string; section?: string };
 
 function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
   const next = [...items];
@@ -171,6 +180,7 @@ function fileUri(directoryUri: string, name: string): string {
 
 export function BookReader({
   book,
+  backLabel,
   loadBase64,
   onBack,
   onOpenNotebook,
@@ -178,6 +188,7 @@ export function BookReader({
   jumpTo,
 }: {
   book: LibraryBook;
+  backLabel?: string;
   loadBase64: () => Promise<string>;
   onBack: () => void;
   onOpenNotebook: () => void;
@@ -197,6 +208,7 @@ export function BookReader({
   const progressRef = useRef<BookProgress | null>(null);
   const openedRef = useRef(false);
   const resumeSettledRef = useRef(false);
+  const pendingLocation = useRef<ViewerLocationMessage | null>(null);
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const loadBase64Ref = useRef(loadBase64);
@@ -246,6 +258,8 @@ export function BookReader({
   else if (isArticle && theme.id === "original" && systemScheme === "dark") {
     backgroundColor = ORIGINAL_ARTICLE_DARK_BACKGROUND;
   }
+  const card = useRef<CardHandle>(null);
+  const [passageId, setPassageId] = useState<string | null>(null);
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
   const [pacerOpen, setPacerOpen] = useState(false);
   const [pacerPrefs, setPacerPrefs] = useState<PacerPreferences>(defaultPacerPreferences);
@@ -308,7 +322,7 @@ export function BookReader({
       setPacerRuntime((current) => ({ ...current, active: false, playing: false }));
       return;
     }
-    setActive(null);
+    openExclusiveModal({ kind: "none" });
     waitingForPosition.current = false;
     setTtsPosition(null);
     setPacerOpen(true);
@@ -346,6 +360,7 @@ export function BookReader({
   const [findMatches, setFindMatches] = useState({ total: 0, active: 0 });
 
   // Lookup state
+  const lookupRequest = useRef(0);
   const [lookupState, setLookupState] = useState<LookupViewState | null>(null);
 
   // Read Aloud (TTS) state
@@ -449,6 +464,15 @@ export function BookReader({
     const previous = shelfRef.current;
     shelfRef.current = next;
     setShelf(next);
+    if (previous.notes !== next.notes) {
+      const before = new Set(previous.notes.map((note) => note.id));
+      const after = new Set(next.notes.map((note) => note.id));
+      for (const h of next.highlights) {
+        if (before.has(h.id) !== after.has(h.id)) {
+          send({ type: "paint", highlight: toViewer(h, after.has(h.id)) });
+        }
+      }
+    }
     const controller = syncRef.current;
     const change = options?.skipSync || !controller ? null : shelfChange(previous, next);
     const enginePromise = change
@@ -506,6 +530,7 @@ export function BookReader({
         progressRef.current = progress;
         openedRef.current = false;
         resumeSettledRef.current = false;
+        pendingLocation.current = null;
         backLocatorRef.current = null;
         lastLocationRef.current = {};
         corpusReadyRef.current = false;
@@ -536,7 +561,7 @@ export function BookReader({
     shelfRef.current = merged;
     setShelf(merged);
     void queueShelfWrite(book.fingerprint, serialized);
-    const payload = JSON.stringify({ type: "restore", highlights: merged.highlights.map(toViewer) });
+    const payload = JSON.stringify({ type: "restore", highlights: viewerHighlights(merged) });
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
   }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
@@ -546,13 +571,29 @@ export function BookReader({
     setDraft,
     setActive,
     flushDraft,
+    saveDraft,
     openSheet,
     dismissSheet,
     leaveReader,
-  } = useNoteDraft({ shelfRef, commit, onNotice: setNotice, onBack });
+  } = useNoteDraft({ shelfRef, commit, onNotice: setNotice, onBack: modal.kind === "none" ? onBack : backFromModal });
 
   const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
   const activeNote = shelf.notes.find((note) => note.id === active?.id);
+  const passage = shelf.highlights.find((highlight) => highlight.id === passageId);
+  const followedId = active?.id ?? (modal.kind === "lookup" || modal.kind === "tutor" ? passage?.id : undefined);
+  const followsWord = modal.kind === "lookup" || (modal.kind === "tutor" && modal.from === "word");
+
+  useEffect(() => {
+    if (!followedId) return;
+    send({ type: "follow-card", id: followedId, word: followsWord });
+    return () => send({ type: "follow-card", id: null });
+  }, [followedId, followsWord, send]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = setTimeout(() => setNotice(null), 3200);
+    return () => clearTimeout(timeout);
+  }, [notice]);
 
   useEffect(() => {
     return () => {
@@ -583,7 +624,38 @@ export function BookReader({
     return () => subscription.remove();
   }, []);
 
+  function openHighlight(id: string, anchor?: CardAnchor) {
+    setModal({ kind: "none" });
+    setPassageId(id);
+    card.current?.move(anchor ?? null);
+    if (activeId !== id) openSheet(id);
+    setNotice(null);
+  }
+
+  function closeModal() {
+    Keyboard.dismiss();
+    if (modal.kind === "tutor" && modal.from === "word" && lookupState) {
+      setModal({ kind: "lookup" });
+      return;
+    }
+    setModal({ kind: "none" });
+    if (modal.kind === "tutor" && passage) openSheet(passage.id);
+  }
+
+  function backFromModal() {
+    closeModal();
+    if (modal.kind === "lookup" && passage) openSheet(passage.id);
+  }
+
+  function keepTutorAnswer(body: string) {
+    if (!passage || !body.trim()) return;
+    Keyboard.dismiss();
+    setModal({ kind: "none" });
+    openSheet(passage.id, { tutorAnswer: body });
+  }
+
   function openExclusiveModal(next: ActiveModal) {
+    Keyboard.dismiss();
     if (active) dismissSheet();
     setModal(next);
   }
@@ -607,7 +679,7 @@ export function BookReader({
     else if (highlight?.cfi && isArticle) send({ type: "goto", anchor: highlight.cfi });
     else if (highlight?.cfi) send({ type: "goto", cfi: highlight.cfi });
     else if (target.locator) gotoLocator(target.locator);
-    if (highlight) openSheet(highlight.id);
+    if (highlight) openHighlight(highlight.id);
   }
 
   async function applyResume() {
@@ -633,7 +705,10 @@ export function BookReader({
           ? { chapterKey: saved?.chapterKey }
           : { anchor: saved?.anchor };
     const offer = controller ? await controller.openBook(book.fingerprint, here) : null;
+    if (!loadedRef.current) return;
     const planned = planResume(offer, prior);
+    const waiting = pendingLocation.current;
+    pendingLocation.current = null;
     resumeSettledRef.current = true;
     if (planned.jump) {
       backLocatorRef.current = planned.jump;
@@ -655,6 +730,9 @@ export function BookReader({
         }
       }
     }
+    // PDF can post its only initial position before the async resume decision.
+    // Discard it on a remote jump so it never overwrites the remote position.
+    if (waiting && !planned.jump) receivePosition(waiting);
     if (planned.toast) showToast(planned.toast);
   }
 
@@ -676,6 +754,8 @@ export function BookReader({
 
   // --- Read Aloud controls ---
   function startNarration() {
+    stopPronunciation();
+    openExclusiveModal({ kind: "none" });
     if (!isArticle) {
       setTtsPosition(location);
       return;
@@ -699,7 +779,11 @@ export function BookReader({
     section?: string;
   }, forceRefresh = false) {
     const term = extractLookupTerm(source.quote);
-    if (!term) return;
+    if (!term) {
+      flashNotice("Select a word to look it up.");
+      return;
+    }
+    const request = ++lookupRequest.current;
     lookupSourceRef.current = source;
     const locLabel = source.page ? `p. ${source.page}` : source.section || "";
     const existing = (shelfRef.current.words ?? []).find((w) => w.word.toLowerCase() === term.toLowerCase());
@@ -749,12 +833,14 @@ export function BookReader({
     openExclusiveModal({ kind: "lookup" });
 
     const dict = await lookupDictionaryWord(term);
+    if (request !== lookupRequest.current) return;
+    const currentLearned = shelfRef.current.words?.find((w) => w.id === wordId)?.learned ?? learned;
     const definition = dict.definition || existing?.definition || "";
     if (definition) {
       const updatedWords = updateWordDefinition(shelfRef.current.words ?? [], wordId, {
         definition,
-        pronunciation: dict.pronunciation,
-        partOfSpeech: dict.partOfSpeech,
+        pronunciation: dict.pronunciation ?? existing?.pronunciation,
+        partOfSpeech: dict.partOfSpeech ?? existing?.partOfSpeech,
       });
       void commit({ ...shelfRef.current, words: updatedWords }, { skipSync: true });
       const latestWord = updatedWords.find((w) => w.id === wordId);
@@ -763,13 +849,13 @@ export function BookReader({
         status: "ready",
         word: dict.word || term,
         wordId,
-        pronunciation: dict.pronunciation,
-        partOfSpeech: dict.partOfSpeech,
+        pronunciation: dict.pronunciation ?? existing?.pronunciation,
+        partOfSpeech: dict.partOfSpeech ?? existing?.partOfSpeech,
         definition,
         sentence: source.sentence || source.quote,
         locationLabel: locLabel,
         lookupCount,
-        learned,
+        learned: currentLearned,
         canUndo: lookupUndoRef.current !== null,
       });
     } else {
@@ -780,7 +866,7 @@ export function BookReader({
         sentence: source.sentence || source.quote,
         locationLabel: locLabel,
         lookupCount,
-        learned,
+        learned: currentLearned,
         canUndo: lookupUndoRef.current !== null,
       });
     }
@@ -789,6 +875,7 @@ export function BookReader({
   function undoLookupSave() {
     const undo = lookupUndoRef.current;
     if (!undo) return;
+    lookupRequest.current++;
     lookupUndoRef.current = null;
     const restored = undoWordLookup(shelfRef.current.words ?? [], undo);
     void commit({ ...shelfRef.current, words: restored }, { skipSync: true });
@@ -809,15 +896,16 @@ export function BookReader({
   }
 
   function saveStandalonePageNote(body: string) {
+    if (modal.kind !== "page-note") return;
     const now = new Date().toISOString();
     const note: NoteRecord = {
       id: makeId("n"),
       quote: "",
       prefix: "",
       suffix: "",
-      ...(typeof location.page === "number" ? { page: location.page } : {}),
-      ...(location.cfi ? { cfi: location.cfi } : {}),
-      ...(location.section ? { section: location.section } : {}),
+      ...(typeof modal.page === "number" ? { page: modal.page } : {}),
+      ...(modal.cfi ? { cfi: modal.cfi } : {}),
+      ...(modal.section ? { section: modal.section } : {}),
       created: now,
       updated: now,
       ai: false,
@@ -922,9 +1010,104 @@ export function BookReader({
     gotoReadingLocator(stepped.target, false);
   }
 
+  function receivePosition(message: ViewerLocationMessage) {
+    const held = backLocatorRef.current;
+    if (held) {
+      const arrived =
+        held.format === "pdf"
+          ? message.format === "pdf" && message.page === held.page
+          : held.format === "epub"
+            ? message.format === "epub" &&
+              (message.cfi === held.cfi ||
+                (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)))
+            : message.format === "markdown" &&
+              markdownSectionKey(message.anchor) === markdownSectionKey(held.anchor);
+      if (!arrived) return;
+      backLocatorRef.current = null;
+    }
+    const prevLocation = lastLocationRef.current;
+    if (message.format === "pdf") {
+      if (
+        prevLocation.format === "pdf" &&
+        prevLocation.page === message.page &&
+        prevLocation.pageCount === message.pageCount
+      ) {
+        return;
+      }
+      lastLocationRef.current = {
+        format: "pdf",
+        page: message.page,
+        pageCount: message.pageCount,
+      };
+      setLocation({
+        page: message.page,
+        pageCount: message.pageCount,
+      });
+      void persistProgress(
+        { page: message.page, pageCount: message.pageCount },
+        { format: "pdf", page: message.page },
+      );
+    } else if (message.format === "epub") {
+      if (
+        prevLocation.format === "epub" &&
+        prevLocation.section === message.section &&
+        prevLocation.cfi === message.cfi &&
+        prevLocation.progression === message.progression
+      ) {
+        return;
+      }
+      lastLocationRef.current = {
+        format: "epub",
+        section: message.section,
+        cfi: message.cfi,
+        progression: message.progression,
+      };
+      setLocation({
+        section: message.section,
+        cfi: message.cfi,
+      });
+      if (typeof message.cfi === "string") {
+        void persistProgress(
+          { chapterKey: epubChapterKey(message.cfi), cfi: message.cfi, progression: message.progression },
+          { format: "epub", cfi: message.cfi, progression: message.progression },
+        );
+      }
+    } else {
+      const normalizedAnchor = markdownSectionKey(message.anchor);
+      if (
+        prevLocation.format === "markdown" &&
+        prevLocation.section === message.section &&
+        prevLocation.anchor === normalizedAnchor &&
+        prevLocation.progression === message.progression
+      ) {
+        return;
+      }
+      lastLocationRef.current = {
+        format: "markdown",
+        section: message.section,
+        anchor: normalizedAnchor,
+        progression: message.progression,
+        scrollFraction: message.progression,
+      };
+      setLocation({
+        section: message.section,
+        anchor: normalizedAnchor,
+        scrollFraction: message.progression,
+      });
+      void persistProgress(
+        { anchor: normalizedAnchor, progression: message.progression },
+        { format: "markdown", anchor: normalizedAnchor, progression: message.progression },
+      );
+    }
+  }
+
   function onViewerMessage(raw: string) {
     const message = parseViewerMessage(raw);
     if (!message) return;
+    if (message.type === "card-position") {
+      if (message.id === followedId) card.current?.move(message.anchor);
+      return;
+    }
     if (message.type === "ready") {
       if (!base64) return;
       send({ type: "set-appearance", appearance: settings.appearance });
@@ -1004,7 +1187,7 @@ export function BookReader({
           : current;
       // SYNC_SPEC §3.2: automatic re-anchors on open stay local until the user edits the record.
       if (restored.reanchoredIds.length > 0) void commit(next, { skipSync: true });
-      send({ type: "restore", highlights: next.highlights.map(toViewer) });
+      send({ type: "restore", highlights: viewerHighlights(next) });
       if (book.format === "pdf" && next.rotations) {
         send({ type: "set-rotations", rotations: next.rotations });
       }
@@ -1023,95 +1206,8 @@ export function BookReader({
       return;
     }
     if (message.type === "location") {
-      if (!resumeSettledRef.current) return;
-      const held = backLocatorRef.current;
-      if (held) {
-        const arrived =
-          held.format === "pdf"
-            ? message.format === "pdf" && message.page === held.page
-            : held.format === "epub"
-              ? message.format === "epub" &&
-                (message.cfi === held.cfi ||
-                  (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)))
-              : message.format === "markdown" &&
-                markdownSectionKey(message.anchor) === markdownSectionKey(held.anchor);
-        if (!arrived) return;
-        backLocatorRef.current = null;
-      }
-      const prevLocation = lastLocationRef.current;
-      if (message.format === "pdf") {
-        if (
-          prevLocation.format === "pdf" &&
-          prevLocation.page === message.page &&
-          prevLocation.pageCount === message.pageCount
-        ) {
-          return;
-        }
-        lastLocationRef.current = {
-          format: "pdf",
-          page: message.page,
-          pageCount: message.pageCount,
-        };
-        setLocation({
-          page: message.page,
-          pageCount: message.pageCount,
-        });
-        void persistProgress(
-          { page: message.page, pageCount: message.pageCount },
-          { format: "pdf", page: message.page },
-        );
-      } else if (message.format === "epub") {
-        if (
-          prevLocation.format === "epub" &&
-          prevLocation.section === message.section &&
-          prevLocation.cfi === message.cfi &&
-          prevLocation.progression === message.progression
-        ) {
-          return;
-        }
-        lastLocationRef.current = {
-          format: "epub",
-          section: message.section,
-          cfi: message.cfi,
-          progression: message.progression,
-        };
-        setLocation({
-          section: message.section,
-          cfi: message.cfi,
-        });
-        if (typeof message.cfi === "string") {
-          void persistProgress(
-            { chapterKey: epubChapterKey(message.cfi), cfi: message.cfi, progression: message.progression },
-            { format: "epub", cfi: message.cfi, progression: message.progression },
-          );
-        }
-      } else {
-        const normalizedAnchor = markdownSectionKey(message.anchor);
-        if (
-          prevLocation.format === "markdown" &&
-          prevLocation.section === message.section &&
-          prevLocation.anchor === normalizedAnchor &&
-          prevLocation.progression === message.progression
-        ) {
-          return;
-        }
-        lastLocationRef.current = {
-          format: "markdown",
-          section: message.section,
-          anchor: normalizedAnchor,
-          progression: message.progression,
-          scrollFraction: message.progression,
-        };
-        setLocation({
-          section: message.section,
-          anchor: normalizedAnchor,
-          scrollFraction: message.progression,
-        });
-        void persistProgress(
-          { anchor: normalizedAnchor, progression: message.progression },
-          { format: "markdown", anchor: normalizedAnchor, progression: message.progression },
-        );
-      }
+      if (resumeSettledRef.current) receivePosition(message);
+      else if (openedRef.current) pendingLocation.current = message;
       return;
     }
     if (message.type === "error") {
@@ -1155,18 +1251,16 @@ export function BookReader({
       const next = { ...shelfRef.current, highlights: added.highlights, lastColor: color };
       void commit(next);
       if (added.entry) {
-        send({ type: "paint", highlight: toViewer(added.entry) });
-        setModal({ kind: "none" });
-        openSheet(added.entry.id);
-        setNotice(null);
+        const entry = added.entry;
+        send({ type: "paint", highlight: toViewer(entry, next.notes.some((note) => note.id === entry.id)) });
+        openHighlight(added.entry.id, message.anchor);
       }
       return;
     }
     if (message.type === "open-highlight") {
       if (shelfRef.current.highlights.some((highlight) => highlight.id === message.id)) {
-        setModal({ kind: "none" });
-        openSheet(message.id);
-        setNotice(null);
+        if (activeId === message.id) dismissSheet();
+        else openHighlight(message.id, message.anchor);
       }
       return;
     }
@@ -1186,7 +1280,7 @@ export function BookReader({
         { ...shelfRef.current, highlights: persisted.highlights, notes: persisted.notes },
         { skipSync: message.reason === "restore" },
       );
-      if (updated) send({ type: "paint", highlight: toViewer(updated) });
+      if (updated) send({ type: "paint", highlight: toViewer(updated, shelfRef.current.notes.some((n) => n.id === updated.id)) });
       if (message.reason !== "restore") {
         setNotice(book.format === "pdf" ? `Re-anchored on page ${updated?.page ?? "?"}` : "Re-anchored by quote");
       }
@@ -1204,17 +1298,7 @@ export function BookReader({
     const next = { ...current, highlights, lastColor: color };
     void commit(next);
     const updated = highlights.find((highlight) => highlight.id === targetId);
-    if (updated) send({ type: "paint", highlight: toViewer(updated) });
-  }
-
-  function saveActiveNote() {
-    const targetId = active?.id;
-    if (!targetId) return;
-    const current = shelfRef.current;
-    const saved = saveNote(current.highlights, current.notes, targetId, draft, new Date().toISOString());
-    if (!saved) return;
-    void commit({ ...current, highlights: saved.highlights, notes: saved.notes });
-    setNotice(draft.trim() ? "Note saved as its own record" : "Note removed");
+    if (updated) send({ type: "paint", highlight: toViewer(updated, shelfRef.current.notes.some((n) => n.id === updated.id)) });
   }
 
   function removeActive() {
@@ -1256,7 +1340,7 @@ export function BookReader({
         ? insertAt(current.notes, snapshot.noteIndex, snapshot.note)
         : current.notes;
     void commit({ ...current, highlights, notes });
-    send({ type: "paint", highlight: toViewer(snapshot.highlight) });
+    send({ type: "paint", highlight: toViewer(snapshot.highlight, !!snapshot.note) });
   }
 
   const pageLabel =
@@ -1276,7 +1360,7 @@ export function BookReader({
           <Pressable
             testID="reader-library"
             accessibilityRole="button"
-            accessibilityLabel="Library"
+            accessibilityLabel={backLabel ?? "Library"}
             onPress={() => {
               leaveReader(onBack);
             }}
@@ -1293,7 +1377,7 @@ export function BookReader({
             </Text>
           </View>
           <Pressable testID="reader-tool-find" accessibilityRole="button" accessibilityLabel="Find in book"
-            onPress={() => { setModal({ kind: "none" }); setFindOpen((prev) => !prev); }} style={styles.back}>
+            onPress={() => { openExclusiveModal({ kind: "none" }); setFindOpen((prev) => !prev); }} style={styles.back}>
             <Icon name="search" color={findOpen ? palette.accent : palette.ink} />
           </Pressable>
           <Pressable testID="reader-tool-bookmark" accessibilityRole="button"
@@ -1422,194 +1506,125 @@ export function BookReader({
           </View>
         ) : null}
 
-        {/* Highlight & Selection Sheet */}
-        {active ? (
-          <KeyboardAvoidingView
-            style={styles.sheetOverlay}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-            pointerEvents="box-none"
-          >
-            <Pressable
-              testID="highlight-sheet-backdrop"
-              accessibilityLabel="Dismiss highlight sheet"
-              onPress={dismissSheet}
-              style={[styles.backdrop, { backgroundColor: palette.backdrop }]}
+        <PassageCard
+          ref={card}
+          paper={backgroundColor}
+          kind={modal.kind === "lookup" ? "word" : modal.kind === "tutor" ? "tutor" : modal.kind === "page-note" ? "page" : "note"}
+        >
+          {active ? (
+            <HighlightCard
+              key={active.id}
+              paper={backgroundColor}
+              highlight={active}
+              note={activeNote}
+              draft={draft}
+              onDraft={setDraft}
+              onColor={chooseColor}
+              onSave={saveDraft}
+              onRemove={removeActive}
+              onClose={dismissSheet}
+              onLookup={() => void startWordLookup({
+                ...active, sentence: lookupSentence(active.prefix, active.quote, active.suffix),
+              })}
+              onShare={() => void Share.share({ message: "“" + active.quote + "” — " + book.title })}
+              onAsk={() => openExclusiveModal({ kind: "tutor", from: "note" })}
             />
-            <View
-              testID="highlight-sheet"
-              style={[
-                styles.sheet,
-                { backgroundColor: palette.paper, borderTopColor: palette.line, paddingBottom: insets.bottom + 12 },
-              ]}
-            >
-              <Pressable onPress={() => Keyboard.dismiss()} accessibilityLabel="Dismiss handle">
-                <View style={[styles.handle, { backgroundColor: palette.line }]} />
-              </Pressable>
-              <Pressable onPress={() => Keyboard.dismiss()} accessibilityRole="button" accessibilityLabel="Highlight heading">
-                <Text style={[styles.cardHeading, { color: palette.ink }]}>Highlight</Text>
-              </Pressable>
-              <Text style={[styles.quote, { color: palette.ink }]} numberOfLines={3}>
-                “{active.quote}”
-              </Text>
-              <Text style={[styles.sheetCaption, { color: palette.muted }]}>
-                {active.page ? `Page ${active.page}` : active.section ? active.section : "No location hint"}
-                {activeNote ? " · note attached" : ""}
-              </Text>
+          ) : modal.kind === "lookup" && lookupState ? (
+            <LookupSheet
+              paper={backgroundColor}
+              canPronounce={ttsPosition === null}
+              state={lookupState}
+              onRefresh={() => {
+                if (lookupSourceRef.current) void startWordLookup(lookupSourceRef.current, true);
+              }}
+              onUndoSave={undoLookupSave}
+              onToggleLearned={toggleLookupLearned}
+              onAsk={() => openExclusiveModal({ kind: "tutor", from: "word" })}
+              onClose={closeModal}
+            />
+          ) : modal.kind === "tutor" && passage ? (
+            <TutorCard
+              key={passage.id}
+              quote={passage.quote}
+              context={[passage.prefix, passage.quote, passage.suffix].join("").trim()}
+              bookTitle={book.title}
+              locationLabel={passage.page ? "p. " + passage.page : passage.section || pageLabel}
+              paper={backgroundColor}
+              word={modal.from === "word" ? lookupState?.word : undefined}
+              onSave={keepTutorAnswer}
+              onClose={closeModal}
+            />
+          ) : modal.kind === "page-note" ? (
+            <PageNoteSheet
+              paper={backgroundColor}
+              locationLabel={modal.label}
+              onSave={saveStandalonePageNote}
+              onClose={closeModal}
+            />
+          ) : null}
+        </PassageCard>
 
-              <View style={[styles.selectionQuickRow, { borderColor: palette.line }]}>
-                <Pressable
-                  testID="highlight-lookup"
-                  accessibilityRole="button"
-                  accessibilityLabel="Look up word"
-                  onPress={() => {
-                    const target = active;
-                    dismissSheet();
-                    void startWordLookup({
-                      quote: target.quote,
-                      sentence: `${target.prefix}${target.quote}${target.suffix}`.trim(),
-                      prefix: target.prefix,
-                      suffix: target.suffix,
-                      page: target.page,
-                      cfi: target.cfi,
-                      section: target.section,
-                    });
-                  }}
-                  style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Look Up</Text>
-                </Pressable>
-                <Pressable
-                  testID="highlight-share-quote"
-                  accessibilityRole="button"
-                  accessibilityLabel="Copy or share quote"
-                  onPress={() => void Share.share({ message: `“${active.quote}” — ${book.title}` })}
-                  style={[styles.quickToolBtn, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.quickToolLabel, { color: palette.ink }]}>Share</Text>
-                </Pressable>
-              </View>
-
-              <View style={styles.swatches}>
-                {tokens.highlight.palette.map((swatch) => (
-                  <Pressable
-                    key={swatch.id}
-                    accessibilityLabel={swatch.name}
-                    testID={`highlight-color-${swatch.id}`}
-                    onPress={() => chooseColor(swatch.id)}
-                    style={[
-                      styles.swatch,
-                      { backgroundColor: swatch.hex },
-                      active.color === swatch.id ? [styles.swatchOn, { borderColor: palette.ink }] : null,
-                    ]}
-                  />
-                ))}
-              </View>
-              <TextInput
-                testID="highlight-note-input"
-                accessibilityLabel="Write a note"
-                multiline
-                onChangeText={setDraft}
-                placeholder="Write a note…"
-                placeholderTextColor={palette.muted}
-                style={[styles.input, { backgroundColor: palette.subtle, color: palette.ink, borderColor: palette.line }]}
-                value={draft}
-              />
-              <View style={styles.actions}>
-                <Pressable
-                  testID="save-note"
-                  accessibilityLabel={draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
-                  onPress={saveActiveNote}
-                  style={[styles.button, { backgroundColor: palette.accent }]}
-                >
-                  <Text style={[styles.buttonLabel, { color: palette.accentInk }]}>
-                    {draft.trim().length === 0 && activeNote ? "Remove note" : "Save note"}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  testID="remove-highlight"
-                  accessibilityLabel="Remove highlight"
-                  onPress={removeActive}
-                  style={[styles.buttonSecondary, { backgroundColor: palette.subtle }]}
-                >
-                  <Text style={[styles.buttonLabelDark, { color: palette.ink }]}>Remove highlight</Text>
-                </Pressable>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        ) : null}
-
-        {/* Navigation Sheet (TOC, Bookmarks, Marks, Go to Page) */}
-        {modal.kind === "navigation" ? (
-          <NavigationSheet
-            initialTab={modal.tab}
-            format={book.format}
-            page={location.page}
-            pageCount={location.pageCount}
-            toc={toc}
-            bookmarks={currentBookmarks}
-            localMarks={currentLocalMarks}
-            globalMarks={globalMarks}
-            isCurrentBookmarked={isBookmarked}
-            onJumpToc={(item) => {
-              setHistory((prev) => recordJump(prev, currentReadingLocator()));
-              if (typeof item.page === "number") send({ type: "goto", page: item.page });
-              else if (item.cfi) send({ type: "goto", cfi: item.cfi });
-              else if (item.href) send({ type: "goto", href: item.href });
-              else if (item.anchorId) send({ type: "goto", anchorId: item.anchorId });
-            }}
-            onJumpPage={(pageNum) => {
-              setHistory((prev) => recordJump(prev, currentReadingLocator()));
-              send({ type: "goto", page: pageNum });
-            }}
-            onToggleBookmark={handleToggleBookmark}
-            onJumpBookmark={(bm) => {
-              setHistory((prev) => recordJump(prev, currentReadingLocator()));
-              if (typeof bm.page === "number") send({ type: "goto", page: bm.page });
-              else if (bm.cfi) send({ type: "goto", cfi: bm.cfi });
-              else if (bm.anchor) send({ type: "goto", anchor: bm.anchor, progression: bm.scrollFraction });
-              else if (typeof bm.scrollFraction === "number") send({ type: "goto", scrollFraction: bm.scrollFraction });
-            }}
-            onDeleteBookmark={handleDeleteBookmark}
-            onSetMark={handleSetMark}
-            onJumpMark={handleJumpMark}
-            onDeleteMark={handleDeleteMark}
-            onClose={() => setModal({ kind: "none" })}
+        {modal.kind === "navigation" || modal.kind === "appearance" ? (
+          <Pressable
+            testID={modal.kind === "navigation" ? "nav-sheet-backdrop" : "appearance-sheet-backdrop"}
+            accessibilityRole="button"
+            accessibilityLabel={modal.kind === "navigation" ? "Dismiss navigation" : "Dismiss appearance settings"}
+            style={[StyleSheet.absoluteFill, { zIndex: 24, backgroundColor: palette.backdrop }]}
+            onPress={closeModal}
           />
         ) : null}
+        <Slide open={modal.kind === "navigation"} edge="left" style={[styles.drawer, { left: 0 }]}>
+          {modal.kind === "navigation" ? (
+            <NavigationSheet
+              initialTab={modal.tab}
+              format={book.format}
+              page={location.page}
+              pageCount={location.pageCount}
+              toc={toc}
+              bookmarks={currentBookmarks}
+              localMarks={currentLocalMarks}
+              globalMarks={globalMarks}
+              isCurrentBookmarked={isBookmarked}
+              onJumpToc={(item) => {
+                setHistory((prev) => recordJump(prev, currentReadingLocator()));
+                if (typeof item.page === "number") send({ type: "goto", page: item.page });
+                else if (item.cfi) send({ type: "goto", cfi: item.cfi });
+                else if (item.href) send({ type: "goto", href: item.href });
+                else if (item.anchorId) send({ type: "goto", anchorId: item.anchorId });
+              }}
+              onJumpPage={(pageNum) => {
+                setHistory((prev) => recordJump(prev, currentReadingLocator()));
+                send({ type: "goto", page: pageNum });
+              }}
+              onToggleBookmark={handleToggleBookmark}
+              onJumpBookmark={(bm) => {
+                setHistory((prev) => recordJump(prev, currentReadingLocator()));
+                if (typeof bm.page === "number") send({ type: "goto", page: bm.page });
+                else if (bm.cfi) send({ type: "goto", cfi: bm.cfi });
+                else if (bm.anchor) send({ type: "goto", anchor: bm.anchor, progression: bm.scrollFraction });
+                else if (typeof bm.scrollFraction === "number") send({ type: "goto", scrollFraction: bm.scrollFraction });
+              }}
+              onDeleteBookmark={handleDeleteBookmark}
+              onSetMark={handleSetMark}
+              onJumpMark={handleJumpMark}
+              onDeleteMark={handleDeleteMark}
+              onClose={closeModal}
+            />
+          ) : null}
+        </Slide>
 
-        {/* Appearance Sheet (Themes, Fonts, Size, Spacing, Margins, Justify, PDF Layout/Zoom/Rotation) */}
-        {modal.kind === "appearance" ? (
-          <AppearanceSheet
-            format={book.format}
-            appearance={settings.appearance}
-            currentRotation={currentRotation}
-            onChange={updateAppearance}
-            onRotatePdf={book.format === "pdf" ? rotateCurrentPdfPage : undefined}
-            onClose={() => setModal({ kind: "none" })}
-          />
-        ) : null}
-
-        {/* Word Lookup Sheet */}
-        {modal.kind === "lookup" && lookupState ? (
-          <LookupSheet
-            state={lookupState}
-            onRefresh={() => {
-              if (lookupSourceRef.current) void startWordLookup(lookupSourceRef.current, true);
-            }}
-            onUndoSave={undoLookupSave}
-            onToggleLearned={toggleLookupLearned}
-            onClose={() => setModal({ kind: "none" })}
-          />
-        ) : null}
-
-        {/* Standalone Page Note Sheet */}
-        {modal.kind === "page-note" ? (
-          <PageNoteSheet
-            locationLabel={pageLabel}
-            onSave={saveStandalonePageNote}
-            onClose={() => setModal({ kind: "none" })}
-          />
-        ) : null}
+        <Slide open={modal.kind === "appearance"} edge="right" style={[styles.drawer, { right: 0 }]}>
+          {modal.kind === "appearance" ? (
+            <AppearanceSheet
+              format={book.format}
+              appearance={settings.appearance}
+              currentRotation={currentRotation}
+              onChange={updateAppearance}
+              onRotatePdf={book.format === "pdf" ? rotateCurrentPdfPage : undefined}
+              onClose={closeModal}
+            />
+          ) : null}
+        </Slide>
       </View>
 
       {pacerOpen ? (
@@ -1724,7 +1739,10 @@ export function BookReader({
               testID="reader-tool-page-note"
               accessibilityRole="button"
               accessibilityLabel="Add page note"
-              onPress={() => openExclusiveModal({ kind: "page-note" })}
+              onPress={() => openExclusiveModal({
+                kind: "page-note", label: pageLabel, page: location.page,
+                cfi: location.cfi ?? location.anchor, section: location.section,
+              })}
               style={styles.toolBtn}
             >
               <Icon name="note" />
@@ -1797,67 +1815,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   undoAction: { fontSize: 14, fontWeight: "700" },
-  sheetOverlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "flex-end", zIndex: 20 },
-  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  sheet: {
-    borderTopLeftRadius: tokens.radius.sheet,
-    borderTopRightRadius: tokens.radius.sheet,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    gap: 10,
-  },
-  handle: { width: 36, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 4 },
-  cardHeading: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
-  quote: { fontFamily: "serif", fontSize: tokens.type.quote.size, lineHeight: tokens.type.quote.lineHeight },
-  sheetCaption: { fontSize: 12 },
-  selectionQuickRow: { flexDirection: "row", gap: 8 },
-  quickToolBtn: {
-    flex: 1,
-    minHeight: 38,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 8,
-  },
-  quickToolLabel: { fontSize: 13, fontWeight: "600" },
-  swatches: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
-  swatch: {
-    flex: 1,
-    height: tokens.touchTarget,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: "transparent",
-  },
-  swatchOn: { borderWidth: 2.5 },
-  input: {
-    minHeight: 72,
-    maxHeight: 140,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 16,
-    textAlignVertical: "top",
-  },
-  actions: { flexDirection: "row", gap: 10 },
-  button: {
-    flex: 1,
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-  },
-  buttonSecondary: {
-    minHeight: tokens.touchTarget,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 14,
-  },
-  buttonLabel: { fontSize: 15, fontWeight: "600" },
-  buttonLabelDark: { fontSize: 15, fontWeight: "600" },
+  drawer: { position: "absolute", zIndex: 25, top: 0, bottom: 0, width: "92%", maxWidth: 460 },
   bottomBar: {
     borderTopWidth: 1,
     paddingTop: 4,

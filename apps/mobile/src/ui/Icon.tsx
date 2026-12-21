@@ -2,6 +2,10 @@ import Svg, { Path } from "react-native-svg";
 import { useTheme } from "./ThemeContext";
 
 const paths = {
+  speaker: "M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q7 7 0 14",
+  spark: "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z",
+  down: "M5 9l7 7 7-7",
+  up: "M5 15l7-7 7 7",
   back: "M15 5l-7 7 7 7",
   next: "M9 5l7 7-7 7",
   add: "M12 4v16M4 12h16",

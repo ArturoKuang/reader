@@ -410,6 +410,7 @@ final class MarginNoteCardView: NSView {
 /// Transparent overlay above `PDFView` and its sibling margin rail that draws clickable note glyphs
 /// and flat editorial marginalia entries.
 final class NoteOverlay: NSView {
+    var onLayout: (() -> Void)?
     weak var pdfView: PDFView?
     weak var session: ReaderSession?
     weak var railView: MarginRailView?
@@ -460,6 +461,7 @@ final class NoteOverlay: NSView {
             return
         }
         let notes = session.annotations.filter(\.hasNote)
+        onLayout?()
         let nonEmptyBookNotes = notes.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // During a jump PDFKit can omit the destination from visiblePages,
         // even when currentPage is already on screen. It may not notify us again.
@@ -510,8 +512,8 @@ final class NoteOverlay: NSView {
             } else {
                 let glyph = glyphs[item.id] ?? makeGlyph(item)
                 glyphs[item.id] = glyph
-                // A recolor reuses the glyph, so its tint follows the highlight.
-                style(glyph, color: item.color)
+                // Re-resolve the palette after an appearance change.
+                style(glyph)
                 let margin = pdfTrailingX - pageRect.maxX
                 if margin < 18 {
                     let pageBounds = page.bounds(for: pdfView.displayBox)
@@ -627,7 +629,7 @@ final class NoteOverlay: NSView {
 
     private func makeGlyph(_ item: Annotation) -> NSImageView {
         let image = NSImageView()
-        image.image = NSImage(systemSymbolName: "text.bubble.fill", accessibilityDescription: "Note")
+        image.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: "Note")
         image.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
         image.imageScaling = .scaleNone
         image.imageAlignment = .alignCenter
@@ -643,11 +645,11 @@ final class NoteOverlay: NSView {
         return image
     }
 
-    private func style(_ glyph: NSImageView, color: Int) {
-        let tint = ReaderColor.nsColor(color)
-        glyph.contentTintColor = tint
-        glyph.layer?.backgroundColor = tint.withAlphaComponent(0.18).cgColor
-        glyph.layer?.borderColor = tint.withAlphaComponent(0.45).cgColor
+    private func style(_ glyph: NSImageView) {
+        let palette = ReaderCardPalette.note
+        glyph.contentTintColor = palette.ink
+        glyph.layer?.backgroundColor = palette.surface.cgColor
+        glyph.layer?.borderColor = palette.rule.cgColor
     }
 
     private func makeCard(_ item: Annotation) -> MarginNoteCardView {
@@ -676,6 +678,8 @@ final class NoteOverlay: NSView {
             return
         }
         session?.lastAnnotationHit = id
+        if let pdfView, let window = window?.windowController as? ReaderWindowController,
+           window.notePopover.toggleOff(id: id, in: pdfView) { return }
         session?.openAnnotation(id)
     }
 

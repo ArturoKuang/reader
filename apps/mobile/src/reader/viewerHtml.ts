@@ -1,4 +1,5 @@
 import { readingThemes } from "../shared/readingThemes";
+import { CARD_ANCHOR_SCRIPT } from "./cardAnchorScript";
 import { buildMarkdownViewer } from "./markdownViewerHtml";
 import { CONTINUOUS_PACER_SCRIPT, PLAYBACK_SCRIPT, PDF_RASTER_SCRIPT } from "./playbackScript";
 
@@ -187,6 +188,7 @@ function suppressNativeSelection(doc) {
   doc.addEventListener("contextmenu", (event) => event.preventDefault());
   doc.addEventListener("selectstart", (event) => event.preventDefault());
 }
+${CARD_ANCHOR_SCRIPT}
 function highlightIdAtPoint(x, y) {
   const marks = document.querySelectorAll(".mark[data-id]");
   for (const mark of marks) {
@@ -277,9 +279,9 @@ function watchLongPress(doc, onRange, onTapHighlight) {
     cancel();
   });
 }
-function rgba(hex) {
+function rgba(hex, opacity = OPACITY) {
   const value = parseInt(hex.slice(1), 16);
-  return "rgba(" + ((value >> 16) & 255) + "," + ((value >> 8) & 255) + "," + (value & 255) + "," + OPACITY + ")";
+  return "rgba(" + ((value >> 16) & 255) + "," + ((value >> 8) & 255) + "," + (value & 255) + "," + opacity + ")";
 }
 const READING_THEMES = ${JSON.stringify(readingThemes)};
 const FONT_STACKS = {
@@ -468,7 +470,32 @@ ${CONTINUOUS_PACER_SCRIPT}
 function pageRecord(element) {
   return pages.find((page) => page.element === element);
 }
+// Text ranges are already zoomed and rotated. Express the rectangle in the
+// untransformed page so the mark (and the card anchored to it) moves once.
+function placePdfMark(mark, rect, box, degrees) {
+  let x = (rect.left - box.left) / box.width;
+  let y = (rect.top - box.top) / box.height;
+  let w = rect.width / box.width;
+  let h = rect.height / box.height;
+  for (let turn = 0; turn < (degrees % 360) / 90; ++turn) {
+    [x, y, w, h] = [y, 1 - x - w, h, w];
+  }
+  mark.style.left = x * 100 + "%";
+  mark.style.top = y * 100 + "%";
+  mark.style.width = w * 100 + "%";
+  mark.style.height = h * 100 + "%";
+}
+// Pages hidden by single-page mode have no measurable text rectangles.
+const deferredMarks = new Set();
+function paintVisibleMarks(pageNumber) {
+  for (const id of Array.from(deferredMarks)) {
+    const item = highlights.get(id);
+    if (item && (!pageNumber || !item.page || item.page === pageNumber)) paint(item);
+  }
+  refreshCard();
+}
 function paint(highlight, ignorePageHint) {
+  deferredMarks.delete(highlight.id);
   highlights.set(highlight.id, highlight);
   const selector = '[data-id="' + escapeAttrValue(highlight.id) + '"]';
   let painted = 0;
@@ -482,20 +509,21 @@ function paint(highlight, ignorePageHint) {
     const range = rangeFromIndexes(layer, span.start, span.end);
     if (!range) continue;
     const box = page.element.getBoundingClientRect();
+    if (!box.width || !box.height) {
+      deferredMarks.add(highlight.id);
+      continue;
+    }
     for (const rect of range.getClientRects()) {
       const mark = document.createElement("div");
       mark.className = "mark";
       mark.dataset.id = highlight.id;
-      mark.style.left = (rect.left - box.left) + "px";
-      mark.style.top = (rect.top - box.top) + "px";
-      mark.style.width = rect.width + "px";
-      mark.style.height = rect.height + "px";
-      mark.style.background = rgba(highlight.hex);
+      placePdfMark(mark, rect, box, page.rotation || 0);
+      decorateMark(mark, highlight, "original"); // The PDF canvas stays white.
       marks.append(mark);
       painted += 1;
     }
   }
-  return painted > 0;
+  return painted > 0 || deferredMarks.has(highlight.id);
 }
 function pdfHintResolves(highlight) {
   if (!highlight.page) return false;
@@ -522,6 +550,7 @@ function restoreHighlight(highlight) {
 }
 function removeHighlight(id) {
   highlights.delete(id);
+  deferredMarks.delete(id);
   document.querySelectorAll('[data-id="' + escapeAttrValue(id) + '"]').forEach((node) => node.remove());
 }
 function locate(request) {
@@ -573,6 +602,7 @@ function selectionFrom(range) {
   }
   emit({
     type: "selection",
+    anchor: rangeAnchor(range),
     quote,
     before,
     after,
@@ -756,7 +786,7 @@ async function openPdf(base64, workerSource, startPage) {
     watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
       const id = highlightIdAtPoint(clientX, clientY);
       if (id) {
-        emit({ type: "open-highlight", id });
+        emit({ type: "open-highlight", id, anchor: paintedAnchor(id) });
       } else {
         emit({ type: "tap-center" });
       }
@@ -813,10 +843,7 @@ function runPdfFind(query) {
         const els = rects.map((r) => {
           const el = document.createElement("div");
           el.className = "find-mark";
-          el.style.left = (r.left - box.left) + "px";
-          el.style.top = (r.top - box.top) + "px";
-          el.style.width = r.width + "px";
-          el.style.height = r.height + "px";
+          placePdfMark(el, r, box, page.rotation || 0);
           host.append(el);
           return el;
         });
@@ -834,6 +861,7 @@ function showPdfSinglePage(pageNum) {
   pages[pdfCurrentPage - 1]?.element.classList.remove("pdf-active-page");
   pdfCurrentPage = next;
   pages[next - 1]?.element.classList.add("pdf-active-page");
+  paintVisibleMarks(next);
 }
 function applyPdfAppearance(app) {
   pdfAppearance = app;
@@ -849,19 +877,23 @@ function applyPdfAppearance(app) {
     host.style.transform = zoom === 1 ? "" : "scale(" + zoom + ")";
   }
   if (isSingle) showPdfSinglePage(lastEmittedPdfPage || pdfCurrentPage || 1);
+  else paintVisibleMarks();
 }
 function applyPdfRotations(rotations) {
   for (const page of pages) {
     const deg = rotations && typeof rotations[String(page.pageNumber)] === "number" ? rotations[String(page.pageNumber)] : 0;
+    page.rotation = deg;
     page.element.style.transform = deg ? "rotate(" + deg + "deg)" : "";
     page.element.style.marginTop = deg === 90 || deg === 270 ? "32px" : "";
     page.element.style.marginBottom = deg === 90 || deg === 270 ? "48px" : "16px";
   }
+  refreshCard();
 }
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
   try {
     if (message.type === "open-pdf") { stopPacer(false); await openPdf(message.base64, message.workerSource, message.page); }
+    else if (message.type === "follow-card") watchCard(message.id, () => paintedAnchor(message.id), message.word);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight);
     else if (message.type === "remove") removeHighlight(message.id);
@@ -949,6 +981,9 @@ function applyEpubCssToDoc(doc) {
 function applyEpubAppearance(app) {
   epubAppearance = app;
   const theme = READING_THEMES[app.theme] || READING_THEMES.original;
+  const colors = passageInks[theme.id];
+  document.documentElement.style.setProperty("--reader-note", colors.noteInk);
+  document.documentElement.style.setProperty("--reader-word", colors.wordInk);
   document.documentElement.style.background = theme.background;
   document.body.style.background = theme.background;
   for (const doc of epubLoadedDocs) applyEpubCssToDoc(doc);
@@ -1213,7 +1248,7 @@ async function paint(highlight) {
   if (!highlight.cfi) return false;
   if (!(await epubCfiResolves(highlight.cfi))) return false;
   try {
-    const result = await view.addAnnotation({ value: highlight.cfi, color: highlight.hex });
+    const result = await view.addAnnotation({ value: highlight.cfi, color: highlight.hex, id: highlight.id, hasNote: highlight.hasNote });
     return !!result;
   } catch (error) {
     return false;
@@ -1241,7 +1276,16 @@ async function restoreHighlight(highlight) {
   }
 }
 view.addEventListener("draw-annotation", (event) => {
-  event.detail.draw(Overlayer.highlight, { color: event.detail.annotation.color });
+  const { annotation } = event.detail;
+  const word = watchedCard?.word && watchedCard.id === annotation.id;
+  event.detail.draw((rects, options) => {
+    const mark = Overlayer.highlight(rects, options);
+    if (word) mark.style.opacity = String(wordTintOpacity);
+    if (!word && !annotation.hasNote) return mark;
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    group.append(mark, Overlayer.underline(rects, { color: word ? "var(--reader-word)" : "var(--reader-note)" }));
+    return group;
+  }, { color: word ? "var(--reader-word)" : annotation.color });
 });
 view.addEventListener("create-overlay", () => {
   for (const highlight of highlights.values()) paint(highlight);
@@ -1301,6 +1345,7 @@ view.addEventListener("load", (event) => {
     if (!quote.trim()) return;
     emit({
       type: "selection",
+      anchor: rangeAnchor(range),
       quote,
       before: text.slice(0, Math.min(start, end)),
       after: text.slice(Math.max(start, end)),
@@ -1317,12 +1362,13 @@ view.addEventListener("show-annotation", (event) => {
   if (!cfi) return;
   for (const highlight of highlights.values()) {
     if (highlight.cfi === cfi) {
-      emit({ type: "open-highlight", id: highlight.id });
+      emit({ type: "open-highlight", id: highlight.id, anchor: rangeAnchor(event.detail.range) });
       return;
     }
   }
 });
 function emitEpubLocation(detail) {
+  refreshCard();
   const location = detail || view.lastLocation || {};
   const fraction = typeof location.fraction === "number"
     ? location.fraction
@@ -1428,6 +1474,14 @@ window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
   try {
     if (message.type === "open-epub") { stopEpubPacer(false); await openEpub(message.base64, message.cfi); }
+    else if (message.type === "follow-card") {
+      const cfi = highlights.get(message.id)?.cfi;
+      const target = cfi ? view.resolveNavigation(cfi) : null;
+      watchCard(message.id, () => {
+        const doc = view.renderer?.getContents()?.find(item => item.index === target?.index)?.doc;
+        if (doc && typeof target?.anchor === "function") return rangeAnchor(target.anchor(doc));
+      }, message.word);
+    }
     else if (message.type === "restore") {
       for (const highlight of message.highlights) await restoreHighlight(highlight);
     }

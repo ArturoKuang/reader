@@ -1,6 +1,7 @@
+import { useTheme } from "./ThemeContext";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { availableReleaseOf, type UpdateState } from "../updater/controller";
-import { tokens } from "./tokens";
+import { themedStyles, tokens } from "./tokens";
 
 export function UpdateBanner({
   state,
@@ -11,6 +12,7 @@ export function UpdateBanner({
   onOpen: () => void;
   onDismiss: () => void;
 }) {
+  const styles = sheets[useTheme().resolved];
   const release = availableReleaseOf(state);
   if (!release || state.kind === "installing") return null;
 
@@ -59,7 +61,7 @@ export function UpdateBanner({
   );
 }
 
-const styles = StyleSheet.create({
+const sheets = themedStyles((palette) => StyleSheet.create({
   banner: {
     flexDirection: "row",
     alignItems: "center",
@@ -69,9 +71,9 @@ const styles = StyleSheet.create({
     paddingRight: 4,
     minHeight: tokens.touchTarget,
     borderRadius: tokens.radius.card,
-    backgroundColor: tokens.paper,
+    backgroundColor: palette.paper,
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
   },
   main: {
     flex: 1,
@@ -84,18 +86,18 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 8,
-    backgroundColor: tokens.accent,
+    backgroundColor: palette.accent,
   },
   label: {
     flex: 1,
     fontSize: 13,
     fontWeight: "500",
-    color: tokens.ink,
+    color: palette.ink,
   },
   cta: {
     fontSize: 13,
     fontWeight: "600",
-    color: tokens.accent,
+    color: palette.accent,
   },
   dismiss: {
     minWidth: tokens.touchTarget,
@@ -106,6 +108,6 @@ const styles = StyleSheet.create({
   dismissLabel: {
     fontSize: 20,
     lineHeight: 22,
-    color: tokens.muted,
+    color: palette.muted,
   },
-});
+}));

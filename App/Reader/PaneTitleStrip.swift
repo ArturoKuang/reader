@@ -81,11 +81,13 @@ final class PaneTitleStrip: NSView {
 
         let height = heightAnchor.constraint(equalToConstant: 0)
         heightConstraint = height
+        let preferredFindWidth = findField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180)
+        preferredFindWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             height,
             findField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             findField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            findField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
+            preferredFindWidth,
             findField.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             countLabel.leadingAnchor.constraint(equalTo: findField.trailingAnchor, constant: 8),
             countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),

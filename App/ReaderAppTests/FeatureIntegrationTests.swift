@@ -585,6 +585,13 @@ final class FeatureIntegrationTests: XCTestCase {
         fakeCLI.enqueueClaude(text: #"{"partOfSpeech":"noun","definition":"A swift fox.","inContext":"Refers to the fox in this passage."}"#)
         session.selection = sel1
         session.lookUp()
+        guard case .dictionary = session.lookup?.status else {
+            return XCTFail("Look Up must show a local result before any provider runs")
+        }
+        XCTAssertTrue(fakeCLI.recordedInvocations.isEmpty)
+        let occurrences = session.words.flatMap(\.lookups).count
+        session.refreshLookup()
+        XCTAssertEqual(session.words.flatMap(\.lookups).count, occurrences)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             if case .ready = session.lookup?.status { return true }
             return false

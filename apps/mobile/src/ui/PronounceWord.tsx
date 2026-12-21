@@ -1,0 +1,88 @@
+import { useEffect, useRef, useState } from "react";
+import { AppState, Pressable, StyleSheet, Text } from "react-native";
+import * as Speech from "expo-speech";
+import { Icon } from "./Icon";
+import { tokens } from "./tokens";
+
+// Multiple bubbles may be open, but only the latest tap owns pronunciation.
+let stopActive: (() => void) | undefined;
+
+/** Release the shared speech engine before a closing card finishes animating. */
+export function stopPronunciation() {
+  stopActive?.();
+}
+
+interface Props {
+  word: string;
+  pronunciation?: string;
+  color: string;
+}
+
+export function PronounceWord(props: Props) {
+  return <PronunciationControl key={props.word} {...props} />;
+}
+
+function PronunciationControl({ word, pronunciation, color }: Props) {
+  const [state, setState] = useState<"idle" | "playing" | "failed">("idle");
+  const cancel = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => cancel.current?.(), []);
+
+  function toggle() {
+    const playing = !!cancel.current;
+    stopActive?.();
+    if (playing) return;
+
+    setState("playing");
+    let submitted = false;
+    function finish(next: "idle" | "failed") {
+      if (stopActive !== stop) return;
+      stopActive = undefined;
+      cancel.current = null;
+      subscription.remove();
+      clearTimeout(timeout);
+      setState(next);
+    }
+    function stop() {
+      if (stopActive !== stop) return;
+      finish("idle");
+      if (submitted) void Speech.stop().catch(() => {});
+    }
+    stopActive = stop;
+    cancel.current = stop;
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status !== "active") stop();
+    });
+    const timeout = setTimeout(() => finish("failed"), 12000);
+    void Speech.getAvailableVoicesAsync().then((voices) => {
+      if (stopActive !== stop) return;
+      if (!voices.length) return finish("failed");
+      submitted = true;
+      Speech.speak(word, {
+        onStart: () => clearTimeout(timeout),
+        onDone: () => finish("idle"),
+        onStopped: () => finish("idle"),
+        onError: () => finish("failed"),
+      });
+    }).catch(() => finish("failed"));
+  }
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={state === "playing" ? "Stop pronunciation" : `Hear ${word}`}
+      onPress={toggle}
+      style={styles.sound}
+    >
+      <Icon name={state === "playing" ? "pause" : "speaker"} color={color} size={19} />
+      <Text style={[styles.label, { color }]} accessibilityLiveRegion="polite">
+        {state === "failed" ? "Voice unavailable · Retry" : pronunciation || "Listen"}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  sound: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, maxWidth: "100%" },
+  label: { flexShrink: 1, fontSize: 15 },
+});

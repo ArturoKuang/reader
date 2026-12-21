@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useColorScheme } from "react-native";
+import { AccessibilityInfo, useColorScheme } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { paletteFor, type ResolvedTheme, type ThemeMode } from "./tokens";
 
@@ -10,6 +10,24 @@ const THEME_MODE_KEY = "reader.ui.themeMode";
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
+  // One native subscription covers the reader and every row in both word lists.
+  // Honor Reduce Motion until the device returns its preference.
+  const [reducedMotion, setReducedMotion] = useState(true);
+  useEffect(() => {
+    let current = true;
+    const changes = AccessibilityInfo.addEventListener("reduceMotionChanged", (reduced) => {
+      current = false;
+      setReducedMotion(reduced);
+    });
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduced) => { if (current) setReducedMotion(reduced); })
+      .catch(() => {});
+    return () => {
+      current = false;
+      changes.remove();
+    };
+  }, []);
+
   const [mode, setModeState] = useState<ThemeMode>("system");
 
   useEffect(() => {
@@ -38,11 +56,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     () => ({
       mode,
       resolved,
+      reducedMotion,
       isDark: resolved === "dark",
       palette: paletteFor(resolved),
       setMode,
     }),
-    [mode, resolved, setMode],
+    [mode, reducedMotion, resolved, setMode],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

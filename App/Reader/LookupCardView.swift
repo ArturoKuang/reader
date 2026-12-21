@@ -8,6 +8,22 @@ import SwiftUI
 struct LookupCard: View {
     @ObservedObject var session: ReaderSession
     var dismiss: () -> Void
+    @State private var presented = false
+
+    private var palette: ReaderCardPalette {
+        session.isPDF ? .word : .word(on: ReaderCardPalette.bookPaper(session.package.state))
+    }
+
+    private var ink: Color { Color(nsColor: palette.ink) }
+
+    private func closeCard() {
+        guard presented else { return }
+        withAnimation(ReaderMotion.unfold(opening: false), completionCriteria: .removed) {
+            presented = false
+        } completion: {
+            dismiss()
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -22,11 +38,11 @@ struct LookupCard: View {
                         if !lookup.sentence.isEmpty {
                             HStack(alignment: .top, spacing: 8) {
                                 Rectangle()
-                                    .fill(AITheme.ruleUser)
+                                    .fill(Color(nsColor: palette.rule))
                                     .frame(width: 2)
                                 Text("“\(lookup.sentence)”\(lookup.location.isEmpty ? "" : " · \(lookup.location)")")
                                     .font(AITheme.quoteFont)
-                                    .foregroundStyle(AITheme.inkSecondary)
+                                    .foregroundStyle(ink)
                                     .lineLimit(3)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -46,48 +62,61 @@ struct LookupCard: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.lookupCard)
-        .onExitCommand { dismiss() }
+        .tint(ink)
+        .background(Color(nsColor: palette.surface))
+        .modifier(UnfoldMask(fraction: presented ? 1 : 0))
+        .onAppear { withAnimation(ReaderMotion.unfold(opening: true)) { presented = true } }
+        .onExitCommand { closeCard() }
     }
 
     private func headerRow(_ lookup: LookupPresentation) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
             Text(lookup.word)
-                .font(.system(size: 17, weight: .bold, design: .serif))
-                .foregroundStyle(AITheme.inkPrimary)
+                .font(.system(size: 22, weight: .semibold, design: .serif))
+                .foregroundStyle(ink)
                 .textSelection(.enabled)
                 .lineLimit(2)
 
             if !lookup.partOfSpeech.isEmpty {
                 Text(lookup.partOfSpeech)
                     .font(.system(size: 13, design: .serif).italic())
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .foregroundStyle(ink)
             }
 
             if let times = session.words.first(where: { $0.word.caseInsensitiveCompare(lookup.word) == .orderedSame })?.count, times > 1 {
                 Text("\(times)×")
                     .font(AITheme.metaFont.weight(.medium))
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .foregroundStyle(ink)
                     .help("Looked up \(times) times in this book")
             }
 
             Spacer(minLength: 4)
 
-            Button {
-                session.refreshLookup()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(AITheme.inkSecondary)
+            if case .dictionary = lookup.status {
+                Button("Explain in context") { session.refreshLookup() }
+                    .font(AITheme.metaFont.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(ink)
+                    .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
+                    .help("Ask your AI lookup provider about this passage")
+            } else {
+                Button {
+                    session.refreshLookup()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(ink)
+                }
+                .buttonStyle(.borderless)
+                .readerKeyboardShortcut(.refreshLookup)
+                .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
+                .help(AppShortcuts.tooltip("Refresh definition for this passage", for: .refreshLookup))
             }
-            .buttonStyle(.borderless)
-            .readerKeyboardShortcut(.refreshLookup)
-            .accessibilityIdentifier(AccessibilityID.lookupRefreshButton)
-            .help(AppShortcuts.tooltip("Refresh definition for this passage", for: .refreshLookup))
 
-            Button(action: dismiss) {
+            Button(action: closeCard) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .foregroundStyle(ink)
             }
             .buttonStyle(.borderless)
             .help(AppShortcuts.tooltip("Close", for: .dismissOverlay))
@@ -97,6 +126,15 @@ struct LookupCard: View {
     @ViewBuilder
     private func statusBody(_ lookup: LookupPresentation) -> some View {
         switch lookup.status {
+        case .dictionary(let definition):
+            if definition.isEmpty {
+                Text("No dictionary definition found. Saved with its sentence.")
+                    .font(AITheme.proseFont)
+                    .foregroundStyle(ink)
+            } else {
+                definitionAndContext(definition: definition, explanation: "")
+            }
+
         case .loading(let providerLabel, let startedAt, let preliminary):
             TimelineView(.periodic(from: .now, by: 0.2)) { context in
                 let secs = max(0, context.date.timeIntervalSince(startedAt))
@@ -105,7 +143,7 @@ struct LookupCard: View {
                         .controlSize(.mini)
                     Text("Looking up with \(providerLabel) · \(String(format: "%.1fs", secs))")
                         .font(AITheme.metaFont)
-                        .foregroundStyle(AITheme.inkSecondary)
+                        .foregroundStyle(ink)
                         .lineLimit(1)
                 }
             }
@@ -113,7 +151,7 @@ struct LookupCard: View {
                 Text(preliminary)
                     .font(AITheme.proseFont)
                     .lineSpacing(3.5)
-                    .foregroundStyle(AITheme.inkPrimary.opacity(0.85))
+                    .foregroundStyle(ink)
                     .lineLimit(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -125,13 +163,13 @@ struct LookupCard: View {
                 HStack(spacing: 8) {
                     Text("Saved from an earlier passage")
                         .font(AITheme.metaFont)
-                        .foregroundStyle(AITheme.statusWarn)
+                        .foregroundStyle(ink)
                     Button("Refresh for this context") {
                         session.refreshLookup()
                     }
                     .font(AITheme.metaFont.weight(.medium))
                     .buttonStyle(.borderless)
-                    .foregroundStyle(AITheme.ruleAccent)
+                    .foregroundStyle(ink)
                 }
             }
 
@@ -143,31 +181,31 @@ struct LookupCard: View {
                 Text(fallbackDefinition)
                     .font(AITheme.proseFont)
                     .lineSpacing(3.5)
-                    .foregroundStyle(AITheme.inkPrimary)
+                    .foregroundStyle(ink)
                     .lineLimit(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .top, spacing: 8) {
                 Rectangle()
-                    .fill(AITheme.statusError)
+                    .fill(ink)
                     .frame(width: 2)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(diagnostic.headline)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(AITheme.statusError)
+                        .foregroundStyle(ink)
                         .fixedSize(horizontal: false, vertical: true)
                     if !diagnostic.recoveryHint.isEmpty {
                         Text(diagnostic.recoveryHint)
                             .font(AITheme.metaFont)
-                            .foregroundStyle(AITheme.inkSecondary)
+                            .foregroundStyle(ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 10) {
                         Button("Retry") { session.retryLookup() }
                             .font(AITheme.metaFont.weight(.medium))
                             .buttonStyle(.borderless)
-                            .foregroundStyle(AITheme.ruleAccent)
+                            .foregroundStyle(ink)
                         if diagnostic.needsSettings {
                             Button("Open Settings…") {
                                 dismiss()
@@ -175,7 +213,7 @@ struct LookupCard: View {
                             }
                             .font(AITheme.metaFont)
                             .buttonStyle(.borderless)
-                            .foregroundStyle(AITheme.ruleAccent)
+                            .foregroundStyle(ink)
                         }
                     }
                 }
@@ -191,7 +229,7 @@ struct LookupCard: View {
             Text(definition)
                 .font(AITheme.proseFont)
                 .lineSpacing(3.5)
-                .foregroundStyle(AITheme.inkPrimary)
+                .foregroundStyle(ink)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -199,17 +237,17 @@ struct LookupCard: View {
         if !cleanExplanation.isEmpty && cleanExplanation.caseInsensitiveCompare(definition) != .orderedSame {
             HStack(alignment: .top, spacing: 8) {
                 Rectangle()
-                    .fill(AITheme.ruleAccent)
+                    .fill(ink)
                     .frame(width: 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("IN THIS PASSAGE")
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(0.5)
-                        .foregroundStyle(AITheme.inkSecondary)
+                        .foregroundStyle(ink)
                     Text(cleanExplanation)
                         .font(.system(size: 13, design: .serif))
                         .lineSpacing(3)
-                        .foregroundStyle(AITheme.inkPrimary)
+                        .foregroundStyle(ink)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -232,7 +270,7 @@ struct LookupCard: View {
             }
             .buttonStyle(.borderless)
             .font(AITheme.metaFont.weight(.medium))
-            .foregroundStyle(AITheme.ruleAccent)
+            .foregroundStyle(ink)
             .accessibilityIdentifier(AccessibilityID.lookupAskAIButton)
             .help("Continue asking about this word in the Ask AI inspector")
 
@@ -242,7 +280,7 @@ struct LookupCard: View {
             }
             .buttonStyle(.borderless)
             .font(AITheme.metaFont)
-            .foregroundStyle(AITheme.inkSecondary)
+            .foregroundStyle(ink)
             .help("Open this word in the Words inspector")
 
             Button("Undo") {
@@ -251,7 +289,7 @@ struct LookupCard: View {
             }
             .buttonStyle(.borderless)
             .font(AITheme.metaFont)
-            .foregroundStyle(AITheme.inkSecondary)
+            .foregroundStyle(ink)
             .help("Remove this word from saved vocabulary")
 
             Button {
@@ -264,7 +302,7 @@ struct LookupCard: View {
             } label: {
                 Image(systemName: "book.closed")
                     .font(.system(size: 11))
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .foregroundStyle(ink)
             }
             .buttonStyle(.borderless)
             .help("Open in Apple Dictionary")
@@ -278,21 +316,21 @@ struct LookupCard: View {
             if let fallbackFrom, !fallbackFrom.isEmpty {
                 Text("\(providerLabel) · fallback")
                     .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.statusWarn)
+                    .foregroundStyle(ink)
                     .help("\(fallbackFrom) was unavailable; answered by \(providerLabel)")
             } else {
                 Text(providerLabel)
                     .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .foregroundStyle(ink)
             }
         case .cached(_, _, let providerLabel, _):
             Text("Saved · \(providerLabel)")
                 .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
+                .foregroundStyle(ink)
         default:
             Text(lookup.providerLabel)
                 .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
+                .foregroundStyle(ink)
         }
     }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { passageLocator } from "../shared/navigation";
-import { backFrom, libraryRoute, notebookRoute, readerRoute } from "./navigation";
+import { backFrom, libraryRoute, notebookRoute, readerRoute, searchRoute, wordsRoute } from "./navigation";
 import type { LibraryBook } from "../library/catalog";
 
 const book: LibraryBook = {
@@ -40,5 +40,28 @@ describe("v1 navigation", () => {
     expect(backFrom(notes)).toEqual({ name: "reader", book });
     expect(backFrom(reader)).toEqual(libraryRoute);
     expect(backFrom(libraryRoute)).toEqual(libraryRoute);
+  });
+});
+
+describe("returning from a passage", () => {
+  it("returns to the originating query and filter, including when visiting the notebook", () => {
+    const search = { ...searchRoute([book]), view: { query: "curve", filter: "word" as const } };
+    const notebook = notebookRoute(book, search);
+    const fromNote = readerRoute(book, { highlightId: "h1" }, notebook);
+    expect(backFrom(fromNote)).toEqual(notebook);
+    expect(backFrom(notebook)).toEqual(readerRoute(book, undefined, search));
+    expect(backFrom(backFrom(notebook))).toEqual(search);
+  });
+
+  it("returns to the exact book, filter, sort and expanded rows of the word bank", () => {
+    const words = {
+      ...wordsRoute([book]),
+      view: { query: "arc", filter: "learned", selectedBookId: book.id, sort: "page", expanded: new Set(["w_arc"]) },
+    } as const;
+    expect(backFrom(readerRoute(book, { locator: { format: "pdf", page: 7 } }, words))).toEqual(words);
+  });
+
+  it("returns from a conflict review directly to its shelf", () => {
+    expect(backFrom(notebookRoute(book, libraryRoute))).toEqual(libraryRoute);
   });
 });

@@ -104,6 +104,24 @@ final class WebDocumentSupportTests: XCTestCase {
         XCTAssertNil(WebBridgeMessage.parseRect(["x": 0.0, "y": 0.0, "width": 1.0, "height": 10.0]))
     }
 
+    func testNoteAnchorDistinguishesOffscreenFromMalformedGeometry() {
+        let visible = ["x": -4.5, "y": 12.0, "width": 46.0, "height": 15.0]
+        func message(_ rect: Any) -> WebBridgeMessage? {
+            WebBridgeMessage.parse(["kind": "note-anchor", "id": "h1", "rect": rect])
+        }
+        XCTAssertEqual(message(visible), .noteAnchor(id: "h1", rect: WebCSSRect(x: -4.5, y: 12, width: 46, height: 15)))
+        let withMargin: [String: Any] = ["kind": "note-anchor", "id": "h1", "rect": visible, "marginX": 416.5]
+        XCTAssertEqual(WebBridgeMessage.parse(withMargin), .noteAnchor(
+            id: "h1", rect: WebCSSRect(x: -4.5, y: 12, width: 46, height: 15), marginX: 416.5
+        ))
+        XCTAssertEqual(WebBridgeMessage.parse(withMargin.merging(["marginX": Double.nan]) { _, new in new }), message(visible))
+        XCTAssertEqual(message(NSNull()), .noteAnchor(id: "h1", rect: nil))
+        XCTAssertNil(message(visible.merging(["y": .infinity]) { _, new in new }))
+        XCTAssertNil(message(visible.merging(["width": 0]) { _, new in new }))
+        XCTAssertNil(WebBridgeMessage.parse(["kind": "note-anchor", "rect": visible]))
+        XCTAssertNil(WebBridgeMessage.parse(["kind": "note-anchor", "id": "h1"]))
+    }
+
     func testWebBridgeMessageParsesClickSeekAndClearedSelection() {
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "selection-cleared"]), .selectionCleared)
         XCTAssertEqual(

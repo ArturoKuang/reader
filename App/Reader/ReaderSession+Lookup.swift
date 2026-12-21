@@ -106,6 +106,19 @@ extension ReaderSession {
             return
         }
 
+        // Opening a dictionary card is a local action. Only an explicit request
+        // for context should run a provider or send an excerpt.
+        if !forceRefresh {
+            lookup = LookupPresentation(
+                word: normalized, partOfSpeech: existing?.partOfSpeech ?? "",
+                sentence: sentence, location: locationLabel(selection),
+                providerLabel: !existingDef.isEmpty ? "Saved" : "Dictionary",
+                undo: undo, status: .dictionary(definition: initialDef)
+            )
+            presentLookup()
+            return
+        }
+
         let env = AppEnvironment.current
         let activeRunner = env.makeCommandRunner()
         lookupRunner = activeRunner

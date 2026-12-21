@@ -53,8 +53,9 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
+let mockController: object | null = null;
 jest.mock("./sync/SyncProvider", () => ({
-  useSync: () => null,
+  useSync: () => mockController,
 }));
 
 const sampleBook: LibraryBook = {
@@ -98,8 +99,45 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
 
   afterEach(() => {
     (globalThis as { __DEV__?: boolean }).__DEV__ = originalDev;
+    mockController = null;
     jest.clearAllMocks();
     jest.restoreAllMocks();
+  });
+
+  it.each([null, 2])("waits for the resume decision before accepting the first PDF page (remote page %s)", async (remote) => {
+    let resolve!: (value: unknown) => void;
+    const pending = new Promise((done) => { resolve = done; });
+    const updatePosition = jest.fn();
+    mockController = {
+      mergeShelf: (shelf: unknown) => shelf,
+      status: { state: "unpaired" },
+      openBook: () => pending,
+      updatePosition,
+    };
+    const rendered = await render(wrap(
+      <BookReader book={sampleBook} loadBase64={async () => "JVBERi0xLjQK"}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await act(async () => {
+      for (const message of [
+        { type: "corpus", slices: [{ page: 1, section: "Page 1", text: "Call me Ishmael." }] },
+        { type: "location", format: "pdf", page: 1, pageCount: 2 },
+      ]) webOnMessage?.({ nativeEvent: { data: JSON.stringify(message) } });
+    });
+    expect(updatePosition).not.toHaveBeenCalled();
+    await act(async () => { resolve(remote ? { locator: { format: "pdf", page: remote } } : null); });
+    if (remote) {
+      expect(updatePosition).not.toHaveBeenCalled();
+      await act(async () => {
+        const data = JSON.stringify({ type: "location", format: "pdf", page: remote, pageCount: 2 });
+        webOnMessage?.({ nativeEvent: { data } });
+      });
+    }
+    const page = remote ?? 1;
+    expect(screen.getByText("p. " + page + " of 2")).toBeTruthy();
+    expect(updatePosition).toHaveBeenCalledWith(sampleBook.fingerprint, { format: "pdf", page });
+    await rendered.unmount();
   });
 
   it("handles readersync://test/select in __DEV__, opens the real highlight sheet, and records perf marks", async () => {
@@ -254,7 +292,7 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
     // AppShell used to pass a new loadBase64 on every render (and whenever sync
     // status changed). Reloading the book reset corpusReady and dropped the hook.
     const secondLoad = jest.fn(async () => "JVBERi0xLjQK");
-    rendered.rerender(
+    await rendered.rerender(
       wrap(
         <BookReader
           book={sampleBook}

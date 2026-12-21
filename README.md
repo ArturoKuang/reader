@@ -30,7 +30,7 @@ All of Reader's secrets (both API keys and the Mac mini sync credential) live in
 
 The release build is ad-hoc signed, so macOS treats each update as a new app and asks again the first time it reads the item. Choose **Always Allow** to stop the prompts until the next update.
 
-Agy (`agy`) is the default for Ask AI and for the in-context part of Look Up. Pick another provider in Settings, or just for one question in the Ask AI panel. Reader sends the book as soon as you ask. It does not show a confirmation step.
+Look Up starts with the on-device dictionary and saved definitions. **Explain in context** requests an AI explanation. Agy (`agy`) is the default for this action and for Ask AI. Pick another provider in Settings, or just for one question in the Ask AI panel. Reader sends the book as soon as you ask. It does not show a confirmation step.
 
 ### Agy, Claude Code, and Codex
 
@@ -116,6 +116,10 @@ Global vim marks (A–Z) live in `~/Library/Application Support/Reader/global-ma
 Lookups are saved automatically (word, dictionary definition, sentence, section, page or CFI). **Undo save** in the lookup popover removes that one lookup. **File → Export All Words…** (⇧⌘E) reads every sidecar in the index and writes one alphabetical Markdown file, or CSV if you choose a `.csv` name. Books the index can no longer find are listed.
 
 ## Reading
+
+Open a highlight’s note to edit it on the page. The card stays open while you read. Close it with **×** or Escape. The Notes inspector keeps all the highlights and notes together, with filters for notes or color. Select a saved word to expand its definition, sentence and actions in place. **Go to Page** and a double-click return to the word in the book. Cards unfold and sidebars slide, respecting Reduce Motion. See the [production design](docs/tutor-design/PRODUCTION.md).
+
+The [phone companion](apps/mobile/README.md) can optionally reach a [private Mac Studio tutor](Scripts/studio/README.md) over Tailscale. It uses a separate address from sync and sends an excerpt only when you ask a question.
 
 The center of the window is a `PDFView`. Pinch zoom, ⌘+ / ⌥⌘−, continuous scroll, and single- or two-page layout are PDFKit’s. Reader does not reimplement scrolling.
 

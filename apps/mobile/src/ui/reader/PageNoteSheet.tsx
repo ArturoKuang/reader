@@ -1,20 +1,19 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useTheme } from "../ThemeProvider";
-import { tokens } from "../tokens";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { cardPalette, tokens } from "../tokens";
 
 export function PageNoteSheet({
   locationLabel,
+  paper,
   onSave,
   onClose,
 }: {
   locationLabel: string;
+  paper: string;
   onSave: (body: string) => void;
   onClose: () => void;
 }) {
-  const { palette } = useTheme();
-  const insets = useSafeAreaInsets();
+  const colors = cardPalette(paper);
   const [body, setBody] = useState("");
 
   function submit() {
@@ -26,74 +25,45 @@ export function PageNoteSheet({
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.overlay}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      pointerEvents="box-none"
-    >
-      <Pressable
-        testID="page-note-backdrop"
-        accessibilityLabel="Dismiss page note"
-        onPress={onClose}
-        style={[styles.backdrop, { backgroundColor: palette.backdrop }]}
+    <View testID="page-note-sheet" style={styles.sheet}>
+      <Text style={[styles.heading, { color: colors.noteInk }]}>Page note</Text>
+      <Text style={[styles.caption, { color: colors.muted }]}>{locationLabel}</Text>
+      <TextInput
+        testID="page-note-input"
+        accessibilityLabel="Write a page note"
+        autoFocus
+        multiline
+        placeholder="Write a note for this page…"
+        placeholderTextColor={colors.muted}
+        value={body}
+        onChangeText={setBody}
+        style={[styles.input, { backgroundColor: paper, color: colors.noteInk, borderColor: colors.noteEdge }]}
       />
-      <View
-        testID="page-note-sheet"
-        style={[
-          styles.sheet,
-          { backgroundColor: palette.paper, borderTopColor: palette.line, paddingBottom: Math.max(insets.bottom, 16) },
-        ]}
-      >
-        <View style={[styles.handle, { backgroundColor: palette.line }]} />
-        <Text style={[styles.heading, { color: palette.ink }]}>Page note</Text>
-        <Text style={[styles.caption, { color: palette.inkSecondary }]}>{locationLabel}</Text>
-        <TextInput
-          testID="page-note-input"
-          accessibilityLabel="Write a page note"
-          autoFocus
-          multiline
-          placeholder="Write a note for this page…"
-          placeholderTextColor={palette.muted}
-          value={body}
-          onChangeText={setBody}
-          style={[styles.input, { backgroundColor: palette.subtle, color: palette.ink, borderColor: palette.line }]}
-        />
-        <View style={styles.actions}>
-          <Pressable
-            testID="page-note-save"
-            accessibilityRole="button"
-            disabled={!body.trim()}
-            onPress={submit}
-            style={[styles.primary, { backgroundColor: palette.accent, opacity: body.trim() ? 1 : 0.45 }]}
-          >
-            <Text style={[styles.primaryLabel, { color: palette.accentInk }]}>Save page note</Text>
-          </Pressable>
-          <Pressable
-            testID="page-note-cancel"
-            accessibilityRole="button"
-            onPress={onClose}
-            style={[styles.secondary, { backgroundColor: palette.subtle }]}
-          >
-            <Text style={[styles.secondaryLabel, { color: palette.ink }]}>Cancel</Text>
-          </Pressable>
-        </View>
+      <View style={styles.actions}>
+        <Pressable
+          testID="page-note-save"
+          accessibilityRole="button"
+          disabled={!body.trim()}
+          onPress={submit}
+          style={[styles.primary, { backgroundColor: body.trim() ? colors.noteInk : colors.note, borderColor: colors.noteEdge, borderWidth: 1 }]}
+        >
+          <Text style={[styles.primaryLabel, { color: body.trim() ? colors.note : colors.muted }]}>Save page note</Text>
+        </Pressable>
+        <Pressable
+          testID="page-note-cancel"
+          accessibilityRole="button"
+          onPress={onClose}
+          style={[styles.secondary, { backgroundColor: paper }]}
+        >
+          <Text style={[styles.secondaryLabel, { color: colors.noteInk }]}>Cancel</Text>
+        </Pressable>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "flex-end", zIndex: 25 },
-  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  sheet: {
-    borderTopLeftRadius: tokens.radius.sheet,
-    borderTopRightRadius: tokens.radius.sheet,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    gap: 10,
-  },
-  handle: { width: 36, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 4 },
+  sheet: { paddingTop: 12, gap: 10 },
   heading: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
   caption: { fontSize: 13 },
   input: {

@@ -4,14 +4,14 @@ import SwiftUI
 /// Centralized semantic tokens for Reader's Quiet Editorial Utility AI surfaces.
 /// All status colors hit WCAG AA >= 4.5:1 on both Light and Dark macOS appearances.
 enum AITheme {
-    static let inkPrimary = Color(nsColor: .labelColor)
-    static let inkSecondary = Color(nsColor: .secondaryLabelColor)
+    static let inkPrimary = Color(nsColor: ReaderCardPalette.primary)
+    static let inkSecondary = Color(nsColor: ReaderCardPalette.secondary)
     static let hairline = Color(nsColor: .separatorColor)
-    static let ruleAccent = Color.accentColor
+    static let ruleAccent = Color(nsColor: ReaderCardPalette.accent)
     static let ruleUser = Color(nsColor: .tertiaryLabelColor)
 
     static let statusReady = adaptiveColor(
-        light: NSColor(srgbRed: 0x1E / 255.0, green: 0x87 / 255.0, blue: 0x4B / 255.0, alpha: 1),
+        light: NSColor(srgbRed: 0x1E / 255.0, green: 0x70 / 255.0, blue: 0x4B / 255.0, alpha: 1),
         dark: NSColor(srgbRed: 0x34 / 255.0, green: 0xC7 / 255.0, blue: 0x59 / 255.0, alpha: 1)
     )
     static let statusWarn = adaptiveColor(
@@ -26,7 +26,7 @@ enum AITheme {
     static let codeBackground = Color(nsColor: .quaternaryLabelColor).opacity(0.18)
 
     static let proseFont = Font.system(size: 13.5, design: .serif)
-    static let quoteFont = Font.system(size: 12.5, design: .serif).italic()
+    static let quoteFont = Font.system(size: 14, design: .serif).italic()
     static let headingFont = Font.system(size: 13.5, weight: .semibold)
     static let subheadingFont = Font.system(size: 12.5, weight: .semibold)
     static let metaFont = Font.system(size: 11).monospacedDigit()

@@ -102,7 +102,7 @@ struct SidebarView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                        .stroke(session.page == index + 1 ? Color.accentColor : Color.black.opacity(0.12), lineWidth: session.page == index + 1 ? 2 : 1)
+                                        .stroke(session.page == index + 1 ? AITheme.ruleAccent : Color.black.opacity(0.12), lineWidth: session.page == index + 1 ? 2 : 1)
                                 )
                                 .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
                             Text("\(index + 1)")
@@ -150,7 +150,7 @@ struct SidebarView: View {
             Section("\(session.searchHits.count) results") {
                 ForEach(session.searchHits) { hit in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(hit.snippet).font(.callout).lineLimit(3)
+                        Text(hit.snippet).font(AITheme.quoteFont).lineLimit(3)
                         Text("\(hit.section) · p. \(hit.page)").font(.caption).foregroundStyle(.secondary)
                     }
                     .contentShape(Rectangle())
@@ -310,7 +310,7 @@ struct SidebarView: View {
     private var bookmarkList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Bookmarks").font(.headline)
+                Text("Bookmarks").font(.system(size: 16, weight: .semibold, design: .serif))
                 if session.bookmarks.isEmpty {
                     ContentUnavailableView("No bookmarks", systemImage: "bookmark", description: Text("Press \(AppShortcuts.display(.bookmarkPage)) to bookmark this page."))
                 }
@@ -339,7 +339,7 @@ struct SidebarView: View {
                         Button("Remove") { session.removeBookmark(id: bookmark.id) }
                     }
                 }
-                Text("Marks").font(.headline).padding(.top, 8)
+                Text("Marks").font(.system(size: 16, weight: .semibold, design: .serif)).padding(.top, 8)
                 Text("Lowercase marks stay in this book. Uppercase marks open whichever book they were set in. Press m, then a key. Press `, then the key to jump.").font(.caption).foregroundStyle(.secondary)
                 ForEach(session.marks) { mark in
                     markRow(mark, global: false)

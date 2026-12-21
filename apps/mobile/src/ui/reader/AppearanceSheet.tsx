@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BookFileFormat } from "../../contract/bookIdentity";
@@ -59,20 +60,13 @@ export function AppearanceSheet({
 
   return (
     <View style={styles.overlay} pointerEvents="box-none">
-      <Pressable
-        testID="appearance-sheet-backdrop"
-        accessibilityLabel="Dismiss appearance settings"
-        onPress={onClose}
-        style={[styles.backdrop, { backgroundColor: palette.backdrop }]}
-      />
       <View
         testID="appearance-sheet"
         style={[
           styles.sheet,
-          { backgroundColor: palette.paper, borderTopColor: palette.line, paddingBottom: Math.max(insets.bottom, 16) },
+          { backgroundColor: palette.paper, borderColor: palette.line, paddingBottom: Math.max(insets.bottom, 16) },
         ]}
       >
-        <View style={[styles.handle, { backgroundColor: palette.line }]} />
         <View style={styles.header}>
           <Text style={[styles.title, { color: palette.ink }]}>Appearance</Text>
           <Pressable
@@ -83,6 +77,10 @@ export function AppearanceSheet({
             style={styles.resetBtn}
           >
             <Text style={[styles.resetLabel, { color: palette.accent }]}>Reset</Text>
+          </Pressable>
+          <Pressable testID="appearance-close" accessibilityRole="button" accessibilityLabel="Close appearance settings"
+            style={styles.close} onPress={onClose}>
+            <Icon name="close" color={palette.ink} size={18} />
           </Pressable>
         </View>
 
@@ -321,7 +319,7 @@ export function AppearanceSheet({
                 })}
               </View>
 
-              <View style={[styles.switchRow, { borderTopColor: palette.line }]}>
+              <View style={[styles.switchRow, { borderColor: palette.line }]}>
                 <Text style={[styles.switchLabel, { color: palette.ink }]}>Justify text</Text>
                 <Switch
                   testID="appearance-justify"
@@ -339,19 +337,11 @@ export function AppearanceSheet({
 }
 
 const styles = StyleSheet.create({
-  overlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "flex-end", zIndex: 20 },
-  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  sheet: {
-    borderTopLeftRadius: tokens.radius.sheet,
-    borderTopRightRadius: tokens.radius.sheet,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    maxHeight: "78%",
-  },
-  handle: { width: 36, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 8 },
+  overlay: { flex: 1 },
+  sheet: { flex: 1, paddingTop: 6, paddingHorizontal: 16, borderLeftWidth: 1 },
+  close: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 6 },
-  title: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
+  title: { flex: 1, fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
   resetBtn: { minHeight: tokens.touchTarget, justifyContent: "center", paddingHorizontal: 8 },
   resetLabel: { fontSize: 15, fontWeight: "600" },
   content: { gap: 10, paddingBottom: 12 },

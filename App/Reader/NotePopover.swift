@@ -1,19 +1,35 @@
 import AppKit
 import ReaderCore
 
-/// The note editor. It is a transient popover: typing saves itself, and an empty body drops the note.
-final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelegate {
-    private let popover = NSPopover()
+/// A single pane-anchored note editor per window. It stays open during reading
+/// and retains the existing session edit token, including blank-draft cleanup.
+final class NotePopoverController: NSObject, NSTextViewDelegate {
+    private static let baseHeight: CGFloat = 160
+    private let card = NoteCardSurface(frame: NSRect(x: 0, y: 0, width: 364, height: NotePopoverController.baseHeight))
+    private let title = NSTextField(labelWithString: "My note")
+    private let pencil = NSImageView()
+    private let closeButton = NSButton()
+    private let more = NSButton()
+    private weak var host: NSView?
+    private var passage: NSRect?
+    private var marginX: Double?
+    private var bottomInset: CGFloat = 0
+    private var below = true
+    private var preferredHeight = NotePopoverController.baseHeight
+    private(set) var presentation = 0
+    var stopTracking: (() -> Void)?
     private let textView = PlaceholderTextView()
     private let saved = NSTextField(labelWithString: "Saved")
     private let location = NSTextField(labelWithString: "")
     private let completion = NSStackView()
     private let colors = NSStackView()
+    private let footer = NSStackView()
     private let draftTray = NSView()
     private let draftTrayDivider = NSBox()
     private let draftStatusStack = NSStackView()
     private let draftButton = NSButton(title: "Draft", target: nil, action: nil)
     private var draftTrayHeightConstraint: NSLayoutConstraint?
+    private var draftBottomConstraint: NSLayoutConstraint?
     private var swatches: [SwatchControl] = []
     private var savedTimer: Timer?
     private weak var session: ReaderSession?
@@ -27,20 +43,23 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
 
     override init() {
         super.init()
-        popover.behavior = .transient
-        popover.delegate = self
-        popover.contentSize = NSSize(width: 320, height: 196)
-        popover.contentViewController = NSViewController()
-        popover.contentViewController?.view = build()
+        build()
+        card.onAppearanceChange = { [weak self] in self?.applyPalette() }
     }
 
-    func show(id: String, token: NoteEditToken, session: ReaderSession, relativeTo rect: NSRect, of view: NSView) {
-        // Finish the note that is open before this one claims the popover.
-        closeIfShown()
+    func show(
+        id: String, token: NoteEditToken, session: ReaderSession, relativeTo rect: NSRect,
+        of view: NSView, bottomInset: CGFloat, marginX: Double?
+    ) {
+        host = view
+        self.marginX = marginX
+        self.bottomInset = bottomInset
+        passage = rect
         self.session = session
         annotationID = id
         self.token = token
         let item = session.annotation(matching: id)
+        title.stringValue = item?.ai == true ? "AI note" : "My note"
         suppressChange = true
         textView.string = item?.body ?? ""
         textView.placeholder = "Write a note…"
@@ -55,50 +74,114 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         savedTimer?.invalidate()
         saved.isHidden = true
         hideCompletion()
-        popover.appearance = view.window?.effectiveAppearance
-        popover.show(relativeTo: anchor(for: rect, in: view), of: view, preferredEdge: edge(for: rect, in: view))
+        let center = (view.window?.windowController as? ReaderWindowController)?.paneHost.view
+        (center ?? view.superview ?? view).addSubview(card, positioned: .above, relativeTo: nil)
+        applyPalette()
+        reposition()
+        card.layoutSubtreeIfNeeded()
+        card.unfold(opening: true, below: below)
         DispatchQueue.main.async { [weak self] in
-            self?.textView.window?.makeFirstResponder(self?.textView)
+            guard let self, self.token == token, !self.card.isHidden else { return }
+            self.textView.window?.makeFirstResponder(self.textView)
         }
     }
 
-    /// The part of the highlight that is on screen, so a partly scrolled-off passage still anchors.
-    private func anchor(for rect: NSRect, in view: NSView) -> NSRect {
-        let visible = view.visibleRect.insetBy(dx: 4, dy: 4)
-        guard rect.intersects(visible) else { return rect }
-        let clipped = rect.intersection(visible)
-        return clipped.width > 0 && clipped.height > 0 ? clipped : rect
+    func activeID(in view: NSView) -> String? { host === view ? annotationID : nil }
+
+    /// A click in an editor spanning a split divider belongs to its source pane.
+    func ownerPoint(at windowPoint: NSPoint) -> NSPoint? {
+        guard let host, !card.isHidden, card.bounds.contains(card.convert(windowPoint, from: nil)) else { return nil }
+        return host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
     }
 
-    /// Opens on the side with room, so the popover never covers the highlighted text.
-    private func edge(for rect: NSRect, in view: NSView) -> NSRectEdge {
-        let visible = view.visibleRect.insetBy(dx: 4, dy: 4)
-        let anchor = anchor(for: rect, in: view)
-        let needed = popover.contentSize.height + 18
-        if view.isFlipped {
-            let below = visible.maxY - anchor.maxY
-            let above = anchor.minY - visible.minY
-            return (below >= needed || below >= above) ? .maxY : .minY
+    func updateAnchor(_ rect: NSRect?, in view: NSView, bottomInset: CGFloat, marginX: Double? = nil) {
+        guard host === view, token != nil else { return }
+        passage = rect
+        self.marginX = marginX
+        updateViewport(bottomInset: bottomInset)
+    }
+
+    func updateViewport(bottomInset: CGFloat) {
+        self.bottomInset = bottomInset
+        reposition()
+    }
+
+    private func reposition() {
+        guard let host, let parent = card.superview, let window = parent.window else { return }
+        var center = host.convert(parent.visibleRect, from: parent).intersection(host.convert(window.contentLayoutRect, from: nil))
+        center.size.height = max(0, center.height - bottomInset)
+        if !host.isFlipped { center.origin.y += bottomInset }
+        let viewport = host.visibleRect.intersection(center)
+        guard let passage, let placement = NoteCardPlacement.place(
+            anchor: passage, viewport: viewport, flipped: host.isFlipped, preferredHeight: preferredHeight,
+            fallback: center, marginX: marginX
+        ) else {
+            guard !card.isHidden else { return }
+            returnFocusToHost()
+            card.isHidden = true
+            session?.flushNoteBodies()
+            return
         }
-        let below = anchor.minY - visible.minY
-        let above = visible.maxY - anchor.maxY
-        return (below >= needed || below >= above) ? .minY : .maxY
+        below = placement.below
+        let next = host.convert(placement.frame, to: parent)
+        let compact = next.width < 272
+        if (footer.orientation == .vertical) != compact {
+            footer.orientation = compact ? .vertical : .horizontal
+            footer.alignment = compact ? .trailing : .centerY
+            footer.spacing = compact ? 0 : 8
+            colors.spacing = compact ? 2 : 4
+        }
+        if card.frame != next { card.frame = next }
+        card.isHidden = false
+    }
+
+    private func returnFocusToHost() {
+        guard let window = card.window, let focused = window.firstResponder as? NSView,
+              focused.isDescendant(of: card) else { return }
+        window.makeFirstResponder(host)
+    }
+
+    func applyPalette() {
+        guard let session else { return }
+        card.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let palette: ReaderCardPalette = session.isPDF ? .note : .note(on: ReaderCardPalette.bookPaper(session.package.state))
+            card.layer?.backgroundColor = palette.surface.cgColor
+            card.layer?.borderColor = palette.rule.cgColor
+            for field in [location, saved, title] { field.textColor = palette.ink }
+            for button in [more, closeButton, draftButton] { button.contentTintColor = palette.ink }
+            pencil.contentTintColor = palette.ink
+            textView.textColor = palette.ink
+            textView.insertionPointColor = palette.ink
+            textView.needsDisplay = true
+        }
     }
 
     private func updateSwatches(selected color: Int) {
         for swatch in swatches { swatch.checked = swatch.tag == color }
     }
 
-    func popoverDidClose(_ notification: Notification) {
-        // A late notification from a popover that has since been shown again is not this edit's end.
-        guard !popover.isShown else { return }
+    @discardableResult
+    func handleEscape() -> Bool {
+        guard token != nil, !card.isHidden else { return false }
+        if !completion.isHidden { hideCompletion() } else { closeCard() }
+        return true
+    }
+
+    @objc private func closeCard() {
         finishEdit()
+        closeNow(animated: true)
+    }
+
+    func toggleOff(id: String, in view: NSView) -> Bool {
+        guard activeID(in: view) == id, !card.isHidden else { return false }
+        closeCard()
+        return true
     }
 
     /// Saves the open note and closes before returning.
     func closeIfShown() {
         finishEdit()
-        closeNow()
+        closeNow(animated: false)
     }
 
     /// Closes without saving when this editor's note was removed or replaced.
@@ -106,30 +189,58 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         guard let token, tokens.contains(token) else { return }
         self.token = nil
         annotationID = nil
-        closeNow()
+        savedTimer?.invalidate()
+        session?.cancelNoteSuggestion()
+        closeNow(animated: false)
     }
 
     private func finishEdit() {
+        guard let token else { return }
         savedTimer?.invalidate()
         session?.cancelNoteSuggestion()
-        applySuggestionState(.hidden)
-        guard let token else { return }
         self.token = nil
         annotationID = nil
         session?.endNoteEdit(token)
     }
 
-    private func closeNow() {
-        guard popover.isShown else { return }
-        popover.animates = false
-        popover.close()
-        popover.animates = true
+    private func closeNow(animated: Bool) {
+        presentation += 1
+        stopTracking?()
+        stopTracking = nil
+        returnFocusToHost()
+        host = nil
+        session = nil
+        if animated {
+            card.unfold(opening: false, below: below)
+        } else {
+            card.cancelTransition()
+            card.removeFromSuperview()
+        }
     }
 
-    private func build() -> NSView {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 196))
+    private func build() {
+        let root = card
+        root.wantsLayer = true
+        root.layer?.cornerRadius = 13
+        root.layer?.borderWidth = 1
+        root.layer?.masksToBounds = true
         root.setAccessibilityIdentifier(AccessibilityID.notePopover)
         root.setAccessibilityLabel("Note editor")
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.translatesAutoresizingMaskIntoConstraints = false
+        pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
+        pencil.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close note")
+        closeButton.isBordered = false
+        closeButton.toolTip = "Close Note (Esc)"
+        closeButton.setAccessibilityIdentifier(AccessibilityID.notePopoverCloseButton)
+        closeButton.setAccessibilityLabel("Close note")
+        closeButton.target = self
+        closeButton.action = #selector(closeCard)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(title)
+        root.addSubview(pencil)
+        root.addSubview(closeButton)
         colors.orientation = .horizontal
         colors.spacing = 4
         colors.translatesAutoresizingMaskIntoConstraints = false
@@ -155,12 +266,19 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         location.textColor = .secondaryLabelColor
         location.lineBreakMode = .byTruncatingTail
         location.maximumNumberOfLines = 1
-        location.alignment = .right
+        location.alignment = .left
         location.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         location.setContentHuggingPriority(.defaultLow, for: .horizontal)
         location.translatesAutoresizingMaskIntoConstraints = false
+        // Content and viewport must start at the same width. Starting with a zero-width
+        // scroll view adds the initial document width to each line when it autoresizes.
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: card.frame.width - 16, height: 84))
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        textView.frame = NSRect(origin: .zero, size: scroll.contentSize)
         textView.isRichText = false
-        textView.font = .systemFont(ofSize: 13)
+        textView.font = NSFont(name: "Georgia-Italic", size: 16) ?? .systemFont(ofSize: 16)
         textView.drawsBackground = false
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
@@ -171,16 +289,11 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(width: scroll.contentSize.width, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 304, height: CGFloat.greatestFiniteMagnitude)
-        textView.frame = NSRect(x: 0, y: 0, width: 304, height: 72)
         textView.setAccessibilityIdentifier(AccessibilityID.notePopoverEditor)
         textView.setAccessibilityLabel("Note text")
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = textView
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
         completion.orientation = .vertical
         completion.alignment = .leading
         completion.translatesAutoresizingMaskIntoConstraints = false
@@ -202,6 +315,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         draftStatusStack.translatesAutoresizingMaskIntoConstraints = false
         draftTray.addSubview(draftTrayDivider)
         draftTray.addSubview(draftStatusStack)
+        // The hidden tray collapses to zero, leaving no room for stack padding.
+        draftBottomConstraint = draftStatusStack.bottomAnchor.constraint(lessThanOrEqualTo: draftTray.bottomAnchor, constant: -4)
         NSLayoutConstraint.activate([
             draftTrayDivider.leadingAnchor.constraint(equalTo: draftTray.leadingAnchor),
             draftTrayDivider.trailingAnchor.constraint(equalTo: draftTray.trailingAnchor),
@@ -209,7 +324,6 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             draftStatusStack.leadingAnchor.constraint(equalTo: draftTray.leadingAnchor, constant: 12),
             draftStatusStack.trailingAnchor.constraint(equalTo: draftTray.trailingAnchor, constant: -12),
             draftStatusStack.topAnchor.constraint(equalTo: draftTrayDivider.bottomAnchor, constant: 6),
-            draftStatusStack.bottomAnchor.constraint(lessThanOrEqualTo: draftTray.bottomAnchor, constant: -4),
         ])
 
         draftButton.isBordered = false
@@ -223,7 +337,6 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         draftButton.translatesAutoresizingMaskIntoConstraints = false
         draftButton.isHidden = true
 
-        let more = NSButton()
         more.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "Note actions")
         more.toolTip = "Note Actions (Copy Link, Reveal in Obsidian, Remove)"
         more.bezelStyle = .inline
@@ -239,38 +352,49 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         root.addSubview(scroll)
         root.addSubview(completion)
         root.addSubview(draftTray)
-        root.addSubview(saved)
-        root.addSubview(draftButton)
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 8
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        footer.addArrangedSubview(draftButton)
+        footer.addArrangedSubview(saved)
+        root.addSubview(footer)
         root.addSubview(more)
         let trayHeight = draftTray.heightAnchor.constraint(equalToConstant: 0)
         draftTrayHeightConstraint = trayHeight
         NSLayoutConstraint.activate([
-            colors.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            colors.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-            location.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            location.leadingAnchor.constraint(greaterThanOrEqualTo: colors.trailingAnchor, constant: 12),
-            location.centerYAnchor.constraint(equalTo: colors.centerYAnchor),
+            pencil.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            pencil.widthAnchor.constraint(equalToConstant: 16),
+            pencil.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: pencil.trailingAnchor, constant: 5),
+            title.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            location.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 8),
+            location.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -4),
+            location.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            closeButton.topAnchor.constraint(equalTo: root.topAnchor, constant: 5),
+            closeButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -7),
+            closeButton.widthAnchor.constraint(equalToConstant: 30),
+            closeButton.heightAnchor.constraint(equalToConstant: 30),
+            more.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor),
+            more.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            more.widthAnchor.constraint(equalToConstant: 28),
+            more.heightAnchor.constraint(equalToConstant: 28),
+            colors.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 11),
+            colors.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -9),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            scroll.topAnchor.constraint(equalTo: colors.bottomAnchor, constant: 6),
+            scroll.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 1),
             scroll.bottomAnchor.constraint(equalTo: draftTray.topAnchor, constant: -4),
             completion.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             completion.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             completion.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             draftTray.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             draftTray.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            draftTray.bottomAnchor.constraint(equalTo: saved.topAnchor, constant: -4),
+            draftTray.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -36),
             trayHeight,
-            saved.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
-            saved.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
-            more.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            more.centerYAnchor.constraint(equalTo: saved.centerYAnchor),
-            more.widthAnchor.constraint(equalToConstant: 22),
-            more.heightAnchor.constraint(equalToConstant: 22),
-            draftButton.trailingAnchor.constraint(equalTo: more.leadingAnchor, constant: -8),
-            draftButton.centerYAnchor.constraint(equalTo: saved.centerYAnchor),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -15),
+            footer.centerYAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
         ])
-        return root
     }
 
     func textDidChange(_ notification: Notification) {
@@ -315,11 +439,11 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             }
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            popover.performClose(nil)
+            closeCard()
             return true
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true {
-            popover.performClose(nil)
+            closeCard()
             return true
         }
         return false
@@ -424,9 +548,10 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
     // MARK: - Opt-in AI Draft Tray
 
     @objc private func triggerDraft(_ sender: Any?) {
-        guard let session, let id = annotationID, let item = session.annotation(matching: id) else { return }
+        guard let session, let token, let id = annotationID, let item = session.annotation(matching: id) else { return }
         session.suggestNote(quote: item.quote, page: item.page, section: item.section) { [weak self] state in
-            self?.applySuggestionState(state)
+            guard let self, self.token == token else { return }
+            self.applySuggestionState(state)
         }
     }
 
@@ -481,8 +606,8 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
         case .hidden:
             currentDraftText = ""
             draftTray.isHidden = true
+            draftBottomConstraint?.isActive = false
             draftTrayHeightConstraint?.constant = 0
-            popover.contentSize = NSSize(width: 320, height: 196)
 
         case .loading(let providerLabel):
             currentDraftText = ""
@@ -504,7 +629,6 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             row.addArrangedSubview(cancel)
             draftStatusStack.addArrangedSubview(row)
             draftTrayHeightConstraint?.constant = 36
-            popover.contentSize = NSSize(width: 320, height: 232)
 
         case .ready(let draft, let providerLabel):
             currentDraftText = draft
@@ -535,7 +659,6 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             actions.addArrangedSubview(prov)
             draftStatusStack.addArrangedSubview(actions)
             draftTrayHeightConstraint?.constant = 92
-            popover.contentSize = NSSize(width: 320, height: 288)
 
         case .failed(let diagnostic):
             currentDraftText = ""
@@ -553,8 +676,10 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSPopoverDelega
             actions.addArrangedSubview(makeInlineButton("Dismiss", action: #selector(dismissDraft(_:)), tint: .secondaryLabelColor))
             draftStatusStack.addArrangedSubview(actions)
             draftTrayHeightConstraint?.constant = 56
-            popover.contentSize = NSSize(width: 320, height: 252)
         }
+        draftBottomConstraint?.isActive = !draftTray.isHidden
+        preferredHeight = Self.baseHeight + (draftTrayHeightConstraint?.constant ?? 0)
+        reposition()
     }
 
     private func makeInlineButton(_ title: String, action: Selector, tint: NSColor, semibold: Bool = false) -> NSButton {
@@ -572,7 +697,7 @@ private final class PlaceholderTextView: NSTextView {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.placeholderTextColor,
+            .foregroundColor: textColor ?? NSColor.labelColor,
             .font: font ?? NSFont.systemFont(ofSize: 13),
         ]
         // The view is flipped, so the text container origin is the top-left caret position.

@@ -2,6 +2,12 @@
 
 Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown can sync to Reader on Mac. The [mobile design guide](DESIGN.md) covers the library, reading controls, playback and study tools.
 
+## On the page
+
+Open a highlight, write a note and tap **Save note**. The card stays beside the passage until you close it. Open **Notebook** to see all the notes in a book. In the Word Bank, tap a word to expand it, then choose a source to jump to the text. Back returns to the list with the same filters.
+
+To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Select a passage and tap **Ask**, or choose **Explain in context** from a lookup. Sending a question shares the title, location, excerpt, nearby text, question and any preceding exchange with the Studio and its provider. Use **Add to note…** to review the reply before saving. **Stop** ends your wait, though the Mac may finish the request. Reading and notes work with the tutor disconnected.
+
 ## Features
 
 - **Formats:** PDF (PDF.js), EPUB (foliate-js), and Markdown (`.md`, `.markdown`, `.mdown`; offline CommonMark + GFM tables, task lists, footnotes, YAML frontmatter cards, Obsidian callouts, wikilinks, syntax highlighting, native MathML math, TOC, and bundled Mermaid diagrams with Source toggle). Zero CDN dependencies.

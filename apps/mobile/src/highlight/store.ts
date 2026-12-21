@@ -45,7 +45,7 @@ export function addHighlight(
   return { highlights: [...highlights, entry], entry };
 }
 
-function noteFromHighlight(highlight: HighlightRecord, body: string, now: string): NoteRecord {
+function noteFromHighlight(highlight: HighlightRecord, body: string, now: string, aiProvider?: string): NoteRecord {
   return {
     id: highlight.id,
     page: highlight.page,
@@ -55,7 +55,8 @@ function noteFromHighlight(highlight: HighlightRecord, body: string, now: string
     suffix: highlight.suffix,
     section: highlight.section,
     created: now,
-    ai: false,
+    ai: !!aiProvider,
+    ...(aiProvider ? { provider: aiProvider } : {}),
     scope: "passage",
     body,
     extras: {},
@@ -65,6 +66,7 @@ function noteFromHighlight(highlight: HighlightRecord, body: string, now: string
 /**
  * Creates or updates a note as its own record with the highlight's id.
  * An empty body removes that note. The highlight record is left unchanged.
+ * Source attribution applies only on creation, preserving existing note metadata.
  */
 export function saveNote(
   highlights: readonly HighlightRecord[],
@@ -72,6 +74,7 @@ export function saveNote(
   highlightId: string,
   body: string,
   now: string,
+  aiProvider?: string,
 ): { highlights: HighlightRecord[]; notes: NoteRecord[] } | null {
   const highlight = highlights.find((item) => item.id === highlightId);
   if (!highlight) return null;
@@ -87,7 +90,7 @@ export function saveNote(
     highlights: [...highlights],
     notes: existing
       ? notes.map((note) => (note.id === highlight.id ? { ...note, body: trimmed, updated: now } : note))
-      : [...notes, noteFromHighlight(highlight, trimmed, now)],
+      : [...notes, noteFromHighlight(highlight, trimmed, now, aiProvider)],
   };
 }
 

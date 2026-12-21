@@ -1,6 +1,7 @@
+import { useTheme } from "./ThemeContext";
 import { useEffect, useState, type ComponentType } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { tokens } from "./tokens";
+import { themedStyles, tokens } from "./tokens";
 
 type Permission = { granted: boolean } | null;
 type RequestPermission = () => Promise<{ granted: boolean }>;
@@ -34,6 +35,7 @@ function Scanner({
   camera: CameraModule;
   onCode: (url: string) => void;
 }) {
+  const styles = sheets[useTheme().resolved];
   const [permission, requestPermission] = camera.useCameraPermissions();
   const [denied, setDenied] = useState(false);
   useEffect(() => {
@@ -63,6 +65,7 @@ function Scanner({
  * camera module or permission is unavailable (emulator, Maestro, Jest).
  */
 export function PairingScan({ onCode, onCancel }: { onCode: (url: string) => void; onCancel: () => void }) {
+  const styles = sheets[useTheme().resolved];
   const camera = loadCamera();
   return (
     <View style={styles.block} testID="pair-scanner">
@@ -78,18 +81,18 @@ export function PairingScan({ onCode, onCancel }: { onCode: (url: string) => voi
   );
 }
 
-const styles = StyleSheet.create({
+const sheets = themedStyles((palette) => StyleSheet.create({
   block: { gap: 8 },
   preview: { width: "100%", height: 220, borderRadius: 16, overflow: "hidden" },
-  copy: { fontSize: 14, color: "#636366", lineHeight: 20 },
+  copy: { fontSize: 14, color: palette.inkSecondary, lineHeight: 20 },
   button: {
     minHeight: tokens.touchTarget,
     borderRadius: tokens.radius.card,
-    backgroundColor: tokens.paper,
+    backgroundColor: palette.paper,
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
     alignItems: "center",
     justifyContent: "center",
   },
-  buttonLabel: { color: tokens.ink, fontWeight: "600" },
-});
+  buttonLabel: { color: palette.ink, fontWeight: "600" },
+}));

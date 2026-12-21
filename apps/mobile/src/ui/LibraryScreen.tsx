@@ -29,12 +29,14 @@ import { availableReleaseOf } from "../updater/controller";
 import { useUpdater } from "../updater/UpdaterProvider";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateSheet } from "./UpdateSheet";
+import { serif } from "./typography";
 import { tokens } from "./tokens";
 
 type FormatFilter = "all" | LibraryBook["format"];
 
 export function LibraryScreen({
   onOpenBook,
+  onBooksChange,
   onOpenConflict,
   onOpenSearch,
   onOpenWords,
@@ -44,6 +46,7 @@ export function LibraryScreen({
   onIncomingHandled,
 }: {
   onOpenBook: (book: LibraryBook) => void;
+  onBooksChange?: (books: readonly LibraryBook[]) => void;
   onOpenConflict?: (conflict: OpenConflict, book: LibraryBook) => void;
   onOpenSearch?: (books: readonly LibraryBook[]) => void;
   onOpenWords?: (books: readonly LibraryBook[]) => void;
@@ -64,6 +67,10 @@ export function LibraryScreen({
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean; open?: LibraryBook } | null>(null);
+
+  useEffect(() => {
+    if (books.length) onBooksChange?.(books);
+  }, [books, onBooksChange]);
 
   const computeBooks = useCallback(async (): Promise<LibraryBook[]> => {
     const remote = sync?.books ?? [];
@@ -203,8 +210,8 @@ export function LibraryScreen({
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.canvas }]} testID="library-screen">
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: palette.ink }]}>Library</Text>
+      <View style={[styles.header, { backgroundColor: palette.paper }]}>
+        <Text accessibilityRole="header" style={[styles.title, { color: palette.ink }]}>Library</Text>
         {onOpenWords ? (
           <Pressable
             testID="library-words"
@@ -213,7 +220,8 @@ export function LibraryScreen({
             onPress={() => onOpenWords(books)}
             style={styles.headerIconBtn}
           >
-            <Icon name="words" />
+            <Icon name="words" color={palette.accent} />
+            <Text style={[styles.wordsLabel, { color: palette.accent }]}>Words</Text>
           </Pressable>
         ) : null}
         {onOpenSettings ? (
@@ -228,7 +236,7 @@ export function LibraryScreen({
           </Pressable>
         ) : null}
       </View>
-      <View style={styles.actionRow}>
+      <View style={[styles.actionRow, { backgroundColor: palette.paper }]}>
         <SyncChrome
           status={status}
           conflicts={sync?.conflicts ?? []}
@@ -292,7 +300,7 @@ export function LibraryScreen({
           onPress={() => onOpenSearch(books)}
           accessibilityRole="search"
           accessibilityLabel="Search highlights, notes and words"
-          style={styles.searchWrap}
+          style={[styles.searchWrap, { backgroundColor: palette.paper }]}
         >
           <View style={[styles.searchField, { backgroundColor: palette.subtle }]}>
             <Icon name="search" size={19} color={palette.muted} />
@@ -304,7 +312,7 @@ export function LibraryScreen({
       ) : null}
 
       {availableFormats.size > 1 ? (
-        <View style={[styles.filterStrip, { borderColor: palette.line }]}>
+        <View style={[styles.filterStrip, { borderColor: palette.line, backgroundColor: palette.paper }]}>
           {(
             [
               { id: "all", label: "All" },
@@ -398,7 +406,7 @@ export function LibraryScreen({
               onPress={() => onOpenBook(book)}
               accessibilityRole="button"
               style={({ pressed }) => [styles.row, { borderBottomColor: palette.line,
-                backgroundColor: pressed ? palette.subtle : palette.canvas }]}
+                backgroundColor: pressed ? palette.subtle : palette.paper }]}
             >
               <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
                 style={[styles.cover, { backgroundColor: coverColor(book.sha256) }]}>
@@ -539,10 +547,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
   },
-  title: { flex: 1, fontSize: 34, letterSpacing: -1, fontWeight: "700" },
+  title: { flex: 1, fontSize: 36, fontFamily: serif, letterSpacing: -1 },
+  wordsLabel: { fontWeight: "600", fontSize: 14 },
   actionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center",
     flexWrap: "wrap", gap: 8, paddingHorizontal: 20, paddingVertical: 12 },
   headerIconBtn: {
+    flexDirection: "row", gap: 6, paddingHorizontal: 6,
     minWidth: tokens.touchTarget,
     minHeight: tokens.touchTarget,
     alignItems: "center",
@@ -551,14 +561,14 @@ const styles = StyleSheet.create({
   searchWrap: { paddingHorizontal: 20, paddingBottom: 6 },
   searchField: { minHeight: 46, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 10 },
   searchPlaceholder: { flex: 1, fontSize: 16 },
-  filterStrip: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 20, gap: 14, borderBottomWidth: 1 },
+  filterStrip: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 14, columnGap: 10, borderBottomWidth: 1 },
   filterChip: { minHeight: 46, minWidth: 44, borderBottomWidth: 3, alignItems: "center", justifyContent: "center" },
   filterLabel: { fontSize: 15, fontWeight: "600" },
   list: { paddingBottom: tokens.space[4] },
   addButton: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, paddingHorizontal: 16, gap: 6,
     flexDirection: "row", alignItems: "center", justifyContent: "center", borderRadius: 12 },
   addLabel: { fontSize: 15, fontWeight: "600" },
-  pressed: { opacity: 0.5 },
+  pressed: { transform: [{ translateY: 1 }] },
   notice: {
     fontSize: tokens.type.caption.size,
     lineHeight: tokens.type.caption.lineHeight,
@@ -577,8 +587,8 @@ const styles = StyleSheet.create({
   initial: { fontSize: 36, color: "#FFF", fontFamily: Platform.OS === "ios" ? "Georgia" : "serif" },
   coverBadge: { fontSize: 10, color: "#FFF", fontWeight: "700", letterSpacing: 1 },
   meta: { flex: 1, minWidth: 0 },
-  resume: { fontSize: 13, fontWeight: "700", marginBottom: 4 },
-  heading: { fontSize: 19, fontWeight: "600", letterSpacing: -0.3 },
+  resume: { fontSize: 12, fontWeight: "700", letterSpacing: 0.8, marginBottom: 5 },
+  heading: { fontSize: 21, lineHeight: 27, fontFamily: serif, letterSpacing: -0.4 },
   caption: {
     fontSize: 14,
     marginTop: 4,

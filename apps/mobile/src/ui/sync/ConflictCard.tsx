@@ -1,11 +1,13 @@
+import { useTheme } from "../ThemeContext";
 import { StyleSheet, Text, View } from "react-native";
-import { tokens } from "../tokens";
+import { themedStyles, tokens } from "../tokens";
 import type { OpenConflict } from "../../sync/wire";
 
 /**
  * Read-only. Reader on the Mac resolves the conflict; this phone does not.
  */
 export function ConflictCard({ conflict }: { conflict: OpenConflict }) {
+  const styles = sheets[useTheme().resolved];
   const kind = conflict.kind === "note" ? "note" : conflict.kind === "word" ? "word" : "highlight";
   return (
     <View
@@ -22,9 +24,10 @@ export function ConflictCard({ conflict }: { conflict: OpenConflict }) {
   );
 }
 
-const styles = StyleSheet.create({
+const sheets = themedStyles((palette) => StyleSheet.create({
   card: {
     padding: 10,
+    backgroundColor: palette.paper,
     borderRadius: tokens.radius.card,
     borderWidth: 1,
     borderColor: tokens.syncStatus.conflict.dot,
@@ -32,10 +35,10 @@ const styles = StyleSheet.create({
   },
   badge: {
     alignSelf: "flex-start",
-    color: tokens.syncStatus.conflict.dot,
+    color: palette.statusWarn,
     fontSize: tokens.type.caption.size,
     fontWeight: "600",
   },
-  heading: { color: tokens.ink, fontSize: tokens.type.caption.size, fontWeight: "600" },
-  body: { color: "#636366", fontSize: tokens.type.caption.size, lineHeight: tokens.type.caption.lineHeight },
-});
+  heading: { color: palette.ink, fontSize: tokens.type.caption.size, fontWeight: "600" },
+  body: { color: palette.inkSecondary, fontSize: tokens.type.caption.size, lineHeight: tokens.type.caption.lineHeight },
+}));

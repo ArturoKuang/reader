@@ -73,6 +73,7 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     // MARK: - Note Popover & Margin Rail
     case notePopover = "note-popover"
     case notePopoverEditor = "highlight-note-input"
+    case notePopoverCloseButton = "note-popover-close-button"
     case notePopoverSavedLabel = "note-popover-saved-label"
     case notePopoverMoreButton = "note-popover-more-button"
     case notePopoverDraftButton = "note-popover-draft-button"

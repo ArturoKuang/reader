@@ -29,27 +29,40 @@ extension ReaderWindowController {
 
     func dismissSelectionBar() { selectionBar.dismiss() }
 
-    func presentNote(_ id: String) {
+    func presentNote(_ requestedID: String) {
+        guard let id = session?.annotation(matching: requestedID)?.id else { return }
         notePopover.closeIfShown()
+        dismissSelectionBar()
         if let pdf = pdfController {
             let host = pdf.noteHostView
-            showNote(id, relativeTo: pdf.noteRect(for: id), of: host)
+            guard showNote(id, relativeTo: pdf.noteRect(for: id, reveal: true), of: host, bottomInset: pdf.ttsBottomInset) else { return }
+            pdf.noteEditor = notePopover
+            notePopover.stopTracking = { [weak pdf] in pdf?.noteEditor = nil }
         } else if let web = webController {
             let host = web.noteHostView
-            web.noteRect(for: id) { [weak self] rect in
-                self?.showNote(id, relativeTo: rect, of: host)
+            let request = notePopover.presentation
+            web.noteRect(for: id) { [weak self, weak web, weak host] rect, marginX in
+                guard let self, let web, let host, self.webController === web, web.noteHostView === host,
+                      self.notePopover.presentation == request,
+                      self.showNote(id, relativeTo: rect, of: host, bottomInset: web.ttsBottomInset, marginX: marginX) else { return }
+                web.noteEditor = self.notePopover
+                if rect != nil { web.trackNote(id) }
+                self.notePopover.stopTracking = { [weak web] in
+                    web?.trackNote(nil)
+                    web?.noteEditor = nil
+                }
             }
         } else if let host = window?.contentView {
-            showNote(id, relativeTo: nil, of: host)
+            _ = showNote(id, relativeTo: nil, of: host, bottomInset: 0)
         }
     }
 
-    private func showNote(_ id: String, relativeTo rect: NSRect?, of host: NSView) {
-        guard let session, host.window != nil else { return }
+    private func showNote(_ id: String, relativeTo rect: NSRect?, of host: NSView, bottomInset: CGFloat, marginX: Double? = nil) -> Bool {
+        guard let session, host.window != nil, !host.isHiddenOrHasHiddenAncestor else { return false }
         let anchor = rect ?? NSRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)
-        notePopover.closeIfShown()
-        guard let token = session.beginNoteEdit(id: id) else { return }
-        notePopover.show(id: id, token: token, session: session, relativeTo: anchor, of: host)
+        guard let token = session.beginNoteEdit(id: id) else { return false }
+        notePopover.show(id: id, token: token, session: session, relativeTo: anchor, of: host, bottomInset: bottomInset, marginX: marginX)
+        return true
     }
 
     // MARK: - Tools & Annotations

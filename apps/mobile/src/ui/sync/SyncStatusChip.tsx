@@ -2,7 +2,7 @@ import { useTheme } from "../ThemeContext";
 import { useState } from "react";
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { conflictVersionsLabel, tokens } from "../tokens";
+import { conflictVersionsLabel, themedStyles, tokens } from "../tokens";
 import type { SyncStatus } from "../../sync/status";
 import { ConflictCard } from "./ConflictCard";
 import type { OpenConflict } from "../../sync/wire";
@@ -16,7 +16,8 @@ function statusLabel(status: SyncStatus): string {
 }
 
 export function SyncStatusChip({ status, onPress }: { status: SyncStatus; onPress?: () => void }) {
-  const { palette } = useTheme();
+  const { palette, resolved } = useTheme();
+  const styles = sheets[resolved];
   const tone = chip[status.state];
   return (
     <Pressable
@@ -66,6 +67,8 @@ export function SyncChrome({
   updateAvailable?: boolean;
   onOpenUpdates?: () => void;
 }) {
+  const { palette, resolved, reducedMotion } = useTheme();
+  const styles = sheets[resolved];
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
@@ -92,7 +95,7 @@ export function SyncChrome({
   return (
     <View>
       <SyncStatusChip status={status} onPress={toggleSheet} />
-      <Modal transparent animationType="slide" visible={open} onRequestClose={closeSheet}>
+      <Modal transparent animationType={reducedMotion ? "none" : "slide"} visible={open} onRequestClose={closeSheet}>
         <KeyboardAvoidingView
           style={styles.modalRoot}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -147,6 +150,7 @@ export function SyncChrome({
                   autoCapitalize="none"
                   autoCorrect={false}
                   onChangeText={setUrl}
+                  placeholderTextColor={palette.muted}
                   placeholder="readersync://pair?v=2&..."
                   style={styles.input}
                   value={url}
@@ -252,10 +256,10 @@ export function SyncChrome({
   );
 }
 
-const styles = StyleSheet.create({
+const sheets = themedStyles((palette) => StyleSheet.create({
   chip: {
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
     borderRadius: tokens.radius.chip,
     paddingHorizontal: 8,
     paddingVertical: 3,
@@ -268,10 +272,10 @@ const styles = StyleSheet.create({
   modalRoot: { flex: 1, justifyContent: "flex-end" },
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0, 0, 0, 0.2)",
+    backgroundColor: palette.backdrop,
   },
   sheet: {
-    backgroundColor: tokens.paper,
+    backgroundColor: palette.paper,
     borderTopLeftRadius: tokens.radius.sheet,
     borderTopRightRadius: tokens.radius.sheet,
     padding: tokens.space[3],
@@ -282,26 +286,27 @@ const styles = StyleSheet.create({
     width: 36,
     height: 5,
     borderRadius: 3,
-    backgroundColor: tokens.line,
+    backgroundColor: palette.line,
     marginBottom: tokens.space[1],
   },
-  heading: { fontSize: 17, fontWeight: "600", color: tokens.ink },
-  title: { fontSize: 17, fontWeight: "600", color: tokens.ink },
-  copy: { fontSize: 14, color: "#636366", lineHeight: 20 },
-  hint: { fontSize: 12, color: "#8E8E93" },
+  heading: { fontSize: 17, fontWeight: "600", color: palette.ink },
+  title: { fontSize: 17, fontWeight: "600", color: palette.ink },
+  copy: { fontSize: 14, color: palette.inkSecondary, lineHeight: 20 },
+  hint: { fontSize: 12, color: palette.muted },
   block: { gap: 8 },
   input: {
+    fontSize: 16,
     minHeight: 44,
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
     borderRadius: 12,
     paddingHorizontal: 12,
-    color: tokens.ink,
+    color: palette.ink,
   },
   button: {
     minHeight: 44,
     borderRadius: 12,
-    backgroundColor: tokens.ink,
+    backgroundColor: palette.ink,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
@@ -309,28 +314,28 @@ const styles = StyleSheet.create({
   buttonSecondary: {
     minHeight: 44,
     borderRadius: 12,
-    backgroundColor: tokens.paper,
+    backgroundColor: palette.paper,
     borderWidth: 1,
-    borderColor: tokens.line,
+    borderColor: palette.line,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
   },
-  buttonLabel: { color: tokens.paper, fontWeight: "600" },
-  buttonLabelDark: { color: tokens.ink, fontWeight: "600" },
-  error: { color: "#EB5757" },
+  buttonLabel: { color: palette.paper, fontWeight: "600" },
+  buttonLabelDark: { color: palette.ink, fontWeight: "600" },
+  error: { color: palette.statusError },
   updateRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     borderTopWidth: 1,
-    borderTopColor: tokens.line,
+    borderTopColor: palette.line,
     paddingTop: tokens.space[2],
     marginTop: tokens.space[1],
     minHeight: tokens.touchTarget,
   },
   updateMeta: { flex: 1, gap: 2 },
-  updateDot: { width: 7, height: 7, borderRadius: 7, backgroundColor: tokens.accent },
-  updateTitle: { fontSize: 14, fontWeight: "600", color: tokens.ink },
-  updateAction: { fontSize: 14, fontWeight: "600", color: tokens.accent },
-});
+  updateDot: { width: 7, height: 7, borderRadius: 7, backgroundColor: palette.accent },
+  updateTitle: { fontSize: 14, fontWeight: "600", color: palette.ink },
+  updateAction: { fontSize: 14, fontWeight: "600", color: palette.accent },
+}));

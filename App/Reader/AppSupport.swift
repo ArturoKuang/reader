@@ -352,6 +352,7 @@ enum AskFocusState: Equatable {
 /// Exclusive state of an in-flight or finished word lookup popover.
 /// Prevents impossible combinations such as `busy == true` alongside an error message.
 enum LookupStatus: Equatable {
+    case dictionary(definition: String)
     case loading(providerLabel: String, startedAt: Date, preliminaryDefinition: String?)
     case cached(definition: String, explanation: String, providerLabel: String, sentenceDiffers: Bool)
     case ready(definition: String, explanation: String, providerLabel: String, fallbackFrom: String?)

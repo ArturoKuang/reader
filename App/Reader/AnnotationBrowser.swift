@@ -169,8 +169,10 @@ struct AnnotationBrowser: View {
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(Color(nsColor: ReaderColor.nsColor(item.color)))
                 .frame(width: 3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.quote).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.quote)
+                    .font(.system(size: 14, design: .serif).italic())
+                    .lineLimit(3)
                 if let editing = activeEdit, editing.itemID == item.id {
                     NoteDraftEditor(initial: item.body) { text in
                         session.queueNoteBody(editing.token, body: text)
@@ -178,24 +180,28 @@ struct AnnotationBrowser: View {
                         finishEditing(editing.token)
                     }
                     .id(editing.token)
+                    .transition(.readerUnfold)
                 } else if !item.body.isEmpty {
-                    Text(item.body).font(.body)
+                    Text(item.body).font(.system(size: 14))
                 }
                 HStack {
                     Text(item.page.map { "p. \($0)" } ?? item.section ?? "")
                     if item.ai { Text("AI") }
+                    if !item.body.isEmpty { Image(systemName: "pencil").accessibilityLabel("Note") }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 if session.usesVault {
                     let labels = conceptCache.labels(id: item.id, quote: item.quote, concepts: session.concepts, chapter: ChapterFiles.number(in: item.section ?? ""))
                     if !labels.isEmpty {
-                        Text(labels.joined(separator: " ")).font(.caption2).foregroundStyle(.tertiary)
+                        Text(labels.joined(separator: " ")).font(.caption)
                     }
                 }
             }
         }
-        .padding(.vertical, 2)
+        .readerCard(.note, selected: session.annotationSelection.contains(item.id))
+        .animation(ReaderMotion.unfold(opening: activeEdit?.itemID == item.id), value: activeEdit?.itemID == item.id)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
 

@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import type { BookFileFormat } from "../../contract/bookIdentity";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -80,20 +81,20 @@ export function NavigationSheet({
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       pointerEvents="box-none"
     >
-      <Pressable
-        testID="nav-sheet-backdrop"
-        accessibilityLabel="Dismiss navigation sheet"
-        onPress={onClose}
-        style={[styles.backdrop, { backgroundColor: palette.backdrop }]}
-      />
       <View
         testID="nav-sheet"
         style={[
           styles.sheet,
-          { backgroundColor: palette.paper, borderTopColor: palette.line, paddingBottom: Math.max(insets.bottom, 16) },
+          { backgroundColor: palette.paper, borderColor: palette.line, paddingBottom: Math.max(insets.bottom, 16) },
         ]}
       >
-        <View style={[styles.handle, { backgroundColor: palette.line }]} />
+        <View style={styles.header}>
+          <Text style={[styles.title, { color: palette.ink }]}>Go to</Text>
+          <Pressable testID="nav-close" accessibilityRole="button" accessibilityLabel="Close navigation"
+            style={styles.close} onPress={onClose}>
+            <Icon name="close" color={palette.ink} size={18} />
+          </Pressable>
+        </View>
         <View style={styles.tabs} accessibilityRole="tablist">
           {(
             [
@@ -377,16 +378,11 @@ export function NavigationSheet({
 }
 
 const styles = StyleSheet.create({
-  overlay: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, justifyContent: "flex-end", zIndex: 20 },
-  backdrop: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  sheet: {
-    borderTopLeftRadius: tokens.radius.sheet,
-    borderTopRightRadius: tokens.radius.sheet,
-    borderTopWidth: 1,
-    paddingTop: 10,
-    maxHeight: "82%",
-  },
-  handle: { width: 36, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 8 },
+  overlay: { flex: 1 },
+  sheet: { flex: 1, paddingTop: 6, borderRightWidth: 1 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 15 },
+  title: { fontSize: tokens.type.heading.size, fontWeight: tokens.type.heading.weight },
+  close: { minHeight: tokens.touchTarget, minWidth: tokens.touchTarget, justifyContent: "center", alignItems: "center" },
   tabs: { flexDirection: "row", gap: 6, paddingHorizontal: 14, paddingBottom: 10 },
   tab: { flex: 1, minHeight: tokens.touchTarget, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   tabLabel: { fontSize: 13 },
@@ -395,7 +391,7 @@ const styles = StyleSheet.create({
   gotoInput: { flex: 1, minHeight: tokens.touchTarget, borderRadius: 10, paddingHorizontal: 12, fontSize: 16 },
   goButton: { minHeight: tokens.touchTarget, minWidth: 64, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
   goLabel: { fontSize: 15, fontWeight: "600" },
-  list: { maxHeight: 420 },
+  list: { flex: 1 },
   row: {
     flexDirection: "row",
     alignItems: "center",

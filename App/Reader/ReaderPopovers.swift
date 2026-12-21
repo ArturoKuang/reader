@@ -53,8 +53,9 @@ final class LookupPopoverController: NSObject, NSPopoverDelegate {
         close()
         activeSession = session
         onDismissCallback = onDismiss
-        let host = NSHostingController(rootView: LookupCard(session: session) { [weak self, weak session] in
-            guard let self else { return }
+        let pop = NSPopover()
+        let host = NSHostingController(rootView: LookupCard(session: session) { [weak self, weak session, weak pop] in
+            guard let self, let pop, self.popover === pop else { return }
             let current = self.popover
             self.popover = nil
             self.activeSession = nil
@@ -66,10 +67,9 @@ final class LookupPopoverController: NSObject, NSPopoverDelegate {
             cb?()
         })
         host.sizingOptions = [.preferredContentSize]
-        let pop = NSPopover()
         pop.contentViewController = host
         pop.behavior = .transient
-        pop.animates = true
+        pop.animates = false
         pop.appearance = targetView.window?.effectiveAppearance
         pop.delegate = self
         let anchorRect: NSRect
@@ -79,7 +79,7 @@ final class LookupPopoverController: NSObject, NSPopoverDelegate {
             anchorRect = NSRect(x: targetView.bounds.midX - 1, y: targetView.bounds.midY - 1, width: 2, height: 2)
         }
         popover = pop
-        pop.show(relativeTo: anchorRect, of: targetView, preferredEdge: .maxY)
+        pop.show(relativeTo: anchorRect, of: targetView, preferredEdge: targetView.isFlipped ? .maxY : .minY)
     }
 
     func popoverDidClose(_ notification: Notification) {
