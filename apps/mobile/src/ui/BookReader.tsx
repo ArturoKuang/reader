@@ -22,7 +22,7 @@ import { parseViewerMessage } from "../reader/bridge";
 import { recordViewerPerfMark } from "../reader/perfMarks";
 import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
 import { isTestSelectEnabled } from "../shared/devFlags";
-import type { CardAnchor, HostToViewer, ViewerHighlight } from "../reader/bridge";
+import type { CardAnchor, HostToViewer, ViewerHighlight, ViewerLocationMessage } from "../reader/bridge";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../shared/shelf";
@@ -208,6 +208,7 @@ export function BookReader({
   const progressRef = useRef<BookProgress | null>(null);
   const openedRef = useRef(false);
   const resumeSettledRef = useRef(false);
+  const pendingLocation = useRef<ViewerLocationMessage | null>(null);
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const loadBase64Ref = useRef(loadBase64);
@@ -529,6 +530,7 @@ export function BookReader({
         progressRef.current = progress;
         openedRef.current = false;
         resumeSettledRef.current = false;
+        pendingLocation.current = null;
         backLocatorRef.current = null;
         lastLocationRef.current = {};
         corpusReadyRef.current = false;
@@ -703,7 +705,10 @@ export function BookReader({
           ? { chapterKey: saved?.chapterKey }
           : { anchor: saved?.anchor };
     const offer = controller ? await controller.openBook(book.fingerprint, here) : null;
+    if (!loadedRef.current) return;
     const planned = planResume(offer, prior);
+    const waiting = pendingLocation.current;
+    pendingLocation.current = null;
     resumeSettledRef.current = true;
     if (planned.jump) {
       backLocatorRef.current = planned.jump;
@@ -725,6 +730,9 @@ export function BookReader({
         }
       }
     }
+    // PDF can post its only initial position before the async resume decision.
+    // Discard it on a remote jump so it never overwrites the remote position.
+    if (waiting && !planned.jump) receivePosition(waiting);
     if (planned.toast) showToast(planned.toast);
   }
 
@@ -1002,6 +1010,97 @@ export function BookReader({
     gotoReadingLocator(stepped.target, false);
   }
 
+  function receivePosition(message: ViewerLocationMessage) {
+    const held = backLocatorRef.current;
+    if (held) {
+      const arrived =
+        held.format === "pdf"
+          ? message.format === "pdf" && message.page === held.page
+          : held.format === "epub"
+            ? message.format === "epub" &&
+              (message.cfi === held.cfi ||
+                (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)))
+            : message.format === "markdown" &&
+              markdownSectionKey(message.anchor) === markdownSectionKey(held.anchor);
+      if (!arrived) return;
+      backLocatorRef.current = null;
+    }
+    const prevLocation = lastLocationRef.current;
+    if (message.format === "pdf") {
+      if (
+        prevLocation.format === "pdf" &&
+        prevLocation.page === message.page &&
+        prevLocation.pageCount === message.pageCount
+      ) {
+        return;
+      }
+      lastLocationRef.current = {
+        format: "pdf",
+        page: message.page,
+        pageCount: message.pageCount,
+      };
+      setLocation({
+        page: message.page,
+        pageCount: message.pageCount,
+      });
+      void persistProgress(
+        { page: message.page, pageCount: message.pageCount },
+        { format: "pdf", page: message.page },
+      );
+    } else if (message.format === "epub") {
+      if (
+        prevLocation.format === "epub" &&
+        prevLocation.section === message.section &&
+        prevLocation.cfi === message.cfi &&
+        prevLocation.progression === message.progression
+      ) {
+        return;
+      }
+      lastLocationRef.current = {
+        format: "epub",
+        section: message.section,
+        cfi: message.cfi,
+        progression: message.progression,
+      };
+      setLocation({
+        section: message.section,
+        cfi: message.cfi,
+      });
+      if (typeof message.cfi === "string") {
+        void persistProgress(
+          { chapterKey: epubChapterKey(message.cfi), cfi: message.cfi, progression: message.progression },
+          { format: "epub", cfi: message.cfi, progression: message.progression },
+        );
+      }
+    } else {
+      const normalizedAnchor = markdownSectionKey(message.anchor);
+      if (
+        prevLocation.format === "markdown" &&
+        prevLocation.section === message.section &&
+        prevLocation.anchor === normalizedAnchor &&
+        prevLocation.progression === message.progression
+      ) {
+        return;
+      }
+      lastLocationRef.current = {
+        format: "markdown",
+        section: message.section,
+        anchor: normalizedAnchor,
+        progression: message.progression,
+        scrollFraction: message.progression,
+      };
+      setLocation({
+        section: message.section,
+        anchor: normalizedAnchor,
+        scrollFraction: message.progression,
+      });
+      void persistProgress(
+        { anchor: normalizedAnchor, progression: message.progression },
+        { format: "markdown", anchor: normalizedAnchor, progression: message.progression },
+      );
+    }
+  }
+
   function onViewerMessage(raw: string) {
     const message = parseViewerMessage(raw);
     if (!message) return;
@@ -1107,95 +1206,8 @@ export function BookReader({
       return;
     }
     if (message.type === "location") {
-      if (!resumeSettledRef.current) return;
-      const held = backLocatorRef.current;
-      if (held) {
-        const arrived =
-          held.format === "pdf"
-            ? message.format === "pdf" && message.page === held.page
-            : held.format === "epub"
-              ? message.format === "epub" &&
-                (message.cfi === held.cfi ||
-                  (typeof message.cfi === "string" && epubChapterKey(message.cfi) === epubChapterKey(held.cfi)))
-              : message.format === "markdown" &&
-                markdownSectionKey(message.anchor) === markdownSectionKey(held.anchor);
-        if (!arrived) return;
-        backLocatorRef.current = null;
-      }
-      const prevLocation = lastLocationRef.current;
-      if (message.format === "pdf") {
-        if (
-          prevLocation.format === "pdf" &&
-          prevLocation.page === message.page &&
-          prevLocation.pageCount === message.pageCount
-        ) {
-          return;
-        }
-        lastLocationRef.current = {
-          format: "pdf",
-          page: message.page,
-          pageCount: message.pageCount,
-        };
-        setLocation({
-          page: message.page,
-          pageCount: message.pageCount,
-        });
-        void persistProgress(
-          { page: message.page, pageCount: message.pageCount },
-          { format: "pdf", page: message.page },
-        );
-      } else if (message.format === "epub") {
-        if (
-          prevLocation.format === "epub" &&
-          prevLocation.section === message.section &&
-          prevLocation.cfi === message.cfi &&
-          prevLocation.progression === message.progression
-        ) {
-          return;
-        }
-        lastLocationRef.current = {
-          format: "epub",
-          section: message.section,
-          cfi: message.cfi,
-          progression: message.progression,
-        };
-        setLocation({
-          section: message.section,
-          cfi: message.cfi,
-        });
-        if (typeof message.cfi === "string") {
-          void persistProgress(
-            { chapterKey: epubChapterKey(message.cfi), cfi: message.cfi, progression: message.progression },
-            { format: "epub", cfi: message.cfi, progression: message.progression },
-          );
-        }
-      } else {
-        const normalizedAnchor = markdownSectionKey(message.anchor);
-        if (
-          prevLocation.format === "markdown" &&
-          prevLocation.section === message.section &&
-          prevLocation.anchor === normalizedAnchor &&
-          prevLocation.progression === message.progression
-        ) {
-          return;
-        }
-        lastLocationRef.current = {
-          format: "markdown",
-          section: message.section,
-          anchor: normalizedAnchor,
-          progression: message.progression,
-          scrollFraction: message.progression,
-        };
-        setLocation({
-          section: message.section,
-          anchor: normalizedAnchor,
-          scrollFraction: message.progression,
-        });
-        void persistProgress(
-          { anchor: normalizedAnchor, progression: message.progression },
-          { format: "markdown", anchor: normalizedAnchor, progression: message.progression },
-        );
-      }
+      if (resumeSettledRef.current) receivePosition(message);
+      else if (openedRef.current) pendingLocation.current = message;
       return;
     }
     if (message.type === "error") {
