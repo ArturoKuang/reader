@@ -31,21 +31,7 @@ extension ReaderSession {
 
     func addNote(body: String = "", ai: Bool = false, provider: String? = nil) {
         guard let selection, !selection.text.isEmpty else { return }
-        let anchor = AnnotationAnchor(text: selection.text, page: selection.page, cfi: selection.cfi, section: selection.section ?? sectionTitle, prefix: selection.prefix, suffix: selection.suffix, rects: selection.rects)
-        var opened: String?
-        let now = ISO8601Clock.string()
-        editAnnotations("Add Note") {
-            let highlightID = IDs.make("h")
-            let created = AnnotationEdit.addNote(toSelection: anchor, color: package.state.lastHighlightColor, highlightID: highlightID, noteID: highlightID, now: now, package: &package)
-            if let noteID = created.note?.id, !body.isEmpty {
-                AnnotationEdit.updateNoteBody(id: noteID, body: body, now: now, package: &package)
-                if let index = package.notes.notes.firstIndex(where: { $0.id == noteID }) {
-                    package.notes.notes[index].ai = ai
-                    package.notes.notes[index].provider = provider
-                }
-            }
-            opened = created.highlight?.id ?? created.note?.id
-        }
+        let opened = addNote(to: selection, body: body, ai: ai, provider: provider)
         show(tab: .notes)
         if let opened {
             lastAnnotationHit = opened
@@ -53,21 +39,23 @@ extension ReaderSession {
         }
     }
 
+    /// A note underlines its passage. It joins a highlight that is already there, and never adds one.
     @discardableResult
     func addNote(to selection: SelectionContext, body: String, ai: Bool, provider: String?) -> String? {
         var kept: String?
         let anchor = AnnotationAnchor(text: selection.text, page: selection.page, cfi: selection.cfi, section: selection.section ?? sectionTitle, prefix: selection.prefix, suffix: selection.suffix, rects: selection.rects)
         let now = ISO8601Clock.string()
         editAnnotations("Add Note") {
-            let highlightID = IDs.make("h")
-            let created = AnnotationEdit.addNote(toSelection: anchor, color: package.state.lastHighlightColor, highlightID: highlightID, noteID: highlightID, now: now, package: &package)
-            kept = created.highlight?.id ?? created.note?.id
-            if let noteID = created.note?.id {
-                AnnotationEdit.updateNoteBody(id: noteID, body: body, now: now, package: &package)
-                if let index = package.notes.notes.firstIndex(where: { $0.id == noteID }) {
-                    package.notes.notes[index].ai = ai
-                    package.notes.notes[index].provider = provider
-                }
+            let created = AnnotationEdit.addNote(
+                toSelection: anchor, color: package.state.lastHighlightColor, highlightID: existingHighlight(for: selection)?.id,
+                noteID: IDs.make("n"), now: now, package: &package
+            )
+            kept = created.id
+            guard let noteID = created.note?.id, !body.isEmpty else { return }
+            AnnotationEdit.updateNoteBody(id: noteID, body: body, now: now, package: &package)
+            if let index = package.notes.notes.firstIndex(where: { $0.id == noteID }) {
+                package.notes.notes[index].ai = ai
+                package.notes.notes[index].provider = provider
             }
         }
         return kept

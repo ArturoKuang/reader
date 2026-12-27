@@ -77,6 +77,7 @@ extension ReaderSession {
         undoManager?.registerUndo(withTarget: self) { $0.restoreWords(previous, name: "Keep Meaning") }
         undoManager?.setActionName("Keep Meaning")
         dirty()
+        publishAnnotationsChanged()
         showToast("Kept “\(term)”")
     }
 
@@ -104,6 +105,7 @@ extension ReaderSession {
         }
         undoManager?.setActionName(removed.count == 1 ? "Remove Word" : "Remove Words")
         dirty()
+        publishAnnotationsChanged()
         showToast(removed.count == 1 ? "Removed “\(removed[0].word)”" : "Removed \(removed.count) words")
     }
 
@@ -124,6 +126,7 @@ extension ReaderSession {
         }
         undoManager?.setActionName(name)
         dirty()
+        publishAnnotationsChanged()
     }
 
     func setLearned(id: String, learned: Bool) {

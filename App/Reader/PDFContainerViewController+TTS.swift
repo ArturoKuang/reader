@@ -189,6 +189,7 @@ extension PDFContainerViewController: TTSDocumentBridge {
     /// the inset) and its selection coordinates. Follow-text accounts for the pill instead.
     func setTTSBottomInset(_ inset: CGFloat) {
         ttsSessionActive = inset > 0
+        overlay.hidesEchoes = ttsSessionActive || help != nil
         ttsBottomInset = max(0, inset)
         if !ttsSessionActive { cancelTTSScrollAnimation() }
         zeroPDFScrollInsets()

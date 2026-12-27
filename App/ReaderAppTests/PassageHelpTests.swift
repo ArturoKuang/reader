@@ -95,7 +95,7 @@ final class PassageHelpTests: XCTestCase {
         XCTAssertTrue(help.comparing)
         help.keep()
         XCTAssertFalse(wc.helpCard.isShowing)
-        XCTAssertEqual(pdf.pdfView.frame.width, width, accuracy: 1, "The page takes its room back")
+        XCTAssertEqual(pdf.pdfView.frame.width, width - CGFloat(MarginLayout.pdfGutterWidth(containerWidth: Double(width), showMarginNotes: true)), accuracy: 1, "The page gives up only the margin its new note is in")
         let note = try XCTUnwrap(session.notes.last)
         XCTAssertEqual(NoteQuestion.split(note.body).question, "What is this about?")
 

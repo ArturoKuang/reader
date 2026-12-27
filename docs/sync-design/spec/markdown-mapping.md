@@ -113,8 +113,13 @@ Sidecar (`MarkdownDocuments.swift:162–219`): one `##` heading per note, commen
 | ai | `Bool` | comment `ai` only if true | `ai: boolean` | Default false |
 | provider | `String?` | comment `provider` | `provider: string?` | Optional |
 | scope | `String` | comment `scope` only if not `"passage"` | `scope: string` | Default `"passage"` |
-| body | `String` | prose after the quote | `body: string` | |
+| body | `String` | prose after the quote | `body: string` | May start with a question in bold and end with connection lines, below |
 | extras | `[String: JSONValue]` | remaining comment keys | `extras: object` | Pass through |
+
+**Text inside a body** (`NoteText` in `ReaderStorage/NoteConnections.swift`). Both parts are ordinary Markdown, so every store and the wire carry them as part of `body`. A client that does not know them shows them as text.
+
+- Question: the first paragraph is one bold line that ends in a question mark (`**What does he mean?**`), followed by the note.
+- Connections: the last lines of the body, after a blank line, one per connected note: `↔ [label](reader://open?path=…&id=<note id>&fp=<fingerprint>)`. The label is the start of the other note. A connection is written in one of the two notes and counts for both. `fp` and `id` are the link of record; `path` is a hint. Editing a note must keep these lines.
 
 ### WordEntry and LookupEntry
 

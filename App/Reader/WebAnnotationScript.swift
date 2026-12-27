@@ -1,5 +1,6 @@
 import Foundation
 import ReaderCore
+import WebKit
 
 /// The page-side half of selections, highlights, margin notes, and quote flashes
 /// for EPUB and Markdown. A quote is matched against the text of the whole page, so
@@ -17,7 +18,7 @@ enum WebAnnotationScript {
       // `runs` maps positions in it back to the text nodes.
       function pageIndex(root) {
         let text = "", gap = false;
-        const nodes = [], runs = [];
+        const nodes = [], runs = [], sections = new Map();
         (function walk(container) {
           for (let child = container.firstChild; child; child = child.nextSibling) {
             if (child.nodeType === 3) {
@@ -35,12 +36,14 @@ enum WebAnnotationScript {
             } else if (child.nodeType === 1 && !child.matches(SKIP)) {
               const block = BLOCKS.has(child.localName);
               if (block || child.localName === "br") gap = true;
+              const from = text.length;
               walk(child);
+              if (child.localName === "section" && child.dataset.index) sections.set(Number(child.dataset.index), { from, to: text.length });
               if (block) gap = true;
             }
           }
         })(root || document.body);
-        return { text, nodes, runs };
+        return { text, nodes, runs, sections };
       }
 
       function normalize(quote) { return String(quote || "").replace(/\s+/g, " ").trim(); }
@@ -57,10 +60,11 @@ enum WebAnnotationScript {
 
       // Each occurrence of `quote` in document order: where it starts in the page text, and the
       // text node slices it covers.
-      function* occurrenceRuns(index, quote) {
+      function* occurrenceRuns(index, quote, bounds) {
         const needle = normalize(quote);
         if (!needle) return;
-        for (let at = index.text.indexOf(needle); at >= 0; at = index.text.indexOf(needle, at + 1)) {
+        const limit = bounds ? bounds.to : index.text.length;
+        for (let at = index.text.indexOf(needle, bounds ? bounds.from : 0); at >= 0 && at + needle.length <= limit; at = index.text.indexOf(needle, at + 1)) {
           const first = pointAt(index, at), last = pointAt(index, at + needle.length - 1);
           const slices = [];
           for (let node = first.node; node <= last.node; node++) {
@@ -105,9 +109,17 @@ enum WebAnnotationScript {
         return section.dataset.chapter !== "" && Number(section.dataset.chapter) === mark.chapter;
       }
 
+      function wholeWord(index, run) {
+        const letter = /[\p{L}\p{N}]/u;
+        return !letter.test(index.text[run.at - 1] || " ") && !letter.test(index.text[run.end] || " ");
+      }
+
       function rankedOccurrences(index, mark) {
         const prefix = normalize(mark.prefix), suffix = normalize(mark.suffix);
-        const runs = [...occurrenceRuns(index, mark.quote)].filter(run => inScope(index, mark, run));
+        const bounds = index.sections.size && mark.spine != null ? index.sections.get(mark.spine) : null;
+        // The chapter this belongs to is not on the page.
+        if (index.sections.size && mark.spine != null && !bounds) return [];
+        const runs = [...occurrenceRuns(index, mark.quote, bounds)].filter(run => inScope(index, mark, run) && (mark.kind !== "word" || wholeWord(index, run)));
         if (runs.length < 2 || (!prefix && !suffix)) return runs;
         const score = run => {
           const before = index.text.slice(Math.max(0, run.at - prefix.length - 1), run.at).trimEnd();
@@ -119,9 +131,9 @@ enum WebAnnotationScript {
           .map(entry => entry.run);
       }
 
-      function wrappable(node, from, to) {
+      function wrappable(node, from, to, over) {
         const parent = node.parentElement;
-        if (!parent || parent.closest("math, [class*='reader-hl']")) return false;
+        if (!parent || parent.closest(over ? "math" : "math, [class*='reader-hl']")) return false;
         return !!node.nodeValue.slice(from, to).trim() || !parent.matches(CONTAINERS);
       }
 
@@ -185,12 +197,12 @@ enum WebAnnotationScript {
         };
       }
 
-      window.readerPaint = function (marks) {
-        const restore = rememberSelection();
-        document.querySelectorAll("span[class^='reader-hl-']").forEach(unwrap);
+      // `over`: a line under the words, which may lie on a color or cross its edge.
+      function paintLayer(marks, over) {
+        if (!marks.length) return;
         const index = pageIndex();
         const claimed = new Map(); // node position -> pieces already taken
-        (marks || []).forEach(mark => {
+        marks.forEach(mark => {
           // The first occurrence that still has unpainted text gets this mark.
           for (const { slices } of rankedOccurrences(index, mark)) {
             const fresh = [];
@@ -200,10 +212,13 @@ enum WebAnnotationScript {
                 free = free.flatMap(([from, to]) => [[from, Math.min(to, taken.from)], [Math.max(from, taken.to), to]].filter(([a, b]) => b > a));
               });
               free.forEach(([from, to]) => {
-                if (wrappable(index.nodes[slice.node], from, to)) fresh.push({ node: slice.node, from, to, id: mark.id, className: "reader-hl-" + (mark.color || 1) });
+                if (wrappable(index.nodes[slice.node], from, to, over)) fresh.push({ node: slice.node, from, to, id: mark.id, className: "reader-hl-" + (mark.kind || mark.color || 1) });
               });
             });
-            if (!fresh.some(piece => index.nodes[piece.node].nodeValue.slice(piece.from, piece.to).trim())) continue;
+            if (!fresh.some(piece => index.nodes[piece.node].nodeValue.slice(piece.from, piece.to).trim())) {
+              if (over) break;
+              continue;
+            }
             fresh.forEach(piece => {
               if (!claimed.has(piece.node)) claimed.set(piece.node, []);
               claimed.get(piece.node).push(piece);
@@ -212,11 +227,19 @@ enum WebAnnotationScript {
           }
         });
         claimed.forEach((pieces, node) => wrap(index.nodes[node], pieces));
+      }
+
+      window.readerPaint = function (marks) {
+        const restore = rememberSelection();
+        document.querySelectorAll("span[class^='reader-hl-']").forEach(unwrap);
+        const all = marks || [];
+        paintLayer(all.filter(mark => !mark.kind), false);
+        paintLayer(all.filter(mark => mark.kind && mark.kind !== "word"), true);
+        paintLayer(all.filter(mark => mark.kind === "word"), true);
         if (restore) restore();
         if (window.readerTTSInvalidate) window.readerTTSInvalidate();
+        findEchoes();
       };
-
-      const NOTE_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 8.2 8.7 1l2.3 2.3-7.2 7.2L1 11Z"/></svg>';
 
       let lastMarginNotes = [];
       let showMarginCards = false;
@@ -262,7 +285,6 @@ enum WebAnnotationScript {
         root.style.removeProperty("--reader-mn-maxw");
         root.style.removeProperty("--reader-mn-pad-l");
         root.style.removeProperty("--reader-mn-pad-r");
-        root.style.removeProperty("--reader-mn-fg");
       }
 
       function anchorRectForNote(id) {
@@ -280,8 +302,23 @@ enum WebAnnotationScript {
         return null;
       }
 
+      const written = note => String(note.body || "").trim();
+
+      // Making room for the notes may move line breaks, so the line being read is held in place.
       function layoutMarginCards() {
-        if (!showMarginCards) {
+        const spot = window.scrollY > 0 ? document.caretRangeFromPoint(window.innerWidth / 2, window.innerHeight / 3) : null;
+        if (spot && spot.startContainer.nodeType === 3 && spot.startOffset < spot.startContainer.length) spot.setEnd(spot.startContainer, spot.startOffset + 1);
+        const top = () => spot && [...spot.getClientRects()][0]?.top;
+        const before = top();
+        layoutCards();
+        const after = top();
+        if (before != null && after != null && Math.abs(after - before) > 0.5) window.scrollBy({ top: after - before, behavior: "instant" });
+        placeSquares();
+      }
+
+      function layoutCards() {
+        // An empty lane would only take room from the page.
+        if (!showMarginCards || !lastMarginNotes.some(written)) {
           detachMarginObservers();
           clearMarginLayer();
           return;
@@ -352,12 +389,9 @@ enum WebAnnotationScript {
           root.appendChild(layer);
         }
         layer.innerHTML = "";
-        root.style.setProperty("--reader-mn-fg", getComputedStyle(body).color);
-
-        const nonEmptyCount = lastMarginNotes.filter(n => String(n.body || "").trim().length > 0).length;
         const items = [];
         lastMarginNotes.forEach((note, order) => {
-          const text = String(note.body || "").trim();
+          const text = written(note);
           if (!text) return;
           const rect = anchorRectForNote(note.id);
           if (!rect) return;
@@ -368,7 +402,6 @@ enum WebAnnotationScript {
           card.dataset.ttsExclude = "true";
           card.setAttribute("aria-label", text);
           card.title = text;
-          card.style.setProperty("--hl-color", note.color || "#888");
           card.style.left = cardLeft + "px";
           card.style.width = cardWidth + "px";
 
@@ -391,30 +424,6 @@ enum WebAnnotationScript {
           layer.appendChild(card);
           items.push({ el: card, note, cueEl, bodySpan, desiredTop: rect.top + window.scrollY, order });
         });
-
-        if (!items.length) {
-          const empty = document.createElement("div");
-          empty.className = "reader-margin-empty";
-          empty.dataset.ttsExclude = "true";
-          empty.style.left = cardLeft + "px";
-          empty.style.width = cardWidth + "px";
-          empty.style.top = "28px";
-          const title = document.createElement("div");
-          title.className = "reader-margin-empty-title";
-          const detail = document.createElement("div");
-          detail.className = "reader-margin-empty-detail";
-          if (nonEmptyCount === 0) {
-            title.textContent = "No notes yet";
-            detail.textContent = "Select text, then press ⇧⌘N.";
-          } else {
-            title.textContent = "No notes in this section";
-            detail.textContent = nonEmptyCount + (nonEmptyCount === 1 ? " note" : " notes") + " elsewhere in this book.";
-          }
-          empty.appendChild(title);
-          empty.appendChild(detail);
-          layer.appendChild(empty);
-          return;
-        }
 
         items.sort((a, b) => a.desiredTop - b.desiredTop || a.order - b.order);
         const stackPass = () => {
@@ -473,9 +482,9 @@ enum WebAnnotationScript {
 
       window.readerLayoutMarginNotes = layoutMarginCards;
 
-      // A compact pill right after the last painted span of the note's highlight, so it reads as
-      // part of the passage. A note without a painted highlight falls back to its ranked occurrence.
-      // When `showCards` is true, editorial margin cards are also rendered beside the reading column.
+      // The line under the words shows where a note is. The keyboard and VoiceOver reach it through
+      // a button after its last word, which a note without painted words has at its ranked occurrence.
+      // When `showCards` is true, the notes are also shown beside the reading column.
       window.readerMarginNotes = function (notes, showCards) {
         lastMarginNotes = notes || [];
         if (typeof showCards === "boolean") showMarginCards = showCards;
@@ -485,7 +494,7 @@ enum WebAnnotationScript {
         lastMarginNotes.forEach(note => {
           const spans = document.querySelectorAll("span[data-annotation-id=\"" + CSS.escape(note.id) + "\"]");
           let anchor = spans[spans.length - 1];
-          spans.forEach(span => span.classList.add("reader-noted"));
+          spans.forEach(span => { if (!span.matches(".reader-hl-dot")) span.classList.add("reader-noted"); });
           if (!anchor) {
             const ranked = rankedOccurrences(index, note);
             const found = ranked.length ? ranked[0].slices : null;
@@ -498,8 +507,7 @@ enum WebAnnotationScript {
           mark.dataset.id = note.id;
           mark.dataset.ttsExclude = "true";
           mark.setAttribute("aria-label", "Open note");
-          mark.innerHTML = NOTE_ICON;
-          mark.title = (note.body || "").split("\n")[0];
+          mark.title = written(note).split("\n")[0];
           anchor.after(mark);
         });
         layoutMarginCards();
@@ -507,7 +515,114 @@ enum WebAnnotationScript {
         if (window.readerTTSInvalidate) window.readerTTSInvalidate();
       };
 
-      // The on-screen box of a highlight in viewport CSS pixels, or of its note pill when the
+      // Small squares in the left margin, drawn outside the book's own elements. A filled one is a
+      // note on a whole passage. Beside a hollow one, the line touches a note from somewhere else.
+      const BLOCK = "p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, dd, dt, figcaption, pre";
+      let echoes = [], squaresFrame = 0, squaresWatch = null;
+      window.readerEchoes = found => {
+        echoes = found || [];
+        findEchoes();
+        placeSquares();
+      };
+      const schedulePlacing = () => {
+        if (!squaresFrame) squaresFrame = requestAnimationFrame(() => { squaresFrame = 0; placeSquares(); });
+      };
+
+      // Painting splits text nodes, so the sentences are found again after it.
+      function findEchoes() {
+        CSS.highlights?.delete("reader-echo");
+        if (!echoes.length) return;
+        const index = pageIndex();
+        for (const echo of echoes) {
+          const slices = rankedOccurrences(index, echo)[0]?.slices;
+          echo.range = null;
+          if (!slices) continue;
+          const last = slices[slices.length - 1];
+          echo.range = document.createRange();
+          echo.range.setStart(index.nodes[slices[0].node], slices[0].from);
+          echo.range.setEnd(index.nodes[last.node], last.to);
+        }
+      }
+
+      // Where the line `range` starts on begins, even when the range starts partway along it.
+      function lineStart(range) {
+        const boxes = [...range.getClientRects()].filter(box => box.width > 0.5 && box.height > 0.5);
+        let line = boxes[0];
+        if (!line) return null;
+        // Beside a large first letter, the words next to it say where the line is.
+        if (boxes[1] && boxes[1].top < line.bottom && boxes[1].height < line.height * 0.7) line = boxes[1];
+        const middle = (line.top + line.bottom) / 2;
+        const from = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        const block = from.closest(BLOCK);
+        if (!block) return { left: boxes[0].left, middle };
+        const parts = [...block.getClientRects()];
+        const part = parts.find(box => box.left <= line.left + 1 && box.right >= line.left && box.top <= middle && box.bottom >= middle) || block.getBoundingClientRect();
+        return { left: part.left + parseFloat(getComputedStyle(block).paddingLeft) - (block.matches("li") ? 14 : 0), middle };
+      }
+
+      function placeSquares() {
+        const wanted = lastMarginNotes.filter(note => note.dot).flatMap(note => {
+          const first = document.querySelector('span[data-annotation-id="' + CSS.escape(note.id) + '"]');
+          if (!first || document.querySelector('.reader-margin-note[data-id="' + CSS.escape(note.id) + '"]')) return [];
+          const range = document.createRange();
+          range.selectNodeContents(first);
+          return [{ id: note.id, range, label: written(note) }];
+        }).concat(echoes.filter(echo => echo.range).map(echo => ({ id: echo.id, range: echo.range, label: echo.label, echo: true })));
+        let layer = document.getElementById("reader-square-layer");
+        if (!wanted.length) {
+          layer?.remove();
+          squaresWatch?.disconnect();
+          squaresWatch = null;
+          return;
+        }
+        if (!layer) {
+          layer = document.createElement("div");
+          layer.id = "reader-square-layer";
+          layer.dataset.ttsExclude = "true";
+          document.documentElement.appendChild(layer);
+        }
+        if (!squaresWatch) {
+          squaresWatch = new ResizeObserver(schedulePlacing);
+          squaresWatch.observe(document.body);
+        }
+        const origin = layer.getBoundingClientRect(), places = [];
+        for (const { range } of wanted) {
+          const line = lineStart(range);
+          const place = line && { x: Math.max(line.left - 26 - origin.left, 0), y: line.middle - 11 - origin.top };
+          while (place && places.some(other => other && Math.abs(other.x - place.x) < 12 && Math.abs(other.y - place.y) < 14)) place.y += 15;
+          places.push(place);
+        }
+        layer.textContent = "";
+        CSS.highlights?.delete("reader-echo");
+        wanted.forEach(({ id, range, label, echo }, at) => {
+          if (!places[at]) return;
+          const square = document.createElement("button");
+          square.type = "button";
+          square.className = echo ? "reader-square reader-echo" : "reader-square";
+          square.dataset.id = id;
+          square.title = label;
+          if (echo) square.setAttribute("aria-label", label);
+          else { square.tabIndex = -1; square.setAttribute("aria-hidden", "true"); }
+          square.style.left = places[at].x + "px";
+          square.style.top = places[at].y + "px";
+          if (echo && CSS.highlights) {
+            square.addEventListener("mouseenter", () => CSS.highlights.set("reader-echo", new Highlight(range)));
+            square.addEventListener("mouseleave", () => CSS.highlights.delete("reader-echo"));
+          }
+          square.addEventListener("click", event => {
+            window.webkit.messageHandlers.reader.postMessage(echo ? window.readerTrace(id, square) : { kind: "note", id, option: !!event.altKey });
+          });
+          layer.appendChild(square);
+        });
+      }
+
+      // Tells the app which earlier note or kept word was clicked, and where it is on screen.
+      window.readerTrace = (id, element) => {
+        const box = element.getClientRects()[0] || element.getBoundingClientRect();
+        return { kind: "trace", id, rect: { x: box.left, y: box.top, width: box.width, height: box.height } };
+      };
+
+      // The on-screen box of a highlight in viewport CSS pixels, or of its note button when the
       // highlight is not painted. A highlight that is scrolled out of view is brought to the middle.
       function noteParts(id) {
         const key = CSS.escape(id);
@@ -774,7 +889,8 @@ enum WebAnnotationScript {
         // non-highlight parent so re-selecting an existing highlight produces the same EPUB CFI.
         let start = range.startContainer.nodeType === 3 ? range.startOffset : 0;
         const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-        const hlSpan = startEl && startEl.closest ? startEl.closest('span[class^="reader-hl-"]') : null;
+        let hlSpan = startEl && startEl.closest ? startEl.closest('span[class^="reader-hl-"]') : null;
+        while (hlSpan && hlSpan.parentElement && hlSpan.parentElement.matches('span[class^="reader-hl-"]')) hlSpan = hlSpan.parentElement;
         if (hlSpan && hlSpan.parentElement) {
           const pre = document.createRange();
           pre.selectNodeContents(hlSpan.parentElement);
@@ -859,7 +975,7 @@ enum WebAnnotationScript {
     })();
     """#
 
-    /// Highlight hover and the inline note pill. Shared by the EPUB page and the Markdown page.
+    /// How highlights, notes and kept words look. Shared by the EPUB page and the Markdown page.
     static let css = #"""
     span[class^="reader-hl-"] { cursor: pointer; border-radius: 2px; transition: filter 0.12s ease; }
     span[class^="reader-hl-"]:hover, span[class^="reader-hl-"].reader-hl-linked { filter: brightness(0.90); }
@@ -870,20 +986,41 @@ enum WebAnnotationScript {
       100% { box-shadow: 0 0 0 0 transparent; filter: none; }
     }
     span[class^="reader-hl-"].reader-hl-flash { animation: reader-hl-pulse 0.9s ease-out; }
-    span.reader-noted { text-decoration: underline 1px currentColor; text-underline-offset: 3px; }
-    .reader-glyph {
-      display: inline-flex; align-items: center; justify-content: center; float: none;
-      width: 15px; height: 15px; margin: 0 0 0 3px; padding: 0; box-sizing: border-box;
-      vertical-align: super; line-height: 1; border-radius: 999px; cursor: pointer;
-      border: 1px solid currentColor;
-      background: #e2eee9;
-      color: #21584d;
-    }
+    body, body ~ div { --note-line: #efc441; --note-fill: #fff2bd; --note-text: #40360f; --note-muted: #6b5e20; --note-wash: rgba(255, 226, 122, .55); }
+    body[data-theme="night"], body[data-theme="night"] ~ div { --note-line: #cfa836; --note-fill: #3d3516; --note-text: #f6eabb; --note-muted: #cfc08a; --note-wash: rgba(207, 168, 54, .34); }
     @media (prefers-color-scheme: dark) {
-      .reader-glyph { color: #b4e5d7; background: #233e3a; }
+      body:not([data-theme="paper"], [data-theme="quiet"]), body:not([data-theme="paper"], [data-theme="quiet"]) ~ div { --note-line: #cfa836; --note-fill: #3d3516; --note-text: #f6eabb; --note-muted: #cfc08a; --note-wash: rgba(207, 168, 54, .34); }
     }
-    .reader-glyph:hover, .reader-glyph:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
-    .reader-glyph svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+    span.reader-noted, span.reader-hl-note, span.reader-hl-word {
+      text-decoration-line: underline; text-decoration-color: var(--note-line);
+      text-decoration-thickness: 2.5px; text-underline-offset: 4px;
+    }
+    span.reader-hl-dot { cursor: inherit; }
+    span.reader-hl-dot:hover { filter: none; }
+    @keyframes reader-note-glow { 0%, 35% { background-color: var(--note-wash); } 100% { background-color: transparent; } }
+    span:is(.reader-hl-note, .reader-hl-dot, .reader-hl-word).reader-hl-flash { animation: reader-note-glow 0.9s ease-out; }
+    ::highlight(reader-echo) { background-color: rgba(255, 226, 122, .55); }
+    .reader-glyph {
+      position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0;
+      overflow: hidden; clip-path: inset(50%); background: var(--note-line);
+    }
+    .reader-glyph:focus-visible {
+      width: 14px; height: 14px; margin: .3em 0 0 4px; border-radius: 4px; clip-path: none;
+      outline: 2px solid currentColor; outline-offset: 1px;
+    }
+    #reader-square-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 39; }
+    .reader-square {
+      position: absolute; width: 22px; height: 22px; margin: 0; padding: 0; border: 0; background: none;
+      display: grid; place-items: center; cursor: pointer; transition: opacity .2s;
+    }
+    .reader-square::before {
+      content: ""; box-sizing: border-box; width: 7px; height: 7px; border-radius: 2px;
+      background: var(--note-line); transition: transform .2s cubic-bezier(.2,.8,.2,1), background .2s;
+    }
+    .reader-square.reader-echo::before { width: 9px; height: 9px; border-radius: 3px; background: transparent; border: 2px solid var(--note-line); }
+    .reader-square:hover::before, .reader-square:focus-visible::before { transform: scale(1.2); background: var(--note-line); }
+    .reader-square:focus-visible { outline: 2px solid var(--note-line); border-radius: 6px; }
+    html:is(.reader-helping, .reader-listening) .reader-echo { opacity: 0; visibility: hidden; }
     html.reader-margin-notes-on { position: relative; }
     html.reader-margin-notes-shift body {
       box-sizing: border-box !important;
@@ -900,42 +1037,24 @@ enum WebAnnotationScript {
     .reader-margin-note {
       position: absolute; pointer-events: auto; box-sizing: border-box;
       display: flex; flex-direction: column; gap: 3px;
-      margin: 0; padding: 4px 6px 4px 10px; text-align: left;
-      font: italic 14px/1.45 Georgia, serif;
-      color: var(--reader-mn-fg, inherit);
-      background: transparent;
-      border: 0;
-      border-left: 2px solid color-mix(in srgb, var(--hl-color, #888) 85%, transparent);
-      border-radius: 0 4px 4px 0; cursor: pointer;
-      transition: background 0.12s ease, border-color 0.12s ease;
+      margin: 0; padding: 9px 12px; text-align: left;
+      font: 13.5px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--note-text); background: var(--note-fill);
+      border: 0; border-radius: 8px; cursor: pointer;
+      box-shadow: inset 0 0 0 0 var(--note-line); transition: box-shadow 0.12s ease;
     }
-    .reader-margin-note:hover, .reader-margin-note.is-linked {
-      background: color-mix(in srgb, var(--hl-color, #888) 10%, transparent);
-      border-left-color: var(--hl-color, #888);
-    }
-    .reader-margin-note:focus-visible {
-      outline: 1.5px solid var(--hl-color, #888);
-      outline-offset: 2px;
-      background: color-mix(in srgb, var(--hl-color, #888) 12%, transparent);
-    }
+    .reader-margin-note:hover, .reader-margin-note.is-linked { box-shadow: inset 0 0 0 1.5px var(--note-line); }
+    .reader-margin-note:focus-visible { outline: 2px solid var(--note-line); outline-offset: 2px; }
     .reader-margin-cue {
-      display: block; font: 11px/1.4 -apple-system, sans-serif;
+      display: block; max-width: 100%; font-size: 11.5px; color: var(--note-muted);
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .reader-margin-body {
       display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5;
       overflow: hidden; overflow-wrap: anywhere; word-break: normal; white-space: pre-wrap;
     }
-    .reader-margin-empty {
-      position: absolute; pointer-events: none; box-sizing: border-box;
-      padding: 4px 6px 4px 10px;
-      font: 11px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-      color: var(--fg-muted, var(--reader-mn-fg, inherit));
-    }
-    .reader-margin-empty-title { font-size: 11.5px; font-weight: 500; margin-bottom: 3px; }
-    .reader-margin-empty-detail { font-size: 11px; }
     @media (prefers-reduced-motion: reduce) {
-      span[class^="reader-hl-"], .reader-glyph, .reader-margin-note { transition: none; }
+      span[class^="reader-hl-"], .reader-square, .reader-square::before, .reader-margin-note { transition: none; }
       span[class^="reader-hl-"].reader-hl-flash { animation: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #007aff) 65%, transparent); }
     }
     """#
@@ -945,38 +1064,64 @@ enum WebAnnotationScript {
 extension WebDocumentContainerViewController {
     func marginNoteScript() -> String {
         json(session.annotations.filter(\.hasNote).map { item -> [String: Any] in
-            let rgb = HighlightPalette.rgb(item.color)
-            let color = String(format: "#%02X%02X%02X", Int((rgb?.r ?? 0) * 255), Int((rgb?.g ?? 0) * 255), Int((rgb?.b ?? 0) * 255))
-            let prefix = item.highlight?.prefix ?? item.note?.prefix ?? ""
-            let suffix = item.highlight?.suffix ?? item.note?.suffix ?? ""
+            let place = item.readingPosition
             var object: [String: Any] = [
-                "id": item.id, "quote": item.quote, "body": item.body, "color": color,
-                "prefix": prefix, "suffix": suffix, "ai": item.ai,
+                "id": item.id, "quote": item.quote, "body": NoteText(item.body).words,
+                "prefix": place.prefix ?? "", "suffix": place.suffix ?? "", "ai": item.ai,
+                "dot": item.highlight == nil && HelpSize.of(item.quote) == .argument,
             ]
-            if let cfi = item.cfi, let parsed = EPUBCFI(value: cfi), let spine = parsed.spineIndex {
-                object["spine"] = spine
-            } else if let cfi = item.cfi, let parsed = MarkdownAnchor(value: cfi) {
-                object["spine"] = parsed.sectionIndex
-            }
+            object["spine"] = Self.section(of: item.cfi)
             return object
         })
     }
 
-    /// Each highlight with the text around it, so a quote that repeats paints the right occurrence.
+    /// Everything drawn on the words themselves: colors, the lines under notes, and kept words.
+    /// Each has the text around it, so a quote that repeats is marked where it was selected.
     func highlightScript() -> String {
-        let bodies = Dictionary(session.notes.map { ($0.id, $0.body) }, uniquingKeysWith: { first, _ in first })
-        let byID = Dictionary(session.highlights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // HighlightPaint scopes each mark to its own chapter so a repeated quote paints once.
-        return json(HighlightPaint.marks(for: session.highlights).compactMap { mark -> [String: Any]? in
-            guard !mark.quote.isEmpty, let highlight = byID[mark.id] else { return nil }
-            var object: [String: Any] = [
-                "id": highlight.id, "quote": mark.quote, "color": mark.color,
-                "prefix": mark.prefix, "suffix": mark.suffix, "hasNote": highlight.noteID != nil,
-                "body": highlight.noteID.flatMap { bodies[$0] } ?? "",
-            ]
-            if let chapter = mark.chapter { object["chapter"] = chapter }
-            if let spine = mark.spineIndex { object["spine"] = spine }
+        let colors = HighlightPaint.marks(for: session.highlights).map { mark -> [String: Any] in
+            var object: [String: Any] = ["id": mark.id, "quote": mark.quote, "color": mark.color, "prefix": mark.prefix, "suffix": mark.suffix]
+            object["chapter"] = mark.chapter
+            object["spine"] = mark.spineIndex
             return object
+        }
+        let notes = session.annotations.filter { $0.hasNote && $0.highlight == nil && !$0.quote.isEmpty }.map { item -> [String: Any] in
+            let place = item.readingPosition
+            var object: [String: Any] = [
+                "id": item.id, "quote": item.quote, "prefix": place.prefix ?? "", "suffix": place.suffix ?? "",
+                // A line under a whole paragraph would be noise. Its note is a dot in the margin.
+                "kind": HelpSize.of(item.quote) == .argument ? "dot" : "note",
+            ]
+            object["spine"] = Self.section(of: item.cfi)
+            return object
+        }
+        let words = session.words.flatMap { word in
+            word.lookups.filter { !$0.quote.isEmpty }.map { lookup -> [String: Any] in
+                var object: [String: Any] = ["id": word.id, "quote": lookup.quote, "prefix": lookup.prefix, "suffix": lookup.suffix, "kind": "word"]
+                object["spine"] = Self.section(of: lookup.cfi)
+                return object
+            }
+        }
+        return json(colors + notes + words)
+    }
+
+    /// Lines that touch a note from somewhere else.
+    func echoScript() -> String {
+        json(session.echoes.map { echo -> [String: Any] in
+            ["id": echo.id, "quote": echo.quote, "spine": echo.place - 1, "label": echo.label(from: session.fingerprint)]
         })
+    }
+
+    private static func section(of cfi: String?) -> Int? {
+        guard let cfi else { return nil }
+        return EPUBCFI(value: cfi)?.spineIndex ?? MarkdownAnchor(value: cfi)?.sectionIndex
+    }
+
+    /// Shows the earlier note or kept word whose mark was clicked.
+    func openTrace(_ id: String, at rect: WebCSSRect, in webView: WKWebView) {
+        guard let window = view.window?.windowController as? ReaderWindowController else { return }
+        let word = session.earlierNotes.first { $0.id == id && $0.word != nil }
+        guard let note = word ?? session.echoes.first(where: { $0.id == id })?.note else { return }
+        window.peek(note, in: self, relativeTo: viewRect(from: rect, in: webView), of: webView, atLine: word != nil)
     }
 }

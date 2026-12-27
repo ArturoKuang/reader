@@ -149,7 +149,7 @@ public struct ViewState: Codable, Equatable, Sendable {
     public var lastHighlightColor: Int
     /// Window frame in screen points. Older sidecars omit this.
     public var windowFrame: StoredWindowFrame?
-    /// When true, notes draw as margin cards if the page has room. Older sidecars omit this.
+    /// Notes sit beside the page when it has room. Stored as `marginNotes`, because older files say false for every book.
     public var showMarginNotes: Bool
     public var epubTheme: String
     public var epubFont: String
@@ -174,7 +174,7 @@ public struct ViewState: Codable, Equatable, Sendable {
         bookmarks: [Bookmark] = [],
         lastHighlightColor: Int = 1,
         windowFrame: StoredWindowFrame? = nil,
-        showMarginNotes: Bool = false,
+        showMarginNotes: Bool = true,
         epubTheme: String = "original",
         epubFont: String = "Original",
         epubLine: Int = 1,
@@ -209,7 +209,8 @@ public struct ViewState: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, page, scrollY, zoom, fitMode, continuous, twoPages
-        case sidebar, panelVisible, panelTab, rotations, bookmarks, lastHighlightColor, windowFrame, showMarginNotes
+        case sidebar, panelVisible, panelTab, rotations, bookmarks, lastHighlightColor, windowFrame
+        case showMarginNotes = "marginNotes"
         case epubTheme, epubFont, epubLine, epubMargin, epubJustify, vaultBookFolder
     }
 
@@ -229,7 +230,7 @@ public struct ViewState: Codable, Equatable, Sendable {
         bookmarks = try container.decodeIfPresent([Bookmark].self, forKey: .bookmarks) ?? []
         lastHighlightColor = try container.decodeIfPresent(Int.self, forKey: .lastHighlightColor) ?? 1
         windowFrame = try container.decodeIfPresent(StoredWindowFrame.self, forKey: .windowFrame)
-        showMarginNotes = try container.decodeIfPresent(Bool.self, forKey: .showMarginNotes) ?? false
+        showMarginNotes = try container.decodeIfPresent(Bool.self, forKey: .showMarginNotes) ?? true
         epubTheme = try container.decodeIfPresent(String.self, forKey: .epubTheme) ?? "original"
         epubFont = try container.decodeIfPresent(String.self, forKey: .epubFont) ?? "Original"
         epubLine = try container.decodeIfPresent(Int.self, forKey: .epubLine) ?? 1

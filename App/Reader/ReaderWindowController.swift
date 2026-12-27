@@ -87,6 +87,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     var reappliedSavedFrame = false
     let notePopover = NotePopoverController()
     let helpCard = HelpCardController()
+    var notePeek: NSPopover?
     var previousSidebar: SidebarMode = .thumbnails
     let toastView = PassThroughView()
     let toastLabel = NSTextField(labelWithString: "")

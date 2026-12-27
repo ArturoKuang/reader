@@ -3,17 +3,21 @@ import XCTest
 @testable import Reader
 
 final class ReaderDesignTests: XCTestCase {
-    func testCardInkAndEdgesRemainLegibleOnPaperAndFill() throws {
-        let grays = (0...255).map { $0 * 0x010101 }
-        for hex in grays + [0xfcfbf8, 0x1b2026, 0xf9f3e6, 0x24435e, 0xd5c4bd, 0x867844, 0x188955, 0xa851e4] {
-            let paper = NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat(hex >> 8 & 255) / 255,
-                                blue: CGFloat(hex & 255) / 255, alpha: 1)
-            for palette in [ReaderCardPalette.note(on: paper), .word(on: paper)] {
-                XCTAssertEqual(palette.surface.alphaComponent, 1)
-                for background in [paper, palette.surface] {
-                    XCTAssertGreaterThanOrEqual(try contrast(palette.ink, background), 4.5, String(hex, radix: 16))
-                    XCTAssertGreaterThanOrEqual(try contrast(palette.rule, background), 3, String(hex, radix: 16))
+    func testCardInkRemainsLegibleInBothAppearances() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            var pairs: [(NSColor, NSColor)] = []
+            try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                pairs = [
+                    (ReaderCardPalette.note.ink, ReaderCardPalette.note.surface), (ReaderCardPalette.word.ink, ReaderCardPalette.word.surface),
+                    (HelpInk.ownText, HelpInk.ownFill), (HelpInk.ownMuted, HelpInk.ownFill), (HelpInk.text, HelpInk.panel), (HelpInk.muted, HelpInk.panel),
+                ].compactMap { ink, fill in
+                    guard let ink = ink.usingColorSpace(.sRGB), let fill = fill.usingColorSpace(.sRGB) else { return nil }
+                    return (ink, fill)
                 }
+            }
+            XCTAssertEqual(pairs.count, 6)
+            for (index, pair) in pairs.enumerated() {
+                XCTAssertGreaterThanOrEqual(try contrast(pair.0, pair.1), 4.5, "\(name.rawValue) \(index)")
             }
         }
     }

@@ -304,27 +304,6 @@ final class AnnotationTests: XCTestCase {
         // Tiny pane with no margin falls back to nil (glyphs).
         XCTAssertNil(MarginLayout.pdfCardColumn(containerWidth: 420, pdfTrailingX: 420, rightmostPageMaxX: 408, showMarginNotes: true))
 
-        // Closed sum-type rail state & empty copy.
-        XCTAssertEqual(
-            MarginLayout.railState(showMarginNotes: false, hasRoom: true, visibleNoteCount: 2, bookNoteCount: 2, currentPage: 3),
-            .off
-        )
-        XCTAssertEqual(
-            MarginLayout.railState(showMarginNotes: true, hasRoom: false, visibleNoteCount: 2, bookNoteCount: 2, currentPage: 3),
-            .narrowFallback
-        )
-        let emptyBook = MarginLayout.railState(showMarginNotes: true, hasRoom: true, visibleNoteCount: 0, bookNoteCount: 0, currentPage: 1)
-        XCTAssertEqual(emptyBook, .emptyPage(bookNoteCount: 0, currentPage: 1))
-        XCTAssertEqual(emptyBook.emptyCopy?.title, "No notes yet")
-        let emptyPage = MarginLayout.railState(showMarginNotes: true, hasRoom: true, visibleNoteCount: 0, bookNoteCount: 4, currentPage: 7)
-        XCTAssertEqual(emptyPage, .emptyPage(bookNoteCount: 4, currentPage: 7))
-        XCTAssertEqual(emptyPage.emptyCopy?.title, "No notes on p. 7")
-        XCTAssertEqual(emptyPage.emptyCopy?.detail, "4 notes elsewhere in this book.")
-        XCTAssertEqual(
-            MarginLayout.railState(showMarginNotes: true, hasRoom: true, visibleNoteCount: 2, bookNoteCount: 4, currentPage: 3),
-            .populated(visibleNoteCount: 2)
-        )
-
         // Displacement flag triggers when stacked card is pushed >= 18pt below its anchor.
         let editorial = MarginLayout.stackEditorial([
             MarginSlot(id: "top", topY: 400, height: 60),

@@ -106,7 +106,15 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     case noteColor4 = "note-color-4"
     case noteColor5 = "note-color-5"
     case noteColor6 = "note-color-6"
-    case marginRailEmptyTitle = "margin-rail-empty-title"
+    case notePopoverQuestionField = "note-question-field"
+    case notePopoverConnectButton = "note-connect-button"
+    case notePopoverConnectedNote = "note-connected-note"
+    case connectList = "connect-list"
+    case connectSearchField = "connect-search-field"
+    case connectRow = "connect-row"
+    case notePeek = "note-peek"
+    case notePeekConnected = "note-peek-connected"
+    case notePeekRemoveButton = "note-peek-remove-button"
 
     // MARK: - Annotation Browser
     case annotationBrowser = "annotation-browser"

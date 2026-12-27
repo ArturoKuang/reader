@@ -98,6 +98,7 @@ enum WebHelpScript {
 
       window.readerHelpBegin = quote => {
         window.readerHelpEnd();
+        document.documentElement.classList.add("reader-helping");
         const selection = getSelection();
         if (selection.rangeCount && !selection.isCollapsed) {
           held = selection.getRangeAt(0).cloneRange();
@@ -117,6 +118,7 @@ enum WebHelpScript {
       };
 
       window.readerHelpEnd = () => {
+        document.documentElement.classList.remove("reader-helping");
         held = null;
         marks = [];
         last = "";
@@ -219,6 +221,8 @@ enum WebHelpScript {
         const before = top(), left = columnEdges().left;
         const same = document.body.getBoundingClientRect().width;
         update();
+        // The notes beside the column stand where it ends, so they follow it back.
+        window.readerLayoutMarginNotes?.();
         const after = top();
         if (before != null && after != null && Math.abs(after - before) > 0.5) scrollBy({ top: after - before, behavior: "instant" });
         window.__readerInvalidateSectionMetrics?.();
@@ -230,7 +234,7 @@ enum WebHelpScript {
         sliding = true;
         const options = { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" };
         const from = [{ transform: "translateX(" + moved + "px)" }, { transform: "none" }];
-        document.getElementById("reader-help-layer")?.animate(from, options);
+        for (const id of ["reader-help-layer", "reader-square-layer"]) document.getElementById(id)?.animate(from, options);
         const slide = document.body.animate(from, options);
         slide.onfinish = slide.oncancel = () => { sliding = false; later(); };
       }

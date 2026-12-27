@@ -24,10 +24,11 @@ public enum NoteLibrary {
     /// The open book's notes come from memory, where the newest edits are.
     public static func notes(_ notes: [NoteEntry], words: [WordEntry], book: String, path: String, fingerprint: String) -> [EarlierNote] {
         let written = notes.compactMap { note -> EarlierNote? in
-            let split = NoteQuestion.split(note.body)
-            guard split.body.contains(where: \.isLetter) else { return nil }
+            let text = NoteText(note.body)
+            guard text.words.contains(where: \.isLetter) else { return nil }
             return EarlierNote(
-                id: note.id, bookTitle: book, bookPath: path, fingerprint: fingerprint, quote: flowing(note.quote), body: split.body, question: split.question,
+                id: note.id, bookTitle: book, bookPath: path, fingerprint: fingerprint, quote: flowing(note.quote), body: text.words, question: text.question,
+                connections: text.connections,
                 position: ReadingPosition(page: note.page, cfi: note.cfi, section: note.section, quote: note.quote,
                                           prefix: note.prefix, suffix: note.suffix, annotationID: note.id),
                 updated: note.updated ?? note.created ?? ""

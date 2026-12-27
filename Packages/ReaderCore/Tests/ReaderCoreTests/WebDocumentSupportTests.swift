@@ -122,6 +122,12 @@ final class WebDocumentSupportTests: XCTestCase {
         XCTAssertEqual(message(NSNull()), .noteAnchor(id: "h1", rect: nil))
         XCTAssertNil(message(visible.merging(["y": .infinity]) { _, new in new }))
         XCTAssertNil(message(visible.merging(["width": 0]) { _, new in new }))
+        XCTAssertEqual(
+            WebBridgeMessage.parse(["kind": "trace", "id": "w_mode", "rect": visible]),
+            .trace(id: "w_mode", rect: WebCSSRect(x: -4.5, y: 12, width: 46, height: 15))
+        )
+        XCTAssertNil(WebBridgeMessage.parse(["kind": "trace", "id": "w_mode"]))
+        XCTAssertNil(WebBridgeMessage.parse(["kind": "trace", "rect": visible]))
         XCTAssertNil(WebBridgeMessage.parse(["kind": "note-anchor", "rect": visible]))
         XCTAssertNil(WebBridgeMessage.parse(["kind": "note-anchor", "id": "h1"]))
     }

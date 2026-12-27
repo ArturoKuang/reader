@@ -631,25 +631,6 @@ public struct MarginPlacedSlot: Equatable, Sendable {
     }
 }
 
-/// Mutually exclusive UI states for the editorial margin rail.
-public enum MarginRailState: Equatable, Sendable {
-    case off
-    case narrowFallback
-    case emptyPage(bookNoteCount: Int, currentPage: Int?)
-    case populated(visibleNoteCount: Int)
-
-    /// Whisper-quiet editorial empty hint for `emptyPage`; nil in all other states.
-    public var emptyCopy: (title: String, detail: String?)? {
-        guard case let .emptyPage(bookNoteCount, currentPage) = self else { return nil }
-        if bookNoteCount == 0 {
-            return ("No notes yet", "Select text, then press ⇧⌘N.")
-        }
-        let noun = bookNoteCount == 1 ? "note" : "notes"
-        let heading = currentPage.map { "No notes on p. \($0)" } ?? "No notes in this section"
-        return (heading, "\(bookNoteCount) \(noun) elsewhere in this book.")
-    }
-}
-
 public struct PDFMarginColumn: Equatable, Sendable {
     public var x: Double
     public var width: Double
@@ -671,22 +652,6 @@ public enum MarginLayout {
     public static let maxPDFCardWidth: Double = 224
     /// Minimum vertical displacement (pt) before showing a passage quote cue on a stacked note.
     public static let displacementThreshold: Double = 18
-
-    /// Computes the closed UI state of the margin rail.
-    public static func railState(
-        showMarginNotes: Bool,
-        hasRoom: Bool,
-        visibleNoteCount: Int,
-        bookNoteCount: Int,
-        currentPage: Int?
-    ) -> MarginRailState {
-        guard showMarginNotes else { return .off }
-        guard hasRoom else { return .narrowFallback }
-        if visibleNoteCount > 0 {
-            return .populated(visibleNoteCount: visibleNoteCount)
-        }
-        return .emptyPage(bookNoteCount: max(bookNoteCount, 0), currentPage: currentPage)
-    }
 
     /// Sort by vertical position and push a card down when it would cover the one above.
     /// `y` is the bottom of the card in a y-up coordinate space. Higher cards stay put; the next card moves down.

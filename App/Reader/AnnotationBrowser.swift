@@ -194,6 +194,7 @@ struct AnnotationBrowser: View {
 
     private func row(_ item: Annotation) -> some View {
         let hasNote = !item.body.isEmpty
+        let text = NoteText(item.body)
         let editingRow = activeEdit?.itemID == item.id
         let matchedQuote = !session.annotationQuery.isEmpty && item.quote.localizedCaseInsensitiveContains(session.annotationQuery)
         return HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -206,21 +207,29 @@ struct AnnotationBrowser: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 if let editing = activeEdit, editing.itemID == item.id {
-                    NoteDraftEditor(initial: item.body) { text in
-                        session.queueNoteBody(editing.token, body: text)
+                    NoteDraftEditor(initial: text.said) { typed in
+                        session.queueNoteBody(editing.token, body: text.saying(typed).markdown)
                     } finish: {
                         finishEditing(editing.token)
                     }
                     .id(editing.token)
                     .transition(.readerUnfold)
                 } else if hasNote {
-                    Text(item.body)
-                        .font(Paper.serif(16))
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let question = text.question {
+                            Text(question).font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.ownMuted))
+                        }
+                        Text(text.words)
+                    }
+                    .font(.system(size: 13.5))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .modifier(OwnWordsSurface(word: false))
                 }
                 if !item.quote.isEmpty && (!hasNote || showPassages || editingRow || matchedQuote) {
                     Text(item.quote)
-                        .font(Paper.serif(hasNote ? 14 : 16, italic: hasNote))
+                        .font(Paper.serif(hasNote ? 14 : 16))
                         .foregroundStyle(hasNote ? .secondary : .primary)
                         .lineLimit(hasNote && showPassages ? nil : 4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -236,7 +245,6 @@ struct AnnotationBrowser: View {
             VStack(alignment: .trailing, spacing: 4) {
                 if item.section != nil, let page = item.page { Text("p. \(page)") }
                 if item.ai { Text("AI") }
-                if hasNote { Image(systemName: "pencil").accessibilityLabel("Note") }
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -356,8 +364,11 @@ private struct NoteDraftEditor: View {
 
     var body: some View {
         TextEditor(text: $draft)
-            .font(Paper.serif(16))
+            .font(.system(size: 13.5))
+            .scrollContentBackground(.hidden)
             .frame(minHeight: 64)
+            .padding(.horizontal, 7).padding(.vertical, 9)
+            .modifier(OwnWordsSurface(word: false))
             .focused($focused)
             .onAppear { DispatchQueue.main.async { focused = true } }
             .onChange(of: draft) { _, text in send(text) }

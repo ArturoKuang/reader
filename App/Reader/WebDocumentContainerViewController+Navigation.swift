@@ -252,6 +252,9 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             guard let webView, message.webView === webView,
                   let noteEditor, noteEditor.activeID(in: webView) == id else { return }
             noteEditor.updateAnchor(rect.map { viewRect(from: $0, in: webView) }, in: webView, bottomInset: ttsBottomInset, marginX: marginX)
+        case .trace(let id, let rect):
+            guard let webView, message.webView === webView else { return }
+            openTrace(id, at: rect, in: webView)
         case .openImage(let payload):
             let allowedRoots = [documentDirectory] + (session.vaultRoot.map { [$0] } ?? []) + (session.epubRoot.map { [$0.path] } ?? [])
             if let content = ImageLightboxLoader.load(from: payload, allowedRoots: allowedRoots) {
@@ -388,6 +391,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             highlightsJSON: highlightScript(),
             marginNotesJSON: marginNoteScript(),
             showMarginNotes: session.showMarginNotes,
+            echoesJSON: echoScript(),
             theme: session.package.state.epubTheme,
             computedVisibility: pageLayout == .wholeDocument
         )

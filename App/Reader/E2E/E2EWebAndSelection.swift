@@ -422,7 +422,7 @@ enum E2EWebAndSelection {
     // MARK: - Fixed Safe JS Bodies
 
     private static let countHighlightsBody = #"""
-    const spans = document.querySelectorAll("span[class^='reader-hl-'], [data-reader-highlight], .reader-highlight, mark.reader-highlight");
+    const spans = document.querySelectorAll("span[class^='reader-hl-']:not(.reader-hl-note, .reader-hl-dot, .reader-hl-word), [data-reader-highlight], .reader-highlight, mark.reader-highlight");
     const ids = new Set();
     let anonymous = 0;
     for (const el of spans) {

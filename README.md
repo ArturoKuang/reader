@@ -113,6 +113,8 @@ Each file’s front matter stores `fingerprint: sha256:…` of the book bytes, p
 
 Global vim marks (A–Z) live in `~/Library/Application Support/Reader/global-marks.md`, not in the sidecar. There is no git history of sidecars. Git is only for this source tree.
 
+A note can be connected to other notes, in this book or another. Each connection is a plain line at the end of the note, `↔ [the other note’s first words](reader://open?path=…&id=…&fp=…)`. It is written in one of the two notes and shown on both.
+
 A word is saved when you choose **Keep meaning** (word, definition, what it means here, sentence, section, page or CFI). ⌘Z takes it back. **File → Export All Words…** (⇧⌘E) reads every sidecar in the index and writes one alphabetical Markdown file, or CSV if you choose a `.csv` name. Books the index can no longer find are listed.
 
 ## Reading
@@ -125,7 +127,13 @@ Select anything you are stuck on and press Return. A word gets its meaning in th
 
 **In my words** hides the explanation while you write. **Compare** lists what the passage says next to your words. **Keep** saves the note. If you asked a question, it becomes the note’s first line in bold. **⋯** has the highlight colors, **Select the Whole Paragraph**, **Write a Note**, **Listen from Here** and **Copy**. To turn the card off, open Settings and clear **Offer help when selecting text**.
 
-Click a highlight’s pencil to unfold its note. **Edit** reveals the color controls. **Save** leaves the card open, and **×** or Escape closes it. Notes also save as you type. To ask about the source, choose **… → Ask About Passage…** and enter a question. In **Words**, expand a row to see its definition and sentence together. **Full definition** reveals long entries in place. **Open in book** or **Go to Page** returns to a passage. Cards unfold and sidebars slide, respecting Reduce Motion. See the [Mac design and screenshots](docs/tutor-design/DESKTOP.md) and [cross-platform spec](docs/tutor-design/PRODUCTION.md).
+Your notes are yellow. A thin yellow line runs under the words a note is about, and the note itself sits in the margin beside them. A note on a whole paragraph has no line. If the margin notes are hidden, a small square marks it instead. A word you kept has the same line: click it to see its meaning again, or to remove it. **View → Show Notes in Margin** (⌥⌘E) hides the margin notes, and the lines stay.
+
+When a line touches something you wrote earlier, in another book or well before this page, a small hollow square appears beside it. Point at it to see which sentence it means. Click it to read your note, then **Go to this line** or **Open the book here**. Each note comes back at most once in a book, where it fits best. Reader finds these lines by comparing words on your Mac. No AI is involved. The squares step aside while help or Read Aloud is open.
+
+**Connect** on a note lists your other notes, with other books first. Choose one to connect the two, or choose it again to disconnect. To remove a connection that was written in another book’s note, open that book.
+
+Click a note’s line or its margin card to unfold it. **Edit** changes the words and the question above them, and shows the color controls if the passage is also highlighted. **Save** leaves the card open, and **×** or Escape closes it. Notes also save as you type. To ask about the source, choose **… → Ask About Passage…** and enter a question. In **Words**, expand a row to see its definition and sentence together. **Full definition** reveals long entries in place. **Open in book** or **Go to Page** returns to a passage. Cards unfold and sidebars slide, respecting Reduce Motion. See the [Mac design and screenshots](docs/tutor-design/DESKTOP.md) and [cross-platform spec](docs/tutor-design/PRODUCTION.md).
 
 The [phone companion](apps/mobile/README.md) can optionally reach a [private Mac Studio tutor](Scripts/studio/README.md) over Tailscale. It uses a separate address from sync and sends an excerpt only when you ask a question.
 
