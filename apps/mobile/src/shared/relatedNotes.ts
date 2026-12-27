@@ -3,21 +3,26 @@
  * runs on this device and needs no model. Mirrors `RelatedNotes.swift`; keep the two alike.
  */
 import type { NoteRecord, PassageAnchor, WordRecord } from "../contract/types";
-import { splitQuestion } from "./passageHelp";
+import { connectedTo, readNote, sameNote, type NoteConnection } from "./noteText";
 import { lettersOf, looseRange, readable } from "./passageText";
 import type { BookShelf } from "./shelf";
 
 /** A note, or a word kept with its meaning, from any book in the library. */
 export interface EarlierNote {
   id: string;
+  /** What is marked on the page: the note itself, or the place a word was kept from. */
+  mark: string;
   book: string;
   bookTitle: string;
+  /** The book's file, as a link to this note names it. */
+  path: string;
   /** The book's own words the note is about. For a kept word, the sentence it was in. */
   quote: string;
   /** What the reader wrote, or the meaning they kept. */
   body: string;
   word?: string;
   question?: string;
+  connections?: NoteConnection[];
   updated: string;
   page?: number;
   cfi?: string;
@@ -50,8 +55,21 @@ const ignored = new Set((
 ).split(" "));
 const endings = ["ations", "ation", "ments", "ment", "ingly", "ings", "ing", "edly", "ies", "ied", "ed", "ly", "es", "s", "e"];
 
+const known = new Map<string, string>();
+
 /** A light stem, so "checks", "checked" and "checking" agree. */
 export function stem(word: string): string {
+  let value = known.get(word);
+  if (value === undefined) {
+    // A book repeats its words, and working one out is slow on a phone.
+    if (known.size > 40_000) known.clear();
+    value = stemOf(word);
+    known.set(word, value);
+  }
+  return value;
+}
+
+function stemOf(word: string): string {
   let value = word.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
   const ending = endings.find((end) => value.length - end.length >= 4 && value.endsWith(end));
   if (ending) {
@@ -73,7 +91,7 @@ export function subjectWords(text: string): { surface: string; stem: string }[] 
   return found;
 }
 
-function stems(text: string): Set<string> {
+export function stems(text: string): Set<string> {
   return new Set(subjectWords(text).map((word) => word.stem));
 }
 
@@ -100,11 +118,18 @@ export function findRelated(
   }
   const weight = (term: string) => 1 / Math.sqrt(Math.max(seen.get(term) ?? 1, 1));
 
+  const isHere = (note: EarlierNote) => note.book === here && !note.word && touches(passage, note.quote);
+  const linked = notes.filter((note) => (note.id === excluding ? note.book === here : isHere(note))).flatMap((note) => connectedTo(note, notes));
+
   const found: RelatedNote[] = [];
   for (const { note, passage: about, said } of indexed) {
     if (note.id === excluding) continue;
-    if (note.book === here && !note.word && touches(passage, note.quote)) {
+    if (isHere(note)) {
       found.push({ note, reason: "You wrote this here", score: 100 });
+      continue;
+    }
+    if (linked.some((other) => sameNote(other, note))) {
+      found.push({ note, reason: "You connected these", score: 50 });
       continue;
     }
     const inPassage = [...wanted].filter((term) => about.has(term));
@@ -165,26 +190,41 @@ function shorten(text: string, limit: number, wanted: ReadonlySet<string>): stri
   return (first > 0 ? "…" : "") + words.slice(first, last + 1).join(" ") + (last + 1 < words.length ? "…" : "");
 }
 
-export function earlierNote(note: NoteRecord, book: string, bookTitle: string): EarlierNote | null {
-  const { question, body } = splitQuestion(note.body);
-  if (!body.trim() && !question) return null;
-  return { id: note.id, book, bookTitle, quote: readable(note.quote), body: body.trim(), question, updated: note.updated ?? note.created ?? "", ...spotOf(note) };
+/** The book a note is in. */
+export interface NoteBook {
+  fingerprint: string;
+  title: string;
+  filename: string;
 }
 
-function earlierWord(word: WordRecord, book: string, bookTitle: string): EarlierNote | null {
+function bookOf({ fingerprint, title, filename }: NoteBook): Pick<EarlierNote, "book" | "bookTitle" | "path"> {
+  return { book: fingerprint, bookTitle: title, path: filename || title };
+}
+
+export function earlierNote(note: NoteRecord, book: NoteBook): EarlierNote | null {
+  const { question, words, connections } = readNote(note.body);
+  const body = words.trim();
+  if (!body && !question) return null;
+  return {
+    id: note.id, mark: note.id, ...bookOf(book), quote: readable(note.quote), body, question, ...(connections.length ? { connections } : {}),
+    updated: note.updated ?? note.created ?? "", ...spotOf(note),
+  };
+}
+
+export function earlierWord(word: WordRecord, book: NoteBook): EarlierNote | null {
   const meaning = word.explanation?.trim() || word.definition.trim();
   const lookup = word.lookups[0];
   if (!meaning || !lookup) return null;
-  return { id: word.id, book, bookTitle, quote: lookup.sentence, body: meaning, word: word.word, updated: lookup.date, ...spotOf(lookup) };
+  return { id: word.id, mark: lookup.id, ...bookOf(book), quote: lookup.sentence, body: meaning, word: word.word, updated: lookup.date, ...spotOf(lookup) };
 }
 
 function spotOf({ page, cfi, section }: PassageAnchor): Pick<EarlierNote, "page" | "cfi" | "section"> {
   return { page, cfi, section };
 }
 
-export function earlierNotes(shelf: Pick<BookShelf, "notes" | "words">, book: string, bookTitle: string): EarlierNote[] {
+export function earlierNotes(shelf: Pick<BookShelf, "notes" | "words">, book: NoteBook): EarlierNote[] {
   return [
-    ...shelf.notes.map((note) => earlierNote(note, book, bookTitle)),
-    ...(shelf.words ?? []).map((word) => earlierWord(word, book, bookTitle)),
+    ...shelf.notes.map((note) => earlierNote(note, book)),
+    ...(shelf.words ?? []).map((word) => earlierWord(word, book)),
   ].filter((note): note is EarlierNote => note !== null);
 }

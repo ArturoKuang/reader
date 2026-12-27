@@ -26,7 +26,7 @@ describe("native speech lifecycle", () => {
     const appState = jest.spyOn(AppState, "addEventListener");
     const send = jest.fn();
     const props = { slices, position: { page: 2 }, rate: 1, follow: true,
-      onRate: jest.fn(), onFollow: jest.fn(), onClose: jest.fn(), send };
+      onRate: jest.fn(), onClose: jest.fn(), send };
     const view = await render(<Narration {...props} />);
     const speak = jest.mocked(Speech.speak);
     expect(speak.mock.calls[0]?.[0]).toBe("Start here.");
@@ -58,17 +58,32 @@ describe("native speech lifecycle", () => {
   it("moves the follow highlight on paused seeks without starting more speech", async () => {
     const send = jest.fn();
     await render(<Narration slices={slices} position={{ page: 1 }} rate={1} follow
-      onRate={jest.fn()} onFollow={jest.fn()} onClose={jest.fn()} send={send} />);
+      onRate={jest.fn()} onClose={jest.fn()} send={send} />);
     await fireEvent.press(screen.getByTestId("tts-play-pause"));
-    await fireEvent.press(screen.getByTestId("tts-skip-forward"));
+    await fireEvent.press(screen.getByTestId("tts-forward"));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "tts-follow", page: 2, start: 0 }));
+    await fireEvent.press(screen.getByTestId("tts-forward"));
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "tts-follow", page: 2, start: 12 }));
+    await fireEvent.press(screen.getByTestId("tts-forward"));
+    await fireEvent.press(screen.getByTestId("tts-back"));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "tts-follow", page: 2, start: 0 }));
     expect(Speech.speak).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses and asks for help with the sentence being read", async () => {
+    const send = jest.fn();
+    await render(<Narration slices={slices} position={{ page: 2 }} rate={1} follow={false}
+      onRate={jest.fn()} onClose={jest.fn()} send={send} />);
+    await fireEvent.press(screen.getByTestId("tts-explain"));
+    expect(send).toHaveBeenCalledWith({ type: "tts-explain", page: 2, start: 0, end: 11 });
+    expect(screen.getByLabelText("Play Read Aloud")).toBeTruthy();
+    expect(Speech.stop).toHaveBeenCalled();
   });
 
   it("shows a recoverable error when the device has no voices", async () => {
     jest.mocked(Speech.getAvailableVoicesAsync).mockResolvedValueOnce([]);
     await render(<Narration slices={slices} position={{}} rate={1} follow={true}
-      onRate={jest.fn()} onFollow={jest.fn()} onClose={jest.fn()} send={jest.fn()} />);
+      onRate={jest.fn()} onClose={jest.fn()} send={jest.fn()} />);
     expect(screen.getByTestId("tts-error")).toBeTruthy();
     expect(Speech.speak).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByTestId("tts-play-pause"));

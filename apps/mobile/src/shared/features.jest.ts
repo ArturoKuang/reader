@@ -23,7 +23,6 @@ import {
   firstChunkForPage,
   formatDuration,
   nextSpeedPreset,
-  skipBySeconds,
   totalPlanSeconds,
 } from "./ttsPlanner";
 import {
@@ -257,7 +256,6 @@ describe("TTS planner and settings", () => {
     expect(chunks).toHaveLength(3);
     expect(firstChunkForPage(chunks, 2)).toBe(2);
     expect(totalPlanSeconds(chunks, 1.0)).toBeGreaterThan(3);
-    expect(skipBySeconds(chunks, 0, 15, 1.0)).toBe(2);
     expect(chunkIndexAtFraction(chunks, 0.5)).toBe(1);
     expect(nextSpeedPreset(1.0)).toBe(1.25);
     expect(nextSpeedPreset(2.0)).toBe(0.75);

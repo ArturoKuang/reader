@@ -1,3 +1,5 @@
+import { readable, type TextSlice } from "./passageText";
+
 export interface TtsChunk {
   index: number;
   start: number;
@@ -13,21 +15,12 @@ export interface TtsChunk {
   estimatedSeconds: number;
 }
 
-export interface TtsSliceInput {
-  text: string;
-  page?: number;
-  spineIndex?: number;
-  markdownSection?: number;
-  anchorID?: string;
-  section?: string;
-}
-
 export const TTS_SPEED_PRESETS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
 
 const WORDS_PER_SECOND_AT_1X = 2.6;
 
 /** Split book text slices into speakable sentences for Read Aloud, matching desktop TTSTextPlanner. */
-export function buildTtsPlan(slices: readonly TtsSliceInput[]): TtsChunk[] {
+export function buildTtsPlan(slices: readonly TextSlice[]): TtsChunk[] {
   const chunks: TtsChunk[] = [];
   let startSeconds = 0;
   for (const slice of slices) {
@@ -35,7 +28,8 @@ export function buildTtsPlan(slices: readonly TtsSliceInput[]): TtsChunk[] {
     let cursor = 0;
     if (!cleaned) continue;
     // The article renderer separates headings, paragraphs and list items with a single newline.
-    const blocks = slice.markdownSection === undefined ? [cleaned] : cleaned.split("\n");
+    const blocks = slice.blocks?.length ? [0, ...slice.blocks].map((start, index) => slice.text.slice(start, slice.blocks![index]))
+      : slice.markdownSection === undefined ? [cleaned] : cleaned.split("\n");
     const rawSentences = blocks.flatMap((block) => block.split(/(?<=[.!?…])\s+(?=[A-Z0-9"“'(])|(?:\n{2,})/));
     for (const sentence of rawSentences) {
       const trimmed = sentence.trim();
@@ -52,7 +46,8 @@ export function buildTtsPlan(slices: readonly TtsSliceInput[]): TtsChunk[] {
           start,
           end: cursor,
           startSeconds,
-          text: part.replace(/\s+/g, " "),
+          // A word split between two printed lines is spoken whole.
+          text: readable((slice.lines ?? slice.text).slice(start, cursor)),
           markdownSection: slice.markdownSection,
           anchorID: slice.anchorID,
           ...(typeof slice.page === "number" ? { page: slice.page } : {}),
@@ -92,23 +87,6 @@ export function totalPlanSeconds(chunks: readonly TtsChunk[], rate = 1.0): numbe
 export function elapsedPlanSeconds(chunks: readonly TtsChunk[], currentIndex: number, rate = 1.0): number {
   if (currentIndex >= chunks.length) return totalPlanSeconds(chunks, rate);
   return (chunks[currentIndex]?.startSeconds ?? 0) / (rate > 0 ? rate : 1);
-}
-
-export function skipBySeconds(
-  chunks: readonly TtsChunk[],
-  currentIndex: number,
-  deltaSeconds: number,
-  rate = 1.0,
-): number {
-  const target = elapsedPlanSeconds(chunks, currentIndex) + deltaSeconds * (rate > 0 ? rate : 1);
-  let low = 0, high = chunks.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    const chunk = chunks[mid]!;
-    if (chunk.startSeconds + chunk.estimatedSeconds < target) low = mid + 1;
-    else high = mid;
-  }
-  return Math.max(0, Math.min(chunks.length - 1, low));
 }
 
 export function chunkIndexAtFraction(chunks: readonly TtsChunk[], fraction: number): number {

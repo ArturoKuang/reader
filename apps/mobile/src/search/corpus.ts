@@ -3,6 +3,7 @@ import type { LibraryBook } from "../library/catalog";
 import { locationLabel } from "../notebook/items";
 import { passageLocator, type JumpTo } from "../shared/navigation";
 import type { SearchRecord } from "./match";
+import { saidIn } from "../shared/noteText";
 
 /** A searchable record plus what the results list needs to show and open it. */
 export interface SearchEntry extends SearchRecord {
@@ -55,7 +56,7 @@ export function searchEntries({ book, highlights, notes, words }: BookRecords): 
       id: note.id,
       kind: "note",
       bookId: book.id,
-      fields: [note.body],
+      fields: [saidIn(note.body)],
       order,
       ...(at ? { at } : {}),
       color: colors.get(note.id),

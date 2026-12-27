@@ -1,0 +1,60 @@
+# A note in one book meets a note in another. No pairing or tutor request.
+appId: ${APP_ID}
+tags:
+  - annotations
+  - full
+---
+- runFlow: common/launch-clean.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-gravity
+- runFlow:
+    file: common/write-note.yaml
+    env:
+      QUOTE: "With%20each%20throw%20it%20lands%20a%20little%20farther%20away."
+      NOTE: "Always a little farther, like Ishmael on the watery part of the world."
+- runFlow: common/close-book.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-epub
+- runFlow:
+    file: common/write-note.yaml
+    env:
+      # The middle of the paragraph, where a tap on it lands.
+      QUOTE: "money%20in%20my%20purse%2C%20and%20nothing%20particular%20to%20interest%20me%20on%20shore%2C%20I%20thought"
+      NOTE: "He would rather leave than fight."
+- takeScreenshot: underlined
+- tapOn: "Some years ago.*"
+- extendedWaitUntil:
+    visible: "Connect"
+    timeout: 10000
+- takeScreenshot: own-note
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible:
+      id: connect-note
+    timeout: 10000
+- takeScreenshot: connect
+- tapOn:
+    id: connect-note
+- tapOn:
+    id: connect-sheet-close
+- extendedWaitUntil:
+    visible: ".*Always a little farther.*"
+    timeout: 10000
+- takeScreenshot: connected
+- tapOn: ".*Always a little farther.*"
+- extendedWaitUntil:
+    visible:
+      id: note-peek-open
+    timeout: 10000
+- takeScreenshot: peek
+- tapOn:
+    id: note-peek-open
+# The other book opens at the line the note is about. The connection shows there too.
+- extendedWaitUntil:
+    visible: ".*Connected · Moby-Dick, opening.*"
+    timeout: 30000
+- takeScreenshot: other-book

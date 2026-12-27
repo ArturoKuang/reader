@@ -55,7 +55,7 @@ function draw(block: HelpBlock, hands: Hands): HTMLElement {
   switch (block.kind) {
     case "mine":
       return h("button", { class: `mine${block.word ? " word" : ""}`, click: () => hands.act("peek", block.id) },
-        h("span", {}, block.word && h("b", {}, block.word + " "), block.text), h("small", {}, block.reason));
+        h("span", {}, block.word && h("b", {}, block.word + ": "), block.text), h("small", {}, block.reason));
     case "think":
       return thinking(block.text);
     case "gloss":
@@ -109,7 +109,7 @@ function draw(block: HelpBlock, hands: Hands): HTMLElement {
       return h("div", { class: "check" }, h("b", {}, "The passage says"),
         ...block.items.map((item) => h("button", { class: "piece", click: () => hands.show(item.quote) }, item.plain)));
     case "yours":
-      return h("div", { class: "yours" }, block.question && h("div", { class: "q" }, block.question), block.word && h("b", {}, block.word + " "), block.body);
+      return h("div", { class: `yours${block.word ? " word" : ""}` }, block.question && h("div", { class: "q" }, block.question), block.word && h("b", {}, block.word + ": "), block.body);
     case "notice":
       return h("p", { class: "notice", role: "status" }, block.text);
     case "actions":

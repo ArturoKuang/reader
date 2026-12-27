@@ -69,6 +69,7 @@ button:disabled{opacity:.45;cursor:default}
 .write input{color:var(--youmut);min-height:32px}.write textarea{min-height:74px;max-height:40vh}.write ::placeholder{color:var(--youmut);opacity:.9}
 .check{margin-top:12px}.check b{display:block;font-weight:600;font-size:13.5px}.check .piece{position:relative;padding-left:24px;margin-bottom:0}.check .piece::before{content:"";position:absolute;left:9px;top:1em;width:5px;height:5px;border-radius:50%;background:var(--tutor)}
 .yours{background:var(--you);color:var(--youink);border-radius:13px;padding:11px 14px;white-space:pre-line;user-select:text;-webkit-user-select:text}.yours .q{color:var(--youmut);font-size:14px;margin-bottom:3px}
+.yours.word{background:var(--panel);box-shadow:inset 0 0 0 1.5px var(--youline);color:var(--ink)}.card .yours+.mine{margin-top:8px}
 
 .num{position:absolute;width:17px;height:17px;border-radius:50%;background:var(--tutor);color:#fff;font:600 10.5px/17px -apple-system,Roboto,sans-serif;text-align:center;animation:pop .35s var(--ease) both}
 :host([data-dark]) .num{color:#191918}.num::after{content:"";position:absolute;inset:-13px}.num[aria-expanded=false]{background:var(--panel);color:var(--tutor);box-shadow:inset 0 0 0 1.5px var(--tutor)}

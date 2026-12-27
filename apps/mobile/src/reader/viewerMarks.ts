@@ -1,7 +1,9 @@
-/** What is drawn on the page for the reader's highlights and notes, and how a tap finds them again. */
-import { HIGHLIGHT_OPACITY, HIGHLIGHT_PALETTE, type HighlightRecord, type NoteRecord, type PassageAnchor } from "../contract/types";
-import { locate, type TextSlice } from "../highlight/locate";
-import { helpSize, splitQuestion } from "../shared/passageHelp";
+/** What is drawn on the page for the reader's highlights, notes and words, and how a tap finds them again. */
+import { HIGHLIGHT_OPACITY, HIGHLIGHT_PALETTE, type HighlightRecord, type LookupRecord, type NoteRecord, type PassageAnchor, type WordRecord } from "../contract/types";
+import { ANCHOR_CONTEXT, locate, type TextSlice } from "../highlight/locate";
+import type { NoteEcho } from "../shared/echoes";
+import { readNote } from "../shared/noteText";
+import { helpSize } from "../shared/passageHelp";
 import { lettersOf, looseQuoteRange, readable } from "../shared/passageText";
 import type { BookShelf } from "../shared/shelf";
 import type { ViewerHighlight } from "./bridge";
@@ -18,7 +20,7 @@ function standsAlone(note: NoteRecord, highlights: ReadonlySet<string>): boolean
   return !highlights.has(note.id) && note.scope !== "page" && !!note.quote.trim();
 }
 
-export function viewerMarks({ highlights, notes }: Pick<BookShelf, "highlights" | "notes">): ViewerHighlight[] {
+export function viewerMarks({ highlights, notes, words = [] }: Pick<BookShelf, "highlights" | "notes" | "words">): ViewerHighlight[] {
   const colored = new Set(highlights.map((highlight) => highlight.id));
   const noted = new Set(notes.map((note) => note.id));
   return [
@@ -26,12 +28,30 @@ export function viewerMarks({ highlights, notes }: Pick<BookShelf, "highlights" 
     ...notes.filter((note) => standsAlone(note, colored)).map((note): ViewerHighlight => ({
       ...mark(note, 1), rects: [], look: helpSize(readable(note.quote)) === "argument" ? "dot" : "note",
     })),
+    ...words.flatMap((word) => word.lookups.filter((lookup) => lookup.quote.trim()).map((lookup): ViewerHighlight => ({
+      ...mark(lookup, 1), rects: [], look: "note",
+    }))),
   ];
+}
+
+/** Where earlier notes come up again. The marks belong to those notes, so nothing here is saved. */
+export function echoMarks(echoes: readonly NoteEcho[]): ViewerHighlight[] {
+  return echoes.map(({ note, sentence: { slice, start, end } }) => ({
+    ...mark({
+      id: echoId(note), quote: slice.text.slice(start, end), page: slice.page, section: slice.section,
+      prefix: slice.text.slice(Math.max(0, start - ANCHOR_CONTEXT), start), suffix: slice.text.slice(end, end + ANCHOR_CONTEXT),
+    }, 1),
+    rects: [], look: "echo",
+  }));
+}
+
+export function echoId({ book, id }: { book: string; id: string }): string {
+  return `echo ${book} ${id}`;
 }
 
 /** Only the marks that differ, so the page never repaints more than it must. */
 export function changedMarks(before: BookShelf, after: BookShelf): { painted: ViewerHighlight[]; removed: string[] } {
-  if (before.highlights === after.highlights && before.notes === after.notes) return { painted: [], removed: [] };
+  if (before.highlights === after.highlights && before.notes === after.notes && before.words === after.words) return { painted: [], removed: [] };
   const old = new Map(viewerMarks(before).map((item) => [item.id, JSON.stringify(item)]));
   const now = viewerMarks(after);
   const kept = new Set(now.map((item) => item.id));
@@ -55,8 +75,8 @@ function samePlace(record: PassageAnchor, passage: HelpPassage): boolean {
 
 function savedNote(note: NoteRecord | undefined): SavedPassage["note"] {
   if (!note) return undefined;
-  const { question = "", body } = splitQuestion(note.body);
-  return { id: note.id, question, body };
+  const { question = "", words } = readNote(note.body);
+  return { id: note.id, question, body: words };
 }
 
 function savedOn(highlight?: HighlightRecord, note?: NoteRecord): SavedPassage {
@@ -74,16 +94,25 @@ export function savedAt(shelf: BookShelf, passage: HelpPassage): SavedPassage {
   return savedOn(highlight, note);
 }
 
-/** A saved highlight or note again, with the text around it so help can explain it. */
+function keptWord(words: readonly WordRecord[], id: string): { word: WordRecord; lookup: LookupRecord } | null {
+  for (const word of words) {
+    const lookup = word.lookups.find((item) => item.id === id);
+    if (lookup) return { word, lookup };
+  }
+  return null;
+}
+
+/** A saved highlight, note or word again, with the text around it so help can explain it. */
 export function openSavedPassage(shelf: BookShelf, id: string, slices: readonly TextSlice[]): { passage: Omit<HelpPassage, "id">; saved: SavedPassage } | null {
   const highlight = shelf.highlights.find((item) => item.id === id);
   const note = shelf.notes.find((item) => item.id === id);
-  const record = highlight ?? note;
+  const kept = highlight || note ? null : keptWord(shelf.words ?? [], id);
+  const record = highlight ?? note ?? kept?.lookup;
   if (!record?.quote.trim()) return null;
   const { quote, prefix, suffix, page, cfi, section } = record;
   const place = find(record, slices);
   return {
-    saved: savedOn(highlight, note),
+    saved: kept ? { word: { id: kept.word.id, text: kept.word.word, meaning: kept.word.explanation?.trim() || kept.word.definition } } : savedOn(highlight, note),
     passage: {
       quote, page, cfi, section, rects: highlight?.rects ?? [],
       before: place ? place.slice.text.slice(Math.max(0, place.start - 4000), place.start) : prefix,

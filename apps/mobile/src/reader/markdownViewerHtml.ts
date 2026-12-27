@@ -745,6 +745,7 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "open-markdown") openArticle(message.html, message.title, message.anchor, message.progression);
     else if (message.type === "help") help.show(message.view, message.saved);
     else if (message.type === "glow") help.glow(message.id);
+    else if (message.type === "hide-echoes") hideEchoes(message.hidden);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight, false);
     else if (message.type === "remove") removeHighlight(message.id);
@@ -769,6 +770,13 @@ window.__hostMessage = async (raw) => {
     }
     else if (message.type === "tts-position") emit({ type: "tts-position", ...markdownPlaybackStart() });
     else if (message.type === "tts-follow") followMarkdown(message);
+    else if (message.type === "tts-explain") {
+      const section = sections.find((s) => s.index === message.markdownSection);
+      const range = section && playbackRange(section.element, message.start, message.end, isExcludedNode);
+      if (!range) return;
+      revealPassage(range.getBoundingClientRect());
+      help.explain(flowOf(section), range);
+    }
     else if (message.type === "tts-stop") clearPassage();
     else handlePacerMessage(message);
   } catch (error) {

@@ -35,6 +35,7 @@ import { strFromU8 } from "fflate";
 import { parseMarkdown, renderMarkdownArticle } from "../markdown";
 import { epubChapterKey, markdownSectionKey, type LocalShelfPatch } from "../sync/engine";
 import { canonicalJson } from "../sync/canonical";
+import { useEchoes } from "./hooks/useEchoes";
 import { usePassageHelp } from "./hooks/usePassageHelp";
 import { useSync } from "./sync/SyncProvider";
 import { SyncStatusChip } from "./sync/SyncStatusChip";
@@ -47,10 +48,11 @@ import { readingPaper } from "./ReadingPaper";
 import { serif } from "./typography";
 import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
 import { passageLocator, type JumpTo } from "../shared/navigation";
-import type { EarlierNote, RelatedNote } from "../shared/relatedNotes";
+import { reconnected } from "../shared/noteText";
+import { earlierNotes, type EarlierNote } from "../shared/relatedNotes";
 import { PositionToast } from "./ResumeToast";
 import { applyResume as planResume, priorLocator, type PositionToastView } from "./resumeOffer";
-import type { AppSettings, ReadingAppearance } from "../shared/settings";
+import type { ReadingAppearance } from "../shared/settings";
 import {
   emptyHistory,
   findBookmarkAt,
@@ -71,6 +73,7 @@ import {
 import type { TextSlice } from "../highlight/locate";
 import { ReaderHeader, ReaderFolio, ReaderTools } from "./reader/ReaderChrome";
 import { Slide } from "./CardMotion";
+import { ConnectSheet } from "./reader/ConnectSheet";
 import { FindBar } from "./reader/FindBar";
 import { AppearanceSheet } from "./reader/AppearanceSheet";
 import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
@@ -111,7 +114,8 @@ type ActiveModal =
   | { kind: "tools" }
   | { kind: "navigation"; tab: NavigationTab }
   | { kind: "appearance" }
-  | { kind: "peek"; found: RelatedNote }
+  | { kind: "peek"; note: EarlierNote }
+  | { kind: "connect"; id: string }
   | { kind: "page-note"; label: string; page?: number; cfi?: string; section?: string };
 
 function nowMs(): number {
@@ -144,7 +148,7 @@ export function BookReader({
   onOpenNote?: (fingerprint: string, jumpTo: JumpTo) => void;
   onOpenSettings?: () => void;
   /** The notes and kept words of every book. */
-  loadNotes?: () => Promise<EarlierNote[]>;
+  loadNotes?: (openBook: string) => Promise<EarlierNote[]>;
   jumpTo?: JumpTo;
 }) {
   const controller = useSync();
@@ -508,8 +512,13 @@ export function BookReader({
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
   }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
+  const everyNote = useCallback(async () => {
+    const others = await loadNotes?.(book.fingerprint) ?? [];
+    return [...earlierNotes(shelfRef.current, book), ...others.filter((note) => note.book !== book.fingerprint)];
+  }, [book, loadNotes]);
+
   const { help, helpOpen, openSaved } = usePassageHelp({
-    book, shelfRef, slices, syncRef, commit, send, loadNotes,
+    book, shelfRef, slices, syncRef, commit, send, everyNote,
     notify: setNotice,
     offerUndo,
     onOpen: () => {
@@ -521,9 +530,13 @@ export function BookReader({
       setModal({ kind: "none" });
       setTtsPosition({ page, spineIndex, markdownSection, offset });
     },
-    onPeek: (found) => setModal({ kind: "peek", found }),
+    onPeek: (note) => setModal({ kind: "peek", note }),
+    onConnect: (id) => setModal({ kind: "connect", id }),
     onSettings: () => onOpenSettings?.(),
     onBack: modal.kind === "none" ? onBack : closeModal,
+  });
+  const echoed = useEchoes({
+    here: book.fingerprint, slices, notes: shelf.notes, everyNote, hidden: helpOpen || ttsPosition !== null, send,
   });
 
   useEffect(() => {
@@ -586,18 +599,29 @@ export function BookReader({
   }
 
   /** Goes to an earlier note's own line, in this book or another. */
-  function followNote({ note }: RelatedNote) {
+  function followNote(note: EarlierNote) {
     closeModal();
-    const id = note.word ? undefined : note.id;
-    if (note.book !== book.fingerprint) {
-      if (id) onOpenNote?.(note.book, { highlightId: id });
-      return;
-    }
     help.close();
+    if (note.book !== book.fingerprint) return onOpenNote?.(note.book, { highlightId: note.mark });
     const locator = passageLocator(book.format, note.page, note.cfi);
     if (!locator) return;
     gotoReadingLocator(locator, true);
-    if (id) send({ type: "glow", id });
+    send({ type: "glow", id: note.mark });
+  }
+
+  function toggleConnection(id: string, other: EarlierNote): boolean {
+    const notes = reconnected(shelfRef.current.notes, { id, book: book.fingerprint }, other, new Date().toISOString());
+    if (!notes) return false;
+    void commit({ ...shelfRef.current, notes });
+    help.connectionsChanged();
+    return true;
+  }
+
+  function openMark(id: string) {
+    const note = echoed(id);
+    if (!note) openSaved(id);
+    else if (ttsPosition) setChromeVisible((shown) => !shown); // The mark is hidden while listening.
+    else openExclusiveModal({ kind: "peek", note });
   }
 
   function showToast(view: PositionToastView) {
@@ -612,8 +636,9 @@ export function BookReader({
 
   function applyJump(target: JumpTo | undefined) {
     if (!target) return;
-    const { highlights, notes } = shelfRef.current;
-    const saved = target.highlightId ? [...highlights, ...notes].find((item) => item.id === target.highlightId) : undefined;
+    const { highlights, notes, words = [] } = shelfRef.current;
+    const saved = target.highlightId
+      ? [...highlights, ...notes, ...words.flatMap((word) => word.lookups)].find((item) => item.id === target.highlightId) : undefined;
     const locator = (saved && passageLocator(book.format, saved.page, saved.cfi)) ?? target.locator;
     if (locator) gotoLocator(locator);
     if (saved) openSaved(saved.id);
@@ -698,10 +723,6 @@ export function BookReader({
     }
     waitingForPosition.current = true;
     send({ type: "tts-position" });
-  }
-
-  function updateSpeech(change: Partial<Pick<AppSettings, "ttsRate" | "ttsFollowAlong">>) {
-    updateSettings({ ...settings, ...change });
   }
 
   function saveStandalonePageNote(body: string) {
@@ -984,8 +1005,8 @@ export function BookReader({
     if (message.type === "corpus") {
       setRenderedBook(book.fingerprint);
       corpusReadyRef.current = true;
-      setSlices(message.slices.map((slice) => (
-        slice.playbackText ? { ...slice, text: slice.playbackText } : slice
+      setSlices(message.slices.map(({ playbackText: lines, ...slice }) => (
+        lines ? { ...slice, text: lines.replace(/\n/g, " "), lines } : slice
       )));
       const current = shelfRef.current;
       const restored = autoReanchorOnOpen(current.highlights, current.notes, message.slices);
@@ -1054,7 +1075,7 @@ export function BookReader({
       return;
     }
     if (message.type === "open-highlight") {
-      openSaved(message.id);
+      openMark(message.id);
       return;
     }
     if (message.type === "located") {
@@ -1246,7 +1267,10 @@ export function BookReader({
           <PageNoteSheet locationLabel={modal.label} onSave={saveStandalonePageNote} onClose={closeModal} />
         ) : null}
         {modal.kind === "peek" ? (
-          <NotePeek found={modal.found} book={book.fingerprint} onOpen={() => followNote(modal.found)} onClose={closeModal} />
+          <NotePeek note={modal.note} book={book.fingerprint} everyNote={everyNote} onOpen={followNote} onClose={closeModal} />
+        ) : null}
+        {modal.kind === "connect" ? (
+          <ConnectSheet id={modal.id} book={book.fingerprint} everyNote={everyNote} onToggle={(other) => toggleConnection(modal.id, other)} onClose={closeModal} />
         ) : null}
 
         {modal.kind === "navigation" || modal.kind === "appearance" ? (
@@ -1334,8 +1358,7 @@ export function BookReader({
             held={helpOpen}
             rate={settings.ttsRate}
             follow={settings.ttsFollowAlong}
-            onRate={(ttsRate) => updateSpeech({ ttsRate })}
-            onFollow={() => updateSpeech({ ttsFollowAlong: !settings.ttsFollowAlong })}
+            onRate={(ttsRate) => updateSettings({ ...settings, ttsRate })}
             onClose={() => setTtsPosition(null)}
             send={send}
           />

@@ -9,7 +9,7 @@ import {
   type HelpAnswer, type HelpPiece, type HelpSize,
 } from "../shared/passageHelp";
 import { readable } from "../shared/passageText";
-import { placeOf, type RelatedNote } from "../shared/relatedNotes";
+import { placeOf, type EarlierNote, type RelatedNote } from "../shared/relatedNotes";
 import type { TutorTurn } from "./studioTutor";
 
 export interface HelpPassage {
@@ -22,6 +22,8 @@ export interface HelpPassage {
   sentence: string;
   /** Nothing more of the paragraph is left to select. */
   whole?: boolean;
+  /** The reader has already asked for help, so there is nothing to offer. */
+  ask?: boolean;
   rects: number[][];
   page?: number;
   cfi?: string;
@@ -51,6 +53,7 @@ interface Turn {
 export interface SavedPassage {
   highlight?: { id: string; color: number };
   note?: { id: string; question: string; body: string };
+  word?: { id: string; text: string; meaning: string };
 }
 
 export interface HelpHost {
@@ -73,9 +76,14 @@ export interface HelpHost {
   /** The words were kept without the reader pressing Keep. */
   keptUnfinished(): void;
   deleteNote(id: string): void;
+  removeWord(id: string): void;
+  /** The reader's other notes that this one is connected to. */
+  connected(id: string): Promise<EarlierNote[]>;
+  /** Lets the reader choose which notes to connect. Call `connectionsChanged` after each choice. */
+  connect(id: string): void;
   /** Null takes the highlight off. */
   highlight(passage: HelpPassage, saved: SavedPassage, color: number | null): void;
-  peek(found: RelatedNote): void;
+  peek(note: EarlierNote): void;
   /** The viewer copies the passage itself. When it was not allowed to, this offers another way. */
   copied(text: string, done: boolean): void;
   share(text: string): void;
@@ -102,6 +110,7 @@ export class PassageHelp {
   private beforeWriting: Phase = "answer";
   private saved: SavedPassage = {};
   private related: RelatedNote[] = [];
+  private linked: EarlierNote[] = [];
   private gloss: Gloss | null = null;
   private pieces: HelpPiece[] = [];
   private turns: Turn[] = [];
@@ -138,6 +147,7 @@ export class PassageHelp {
   /** A new selection. It gets an offer and nothing else until the reader takes it. */
   select(passage: HelpPassage): void {
     this.begin(passage, this.host.saved(passage));
+    if (passage.ask) return void this.start();
     this.draw();
     this.findRelated(passage);
   }
@@ -145,9 +155,21 @@ export class PassageHelp {
   /** The reader tapped something they saved. Their note comes first, a plain highlight gets the offer. */
   openSaved(passage: HelpPassage, id: string, saved: SavedPassage): void {
     this.begin(passage, saved);
-    if (saved.note) this.phase = "note";
+    if (saved.note || saved.word) this.phase = "note";
     this.host.show(this.view(), id);
-    if (!saved.note) this.findRelated(passage, id);
+    if (this.phase === "offer") this.findRelated(passage, id);
+    else this.connectionsChanged();
+  }
+
+  /** Shows the notes this one is connected to now. */
+  connectionsChanged(): void {
+    const { passage, saved: { note } } = this;
+    if (!passage || !note) return;
+    void this.host.connected(note.id).then((linked) => {
+      if (this.passage !== passage) return;
+      this.linked = linked;
+      if (this.phase === "note") this.draw();
+    }).catch(() => {});
   }
 
   close(): void {
@@ -175,7 +197,7 @@ export class PassageHelp {
     const { passage } = this;
     if (!passage || !this.unsaved) return false;
     const id = this.host.keepNote(passage, this.saved, this.question, this.words);
-    this.saved = { ...this.saved, note: { id, question: this.question.trim(), body: this.words.trim() } };
+    this.saved = { ...this.saved, word: undefined, note: { id, question: this.question.trim(), body: this.words.trim() } };
     return true;
   }
 
@@ -186,6 +208,7 @@ export class PassageHelp {
     this.saved = saved;
     this.phase = "offer";
     this.related = [];
+    this.linked = [];
     this.gloss = null;
     this.pieces = [];
     this.turns = [];
@@ -268,7 +291,7 @@ export class PassageHelp {
           this.draw();
         });
       case "peek": {
-        const found = this.related.find((item) => item.note.id === value);
+        const found = [...this.linked, ...this.related.map((item) => item.note)].find((note) => note.id === value);
         if (found) this.host.peek(found);
         return;
       }
@@ -295,10 +318,14 @@ export class PassageHelp {
         return this.host.listen(passage);
       case "edit":
         return this.write();
+      case "connect":
+        if (this.saved.note) this.host.connect(this.saved.note.id);
+        return;
       case "delete": {
-        const { note } = this.saved;
+        const { note, word } = this.saved;
         this.close();
         if (note) this.host.deleteNote(note.id);
+        else if (word) this.host.removeWord(word.id);
         return;
       }
       case "explain":
@@ -503,9 +530,7 @@ export class PassageHelp {
     switch (this.phase) {
       case "offer":
         return [
-          ...this.related.slice(0, 1).map(({ note, reason }): HelpBlock => ({
-            kind: "mine", id: note.id, text: note.body || note.question || "", reason: `${reason} · ${placeOf(note, this.host.book)}`, ...(note.word ? { word: note.word } : {}),
-          })),
+          ...this.related.slice(0, 1).map(({ note, reason }) => this.mine(note, `${reason} · ${placeOf(note, this.host.book)}`)),
           { kind: "actions", primary: { act: "start", label: offers[this.size] }, quiet: [], menu: this.menu() },
         ];
       case "thinking":
@@ -517,6 +542,10 @@ export class PassageHelp {
       case "note":
         return this.note();
     }
+  }
+
+  private mine({ id, body, question, word }: EarlierNote, reason: string): HelpBlock {
+    return { kind: "mine", id, text: body || question || "", reason, ...(word ? { word } : {}) };
   }
 
   private menu(): NonNullable<Extract<HelpBlock, { kind: "actions" }>["menu"]> {
@@ -583,10 +612,17 @@ export class PassageHelp {
   }
 
   private note(): HelpBlock[] {
-    const { note } = this.saved;
+    const { note, word } = this.saved;
+    if (word) {
+      return [
+        { kind: "yours", word: word.text, body: word.meaning },
+        { kind: "actions", quiet: [{ act: "delete", label: "Remove" }], menu: this.menu() },
+      ];
+    }
     return [
       { kind: "yours", body: note?.body ?? "", ...(note?.question ? { question: note.question } : {}) },
-      { kind: "actions", quiet: [{ act: "edit", label: "Edit" }, { act: "delete", label: "Delete" }], menu: this.menu() },
+      ...this.linked.map((other) => this.mine(other, `Connected · ${placeOf(other, this.host.book)}`)),
+      { kind: "actions", quiet: [{ act: "edit", label: "Edit" }, { act: "connect", label: "Connect" }, { act: "delete", label: "Delete" }], menu: this.menu() },
     ];
   }
 }

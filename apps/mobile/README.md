@@ -16,7 +16,11 @@ Help opens in the line, between the last selected line and the next, and the tex
 
 If you wrote about something similar before, in this book or another, your own note comes first. Tap it to read it whole and go to its place.
 
-**…** holds the highlight colors, **Select the whole paragraph**, **Write a note**, **Listen from here**, **Copy** and **Share**. A yellow line marks words you wrote about, and a dot marks a note on a whole passage. Tap either, or a highlight, to open it. Words you typed are kept however you leave the card. **Cancel** drops a change to a note you already had.
+**…** holds the highlight colors, **Select the whole paragraph**, **Write a note**, **Listen from here**, **Copy** and **Share**. A yellow line marks words you wrote about or kept the meaning of, and a dot marks a note on a whole passage. Tap either, or a highlight, to open it. Words you typed are kept however you leave the card. **Cancel** drops a change to a note you already had.
+
+**Connect** on an open note lists your other notes, with other books first. Choose one to connect the two, or choose it again to disconnect. A connected note is shown under yours. Tap it to read it, then **Go to this line** or **Open the book here**. A connection written in another book’s note is removed in that book.
+
+A hollow yellow square in the margin means the page has come back to something you wrote elsewhere. Tap it to read that note. Reader compares words on the phone and sends nothing. The squares are hidden while help is open or the book is being read aloud.
 
 Open **Notebook → Notes** for the book’s notes. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. The Library’s **Words** button searches across books.
 
@@ -33,7 +37,7 @@ To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studi
 - **Words & Vocabulary:** **What it means here** sends the selected word to the dictionary service. **Keep meaning** saves it with the source sentence, with Undo. Mark words as learned, browse by book or across the library, and export Markdown or CSV. Saved notes and word explanations from the Mac remain available through sync.
 - **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
 - **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, Markdown, and HTML.
-- **Read Aloud:** Native device speech and a docked player with Play/Pause, ±15s skip, speed presets (`0.75×`–`2.0×`), progress tracking, and Follow Along.
+- **Read Aloud:** Native device speech and a docked player with Play/Pause, steps of one sentence, **Explain this**, speed presets (`0.75×`–`2.0×`), time left, and Follow Along (**Settings → Read Aloud**).
 - **Reading Appearance & Themes:** App-wide System/Light/Dark themes plus reading themes (`Original`, `Paper`, `Quiet`, `Night`), font families, font scale, line spacing, margins, justification, PDF Continuous/Single Page layout, zoom, and non-destructive per-page PDF rotation.
 - **Notebook & Sync:** Filter by color/search/learned, sort by page/recent, export annotations as Markdown, and sync PDF, EPUB, and Markdown books, highlights, notes, words, lookups, and reading positions with Mac via TailDrive.
 
@@ -53,7 +57,7 @@ Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `
 
 ## Listen and Pace
 
-Tap **Listen** for the device’s speech engine. **Follow** highlights the current passage and moves the document with it. Turn Follow off to browse independently. Pause and resume start at sentence or chunk boundaries. The time display and 15-second skips use estimates. If the voice is unavailable, check the phone’s text-to-speech settings and install a voice.
+Tap **Listen** for the device’s speech engine. Step back or forward a sentence. When a sentence loses you, tap **Explain this**: listening pauses and help opens for that sentence. The page highlights the sentence and moves with it, unless you turn that off in **Settings → Read Aloud**. Pausing and resuming start at the beginning of a sentence. The time left is an estimate. If the voice is unavailable, check the phone’s text-to-speech settings and install a voice.
 
 Tap **… → Silent Pacer** in a PDF, EPUB or Markdown file to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools. In Markdown, both players start at the heading you chose or near the top of the visible text. They skip front matter and Mermaid diagrams.
 

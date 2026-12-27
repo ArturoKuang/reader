@@ -3,9 +3,9 @@ import { AppState } from "react-native";
 import * as Speech from "expo-speech";
 import type { HostToViewer } from "../../reader/bridge";
 import {
-  buildTtsPlan, elapsedPlanSeconds, nextSpeedPreset, skipBySeconds, totalPlanSeconds,
-  type TtsSliceInput,
+  buildTtsPlan, elapsedPlanSeconds, nextSpeedPreset, totalPlanSeconds,
 } from "../../shared/ttsPlanner";
+import type { TextSlice } from "../../shared/passageText";
 import { TTSPlayerBar } from "./TTSPlayerBar";
 
 export type NarrationPosition =
@@ -13,15 +13,14 @@ export type NarrationPosition =
   /** An exact place: a page, an EPUB chapter or an article section, and how far into its text. */
   | { page?: number; spineIndex?: number; markdownSection?: number; offset: number };
 
-export function Narration({ slices, position, held = false, rate, follow, onRate, onFollow, onClose, send }: {
-  slices: readonly TtsSliceInput[];
+export function Narration({ slices, position, held = false, rate, follow, onRate, onClose, send }: {
+  slices: readonly TextSlice[];
   position: NarrationPosition;
   /** Something else has the reader's attention, such as help with a word. */
   held?: boolean;
   rate: number;
   follow: boolean;
   onRate: (rate: number) => void;
-  onFollow: () => void;
   onClose: () => void;
   send: (message: HostToViewer) => void;
 }) {
@@ -128,12 +127,17 @@ export function Narration({ slices, position, held = false, rate, follow, onRate
   }, [follow, send]);
 
   const empty = slices.length > 0 && !plan.chunks.length;
-  function skip(seconds: number) {
-    const next = skipBySeconds(plan.chunks, index, seconds, rate);
-    if (next !== index) {
-      setStarted(false);
-      setCursor(next);
-    }
+  function step(sentences: number) {
+    const next = Math.max(0, Math.min(plan.chunks.length - 1, index + sentences));
+    if (next === index) return;
+    setStarted(false);
+    setCursor(next);
+  }
+  function explain() {
+    if (!chunk) return;
+    setPlaying(false);
+    const { page, markdownSection, spineIndex, start, end } = chunk;
+    send({ type: "tts-explain", page, markdownSection, spineIndex, start, end });
   }
   return (
     <TTSPlayerBar
@@ -141,11 +145,9 @@ export function Narration({ slices, position, held = false, rate, follow, onRate
         visible: true,
         speaking: started && playing,
         playing: playing && !empty,
-        chunkIndex: index,
-        totalChunks: plan.chunks.length,
         elapsedSeconds: elapsedPlanSeconds(plan.chunks, index, rate),
         totalSeconds: totalPlanSeconds(plan.chunks, rate),
-        rate, followAlong: follow,
+        rate,
         previewText: !slices.length ? "Preparing text…" : chunk?.text ?? "Finished",
         error: empty ? "No readable text in this book." : error,
       }}
@@ -157,9 +159,9 @@ export function Narration({ slices, position, held = false, rate, follow, onRate
         setPlaying(!playing);
       }}
       onCycleSpeed={() => { setStarted(false); onRate(nextSpeedPreset(rate)); }}
-      onSkipBack={() => skip(-15)}
-      onSkipForward={() => skip(15)}
-      onToggleFollow={onFollow}
+      onBack={() => step(-1)}
+      onForward={() => step(1)}
+      onExplain={chunk ? explain : undefined}
       onClose={onClose}
     />
   );

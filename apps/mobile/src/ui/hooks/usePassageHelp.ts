@@ -15,11 +15,11 @@ import { PassageHelp, type HelpHost, type HelpPassage } from "../../reader/help"
 import { makeId } from "../../reader/ids";
 import { STUDIO_KEY, studioOrigin, studioRequest, tutorPayload } from "../../reader/studioTutor";
 import { openSavedPassage, savedAt } from "../../reader/viewerMarks";
-import { joinQuestion } from "../../shared/passageHelp";
+import { connectedTo, saying } from "../../shared/noteText";
 import { readable } from "../../shared/passageText";
-import { earlierNotes, findRelated, type EarlierNote, type RelatedNote } from "../../shared/relatedNotes";
+import { findRelated, type EarlierNote } from "../../shared/relatedNotes";
 import type { BookShelf } from "../../shared/shelf";
-import { recordWordLookup, undoWordLookup } from "../../shared/words";
+import { recordWordLookup, removeWord, undoWordLookup, type WordUndoSnapshot } from "../../shared/words";
 import { speakWord, stopPronunciation } from "../PronounceWord";
 import type { SyncController } from "../sync/SyncProvider";
 import { tokens } from "../tokens";
@@ -31,13 +31,14 @@ interface Options {
   syncRef: RefObject<SyncController | null>;
   commit: (next: BookShelf, options?: { skipSync?: boolean }) => Promise<void>;
   send: (message: HostToViewer) => void;
-  /** Every other book's notes and kept words. */
-  loadNotes?: () => Promise<EarlierNote[]>;
+  /** The notes and kept words of every book, this one's as they are now. */
+  everyNote: () => Promise<EarlierNote[]>;
   notify: (text: string) => void;
   offerUndo: (text: string, undo: () => void) => void;
   onOpen: () => void;
   onListen: (passage: HelpPassage) => void;
-  onPeek: (found: RelatedNote) => void;
+  onPeek: (note: EarlierNote) => void;
+  onConnect: (id: string) => void;
   onSettings: () => void;
   /** Android's Back when no help is open. */
   onBack: () => void;
@@ -58,7 +59,14 @@ function noteFrom(passage: HelpPassage, format: LibraryBook["format"], body: str
 
 /** What help can read and change in the open book. */
 function hostFor(options: Options): HelpHost {
-  const { book, shelfRef, syncRef, commit, send, notify, offerUndo, loadNotes } = options;
+  const { book, shelfRef, syncRef, commit, send, notify, offerUndo, everyNote } = options;
+
+  function undoWord(undo: WordUndoSnapshot) {
+    void commit({ ...shelfRef.current, words: undoWordLookup(shelfRef.current.words ?? [], undo) }, { skipSync: true });
+    if (undo.previous) void syncRef.current?.putWord?.(book.fingerprint, undo.previous);
+    else void syncRef.current?.deleteWord?.(book.fingerprint, undo.wordId);
+  }
+
   return {
     book: book.fingerprint,
     colors: tokens.highlight.palette.map(({ id, hex, name }) => ({ id, hex, name })),
@@ -66,9 +74,7 @@ function hostFor(options: Options): HelpHost {
     opened: options.onOpen,
     closed: stopPronunciation,
     async related(passage, except) {
-      const others = await loadNotes?.() ?? [];
-      const own = earlierNotes(shelfRef.current, book.fingerprint, book.title);
-      return findRelated(readable(passage.quote), [...own, ...others.filter((note) => note.book !== book.fingerprint)], book.fingerprint, { excluding: except, limit: 1 });
+      return findRelated(readable(passage.quote), await everyNote(), book.fingerprint, { excluding: except, limit: 1 });
     },
     async dictionary(term) {
       const { definition, partOfSpeech, pronunciation } = await lookupDictionaryWord(term);
@@ -95,16 +101,20 @@ function hostFor(options: Options): HelpHost {
       void commit({ ...shelfRef.current, words: recorded.words.map((word) => (word.id === entry.id ? entry : word)) }, { skipSync: true });
       void syncRef.current?.putWord?.(book.fingerprint, entry);
       void syncRef.current?.putLookup?.(book.fingerprint, entry.id, lookup);
-      offerUndo(`Kept “${term}”`, () => {
-        const { undo } = recorded;
-        void commit({ ...shelfRef.current, words: undoWordLookup(shelfRef.current.words ?? [], undo) }, { skipSync: true });
-        if (undo.previous) void syncRef.current?.putWord?.(book.fingerprint, undo.previous);
-        else void syncRef.current?.deleteWord?.(book.fingerprint, undo.wordId);
-      });
+      offerUndo(`Kept “${term}”`, () => undoWord(recorded.undo));
+    },
+    removeWord(id) {
+      const words = shelfRef.current.words ?? [];
+      const word = words.find((item) => item.id === id);
+      if (!word) return;
+      void commit({ ...shelfRef.current, words: removeWord(words, id) }, { skipSync: true });
+      void syncRef.current?.deleteWord?.(book.fingerprint, id);
+      offerUndo(`Removed “${word.word}”`, () => undoWord({ wordId: id, previous: word }));
     },
     keepNote(passage, { highlight, note: earlier }, question, words) {
       const shelf = shelfRef.current;
-      const body = joinQuestion(question, words);
+      const before = shelf.notes.find(({ id }) => id === (earlier?.id ?? highlight?.id));
+      const body = saying(before?.body ?? "", question, words);
       const now = new Date().toISOString();
       if (earlier && shelf.notes.some(({ id }) => id === earlier.id)) {
         void commit({ ...shelf, notes: shelf.notes.map((note) => (note.id === earlier.id ? { ...note, body, updated: now } : note)) });
@@ -127,6 +137,12 @@ function hostFor(options: Options): HelpHost {
       void commit({ ...shelfRef.current, notes: notes.filter((note) => note.id !== id) });
       offerUndo("Note deleted", () => void commit({ ...shelfRef.current, notes: restore(shelfRef.current.notes) }));
     },
+    async connected(id) {
+      const notes = await everyNote();
+      const note = notes.find((item) => item.id === id && item.book === book.fingerprint);
+      return note ? connectedTo(note, notes) : [];
+    },
+    connect: (id) => options.onConnect(id),
     highlight(passage, { highlight }, color) {
       const shelf = shelfRef.current;
       if (color !== null) {
@@ -145,7 +161,7 @@ function hostFor(options: Options): HelpHost {
         void commit({ ...now, highlights: highlights(now.highlights), notes: notes(now.notes) });
       });
     },
-    peek: (found) => options.onPeek(found),
+    peek: (note) => options.onPeek(note),
     copied(text, done) {
       if (done) notify("Copied");
       else void Share.share({ message: text });

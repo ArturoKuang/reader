@@ -110,7 +110,7 @@ describe("the reader's own words", () => {
 
 describe("the reader's earlier notes", () => {
   const note = (id: string, quote: string, body: string, more: Partial<EarlierNote> = {}): EarlierNote =>
-    ({ id, book: "malthus", bookTitle: "Malthus", quote, body, updated: "", ...more });
+    ({ id, mark: id, book: "malthus", bookTitle: "Malthus", path: "Malthus.pdf", quote, body, updated: "", ...more });
 
   it("shows a note from another book with the part that connects", () => {
     const found = findRelated("The amount of food gives the extreme limit; but it is the checks to population that keep the number down.", [
@@ -154,7 +154,7 @@ describe("the reader's earlier notes", () => {
       id: "w_dearth", word: "dearth", definition: "A shortage.", learned: false, extras: {},
       lookups: [{ ...place, id: "l1", page: 2, quote: "dearth", sentence: "in a time of dearth", date: "2026-01-01" }],
     };
-    const notes = earlierNotes({ notes: [written, { ...written, id: "blank", body: " " }], words: [word] }, "sha256:1", "Malthus");
+    const notes = earlierNotes({ notes: [written, { ...written, id: "blank", body: " " }], words: [word] }, { fingerprint: "sha256:1", title: "Malthus", filename: "Malthus.pdf" });
     expect(notes).toMatchObject([
       { id: "n1", quote: "a strong check", question: "Why?", body: "Hunger.", page: 4 },
       { id: "w_dearth", quote: "in a time of dearth", word: "dearth", body: "A shortage.", page: 2 },
