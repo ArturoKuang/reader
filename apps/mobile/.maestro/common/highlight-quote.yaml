@@ -1,0 +1,11 @@
+# Shared subflow: select text by quote and give it a color.
+# Required env: QUOTE (URL-encoded quote string), COLOR (yellow, green, blue, pink, purple, orange)
+appId: ${APP_ID}
+---
+- runFlow:
+    file: select-quote.yaml
+    env:
+      QUOTE: ${QUOTE}
+- tapOn: "More"
+- tapOn: "Highlight ${COLOR}"
+- assertNotVisible: "More"

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { Linking } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -7,6 +7,7 @@ import type { LibraryBook } from "../library/catalog";
 import { clearViewerPerfMarks, recentViewerPerfMarks } from "../reader/perfMarks";
 import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
+import { helpBlock, helpLabels, shownHelp } from "./testing/viewer";
 
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
@@ -140,7 +141,7 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
     await rendered.unmount();
   });
 
-  it("handles readersync://test/select in __DEV__, opens the real highlight sheet, and records perf marks", async () => {
+  it("handles readersync://test/select in __DEV__, opens the real help card, and records perf marks", async () => {
     (globalThis as { __DEV__?: boolean }).__DEV__ = true;
     let urlHandler: ((event: { url: string }) => void) | null = null;
     const removeSpy = jest.fn();
@@ -206,15 +207,17 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
       pageCount: 2,
     });
 
-    // Simulate viewer responding with the selection event — real highlight sheet must appear.
+    // Simulate viewer responding with the selection event — the help card must open on it.
     await act(async () => {
       webOnMessage?.({
         nativeEvent: {
           data: JSON.stringify({
             type: "selection",
+            id: "s1",
             quote: "Ishmael",
             before: "Call me ",
             after: ".",
+            sentence: "Call me Ishmael.",
             page: 1,
             section: "Page 1",
             rects: [[10, 20, 60, 32]],
@@ -223,17 +226,10 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
       });
     });
 
-    await waitFor(() => expect(screen.getByTestId("highlight-sheet")).toBeTruthy());
-    for (let color = 1; color <= 6; color += 1) {
-      expect(screen.getByTestId(`highlight-color-${color}`)).toBeTruthy();
-    }
-    expect(screen.getByTestId("highlight-note-input")).toBeTruthy();
-    expect(screen.getByTestId("highlight-lookup")).toBeTruthy();
-    expect(screen.queryByTestId("remove-highlight")).toBeNull();
-    await fireEvent.changeText(screen.getByTestId("highlight-note-input"), "A first impression");
-    expect(screen.getByTestId("save-note")).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("highlight-more"));
-    expect(screen.getByTestId("remove-highlight")).toBeTruthy();
+    const help = shownHelp(injectedScripts);
+    expect(help).toMatchObject({ id: "s1", offer: true, size: "word" });
+    expect(helpBlock(help, "actions")?.menu?.colors.map((color) => color.id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(helpLabels(help)).toEqual(["What it means here", "Select the whole paragraph", "Write a note", "Copy", "Share"]);
 
     await rendered.unmount();
     expect(removeSpy).toHaveBeenCalledTimes(1);

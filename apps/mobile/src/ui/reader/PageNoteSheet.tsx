@@ -1,59 +1,49 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
+import { ownWords } from "../../shared/cardPalette";
 import { layout, PaperAction, typeRamp } from "../Paper";
-import { cardPalette } from "../tokens";
-import { NoteTitle } from "./HighlightCard";
+import { PaperSheet } from "../PaperSheet";
+import { useTheme } from "../ThemeContext";
 
-export function PageNoteSheet({
-  locationLabel, paper, onSave, onClose,
-}: {
+/** A note about the whole page. Closing the sheet keeps whatever has been written. */
+export function PageNoteSheet({ locationLabel, onSave, onClose }: {
   locationLabel: string;
-  paper: string;
   onSave: (body: string) => void;
   onClose: () => void;
 }) {
-  const colors = cardPalette(paper);
+  const { palette, resolved } = useTheme();
+  const colors = ownWords(resolved === "dark");
   const [body, setBody] = useState("");
   const text = body.trim();
 
-  function submit() {
-    if (!text) return;
-    onSave(text);
+  function close() {
+    if (text) onSave(text);
     onClose();
   }
 
   return (
-    <View testID="page-note-sheet">
-      <View style={styles.header}>
-        <NoteTitle label="Page note" location={locationLabel} color={colors.noteInk} />
-        <Pressable testID="page-note-save" accessibilityLabel="Save page note" accessibilityRole="button"
-          disabled={!text} accessibilityState={{ disabled: !text }} onPress={submit} style={styles.save}>
-          <Text style={[typeRamp.label, { color: text ? colors.noteInk : colors.muted }]}>Save</Text>
-        </Pressable>
-        <PaperAction testID="page-note-cancel" label="Cancel page note" icon="close" iconOnly
-          color={colors.noteInk} onPress={onClose} />
-      </View>
+    <PaperSheet name="page-note" title="Page note" visible onClose={close}>
+      <Text style={[typeRamp.meta, { color: palette.muted }]}>{locationLabel}</Text>
       <TextInput
         testID="page-note-input"
         accessibilityLabel="Write a page note"
         autoFocus
         multiline
-        placeholder="Write a note for this page…"
+        placeholder="Write a note for this page"
         placeholderTextColor={colors.muted}
-        selectionColor={colors.noteInk}
+        selectionColor={colors.line}
         value={body}
         onChangeText={setBody}
-        style={[styles.editor, { color: colors.noteInk, borderBottomColor: colors.noteEdge }]}
+        style={[styles.editor, { color: colors.ink, backgroundColor: colors.fill }]}
       />
-    </View>
+      <View style={styles.actions}>
+        <PaperAction testID="page-note-save" label="Keep" accessibilityLabel="Keep page note" disabled={!text} onPress={close} />
+      </View>
+    </PaperSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", marginRight: -10 },
-  save: { minHeight: layout.target, minWidth: layout.target, alignItems: "center", justifyContent: "center" },
-  editor: {
-    ...typeRamp.note, minHeight: 86, maxHeight: 190, padding: 0,
-    paddingBottom: 8, borderBottomWidth: layout.hairline, textAlignVertical: "top",
-  },
+  editor: { ...typeRamp.body, minHeight: 110, maxHeight: 240, padding: 14, borderRadius: layout.radius, textAlignVertical: "top" },
+  actions: { flexDirection: "row" },
 });

@@ -12,6 +12,44 @@ export function stopPronunciation() {
   stopActive?.();
 }
 
+type SpeechState = "idle" | "playing" | "failed";
+
+/** Says one word. Anything still being said stops first. Returns how to stop it. */
+export function speakWord(word: string, changed: (state: SpeechState) => void): () => void {
+  stopActive?.();
+  changed("playing");
+  let submitted = false;
+  function finish(next: "idle" | "failed") {
+    if (stopActive !== stop) return;
+    stopActive = undefined;
+    subscription.remove();
+    clearTimeout(timeout);
+    changed(next);
+  }
+  function stop() {
+    if (stopActive !== stop) return;
+    finish("idle");
+    if (submitted) void Speech.stop().catch(() => {});
+  }
+  stopActive = stop;
+  const subscription = AppState.addEventListener("change", (status) => {
+    if (status !== "active") stop();
+  });
+  const timeout = setTimeout(() => finish("failed"), 12000);
+  void Speech.getAvailableVoicesAsync().then((voices) => {
+    if (stopActive !== stop) return;
+    if (!voices.length) return finish("failed");
+    submitted = true;
+    Speech.speak(word, {
+      onStart: () => clearTimeout(timeout),
+      onDone: () => finish("idle"),
+      onStopped: () => finish("idle"),
+      onError: () => finish("failed"),
+    });
+  }).catch(() => finish("failed"));
+  return stop;
+}
+
 interface Props {
   word: string;
   pronunciation?: string;
@@ -23,48 +61,17 @@ export function PronounceWord(props: Props) {
 }
 
 function PronunciationControl({ word, pronunciation, color }: Props) {
-  const [state, setState] = useState<"idle" | "playing" | "failed">("idle");
+  const [state, setState] = useState<SpeechState>("idle");
   const cancel = useRef<(() => void) | null>(null);
 
   useEffect(() => () => cancel.current?.(), []);
 
   function toggle() {
-    const playing = !!cancel.current;
-    stopActive?.();
-    if (playing) return;
-
-    setState("playing");
-    let submitted = false;
-    function finish(next: "idle" | "failed") {
-      if (stopActive !== stop) return;
-      stopActive = undefined;
-      cancel.current = null;
-      subscription.remove();
-      clearTimeout(timeout);
+    if (cancel.current) return cancel.current();
+    cancel.current = speakWord(word, (next) => {
+      if (next !== "playing") cancel.current = null;
       setState(next);
-    }
-    function stop() {
-      if (stopActive !== stop) return;
-      finish("idle");
-      if (submitted) void Speech.stop().catch(() => {});
-    }
-    stopActive = stop;
-    cancel.current = stop;
-    const subscription = AppState.addEventListener("change", (status) => {
-      if (status !== "active") stop();
     });
-    const timeout = setTimeout(() => finish("failed"), 12000);
-    void Speech.getAvailableVoicesAsync().then((voices) => {
-      if (stopActive !== stop) return;
-      if (!voices.length) return finish("failed");
-      submitted = true;
-      Speech.speak(word, {
-        onStart: () => clearTimeout(timeout),
-        onDone: () => finish("idle"),
-        onStopped: () => finish("idle"),
-        onError: () => finish("failed"),
-      });
-    }).catch(() => finish("failed"));
   }
 
   return (

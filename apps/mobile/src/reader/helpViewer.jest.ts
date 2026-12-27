@@ -1,0 +1,122 @@
+/** @jest-environment jsdom */
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { parseMarkdown, renderMarkdownArticle } from "../markdown";
+import type { HelpBlock } from "../shared/helpView";
+import { parseViewerMessage, type HostToViewer } from "./bridge";
+import { stubLayout } from "./domStubs";
+import { markdownViewerHtml } from "./viewerHtml";
+
+const source = "# Growth\n\nA quantity that doubles **looks calm** at first. Nobody sees the difference early.\n\nA second paragraph follows.";
+const actions: HelpBlock = { kind: "actions", primary: { act: "keep-word", label: "Keep meaning" }, quiet: [{ act: "ask", label: "Ask" }] };
+const gloss: HelpBlock = { kind: "gloss", word: "calm", meaning: "Not <b>excited</b>.", here: "The numbers look small." };
+
+type Message = NonNullable<ReturnType<typeof parseViewerMessage>>;
+let messages: Message[];
+let send: (message: HostToViewer) => Promise<void>;
+
+const of = <T extends Message["type"]>(type: T) => messages.filter((message) => message.type === type) as Extract<Message, { type: T }>[];
+const card = () => document.querySelector("reader-help")!.shadowRoot!;
+const article = () => document.getElementById("reader-md-article")!;
+const show = (id: string, blocks: HelpBlock[], offer = false) =>
+  send({ type: "help", view: { id, offer, size: "word", voice: "tutor", blocks } });
+
+beforeEach(async () => {
+  stubLayout();
+  messages = [];
+  const line = { top: 100, bottom: 120, left: 10, right: 60, x: 10, y: 100, width: 50, height: 20 };
+  const lines = () => [line] as unknown as DOMRectList;
+  Object.assign(Range.prototype, { getClientRects: lines, getBoundingClientRect: () => line as DOMRect });
+  jest.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(line as DOMRect);
+  HTMLElement.prototype.scrollIntoView = jest.fn();
+  HTMLElement.prototype.scrollTo = jest.fn() as unknown as typeof HTMLElement.prototype.scrollTo;
+  HTMLElement.prototype.scrollBy = jest.fn() as unknown as typeof HTMLElement.prototype.scrollBy;
+  // jsdom has no writing direction, and takes some inline elements for blocks.
+  const computed = window.getComputedStyle.bind(window);
+  window.getComputedStyle = ((element: Element, pseudo?: string) => new Proxy(computed(element, pseudo), {
+    get: (style, name) => (name === "writingMode" ? "horizontal-tb"
+      : name === "display" && /^(STRONG|EM|A|CODE)$/.test(element.tagName) ? "inline" : Reflect.get(style, name, style)),
+  })) as typeof window.getComputedStyle;
+  // Openings take their final height at once.
+  window.matchMedia = ((query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  const host = Object.assign(window, {
+    ReactNativeWebView: { postMessage: (raw: string) => messages.push(parseViewerMessage(raw)!) },
+    __hostMessage: async (_raw: string) => {},
+  });
+  const page = markdownViewerHtml();
+  document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script>"));
+  new Function(page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>")))();
+  send = async (message) => {
+    await host.__hostMessage(JSON.stringify(message));
+    expect(of("error")).toEqual([]);
+  };
+  await send({ type: "open-markdown", title: "Growth", html: renderMarkdownArticle(parseMarkdown(source, "growth.md")) });
+});
+
+describe("help inside the page", () => {
+  it("ships the bundle its source builds", () => {
+    execFileSync(process.execPath, [join(__dirname, "../../scripts/build-viewer.mjs"), "--check"], { stdio: "pipe" });
+  });
+
+  it("reports a selection with the text around it and its sentence, across formatting", async () => {
+    await send({ type: "select-quote", quote: "doubles looks calm" });
+    expect(of("selection")).toMatchObject([{
+      quote: "doubles looks calm", sentence: "A quantity that doubles looks calm at first.", rects: [], section: "Growth",
+    }]);
+    const { before, after, cfi } = of("selection")[0]!;
+    expect(before.endsWith("A quantity that ")).toBe(true);
+    expect(after.startsWith(" at first. Nobody sees")).toBe(true);
+    expect(cfi).toMatch(/^mdloc\(/);
+  });
+
+  it("keeps the cursor in the words being written when a button is pressed", async () => {
+    await send({ type: "select-quote", quote: "calm" });
+    await show(of("selection")[0]!.id, [{ kind: "write", question: "", words: "" }, actions]);
+    const press = (target: Element) => target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    const [field, button] = [card().querySelector("textarea")!, card().querySelector(".card button")!];
+    expect(card().activeElement).toBe(field);
+    expect([press(button), press(field)]).toEqual([false, true]);
+    field.blur();
+    expect(press(button)).toBe(true);
+  });
+
+  it("opens under the line, reports what is pressed, and leaves the text as it was", async () => {
+    const [text, html] = [article().textContent, article().innerHTML];
+    await send({ type: "select-quote", quote: "calm" });
+    const { id } = of("selection")[0]!;
+    await show(id, [actions], true);
+    expect(article().innerHTML).toBe(html);
+    await show(id, [gloss, actions]);
+    expect(article().querySelector("reader-gap")).toBeTruthy();
+    expect(article().textContent).toBe(text);
+    // What help says is text, never markup.
+    expect(card().textContent).toContain("Not <b>excited</b>.");
+    card().querySelector<HTMLButtonElement>("[data-act=ask]")!.click();
+    expect(of("help-action")).toEqual([{ type: "help-action", id, act: "ask" }]);
+    await send({ type: "help", view: null });
+    expect(article().innerHTML.replace(' style=""', "")).toBe(html);
+    expect(card().textContent).not.toContain("excited");
+  });
+
+  it("ignores an answer for a passage the reader has left", async () => {
+    await send({ type: "select-quote", quote: "calm" });
+    await send({ type: "select-quote", quote: "early" });
+    const [first, second] = of("selection");
+    expect(first!.id).not.toBe(second!.id);
+    await show(first!.id, [gloss, actions]);
+    expect(card().textContent).not.toContain("excited");
+    await show(second!.id, [gloss, actions]);
+    expect(card().textContent).toContain("excited");
+  });
+
+  it("sends what the reader types, and opens again on a saved line", async () => {
+    await send({ type: "restore", highlights: [{ id: "n1", color: 1, hex: "#F2C94C", opacity: 0.35, quote: "Nobody sees", prefix: "at first. ", suffix: " the difference", rects: [], look: "note" }] });
+    expect(document.querySelectorAll("#marks [data-id=n1]").length).toBeGreaterThan(0);
+    await send({ type: "help", saved: "n1", view: { id: "n1-1", offer: false, size: "sentence", voice: "you", blocks: [{ kind: "write", question: "Why?", words: "" }, actions] } });
+    const field = card().querySelector<HTMLTextAreaElement>(".write textarea")!;
+    field.value = "It is slow at first.";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(of("help-draft").at(-1)).toEqual({ type: "help-draft", id: "n1-1", question: "Why?", words: "It is slow at first." });
+  });
+});

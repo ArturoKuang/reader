@@ -31,6 +31,13 @@ function adjust(seed: string, limit: string, passes: (color: string) => boolean)
   return mix(seed, limit, high);
 }
 
+/** Whatever the reader wrote is yellow, on every screen and in the page. */
+export function ownWords(dark: boolean) {
+  return dark
+    ? { fill: "#3d3516", line: "#cfa836", ink: "#f6eabb", muted: "#cfc08a" }
+    : { fill: "#fff2bd", line: "#efc441", ink: "#40360f", muted: "#6b5e20" };
+}
+
 /** The supplied paper is a #RRGGBB color from the active reading or app theme. */
 export function cardPalette(paper: string) {
   const dark = luminance(paper) < 0.17913;

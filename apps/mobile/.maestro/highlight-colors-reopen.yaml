@@ -19,65 +19,35 @@ env:
     env:
       BOOK_ID: ${BOOK_ID}
 - runFlow:
-    file: common/select-quote.yaml
+    file: common/highlight-quote.yaml
     env:
       QUOTE: ${QUOTE_1}
-- tapOn:
-    id: highlight-color-1
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-sheet
+      COLOR: yellow
 - runFlow:
-    file: common/select-quote.yaml
+    file: common/highlight-quote.yaml
     env:
       QUOTE: ${QUOTE_2}
-- tapOn:
-    id: highlight-color-2
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-sheet
+      COLOR: green
 - runFlow:
-    file: common/select-quote.yaml
+    file: common/highlight-quote.yaml
     env:
       QUOTE: ${QUOTE_3}
-- tapOn:
-    id: highlight-color-3
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-sheet
+      COLOR: blue
 - runFlow:
-    file: common/select-quote.yaml
+    file: common/highlight-quote.yaml
     env:
       QUOTE: ${QUOTE_4}
-- tapOn:
-    id: highlight-color-4
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-sheet
+      COLOR: pink
 - runFlow:
-    file: common/select-quote.yaml
+    file: common/highlight-quote.yaml
     env:
       QUOTE: ${QUOTE_5}
-- tapOn:
-    id: highlight-color-5
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-sheet
+      COLOR: purple
 - runFlow:
-    file: common/select-quote.yaml
+    file: common/highlight-quote.yaml
     env:
       QUOTE: ${QUOTE_6}
-- tapOn:
-    id: highlight-color-6
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-sheet
+      COLOR: orange
 - runFlow: common/close-book.yaml
 - stopApp
 - launchApp

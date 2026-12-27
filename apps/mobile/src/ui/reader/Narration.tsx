@@ -10,11 +10,14 @@ import { TTSPlayerBar } from "./TTSPlayerBar";
 
 export type NarrationPosition =
   | { page?: number; cfi?: string; section?: string }
-  | { markdownSection: number; offset: number };
+  /** An exact place: a page, an EPUB chapter or an article section, and how far into its text. */
+  | { page?: number; spineIndex?: number; markdownSection?: number; offset: number };
 
-export function Narration({ slices, position, rate, follow, onRate, onFollow, onClose, send }: {
+export function Narration({ slices, position, held = false, rate, follow, onRate, onFollow, onClose, send }: {
   slices: readonly TtsSliceInput[];
   position: NarrationPosition;
+  /** Something else has the reader's attention, such as help with a word. */
+  held?: boolean;
   rate: number;
   follow: boolean;
   onRate: (rate: number) => void;
@@ -26,10 +29,13 @@ export function Narration({ slices, position, rate, follow, onRate, onFollow, on
   const [initial] = useState(position);
   const plan = useMemo(() => {
     const chunks = buildTtsPlan(slices);
-    if ("markdownSection" in initial) {
-      const first = chunks.findIndex((part) => part.markdownSection !== undefined &&
-        (part.markdownSection > initial.markdownSection ||
-          (part.markdownSection === initial.markdownSection && part.end > initial.offset)));
+    if ("offset" in initial) {
+      const unit = initial.markdownSection !== undefined ? "markdownSection" : initial.spineIndex !== undefined ? "spineIndex" : "page";
+      const wanted = initial[unit] ?? 0;
+      const first = chunks.findIndex((part) => {
+        const at = part[unit];
+        return at !== undefined && (at > wanted || (at === wanted && part.end > initial.offset));
+      });
       return { chunks, first: first < 0 ? Math.max(0, chunks.length - 1) : first };
     }
     const { page, cfi, section } = initial;
@@ -45,6 +51,11 @@ export function Narration({ slices, position, rate, follow, onRate, onFollow, on
   const index = cursor ?? plan.first;
   const chunk = plan.chunks[index];
   const [playing, setPlaying] = useState(true);
+  const [wasHeld, setWasHeld] = useState(held);
+  if (held !== wasHeld) {
+    setWasHeld(held);
+    if (held) setPlaying(false);
+  }
   const [started, setStarted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ready = useRef<Promise<Speech.Voice[]> | null>(null);

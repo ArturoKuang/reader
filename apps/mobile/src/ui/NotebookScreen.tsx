@@ -270,9 +270,9 @@ export function NotebookScreen({
           {visible.length === 0 ? (
             <Text style={[styles.empty, { color: palette.inkSecondary }]}>
               {filtered ? "No entries match your filter."
-                : tab === "words" ? "Select a word while reading and tap Look Up to save it here."
-                : tab === "notes" ? "Open a highlight to write a note, or add a page note."
-                : "Long-press text to highlight it."}
+                : tab === "words" ? "Hold a word while reading, see what it means, and tap Keep meaning."
+                : tab === "notes" ? "Hold some text to write a note about it, or add a page note."
+                : "Hold some text, then choose a color under More."}
             </Text>
           ) : (
             visible.map((item, index) => {

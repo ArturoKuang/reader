@@ -16,10 +16,13 @@ appId: ${APP_ID}
     when:
       true: ${BOOK_ID == null || BOOK_ID == ''}
     commands:
-      - extendedWaitUntil:
-          visible: ${BOOK_TITLE}
-          timeout: 20000
-      - tapOn: ${BOOK_TITLE}
+      - scrollUntilVisible:
+          # An iPhone reads a book's whole row as one label with the title in it.
+          element: "(.*[, ])?${BOOK_TITLE}([, ].*)?"
+          direction: DOWN
+          visibilityPercentage: 100
+          timeout: 30000
+      - tapOn: "(.*[, ])?${BOOK_TITLE}([, ].*)?"
 - extendedWaitUntil:
     visible:
       id: reader-surface

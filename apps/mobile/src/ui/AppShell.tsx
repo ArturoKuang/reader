@@ -3,6 +3,9 @@ import { BackHandler, Linking, StyleSheet, Text } from "react-native";
 import type { MarkRecord } from "../contract/types";
 import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
+import { readShelf } from "../reader/shelfWrites";
+import { loadEarlierNotes } from "../search/loadCorpus";
+import type { EarlierNote } from "../shared/relatedNotes";
 import { epubModule, gravityModule, pdfModule } from "../reader/samples";
 import { isBookCached, readCachedBookBase64, writeCachedBook } from "../reader/bookCache";
 import { SyncApiError } from "../sync/transport";
@@ -18,6 +21,7 @@ import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import {
   backFrom,
+  backLabel,
   libraryRoute,
   notebookRoute,
   readerRoute,
@@ -94,6 +98,22 @@ export function AppShell() {
     return loadBase64(route.book);
   }, [loadBase64, route]);
 
+  // Other books change rarely while one is open, so their notes are read again only now and then.
+  const notesRef = useRef<{ readAt: number; notes: Promise<EarlierNote[]> } | null>(null);
+  const loadNotes = useCallback(() => {
+    const controller = syncRef.current;
+    if (!notesRef.current || Date.now() - notesRef.current.readAt > 30_000) {
+      notesRef.current = {
+        readAt: Date.now(),
+        notes: loadEarlierNotes(lastBooksRef.current, {
+          readShelf,
+          ...(controller ? { mergeShelf: controller.mergeShelf, recordsFor: controller.recordsFor } : {}),
+        }),
+      };
+    }
+    return notesRef.current.notes;
+  }, []);
+
   async function openBook(book: LibraryBook, jumpTo?: JumpTo, origin?: PassageOrigin) {
     setDownloadError(null);
     if (book.source === "synced" && !book.cached && !isBookCached(book.sha256, book.format)) {
@@ -143,7 +163,7 @@ export function AppShell() {
 
   return (
     <ReadingPaper format={route.name === "reader" ? route.book.format : undefined}>
-      {downloadError && route.name === "library" ? (
+      {downloadError && (route.name === "library" || route.name === "reader") ? (
         <Text style={[styles.error, { color: palette.statusError }]}>{downloadError}</Text>
       ) : null}
       {route.name === "library" ? (
@@ -206,7 +226,13 @@ export function AppShell() {
           book={route.book}
           jumpTo={route.jumpTo}
           loadBase64={loadOpenBookBase64}
-          backLabel={route.origin ? `Back to ${route.origin.name}` : "Library"}
+          backLabel={backLabel(route.origin)}
+          loadNotes={loadNotes}
+          onOpenNote={(fingerprint, jumpTo) => {
+            const target = lastBooksRef.current.find((other) => other.fingerprint === fingerprint);
+            if (target) void openBook(target, jumpTo, readerRoute(route.book, undefined, route.origin));
+          }}
+          onOpenSettings={() => setRoute(settingsRoute(lastBooksRef.current, readerRoute(route.book, undefined, route.origin)))}
           onBack={() => setRoute(backFrom(route))}
           onOpenNotebook={() => setRoute(route.origin?.name === "notebook"
             ? route.origin : notebookRoute(route.book, route.origin))}

@@ -3,6 +3,7 @@ import { afterEach, expect, jest, test } from "@jest/globals";
 import { parseMarkdown, renderMarkdownArticle } from "../markdown";
 import { buildTtsPlan } from "../shared/ttsPlanner";
 import { parseViewerMessage, type HostToViewer } from "./bridge";
+import { stubLayout } from "./domStubs";
 import { markdownViewerHtml } from "./viewerHtml";
 
 afterEach(() => {
@@ -14,6 +15,7 @@ test("Markdown Listen and Pace follow the selected section across formatting, Fi
   jest.useFakeTimers();
   const messages: ReturnType<typeof parseViewerMessage>[] = [];
   const painted: string[] = [];
+  stubLayout();
   const page = markdownViewerHtml();
   document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script>"));
   const host = Object.assign(window, {

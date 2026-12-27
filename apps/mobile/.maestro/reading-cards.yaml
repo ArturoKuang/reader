@@ -13,30 +13,18 @@ tags:
     file: common/select-quote.yaml
     env:
       QUOTE: "With%20each%20throw%20it%20lands%20a%20little%20farther%20away."
-- tapOn:
-    id: highlight-color-2
-- tapOn:
-    id: highlight-note-input
+- takeScreenshot: offer
+# Without a tutor nothing is sent anywhere, and the reader can still write.
+- tapOn: "Say it plainly"
+- extendedWaitUntil:
+    visible: ".*Connect it in Settings.*"
+    timeout: 5000
+- takeScreenshot: no-tutor
+- tapOn: "In my words"
 - inputText: "Would a faster throw keep the stone up longer?"
-- hideKeyboard
-- tapOn:
-    id: save-note
-- assertVisible:
-    id: highlight-note-body
-- assertNotVisible:
-    id: highlight-ask
-- takeScreenshot: saved-note
-- tapOn:
-    id: highlight-more
-- tapOn:
-    id: highlight-ask
-- assertVisible:
-    id: tutor-card
-- tapOn: "Close tutor"
-- tapOn:
-    id: highlight-sheet-backdrop
-- assertNotVisible:
-    id: highlight-note-body
+- takeScreenshot: writing
+- tapOn: "Keep"
+- assertNotVisible: "Keep"
 - tapOn:
     id: reader-notebook
 - tapOn:
@@ -44,17 +32,16 @@ tags:
 - tapOn:
     id: notebook-show-passages
 - assertVisible:
-    id: "notebook-item-h_.*"
+    id: "notebook-item-n_.*"
     text: ".*Would a faster throw.*"
 - takeScreenshot: notebook
 - tapOn:
-    id: "notebook-item-h_.*"
+    id: "notebook-item-n_.*"
 - extendedWaitUntil:
-    visible:
-      id: highlight-note-body
+    visible: "Would a faster throw.*"
     timeout: 10000
-- tapOn:
-    id: highlight-sheet-backdrop
+- assertVisible: "Edit"
+- takeScreenshot: saved-note
 - tapOn:
     id: reader-tools
 - tapOn:
@@ -67,11 +54,9 @@ tags:
     file: common/select-quote.yaml
     env:
       QUOTE: "With%20each%20throw%20it%20lands%20a%20little%20farther%20away."
-- assertVisible:
-    id: highlight-note-body
+# The reader's own note on this passage comes before any help.
+- assertVisible: ".*You wrote this here.*"
 - takeScreenshot: night
-- tapOn:
-    id: highlight-sheet-backdrop
 - tapOn:
     id: reader-library
 - assertVisible:

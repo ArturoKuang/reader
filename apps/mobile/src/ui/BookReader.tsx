@@ -4,9 +4,10 @@ import {
   ActivityIndicator,
   AppState,
   Keyboard,
+  KeyboardAvoidingView,
   Linking,
+  Platform,
   Pressable,
-  Share,
   StyleSheet,
   Text,
   useColorScheme,
@@ -14,15 +15,14 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WebView, { type WebViewMessageEvent, type WebViewProps } from "react-native-webview";
-import type { HighlightRecord, MarkRecord, NoteRecord, ReadingLocator, TocItem } from "../contract/types";
-import { captureAnchor } from "../highlight/selection";
-import { normalizeEpubSection } from "../highlight/epubSection";
-import { addHighlight, autoReanchorOnOpen, persistReanchoredHighlight, removeHighlight } from "../highlight/store";
+import type { MarkRecord, NoteRecord, ReadingLocator, TocItem } from "../contract/types";
+import { autoReanchorOnOpen, persistReanchoredHighlight } from "../highlight/store";
 import { parseViewerMessage } from "../reader/bridge";
 import { recordViewerPerfMark } from "../reader/perfMarks";
 import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
 import { isTestSelectEnabled } from "../shared/devFlags";
-import type { CardAnchor, HostToViewer, ViewerHighlight, ViewerLocationMessage } from "../reader/bridge";
+import type { HostToViewer, ViewerLocationMessage } from "../reader/bridge";
+import { changedMarks, viewerMarks } from "../reader/viewerMarks";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
 import { emptyShelf, serializeShelf } from "../shared/shelf";
@@ -35,7 +35,7 @@ import { strFromU8 } from "fflate";
 import { parseMarkdown, renderMarkdownArticle } from "../markdown";
 import { epubChapterKey, markdownSectionKey, type LocalShelfPatch } from "../sync/engine";
 import { canonicalJson } from "../sync/canonical";
-import { useNoteDraft } from "./hooks/useNoteDraft";
+import { usePassageHelp } from "./hooks/usePassageHelp";
 import { useSync } from "./sync/SyncProvider";
 import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
@@ -46,7 +46,8 @@ import { tokens } from "./tokens";
 import { readingPaper } from "./ReadingPaper";
 import { serif } from "./typography";
 import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
-import type { JumpTo } from "./navigation";
+import { passageLocator, type JumpTo } from "../shared/navigation";
+import type { EarlierNote, RelatedNote } from "../shared/relatedNotes";
 import { PositionToast } from "./ResumeToast";
 import { applyResume as planResume, priorLocator, type PositionToastView } from "./resumeOffer";
 import type { AppSettings, ReadingAppearance } from "../shared/settings";
@@ -69,24 +70,12 @@ import {
 } from "../shared/marks";
 import type { TextSlice } from "../highlight/locate";
 import { ReaderHeader, ReaderFolio, ReaderTools } from "./reader/ReaderChrome";
-import {
-  recordWordLookup,
-  toggleWordLearned,
-  undoWordLookup,
-  updateWordDefinition,
-  type WordUndoSnapshot,
-} from "../shared/words";
-import { extractLookupTerm, lookupDictionaryWord, lookupSentence } from "../reader/dictionary";
-import { HighlightCard } from "./reader/HighlightCard";
-import { PassageCard, type CardHandle } from "./reader/PassageCard";
-import { TutorCard } from "./reader/TutorCard";
 import { Slide } from "./CardMotion";
-import { stopPronunciation } from "./PronounceWord";
 import { FindBar } from "./reader/FindBar";
 import { AppearanceSheet } from "./reader/AppearanceSheet";
 import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
-import { LookupSheet, type LookupViewState } from "./reader/LookupSheet";
 import { Narration, type NarrationPosition } from "./reader/Narration";
+import { NotePeek } from "./reader/NotePeek";
 import { PageNoteSheet } from "./reader/PageNoteSheet";
 import {
   clampWpm,
@@ -114,64 +103,16 @@ function decodeUtf8Base64(base64: string): string {
   return strFromU8(bytes);
 }
 
-function sectionIndex(section: string | undefined): number {
-  if (!section) return 0;
-  const match = /chapter\s+(\d+)/i.exec(section);
-  if (match) return Math.max(0, Number(match[1]) - 1);
-  return 0;
-}
-
-function hexFor(color: number): string {
-  return tokens.highlight.palette.find((swatch) => swatch.id === color)?.hex ?? "#F2C94C";
-}
-
-function viewerHighlights(shelf: BookShelf): ViewerHighlight[] {
-  const notes = new Set(shelf.notes.map((note) => note.id));
-  return shelf.highlights.map((highlight) => toViewer(highlight, notes.has(highlight.id)));
-}
-
-function toViewer(highlight: HighlightRecord, hasNote = false): ViewerHighlight {
-  return {
-    hasNote,
-    id: highlight.id,
-    color: highlight.color,
-    hex: hexFor(highlight.color),
-    opacity: tokens.highlight.opacity,
-    quote: highlight.quote,
-    prefix: highlight.prefix,
-    suffix: highlight.suffix,
-    page: highlight.page,
-    cfi: highlight.cfi,
-    section: highlight.section,
-    rects: highlight.rects,
-  };
-}
-
-/** How long the "Highlight removed · Undo" toast stays up. */
-export const UNDO_REMOVE_MS = 8000;
-
-/** What "Remove highlight" took away, so Undo can put both records back where they were. */
-interface RemovedHighlight {
-  highlight: HighlightRecord;
-  highlightIndex: number;
-  note: NoteRecord | null;
-  noteIndex: number;
-}
+/** How long an Undo stays up. */
+export const UNDO_MS = 8000;
 
 type ActiveModal =
   | { kind: "none" }
   | { kind: "tools" }
   | { kind: "navigation"; tab: NavigationTab }
   | { kind: "appearance" }
-  | { kind: "lookup" }
-  | { kind: "tutor"; from: "note" | "word" }
+  | { kind: "peek"; found: RelatedNote }
   | { kind: "page-note"; label: string; page?: number; cfi?: string; section?: string };
-
-function insertAt<T>(items: readonly T[], index: number, item: T): T[] {
-  const next = [...items];
-  next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
-  return next;
-}
 
 function nowMs(): number {
   return Date.now();
@@ -188,6 +129,9 @@ export function BookReader({
   onBack,
   onOpenNotebook,
   onJumpGlobalMark,
+  onOpenNote,
+  onOpenSettings,
+  loadNotes,
   jumpTo,
 }: {
   book: LibraryBook;
@@ -196,12 +140,17 @@ export function BookReader({
   onBack: () => void;
   onOpenNotebook: () => void;
   onJumpGlobalMark?: (mark: MarkRecord) => void;
+  /** Follows a related note into another book. */
+  onOpenNote?: (fingerprint: string, jumpTo: JumpTo) => void;
+  onOpenSettings?: () => void;
+  /** The notes and kept words of every book. */
+  loadNotes?: () => Promise<EarlierNote[]>;
   jumpTo?: JumpTo;
 }) {
   const controller = useSync();
   const sync = book.format === "html" ? null : controller;
   const isArticle = book.format === "markdown" || book.format === "html";
-  const { palette: appPalette, reducedMotion } = useTheme();
+  const { palette: appPalette } = useTheme();
   const syncRef = useRef(sync);
   const insets = useSafeAreaInsets();
   const webRef = useRef<ReaderWebHandle>(null);
@@ -219,8 +168,6 @@ export function BookReader({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
-  const lookupUndoRef = useRef<WordUndoSnapshot | null>(null);
-  const lookupSourceRef = useRef<{ quote: string; sentence: string; prefix: string; suffix: string; page?: number; cfi?: string; section?: string } | null>(null);
   const lastLocationRef = useRef<{
     format?: string;
     page?: number;
@@ -236,7 +183,7 @@ export function BookReader({
   const [uri, setUri] = useState<string | null>(null);
   const [base64, setBase64] = useState<string | null>(null);
   const [workerSource, setWorkerSource] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<RemovedHighlight | null>(null);
+  const [undo, setUndo] = useState<{ text: string; run: () => void } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renderedBook, setRenderedBook] = useState<string | null>(null);
@@ -264,8 +211,6 @@ export function BookReader({
   else if (isArticle && theme.id === "original" && systemScheme === "dark") {
     backgroundColor = ORIGINAL_ARTICLE_DARK_BACKGROUND;
   }
-  const card = useRef<CardHandle>(null);
-  const [passageId, setPassageId] = useState<string | null>(null);
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
   const [pacerOpen, setPacerOpen] = useState(false);
   const [pacerPrefs, setPacerPrefs] = useState<PacerPreferences>(defaultPacerPreferences);
@@ -365,10 +310,6 @@ export function BookReader({
   const [findQuery, setFindQuery] = useState("");
   const [findMatches, setFindMatches] = useState({ total: 0, active: 0 });
 
-  // Lookup state
-  const lookupRequest = useRef(0);
-  const [lookupState, setLookupState] = useState<LookupViewState | null>(null);
-
   // Read Aloud (TTS) state
   const [slices, setSlices] = useState<TextSlice[]>([]);
   const articleUnavailable = useMemo(
@@ -434,7 +375,8 @@ export function BookReader({
     }
     const deleteNotes: string[] = [];
     for (const id of prevNotes.keys()) {
-      if (!nextNotes.has(id) && nextHighlights.has(id)) deleteNotes.push(id);
+      // Deleting a highlight takes the note that shares its id along.
+      if (!nextNotes.has(id) && (nextHighlights.has(id) || !prevHighlights.has(id))) deleteNotes.push(id);
     }
     const putHighlights = next.highlights.filter((highlight) => {
       const prev = prevHighlights.get(highlight.id);
@@ -471,15 +413,9 @@ export function BookReader({
     const previous = shelfRef.current;
     shelfRef.current = next;
     setShelf(next);
-    if (previous.notes !== next.notes) {
-      const before = new Set(previous.notes.map((note) => note.id));
-      const after = new Set(next.notes.map((note) => note.id));
-      for (const h of next.highlights) {
-        if (before.has(h.id) !== after.has(h.id)) {
-          send({ type: "paint", highlight: toViewer(h, after.has(h.id)) });
-        }
-      }
-    }
+    const { painted, removed } = changedMarks(previous, next);
+    for (const highlight of painted) send({ type: "paint", highlight });
+    for (const id of removed) send({ type: "remove", id });
     const controller = syncRef.current;
     const change = options?.skipSync || !controller ? null : shelfChange(previous, next);
     const enginePromise = change
@@ -568,36 +504,27 @@ export function BookReader({
     shelfRef.current = merged;
     setShelf(merged);
     void queueShelfWrite(book.fingerprint, serialized);
-    const payload = JSON.stringify({ type: "restore", highlights: viewerHighlights(merged) });
+    const payload = JSON.stringify({ type: "restore", highlights: viewerMarks(merged) });
     webRef.current?.injectJavaScript(`window.__hostMessage(${JSON.stringify(payload)}); true;`);
   }, [book.fingerprint, sync, sync?.isPaired, sync?.status.lastSyncedAt, uri]);
 
-  const {
-    activeId,
-    draft,
-    setDraft,
-    setActive,
-    flushDraft,
-    saveDraft,
-    openSheet,
-    dismissSheet,
-    leaveReader,
-  } = useNoteDraft({ shelfRef, commit, onNotice: setNotice, onBack: modal.kind === "none" ? onBack : backFromModal });
-
-  const active = shelf.highlights.find((highlight) => highlight.id === activeId) ?? null;
-  const activeNote = shelf.notes.find((note) => note.id === active?.id);
-  const passage = shelf.highlights.find((highlight) => highlight.id === passageId);
-  const followedId = active?.id ?? (modal.kind === "lookup" || modal.kind === "tutor" ? passage?.id : undefined);
-  function reserveSpace(height: number) {
-    if (isArticle && followedId) send({ type: "card-space", id: followedId, height, reduced: reducedMotion });
-  }
-  const followsWord = modal.kind === "lookup" || (modal.kind === "tutor" && modal.from === "word");
-
-  useEffect(() => {
-    if (!followedId) return;
-    send({ type: "follow-card", id: followedId, word: followsWord });
-    return () => send({ type: "follow-card", id: null });
-  }, [followedId, followsWord, send]);
+  const { help, helpOpen, openSaved } = usePassageHelp({
+    book, shelfRef, slices, syncRef, commit, send, loadNotes,
+    notify: setNotice,
+    offerUndo,
+    onOpen: () => {
+      setModal({ kind: "none" });
+      setNotice(null);
+      if (pacerRuntime.playing) send({ type: "pacer-pause" });
+    },
+    onListen: ({ page, spineIndex, markdownSection, offset = 0 }) => {
+      setModal({ kind: "none" });
+      setTtsPosition({ page, spineIndex, markdownSection, offset });
+    },
+    onPeek: (found) => setModal({ kind: "peek", found }),
+    onSettings: () => onOpenSettings?.(),
+    onBack: modal.kind === "none" ? onBack : closeModal,
+  });
 
   useEffect(() => {
     if (!notice) return;
@@ -634,40 +561,43 @@ export function BookReader({
     return () => subscription.remove();
   }, []);
 
-  function openHighlight(id: string, anchor?: CardAnchor) {
-    setModal({ kind: "none" });
-    setPassageId(id);
-    card.current?.move(anchor ?? null);
-    if (activeId !== id) openSheet(id);
-    setNotice(null);
-  }
-
   function closeModal() {
     Keyboard.dismiss();
-    if (modal.kind === "tutor" && modal.from === "word" && lookupState) {
-      setModal({ kind: "lookup" });
-      return;
-    }
     setModal({ kind: "none" });
-    if (modal.kind === "tutor" && passage) openSheet(passage.id);
-  }
-
-  function backFromModal() {
-    closeModal();
-    if (modal.kind === "lookup" && passage) openSheet(passage.id);
-  }
-
-  function keepTutorAnswer(body: string) {
-    if (!passage || !body.trim()) return;
-    Keyboard.dismiss();
-    setModal({ kind: "none" });
-    openSheet(passage.id, { tutorAnswer: body });
   }
 
   function openExclusiveModal(next: ActiveModal) {
     Keyboard.dismiss();
-    if (active) dismissSheet();
+    help.close();
     setModal(next);
+  }
+
+  /** Unfinished words in the card are kept before the book closes. */
+  function leaveReader(go: () => void) {
+    help.close();
+    go();
+  }
+
+  function offerUndo(text: string, run: () => void) {
+    setNotice(null);
+    setUndo({ text, run });
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+  }
+
+  /** Goes to an earlier note's own line, in this book or another. */
+  function followNote({ note }: RelatedNote) {
+    closeModal();
+    const id = note.word ? undefined : note.id;
+    if (note.book !== book.fingerprint) {
+      if (id) onOpenNote?.(note.book, { highlightId: id });
+      return;
+    }
+    help.close();
+    const locator = passageLocator(book.format, note.page, note.cfi);
+    if (!locator) return;
+    gotoReadingLocator(locator, true);
+    if (id) send({ type: "glow", id });
   }
 
   function showToast(view: PositionToastView) {
@@ -682,14 +612,11 @@ export function BookReader({
 
   function applyJump(target: JumpTo | undefined) {
     if (!target) return;
-    const highlight = target.highlightId
-      ? shelfRef.current.highlights.find((item) => item.id === target.highlightId)
-      : undefined;
-    if (highlight?.page) send({ type: "goto", page: highlight.page });
-    else if (highlight?.cfi && isArticle) send({ type: "goto", anchor: highlight.cfi });
-    else if (highlight?.cfi) send({ type: "goto", cfi: highlight.cfi });
-    else if (target.locator) gotoLocator(target.locator);
-    if (highlight) openHighlight(highlight.id);
+    const { highlights, notes } = shelfRef.current;
+    const saved = target.highlightId ? [...highlights, ...notes].find((item) => item.id === target.highlightId) : undefined;
+    const locator = (saved && passageLocator(book.format, saved.page, saved.cfi)) ?? target.locator;
+    if (locator) gotoLocator(locator);
+    if (saved) openSaved(saved.id);
   }
 
   async function applyResume() {
@@ -764,7 +691,6 @@ export function BookReader({
 
   // --- Read Aloud controls ---
   function startNarration() {
-    stopPronunciation();
     openExclusiveModal({ kind: "none" });
     if (!isArticle) {
       setTtsPosition(location);
@@ -776,133 +702,6 @@ export function BookReader({
 
   function updateSpeech(change: Partial<Pick<AppSettings, "ttsRate" | "ttsFollowAlong">>) {
     updateSettings({ ...settings, ...change });
-  }
-
-  // --- Word Lookup ---
-  async function startWordLookup(source: {
-    quote: string;
-    sentence: string;
-    prefix: string;
-    suffix: string;
-    page?: number;
-    cfi?: string;
-    section?: string;
-  }, forceRefresh = false) {
-    const term = extractLookupTerm(source.quote);
-    if (!term) {
-      flashNotice("Select a word to look it up.");
-      return;
-    }
-    const request = ++lookupRequest.current;
-    lookupSourceRef.current = source;
-    const locLabel = source.page ? `p. ${source.page}` : source.section || "";
-    const existing = (shelfRef.current.words ?? []).find((w) => w.word.toLowerCase() === term.toLowerCase());
-
-    let wordEntry = existing;
-    if (!forceRefresh) {
-      const occurrence = {
-        id: makeId("l"),
-        quote: term,
-        prefix: source.prefix,
-        suffix: source.suffix,
-        ...(typeof source.page === "number" ? { page: source.page } : {}),
-        ...(source.cfi ? { cfi: source.cfi } : {}),
-        ...(source.section ? { section: source.section } : {}),
-        sentence: source.sentence || source.quote,
-        date: new Date().toISOString(),
-        extras: {},
-      };
-      const recorded = recordWordLookup(shelfRef.current.words ?? [], {
-        word: term,
-        definition: existing?.definition ?? "",
-        pronunciation: existing?.pronunciation,
-        partOfSpeech: existing?.partOfSpeech,
-        occurrence,
-      });
-      lookupUndoRef.current = recorded.undo;
-      wordEntry = recorded.entry;
-      void commit({ ...shelfRef.current, words: recorded.words }, { skipSync: true });
-      void syncRef.current?.putWord?.(book.fingerprint, recorded.entry);
-      void syncRef.current?.putLookup?.(book.fingerprint, recorded.entry.id, occurrence);
-    }
-
-    const wordId = wordEntry?.id ?? `w_${term.toLowerCase()}`;
-    const lookupCount = wordEntry?.lookups.length ?? 1;
-    const learned = wordEntry?.learned ?? false;
-
-    setLookupState({
-      status: "loading",
-      word: term,
-      wordId,
-      sentence: source.sentence || source.quote,
-      locationLabel: locLabel,
-      lookupCount,
-      learned,
-      canUndo: lookupUndoRef.current !== null,
-    });
-    openExclusiveModal({ kind: "lookup" });
-
-    const dict = await lookupDictionaryWord(term);
-    if (request !== lookupRequest.current) return;
-    const currentLearned = shelfRef.current.words?.find((w) => w.id === wordId)?.learned ?? learned;
-    const definition = dict.definition || existing?.definition || "";
-    if (definition) {
-      const updatedWords = updateWordDefinition(shelfRef.current.words ?? [], wordId, {
-        definition,
-        pronunciation: dict.pronunciation ?? existing?.pronunciation,
-        partOfSpeech: dict.partOfSpeech ?? existing?.partOfSpeech,
-      });
-      void commit({ ...shelfRef.current, words: updatedWords }, { skipSync: true });
-      const latestWord = updatedWords.find((w) => w.id === wordId);
-      if (latestWord) void syncRef.current?.putWord?.(book.fingerprint, latestWord);
-      setLookupState({
-        status: "ready",
-        word: dict.word || term,
-        wordId,
-        pronunciation: dict.pronunciation ?? existing?.pronunciation,
-        partOfSpeech: dict.partOfSpeech ?? existing?.partOfSpeech,
-        definition,
-        sentence: source.sentence || source.quote,
-        locationLabel: locLabel,
-        lookupCount,
-        learned: currentLearned,
-        canUndo: lookupUndoRef.current !== null,
-      });
-    } else {
-      setLookupState({
-        status: "fallback",
-        word: term,
-        wordId,
-        sentence: source.sentence || source.quote,
-        locationLabel: locLabel,
-        lookupCount,
-        learned: currentLearned,
-        canUndo: lookupUndoRef.current !== null,
-      });
-    }
-  }
-
-  function undoLookupSave() {
-    const undo = lookupUndoRef.current;
-    if (!undo) return;
-    lookupRequest.current++;
-    lookupUndoRef.current = null;
-    const restored = undoWordLookup(shelfRef.current.words ?? [], undo);
-    void commit({ ...shelfRef.current, words: restored }, { skipSync: true });
-    if (!undo.previous) void syncRef.current?.deleteWord?.(book.fingerprint, undo.wordId);
-    else void syncRef.current?.putWord?.(book.fingerprint, undo.previous);
-    setModal({ kind: "none" });
-    setLookupState(null);
-    flashNotice("Lookup undone");
-  }
-
-  function toggleLookupLearned() {
-    if (!lookupState) return;
-    const updated = toggleWordLearned(shelfRef.current.words ?? [], lookupState.wordId);
-    void commit({ ...shelfRef.current, words: updated }, { skipSync: true });
-    const latest = updated.find((w) => w.id === lookupState.wordId);
-    if (latest) void syncRef.current?.putWord?.(book.fingerprint, latest);
-    setLookupState({ ...lookupState, learned: !lookupState.learned });
   }
 
   function saveStandalonePageNote(body: string) {
@@ -924,7 +723,7 @@ export function BookReader({
       extras: {},
     };
     void commit({ ...shelfRef.current, notes: [note, ...shelfRef.current.notes] });
-    flashNotice("Page note saved");
+    flashNotice("Kept your page note");
   }
 
   // --- Bookmarks & Marks ---
@@ -1115,10 +914,6 @@ export function BookReader({
   function onViewerMessage(raw: string) {
     const message = parseViewerMessage(raw);
     if (!message) return;
-    if (message.type === "card-position") {
-      if (message.id === followedId) card.current?.move(message.anchor);
-      return;
-    }
     if (message.type === "ready") {
       if (!base64) return;
       send({ type: "set-appearance", appearance: settings.appearance });
@@ -1168,7 +963,7 @@ export function BookReader({
       return;
     }
     if (message.type === "tap-center") {
-      if (modal.kind === "none" && !active && !findOpen) {
+      if (modal.kind === "none" && !findOpen) {
         setChromeVisible((prev) => !prev);
       }
       return;
@@ -1200,7 +995,7 @@ export function BookReader({
           : current;
       // SYNC_SPEC §3.2: automatic re-anchors on open stay local until the user edits the record.
       if (restored.reanchoredIds.length > 0) void commit(next, { skipSync: true });
-      send({ type: "restore", highlights: viewerHighlights(next) });
+      send({ type: "restore", highlights: viewerMarks(next) });
       if (book.format === "pdf" && next.rotations) {
         send({ type: "set-rotations", rotations: next.rotations });
       }
@@ -1246,35 +1041,20 @@ export function BookReader({
       return;
     }
     if (message.type === "selection") {
-      const anchor = captureAnchor(
-        message.before + message.quote + message.after,
-        message.before.length,
-        message.before.length + message.quote.length,
-        message.page,
-        book.format === "epub" ? normalizeEpubSection(message.section, sectionIndex(message.section)) : message.section,
-      );
-      if (!anchor.quote.trim()) return;
-      const color = shelfRef.current.lastColor;
-      const added = addHighlight(
-        shelfRef.current.highlights,
-        { ...anchor, cfi: message.cfi, rects: message.rects },
-        color,
-        makeId("h"),
-      );
-      const next = { ...shelfRef.current, highlights: added.highlights, lastColor: color };
-      void commit(next);
-      if (added.entry) {
-        const entry = added.entry;
-        send({ type: "paint", highlight: toViewer(entry, next.notes.some((note) => note.id === entry.id)) });
-        openHighlight(added.entry.id, message.anchor);
-      }
+      const { type: _, ...passage } = message;
+      if (passage.quote.trim()) help.select(passage);
+      return;
+    }
+    if (message.type === "help-action") {
+      help.act(message.id, message.act, message.value);
+      return;
+    }
+    if (message.type === "help-draft") {
+      help.draft(message.id, message.question, message.words);
       return;
     }
     if (message.type === "open-highlight") {
-      if (shelfRef.current.highlights.some((highlight) => highlight.id === message.id)) {
-        if (activeId === message.id) dismissSheet();
-        else openHighlight(message.id, message.anchor);
-      }
+      openSaved(message.id);
       return;
     }
     if (message.type === "located") {
@@ -1293,67 +1073,10 @@ export function BookReader({
         { ...shelfRef.current, highlights: persisted.highlights, notes: persisted.notes },
         { skipSync: message.reason === "restore" },
       );
-      if (updated) send({ type: "paint", highlight: toViewer(updated, shelfRef.current.notes.some((n) => n.id === updated.id)) });
       if (message.reason !== "restore") {
         setNotice(book.format === "pdf" ? `Re-anchored on page ${updated?.page ?? "?"}` : "Re-anchored by quote");
       }
     }
-  }
-
-  function chooseColor(color: number) {
-    Keyboard.dismiss();
-    const targetId = active?.id;
-    if (!targetId) return;
-    const current = shelfRef.current;
-    const highlights = current.highlights.map((highlight) =>
-      highlight.id === targetId ? { ...highlight, color } : highlight,
-    );
-    const next = { ...current, highlights, lastColor: color };
-    void commit(next);
-    const updated = highlights.find((highlight) => highlight.id === targetId);
-    if (updated) send({ type: "paint", highlight: toViewer(updated, shelfRef.current.notes.some((n) => n.id === updated.id)) });
-  }
-
-  function removeActive() {
-    const targetId = active?.id;
-    if (!targetId) return;
-    flushDraft();
-    const latest = shelfRef.current;
-    const highlightIndex = latest.highlights.findIndex((highlight) => highlight.id === targetId);
-    if (highlightIndex < 0) return;
-    const noteIndex = latest.notes.findIndex((note) => note.id === targetId);
-    const snapshot: RemovedHighlight = {
-      highlight: latest.highlights[highlightIndex]!,
-      highlightIndex,
-      note: noteIndex >= 0 ? latest.notes[noteIndex]! : null,
-      noteIndex,
-    };
-    const next = removeHighlight(latest.highlights, latest.notes, targetId);
-    void commit({ ...latest, highlights: next.highlights, notes: next.notes });
-    send({ type: "remove", id: targetId });
-    setActive(null);
-    setDraft("");
-    setNotice(null);
-    setRemoved(snapshot);
-    if (undoTimer.current) clearTimeout(undoTimer.current);
-    undoTimer.current = setTimeout(() => setRemoved(null), UNDO_REMOVE_MS);
-  }
-
-  function undoRemove() {
-    if (undoTimer.current) clearTimeout(undoTimer.current);
-    undoTimer.current = null;
-    const snapshot = removed;
-    setRemoved(null);
-    if (!snapshot) return;
-    const current = shelfRef.current;
-    if (current.highlights.some((highlight) => highlight.id === snapshot.highlight.id)) return;
-    const highlights = insertAt(current.highlights, snapshot.highlightIndex, snapshot.highlight);
-    const notes =
-      snapshot.note && !current.notes.some((note) => note.id === snapshot.note?.id)
-        ? insertAt(current.notes, snapshot.noteIndex, snapshot.note)
-        : current.notes;
-    void commit({ ...current, highlights, notes });
-    send({ type: "paint", highlight: toViewer(snapshot.highlight, !!snapshot.note) });
   }
 
   const pageLabel =
@@ -1405,7 +1128,10 @@ export function BookReader({
         </Text>
       ) : null}
 
-      <View testID="reader-canvas" style={[styles.surface, { backgroundColor }]}>
+      {/* Android draws the keyboard over the book, so what is being written needs the page to end above it. */}
+      <KeyboardAvoidingView testID="reader-canvas" behavior="padding" keyboardVerticalOffset={insets.top}
+        enabled={Platform.OS === "android" && modal.kind === "none" && !findOpen}
+        style={[styles.surface, { backgroundColor }]}>
         {settingsReady && uri && base64 && (book.format !== "pdf" || workerSource) ? (
           <ReaderWeb
             testID="reader-surface"
@@ -1415,6 +1141,8 @@ export function BookReader({
             allowFileAccess
             allowFileAccessFromFileURLs
             allowUniversalAccessFromFileURLs
+            keyboardDisplayRequiresUserAction={false}
+            hideKeyboardAccessoryView
             allowingReadAccessToURL={uri.slice(0, uri.lastIndexOf("/") + 1)}
             onError={(event) => setError(event.nativeEvent.description || "Unable to open this book.")}
             onMessage={(event: WebViewMessageEvent) => onViewerMessage(event.nativeEvent.data)}
@@ -1477,19 +1205,21 @@ export function BookReader({
           />
         ) : null}
 
-        {removed ? (
+        {undo ? (
           <View
-            testID="undo-remove-toast"
+            testID="undo-toast"
             style={[styles.undoToast, { bottom: insets.bottom + 72, backgroundColor: palette.ink }]}
           >
-            <Text style={[styles.undoLead, { color: palette.paper }]}>
-              {removed.note ? "Highlight and note removed" : "Highlight removed"}
-            </Text>
+            <Text accessibilityLiveRegion="polite" style={[styles.undoLead, { color: palette.paper }]}>{undo.text}</Text>
             <Pressable
-              testID="undo-remove-highlight"
+              testID="undo-action"
               accessibilityRole="button"
-              accessibilityLabel="Undo remove highlight"
-              onPress={undoRemove}
+              accessibilityLabel="Undo"
+              onPress={() => {
+                if (undoTimer.current) clearTimeout(undoTimer.current);
+                setUndo(null);
+                undo.run();
+              }}
               style={styles.undoButton}
             >
               <Text style={[styles.undoAction, { color: palette.paper }]}>Undo</Text>
@@ -1512,65 +1242,12 @@ export function BookReader({
           ]}
         />
 
-        <PassageCard
-          onReserveSpace={reserveSpace}
-          ref={card}
-          paper={backgroundColor}
-          kind={modal.kind === "lookup" ? "word" : modal.kind === "tutor" ? "tutor" : modal.kind === "page-note" ? "page" : "note"}
-        >
-          {active ? (
-            <HighlightCard
-              key={active.id}
-              paper={backgroundColor}
-              highlight={active}
-              onOpenNotebook={() => leaveReader(onOpenNotebook)}
-              note={activeNote}
-              draft={draft}
-              onDraft={setDraft}
-              onColor={chooseColor}
-              onSave={saveDraft}
-              onRemove={removeActive}
-              onClose={dismissSheet}
-              onLookup={() => void startWordLookup({
-                ...active, sentence: lookupSentence(active.prefix, active.quote, active.suffix, slices),
-              })}
-              onShare={() => void Share.share({ message: "“" + active.quote + "” — " + book.title })}
-              onAsk={() => openExclusiveModal({ kind: "tutor", from: "note" })}
-            />
-          ) : modal.kind === "lookup" && lookupState ? (
-            <LookupSheet
-              paper={backgroundColor}
-              canPronounce={ttsPosition === null}
-              state={lookupState}
-              onRefresh={() => {
-                if (lookupSourceRef.current) void startWordLookup(lookupSourceRef.current, true);
-              }}
-              onUndoSave={undoLookupSave}
-              onToggleLearned={toggleLookupLearned}
-              onAsk={() => openExclusiveModal({ kind: "tutor", from: "word" })}
-              onClose={closeModal}
-            />
-          ) : modal.kind === "tutor" && passage ? (
-            <TutorCard
-              key={passage.id}
-              quote={passage.quote}
-              context={[passage.prefix, passage.quote, passage.suffix].join("").trim()}
-              bookTitle={book.title}
-              locationLabel={passage.page ? "p. " + passage.page : passage.section || pageLabel}
-              paper={backgroundColor}
-              word={modal.from === "word" ? lookupState?.word : undefined}
-              onSave={keepTutorAnswer}
-              onClose={closeModal}
-            />
-          ) : modal.kind === "page-note" ? (
-            <PageNoteSheet
-              paper={backgroundColor}
-              locationLabel={modal.label}
-              onSave={saveStandalonePageNote}
-              onClose={closeModal}
-            />
-          ) : null}
-        </PassageCard>
+        {modal.kind === "page-note" ? (
+          <PageNoteSheet locationLabel={modal.label} onSave={saveStandalonePageNote} onClose={closeModal} />
+        ) : null}
+        {modal.kind === "peek" ? (
+          <NotePeek found={modal.found} book={book.fingerprint} onOpen={() => followNote(modal.found)} onClose={closeModal} />
+        ) : null}
 
         {modal.kind === "navigation" || modal.kind === "appearance" ? (
           <Pressable
@@ -1633,7 +1310,7 @@ export function BookReader({
             />
           ) : null}
         </Slide>
-      </View>
+      </KeyboardAvoidingView>
 
       {pacerOpen ? (
         <PacerBar
@@ -1651,8 +1328,10 @@ export function BookReader({
       {ttsPosition ? (
         <View style={{ paddingBottom: Math.max(insets.bottom, 6), backgroundColor: palette.playerSurface }}>
           <Narration
+            key={JSON.stringify(ttsPosition)}
             slices={slices}
             position={ttsPosition}
+            held={helpOpen}
             rate={settings.ttsRate}
             follow={settings.ttsFollowAlong}
             onRate={(ttsRate) => updateSpeech({ ttsRate })}
