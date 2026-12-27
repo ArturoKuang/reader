@@ -179,7 +179,7 @@ extension ReaderSession {
         }
     }
 
-    func ask(purpose: AIPurpose, provider override: ProviderID? = nil, storeExplanationFor word: String? = nil) {
+    func ask(purpose: AIPurpose, provider override: ProviderID? = nil) {
         let chosenOverride = override
         let requested = override ?? effectiveAskProvider
         let env = AppEnvironment.current
@@ -197,9 +197,7 @@ extension ReaderSession {
 
         // Resolve focus non-destructively: keep thread focus if active, else bind live selection.
         let resolvedFocusSelection: SelectionContext?
-        if word != nil {
-            resolvedFocusSelection = selection
-        } else if let threadFocus = askThreadFocus, !threadFocus.text.isEmpty {
+        if let threadFocus = askThreadFocus, !threadFocus.text.isEmpty {
             resolvedFocusSelection = threadFocus
         } else if let live = selection, !live.text.isEmpty {
             askThreadFocus = live
@@ -208,29 +206,22 @@ extension ReaderSession {
             resolvedFocusSelection = nil
         }
 
-        let historySnapshot = word == nil ? conversationHistory() : []
-        let turnID: UUID?
+        let historySnapshot = conversationHistory()
         let startedAt = Date()
 
-        if word == nil {
-            let label = chatLabel(purpose)
-            let initialPhase: AskPhase = bookText == nil
-                ? .extractingBook
-                : .running(providerLabel: requested.label, activity: nil, startedAt: startedAt)
-            let turn = AskTurn(
-                id: UUID(),
-                prompt: label,
-                purpose: purpose,
-                tutorCommand: nil,
-                createdAt: startedAt,
-                status: .inFlight(phase: initialPhase, partialText: "")
-            )
-            turnID = turn.id
-            askTurns.append(turn)
-            show(tab: .askAI, forceOpen: true)
-        } else {
-            turnID = nil
-        }
+        let initialPhase: AskPhase = bookText == nil
+            ? .extractingBook
+            : .running(providerLabel: requested.label, activity: nil, startedAt: startedAt)
+        let turnID = UUID()
+        askTurns.append(AskTurn(
+            id: turnID,
+            prompt: chatLabel(purpose),
+            purpose: purpose,
+            tutorCommand: nil,
+            createdAt: startedAt,
+            status: .inFlight(phase: initialPhase, partialText: "")
+        ))
+        show(tab: .askAI, forceOpen: true)
 
         let focus = resolvedFocusSelection.map { Focus(quote: $0.text, page: $0.page, section: $0.section, cfi: $0.cfi) }
         let directory = Paths.join(NSTemporaryDirectory(), "reader-ai-\(UUID().uuidString)")
@@ -257,9 +248,7 @@ extension ReaderSession {
                         recoveryHint: "Scanned PDFs without a text layer cannot be sent to Ask AI."
                     )
                     self.answer = diagnostic.headline
-                    if let turnID {
-                        self.updateTurn(turnID) { $0.status = .failed(diagnostic: diagnostic, partialText: "") }
-                    }
+                    self.updateTurn(turnID) { $0.status = .failed(diagnostic: diagnostic, partialText: "") }
                     self.asking = false
                 }
                 return
@@ -272,16 +261,14 @@ extension ReaderSession {
             )
             let providerStart = Date()
 
-            if word == nil, let turnID {
-                await MainActor.run {
-                    guard let self, self.askGeneration == generation else { return }
-                    self.updateTurn(turnID) { turn in
-                        if case .inFlight(_, let partial) = turn.status {
-                            turn.status = .inFlight(
-                                phase: .running(providerLabel: chosen.label, activity: nil, startedAt: providerStart),
-                                partialText: partial
-                            )
-                        }
+            await MainActor.run {
+                guard let self, self.askGeneration == generation else { return }
+                self.updateTurn(turnID) { turn in
+                    if case .inFlight(_, let partial) = turn.status {
+                        turn.status = .inFlight(
+                            phase: .running(providerLabel: chosen.label, activity: nil, startedAt: providerStart),
+                            partialText: partial
+                        )
                     }
                 }
             }
@@ -294,7 +281,6 @@ extension ReaderSession {
                 runner: activeRunner,
                 onDelta: { _ in },
                 onEvent: { [weak self] event in
-                    guard word == nil, let turnID else { return }
                     Task { @MainActor in
                         guard let self, self.askGeneration == generation else { return }
                         switch event {
@@ -342,46 +328,15 @@ extension ReaderSession {
                         env.settings.save(resolvedSettings)
                     }
                     self.aiSetup = nil
-                    if let word {
-                        if let index = self.package.words.words.firstIndex(where: { WordStore.normalize($0.word) == WordStore.normalize(word) }) {
-                            self.package.words.words[index].explanation = result.text
-                            self.package.words.words[index].explanationProvider = chosen.label
-                            if self.package.words.words[index].definition.isEmpty || self.package.words.words[index].definition == "No dictionary entry." {
-                                self.package.words.words[index].definition = VocabularyFile.shortMeaning(result.text)
-                            }
-                            self.dirty()
-                        }
-                        let existingDefinition: String
-                        switch self.lookup?.status {
-                        case .loading(_, _, let preliminary) where preliminary != nil:
-                            existingDefinition = preliminary!
-                        case .ready(let definition, _, _, _) where !definition.isEmpty:
-                            existingDefinition = definition
-                        case .cached(let definition, _, _, _) where !definition.isEmpty:
-                            existingDefinition = definition
-                        default:
-                            existingDefinition = VocabularyFile.shortMeaning(result.text)
-                        }
-                        self.lookup?.providerLabel = result.providerLabel
-                        self.lookup?.status = .ready(
-                            definition: existingDefinition,
-                            explanation: result.text,
-                            providerLabel: result.providerLabel,
-                            fallbackFrom: nil
+                    self.answer = result.text
+                    self.answerLabel = result.providerLabel
+                    self.updateTurn(turnID) {
+                        $0.status = .completed(
+                            text: result.text,
+                            provider: chosen,
+                            providerLabel: chosen.label,
+                            elapsedSeconds: elapsed
                         )
-                    } else {
-                        self.answer = result.text
-                        self.answerLabel = result.providerLabel
-                        if let turnID {
-                            self.updateTurn(turnID) {
-                                $0.status = .completed(
-                                    text: result.text,
-                                    provider: chosen,
-                                    providerLabel: chosen.label,
-                                    elapsedSeconds: elapsed
-                                )
-                            }
-                        }
                     }
                     self.asking = false
                 }
@@ -390,27 +345,15 @@ extension ReaderSession {
                 await MainActor.run {
                     guard let self, self.askGeneration == generation else { return }
                     if diagnostic.needsSettings { self.aiSetup = diagnostic.userMessage }
-                    if word != nil {
-                        let fallback: String?
-                        if case .loading(_, _, let preliminary) = self.lookup?.status {
-                            fallback = preliminary
+                    self.answer = diagnostic.headline
+                    self.answerLabel = ""
+                    self.updateTurn(turnID) { turn in
+                        let partial: String
+                        if case .inFlight(_, let existing) = turn.status { partial = existing } else { partial = "" }
+                        if diagnostic.kind == .cancelled {
+                            turn.status = .cancelled(partialText: partial)
                         } else {
-                            fallback = nil
-                        }
-                        self.lookup?.status = .failed(diagnostic: diagnostic, fallbackDefinition: fallback)
-                    } else {
-                        self.answer = diagnostic.headline
-                        self.answerLabel = ""
-                        if let turnID {
-                            self.updateTurn(turnID) { turn in
-                                let partial: String
-                                if case .inFlight(_, let existing) = turn.status { partial = existing } else { partial = "" }
-                                if diagnostic.kind == .cancelled {
-                                    turn.status = .cancelled(partialText: partial)
-                                } else {
-                                    turn.status = .failed(diagnostic: diagnostic, partialText: partial)
-                                }
-                            }
+                            turn.status = .failed(diagnostic: diagnostic, partialText: partial)
                         }
                     }
                     self.asking = false
@@ -446,6 +389,11 @@ extension ReaderSession {
         case .unpackPassage: return "Unpack Passage"
         case .recallQuestion: return "Recall Question"
         case .recallFeedback: return "Recall Feedback"
+        case .help(.word): return "What it means here"
+        case .help(.sentence): return "Say it plainly"
+        case .help(.argument): return "Show the steps"
+        case .anotherWay: return "Another way"
+        case .followUp(let text): return text
         }
     }
 

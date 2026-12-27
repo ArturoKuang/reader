@@ -349,16 +349,6 @@ enum AskFocusState: Equatable {
     }
 }
 
-/// Exclusive state of an in-flight or finished word lookup popover.
-/// Prevents impossible combinations such as `busy == true` alongside an error message.
-enum LookupStatus: Equatable {
-    case dictionary(definition: String)
-    case loading(providerLabel: String, startedAt: Date, preliminaryDefinition: String?)
-    case cached(definition: String, explanation: String, providerLabel: String, sentenceDiffers: Bool)
-    case ready(definition: String, explanation: String, providerLabel: String, fallbackFrom: String?)
-    case failed(diagnostic: AIErrorDiagnostic, fallbackDefinition: String?)
-}
-
 /// Opt-in NotePopover suggestion state. Hidden when `settings.suggestedNotes == false`.
 enum NoteSuggestionState: Equatable {
     case hidden
@@ -384,6 +374,15 @@ enum LoadedDocument {
     case markdown(MarkdownDocumentModel)
     case html
     case failed(kind: BookKind, message: String)
+}
+
+/// Where the passage being helped with is on screen.
+struct HelpPlace: Equatable {
+    /// The passage's first line, out to where that line of text ends.
+    var line: NSRect
+    var passage: NSRect
+    /// The right edge of the page or the text column.
+    var edge: CGFloat
 }
 
 /// Capability protocol shared by all document pane view controllers so split-pane
@@ -414,7 +413,21 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
     func refreshAnnotations()
     func setContactSheet(_ visible: Bool)
     func dismissFind()
-    @discardableResult func dismissLookupIfShown() -> Bool
+    var session: ReaderSession { get }
+    /// The view that draws the text. Help places are given in its coordinates.
+    var helpHost: NSView { get }
+    var ttsBottomInset: CGFloat { get }
+    /// Follows the passage and reports where it is until `endHelp`. Nil means it is out of sight.
+    func beginHelp(_ selection: SelectionContext, onMove: @escaping (HelpPlace?) -> Void)
+    /// Moves the text left so the card fits beside it, keeping the passage at its height.
+    func makeHelpRoom()
+    func releaseHelpRoom()
+    /// Finds each quote in the passage. Steps also get a number in the margin.
+    func markHelp(_ quotes: [String], numbered: Bool)
+    func lightHelp(_ index: Int?)
+    func endHelp()
+    func selectParagraph()
+    func glowNote(_ id: String)
     func tearDown()
     func freezeLayout()
 }
@@ -432,17 +445,6 @@ extension WebDocumentContainerViewController: ReadingPaneContent {
     func zoomOut() { zoom(by: 1 / 1.15) }
     func findNext() { find(forward: true) }
     func findPrevious() { find(forward: false) }
-}
-
-struct LookupPresentation: Identifiable, Equatable {
-    var id = UUID()
-    var word: String
-    var partOfSpeech: String
-    var sentence: String
-    var location: String
-    var providerLabel: String
-    var undo: WordUndo
-    var status: LookupStatus
 }
 
 struct SearchHit: Identifiable, Equatable {

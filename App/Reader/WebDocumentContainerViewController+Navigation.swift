@@ -232,8 +232,10 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             seekReadAloud(toClick: hit)
         case .selectionCleared:
             session.selection = nil
-        case .dismissBar:
-            (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
+        case .helpPlace(let line, let passage, let edge):
+            guard let webView, message.webView === webView, let onHelpMove else { return }
+            guard let line, let passage else { return onHelpMove(nil) }
+            onHelpMove(HelpPlace(line: viewRect(from: line, in: webView), passage: viewRect(from: passage, in: webView), edge: CGFloat(edge)))
         case .copy(let code):
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(code, forType: .string)
@@ -278,15 +280,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         case .selection(let payload):
             if let index = payload.index { applySection(index) }
             session.selection = selectionContext(from: payload)
-            if let webView, let cssRect = payload.rect {
-                let rect = viewRect(from: cssRect, in: webView)
-                lastSelectionRect = rect
-                if session.settings.showSelectionBar {
-                    (view.window?.windowController as? ReaderWindowController)?.showSelectionBar(relativeTo: rect, in: webView)
-                }
-            } else {
-                lastSelectionRect = nil
-            }
+            (view.window?.windowController as? ReaderWindowController)?.offerHelp(in: self)
         }
     }
 
@@ -294,6 +288,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
 
     func loadDocument() {
         noteEditor?.closeIfShown()
+        closeHelp()
         hasLoadedDocument = true
         let generation = healthMonitor.beginDocumentLoad()
         spineLoaded = false
@@ -378,7 +373,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             fontScale: fontScale,
             twoPages: session.twoPages,
             continuous: session.continuous,
-            annotationCSS: WebAnnotationScript.css,
+            annotationCSS: WebAnnotationScript.css + "\n" + WebHelpScript.css,
             script: readerScript(),
             epubRootPath: session.epubRoot?.path
         )

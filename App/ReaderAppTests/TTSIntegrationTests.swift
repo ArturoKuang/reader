@@ -75,7 +75,7 @@ final class TTSIntegrationTests: XCTestCase {
         }
         XCTAssertTrue(pdfView.currentSelection?.string?.isEmpty ?? true, "The retained selection must be cleared")
         XCTAssertNil(session.selection)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1) { !wc.selectionBar.isShowing }, "SelectionBar must not show for a seek")
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1) { !wc.helpCard.isShowing }, "Help must not be offered for a seek")
         let key = try XCTUnwrap(wc.ttsStartKey, "The seek must reach ReaderWindowController.startReading")
         let clickedText = ((page.string ?? "") as NSString).substring(with: clickWord)
         XCTAssertEqual(key.text, clickedText)
@@ -724,7 +724,7 @@ private extension TTSIntegrationTests {
         XCTAssertTrue(arrived, "tts-click-seek never reached startReading", file: file, line: line)
         AppTestHarness.drainRunLoop(cycles: 3)
         XCTAssertNil(session.selection, "A seek must drop the old selection", file: file, line: line)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1) { !wc.selectionBar.isShowing }, "SelectionBar must not show for a seek", file: file, line: line)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 1) { !wc.helpCard.isShowing }, "Help must not be offered for a seek", file: file, line: line)
         let key = try XCTUnwrap(wc.ttsStartKey, file: file, line: line)
         XCTAssertTrue(key.pane == ObjectIdentifier(web), file: file, line: line)
         XCTAssertEqual(key.position?.pageOrSection, expectedSection, "Seek must land in the clicked section", file: file, line: line)

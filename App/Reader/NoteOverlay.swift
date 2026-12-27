@@ -403,6 +403,14 @@ final class NoteOverlay: NSView {
     weak var pdfView: PDFView?
     weak var session: ReaderSession?
     weak var railView: MarginRailView?
+    /// The help card has the margin, so resting notes step aside until it closes.
+    var marginTaken = false {
+        didSet {
+            guard marginTaken != oldValue else { return }
+            railView?.isHidden = marginTaken
+            needsLayout = true
+        }
+    }
     private var glyphs: [String: NSImageView] = [:]
     private static let glyphSide: CGFloat = 20
     private var cards: [String: MarginNoteCardView] = [:]
@@ -469,7 +477,7 @@ final class NoteOverlay: NSView {
             containerWidth: Double(bounds.width),
             pdfTrailingX: Double(pdfTrailingX),
             rightmostPageMaxX: Double(rightmostPageMaxX),
-            showMarginNotes: session.showMarginNotes
+            showMarginNotes: session.showMarginNotes && !marginTaken
         )
 
         struct PendingCard {
@@ -572,7 +580,7 @@ final class NoteOverlay: NSView {
 
         let currentPage = pdfView.currentPage.map { document.index(for: $0) + 1 }
         let state = MarginLayout.railState(
-            showMarginNotes: session.showMarginNotes,
+            showMarginNotes: session.showMarginNotes && !marginTaken,
             hasRoom: cardColumn != nil,
             visibleNoteCount: placedCardIDs.count,
             bookNoteCount: nonEmptyBookNotes.count,

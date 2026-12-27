@@ -30,6 +30,29 @@ public enum AIPurpose: Equatable, Sendable {
     case recallQuestion(chapterTitle: String?)
     /// Concise verification & nuance feedback on the reader's recall answer.
     case recallFeedback(question: String, userAnswer: String)
+    /// Help beside a selection. Its size decides the shape of the reply.
+    case help(HelpSize)
+    /// The same passage once more, through an everyday example.
+    case anotherWay
+    /// A question the reader typed while help was open.
+    case followUp(String)
+
+    /// Help sits beside the passage, so a page citation would only repeat where the reader is.
+    var citesPages: Bool {
+        switch self {
+        case .help, .anotherWay, .followUp: return false
+        default: return true
+        }
+    }
+
+    /// Explaining a passage needs only the text around it, so a command-line tutor gets that in
+    /// its prompt and answers at once instead of opening files.
+    var fitsInPrompt: Bool {
+        switch self {
+        case .help, .anotherWay: return true
+        default: return false
+        }
+    }
 }
 
 public enum ContextMode: String, Equatable, Sendable {
@@ -90,7 +113,7 @@ public enum PromptAssembly {
         history: [ConversationTurn] = [],
         tokenBudget: Int
     ) -> PromptBundle {
-        let system = systemPrompt(partial: false)
+        let system = systemPrompt(partial: false, cites: purpose.citesPages)
         let question = questionLine(purpose)
         let focusBlock = renderFocus(focus)
         let trimmedHistory = trimHistory(history, budget: max(128, tokenBudget / 4))
@@ -114,7 +137,7 @@ public enum PromptAssembly {
             )
         }
 
-        let partialSystem = systemPrompt(partial: true)
+        let partialSystem = systemPrompt(partial: true, cites: purpose.citesPages)
         let focusPages = relevantPages(book: book, focus: focus)
         var chosen: [BookPage] = []
         let effectiveBookBudget = max(64, tokenBudget - historyTokens)
@@ -234,7 +257,8 @@ public enum PromptAssembly {
         book: BookText,
         focus: Focus?,
         question: String,
-        history: [ConversationTurn] = []
+        history: [ConversationTurn] = [],
+        citesPages: Bool = true
     ) -> String {
         var lines = ["# Focus", ""]
         lines.append("Book: \(book.title)")
@@ -259,12 +283,20 @@ public enum PromptAssembly {
         lines.append("Question:")
         lines.append(question)
         lines.append("")
-        lines.append("Cite pages as (p. N). Do not modify any files.")
+        lines.append((citesPages ? "Cite pages as (p. N). " : "") + "Do not modify any files.")
         return lines.joined(separator: "\n")
     }
 
-    private static func systemPrompt(partial: Bool) -> String {
-        var text = "You answer questions about the book below. Cite pages as (p. N)."
+    /// One prompt for a command-line tutor that is not given any files.
+    static func inline(_ prompt: PromptBundle) -> String {
+        guard prompt.messages.count > 1 else { return prompt.system + "\n\n" + prompt.user }
+        let said = prompt.messages.map { ($0.role == .user ? "Reader:\n" : "You:\n") + $0.text }
+        return ([prompt.system] + said).joined(separator: "\n\n")
+    }
+
+    private static func systemPrompt(partial: Bool, cites: Bool) -> String {
+        var text = "You answer questions about the book below."
+        if cites { text += " Cite pages as (p. N)." }
         if partial {
             text += " The book was longer than the context window, so this request has the current section and the passages that best match the question. Say if the answer needs text you were not given."
         }
@@ -309,6 +341,12 @@ public enum PromptAssembly {
             return "Write exactly ONE concise active-recall comprehension question (1–2 sentences, no answer, no preamble) that tests whether the reader grasped the core claim or mechanism of \(scope)."
         case .recallFeedback(let question, let userAnswer):
             return "The reader answered this recall checkpoint question:\nQuestion: \(question)\nReader's answer: \(userAnswer)\nGive concise feedback in 2–3 sentences: confirm what they got right, and briefly add any key nuance or correction grounded in the book."
+        case .help(let size):
+            return PassageHelp.question(size)
+        case .anotherWay:
+            return PassageHelp.anotherWay
+        case .followUp(let question):
+            return PassageHelp.followUp(question)
         }
     }
 

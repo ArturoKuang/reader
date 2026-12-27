@@ -104,7 +104,7 @@ final class PDFReadAloudInteractionTests: XCTestCase {
         XCTAssertEqual(key.position?.utf16Offset, text.range(of: "brown").location, "Seek must start at the clicked word, not a line \(TTSEngine.bottomInset)pt away")
     }
 
-    func testDoubleClickSelectsTheWordUnderThePointerAndBarSitsOnIt() throws {
+    func testDoubleClickSelectsTheWordUnderThePointerAndTheOfferSitsOnIt() throws {
         let pdf = try openTenPagePDF(caseName: "pdf-tts-select")
         pdf.setTTSBottomInset(TTSEngine.bottomInset)
         // Seeking would start the voice; this test is about selection geometry only.
@@ -136,10 +136,10 @@ final class PDFReadAloudInteractionTests: XCTestCase {
         XCTAssertEqual(rect[1], Double(target.pageRect.minY), accuracy: 2)
         XCTAssertEqual(rect[3], Double(target.pageRect.maxY), accuracy: 2)
 
-        try assertSelectionBarHugs(viewBounds, in: pdf)
+        try assertOfferHugs(viewBounds, in: pdf)
     }
 
-    func testDragSelectsTheDraggedTextAndBarSitsOnItDuringReadAloud() throws {
+    func testDragSelectsTheDraggedTextAndTheOfferSitsOnItDuringReadAloud() throws {
         let pdf = try openTenPagePDF(caseName: "pdf-tts-drag")
         pdf.setTTSBottomInset(TTSEngine.bottomInset)
         var seeks = 0
@@ -167,7 +167,7 @@ final class PDFReadAloudInteractionTests: XCTestCase {
 
         let viewBounds = pdf.pdfView.convert(selection.bounds(for: page), from: page)
         XCTAssertEqual(viewBounds.midY, from.viewRect.midY, accuracy: 2)
-        try assertSelectionBarHugs(viewBounds, in: pdf)
+        try assertOfferHugs(viewBounds, in: pdf)
     }
 
     // MARK: - BUG-2: the reader's navigation detaches follow-text
@@ -361,28 +361,17 @@ final class PDFReadAloudInteractionTests: XCTestCase {
         return timer
     }
 
-    /// The bar is placed 8 pt above (or below) the selection it acts on, not a player-height away.
-    private func assertSelectionBarHugs(_ selectionInView: NSRect, in pdf: PDFContainerViewController) throws {
-        let window = try XCTUnwrap(pdf.view.window)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { self.windowController?.selectionBar.isShowing == true }, "SelectionBar must show")
-        let content = try XCTUnwrap(window.contentView)
-        let bar = try XCTUnwrap(
-            descendants(of: content).first { $0.accessibilityIdentifier() == AccessibilityID.selectionBar.rawValue },
-            "SelectionBar view not found"
-        )
-        let barInWindow = content.convert(bar.frame, to: nil)
+    /// The offer is placed 9 pt above (or below) the selection it acts on, not a player-height away.
+    private func assertOfferHugs(_ selectionInView: NSRect, in pdf: PDFContainerViewController) throws {
+        let help = try XCTUnwrap(windowController?.helpCard)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { help.isShowing && (help.cardFrame?.height ?? 0) < 60 }, "Help must be offered")
+        XCTAssertFalse(help.isBeside)
+        let card = try XCTUnwrap(help.cardFrame)
         let selected = pdf.pdfView.convert(selectionInView, to: nil)
-        let above = barInWindow.minY - selected.maxY
-        let below = selected.minY - barInWindow.maxY
-        XCTAssertTrue(
-            abs(above - 8) <= 2 || abs(below - 8) <= 2,
-            "SelectionBar must sit 8 pt from the selection; above=\(above) below=\(below)"
-        )
-        XCTAssertLessThanOrEqual(abs(barInWindow.midX - selected.midX), barInWindow.width / 2, "SelectionBar must be over the selection")
-    }
-
-    private func descendants(of view: NSView) -> [NSView] {
-        view.subviews + view.subviews.flatMap(descendants(of:))
+        let above = card.minY - selected.maxY
+        let below = selected.minY - card.maxY
+        XCTAssertTrue(abs(above - 9) <= 2 || abs(below - 9) <= 2, "The offer must sit 9 pt from the selection; above=\(above) below=\(below)")
+        XCTAssertTrue(card.minX < selected.maxX && card.maxX > selected.minX, "The offer must be at the selection")
     }
 
     /// Delivers real mouse events through the window, the way AppKit delivers them.

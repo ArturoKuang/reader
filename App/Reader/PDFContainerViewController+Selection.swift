@@ -33,35 +33,6 @@ extension PDFContainerViewController {
             rects: rects,
             ttsStart: ttsPosition(of: selection)
         )
-        if showBar, session.settings.showSelectionBar, let union = selectionBounds(of: pdfView.currentSelection) {
-            (view.window?.windowController as? ReaderWindowController)?.showSelectionBar(relativeTo: union, in: pdfView)
-        }
-    }
-
-    private func selectionBounds(of selection: PDFSelection?) -> NSRect? {
-        guard let selection else { return nil }
-        var union: NSRect?
-        for line in selection.selectionsByLine() {
-            guard let page = line.pages.first else { continue }
-            let converted = pdfView.convert(line.bounds(for: page), from: page)
-            guard converted.width > 0, converted.height > 0 else { continue }
-            union = union.map { $0.union(converted) } ?? converted
-        }
-        return union
-    }
-
-    @discardableResult
-    func dismissLookupIfShown() -> Bool {
-        lookupPopover.dismissIfShown(session: session)
-    }
-
-    func showLookup() {
-        var anchorRect: NSRect?
-        if let sel = pdfView.currentSelection, let page = sel.pages.first ?? pdfView.currentPage {
-            anchorRect = pdfView.convert(sel.bounds(for: page), from: page)
-        }
-        lookupPopover.show(session: session, relativeTo: anchorRect, of: pdfView) { [weak self] in
-            self?.refreshAnnotations()
-        }
+        if showBar { (view.window?.windowController as? ReaderWindowController)?.offerHelp(in: self) }
     }
 }

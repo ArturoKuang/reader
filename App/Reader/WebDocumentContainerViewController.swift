@@ -44,7 +44,10 @@ final class WebDocumentContainerViewController: NSViewController {
     /// The open document changed under the player, so its plan no longer matches the page.
     var onTTSContentInvalidated: (() -> Void)?
     var ttsBottomInset: CGFloat = 0 {
-        didSet { noteEditor?.updateViewport(bottomInset: ttsBottomInset) }
+        didSet {
+            noteEditor?.updateViewport(bottomInset: ttsBottomInset)
+            (view.window?.windowController as? ReaderWindowController)?.helpCard.viewportChanged()
+        }
     }
     var ttsActiveHighlight: TTSWebHighlight?
     /// The spine item a single-page EPUB is loading so the voice can continue there.
@@ -53,9 +56,9 @@ final class WebDocumentContainerViewController: NSViewController {
     /// The spine items in the current single or two-page document.
     var loadedSpineIndices: Set<Int> = []
     var ttsViewport: (section: Int, offset: Int)?
-    var lastSelectionRect: NSRect?
     weak var noteEditor: NotePopoverController?
-    private let lookupPopover = LookupPopoverController()
+    /// Set while a help card follows a passage in this pane.
+    var onHelpMove: ((HelpPlace?) -> Void)?
     lazy var cachedSpinePlacements: [SpinePlacement] = {
         guard let epub = session.epub else { return [] }
         return SpineChapters.placements(spine: epub.spine, toc: epub.toc)
@@ -95,7 +98,7 @@ final class WebDocumentContainerViewController: NSViewController {
     /// is closed or replaced, or its window closes.
     func tearDown() {
         session.unwatchAnnotations(self)
-        lookupPopover.close()
+        onHelpMove = nil
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         watcher?.stop()
@@ -225,8 +228,14 @@ final class WebDocumentContainerViewController: NSViewController {
         healthMonitor.handleVisibilityHidden()
     }
 
+    func closeHelp() {
+        guard onHelpMove != nil else { return }
+        (view.window?.windowController as? ReaderWindowController)?.helpCard.tearDown()
+    }
+
     private func detachWebView() {
         noteEditor?.closeIfShown()
+        closeHelp()
         healthMonitor.didDetachWebView()
         spineLoaded = false
         NSLayoutConstraint.deactivate(webViewConstraints)
@@ -317,7 +326,10 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     func setContactSheet(_ visible: Bool) {
-        if visible { noteEditor?.closeIfShown() }
+        if visible {
+            noteEditor?.closeIfShown()
+            closeHelp()
+        }
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         webView?.isHidden = visible
@@ -573,16 +585,6 @@ final class WebDocumentContainerViewController: NSViewController {
         guard spineLoaded else { return }
         let key = id.map(WebHTMLBuilder.javaScriptString) ?? "null"
         webView?.evaluateJavaScript("window.readerTrackNote?.(\(key));", completionHandler: nil)
-    }
-
-    @discardableResult
-    func dismissLookupIfShown() -> Bool {
-        lookupPopover.dismissIfShown(session: session)
-    }
-
-    func showLookup() {
-        let targetView = webView ?? view
-        lookupPopover.show(session: session, relativeTo: lastSelectionRect, of: targetView)
     }
 
     /// Where the highlight for `id` is, in the web view's own coordinates. Scrolls it into view when

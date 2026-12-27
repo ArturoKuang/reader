@@ -44,14 +44,16 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 - [Open books and sidecar storage](./open-book-and-storage.md) covers opening PDF, EPUB, Markdown, and HTML books, sibling `.reader` packages, read-only fallback storage, opening a `.reader` package directly, broken-book errors, and book-bytes immutability.
 - [Reading, navigation, layout, appearance, and split panes](./reading-navigation-and-layout.md) covers sidebar modes, page layouts, zoom and PDF rotation, Find, page/chapter/history navigation, EPUB/Markdown/HTML appearance themes and typography, and split panes.
-- [Highlights, notes, selection bar, and annotation browser](./highlights-and-notes.md) covers the floating selection bar, six highlight colors, note popover editing and persistence, the annotation browser, margin notes, and Markdown export.
+- [Help beside a passage](./passage-help.md) covers the card offered for a selection: meanings, sentences, arguments, follow-up questions, earlier notes, and notes in the reader's own words.
+- [Highlights, notes, and annotation browser](./highlights-and-notes.md) covers six highlight colors, note popover editing and persistence, the annotation browser, margin notes, and Markdown export.
 - [Vim marks and bookmarks](./vim-marks-and-bookmarks.md) covers local and cross-book global vim marks, jump-back history, Marks and Bookmarks sidebars, `marks.md`, `global-marks.md`, and `state.json` bookmarks.
 
 ## Automated feature verification
 
 From a prepared worktree, use the [development workflow](../../../../docs/development.md) for executable verification routes and log locations. The commands below run isolated hosted tests or the local fake server. Use the interactive recipes above for additional user paths.
 
-- `./reader verify ai` runs scripted Ask AI and lookup cases, including provider diagnostics and focus changes.
+- `./reader verify help` explains passages with a scripted tutor and saves a note and a word.
+- `./reader verify ai` runs scripted Ask AI and word cases, including provider diagnostics and focus changes.
 - `./reader verify tts` checks first audio with a system voice, click-to-seek, text selection and follow behavior.
 - `./reader verify audiobooks` exercises discovery, pause, scrub, voice switching and unplayable media.
 - `./reader verify mermaid` checks offline rendering, invalid source fallback, theme changes and reload.

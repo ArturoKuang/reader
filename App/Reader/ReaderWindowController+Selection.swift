@@ -20,19 +20,33 @@ extension ReaderWindowController {
         NSPasteboard.general.setString(session.annotationMarkdown(session.annotations), forType: .string)
     }
 
-    // MARK: - Selection Popovers
+    // MARK: - Help and Notes
 
-    func showSelectionBar(relativeTo rect: NSRect, in host: NSView) {
-        guard let session, host.window != nil else { return }
-        selectionBar.show(session: session, relativeTo: rect, of: host)
+    var currentReadingPosition: ReadingPosition {
+        activePaneController?.currentPosition() ?? ReadingPosition(page: session?.page, zoom: session?.zoom)
     }
 
-    func dismissSelectionBar() { selectionBar.dismiss() }
+    /// Called when a selection is finished. The card offers help and does nothing until asked.
+    func offerHelp(in pane: any ReadingPaneContent) {
+        guard pane.session.settings.showSelectionBar, pane.view.window != nil,
+              let selection = pane.session.selection, selection.text.contains(where: { !$0.isWhitespace }) else { return }
+        helpCard.offer(selection, in: pane, window: self)
+    }
+
+    /// Look Up shows the word's dictionary entry at once, with the tutor one press away.
+    func lookUpSelection() {
+        guard let pane = activePaneController, let selection = pane.session.selection else { return NSSound.beep() }
+        let model = PassageHelpModel(selection: selection, session: pane.session)
+        model.consultDictionary()
+        helpCard.open(model, in: pane, window: self)
+    }
+
+    func closeHelp() { helpCard.close() }
 
     func presentNote(_ requestedID: String) {
         guard let id = session?.annotation(matching: requestedID)?.id else { return }
         notePopover.closeIfShown()
-        dismissSelectionBar()
+        closeHelp()
         if let pdf = pdfController {
             let host = pdf.noteHostView
             guard showNote(id, relativeTo: pdf.noteRect(for: id, reveal: true), of: host, bottomInset: pdf.ttsBottomInset) else { return }

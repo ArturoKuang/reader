@@ -25,7 +25,7 @@ extension WebDocumentContainerViewController {
         if isBeginning || phase.isEmpty {
             isPinching = !isEnding
             lastPinchToastPercent = nil
-            (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
+            (view.window?.windowController as? ReaderWindowController)?.closeHelp()
             guardTTSProgrammaticScroll()
         }
 
@@ -63,7 +63,7 @@ extension WebDocumentContainerViewController {
     }
 
     func handleSmartMagnify() {
-        (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
+        (view.window?.windowController as? ReaderWindowController)?.closeHelp()
         guardTTSProgrammaticScroll()
         let target = WebZoom.smartToggled(from: fontScale)
         fontScale = target

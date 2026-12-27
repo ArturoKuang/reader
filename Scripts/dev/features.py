@@ -108,7 +108,7 @@ def journey(name):
         drive("sidecar", "before")
         if name == "highlights":
             drive("select-quote", "brown fox", "--prefix", "The quick ", "--suffix", " jumps")
-            drive("press", "highlight-color-1")
+            drive("menu", "Tools", "Highlight Yellow")
             expected = {"quote": "brown fox", "color": 1, "page": 3}
         else:
             drive("key", "m")

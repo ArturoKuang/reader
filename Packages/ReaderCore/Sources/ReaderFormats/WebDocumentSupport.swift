@@ -234,7 +234,7 @@ public enum WebHTMLBuilder {
         }
         let family = appearance.fontCSS.isEmpty ? "inherit" : appearance.fontCSS
         let css = """
-        body { font: \(16 * fontScale)px \(family); line-height: \(appearance.lineHeight); margin: \(appearance.marginPx)px auto; max-width: \(twoPages ? 920 : 680)px; \(columns) background: \(appearance.background); color: \(appearance.foreground); text-align: \(appearance.align); }
+        body { font: \(16 * fontScale)px \(family); line-height: \(appearance.lineHeight); margin: \(appearance.marginPx)px auto; padding: 0 24px; max-width: \(twoPages ? 920 : 680)px; \(columns) background: \(appearance.background); color: \(appearance.foreground); text-align: \(appearance.align); }
         img { max-width: 100%; height: auto; cursor: zoom-in; }
         \(HighlightAppearance.css(dark: false))
         @media (prefers-color-scheme: dark) {
@@ -349,7 +349,8 @@ public enum WebBridgeMessage: Equatable, Sendable {
     case ttsClickSeek(WebTTSHit)
     /// A mouseup that left no selection.
     case selectionCleared
-    case dismissBar
+    /// Where the passage being helped with is, in viewport pixels. Nil when the page does not show it.
+    case helpPlace(line: WebCSSRect?, passage: WebCSSRect?, edge: Double)
     case copy(code: String)
     case openAnnotation(id: String, option: Bool)
     /// A tracked note's current viewport rectangle, or nil when it has scrolled out of view.
@@ -371,8 +372,9 @@ public enum WebBridgeMessage: Equatable, Sendable {
                 return .ttsClickSeek(parseTTSHit(body))
             case "selection-cleared":
                 return .selectionCleared
-            case "dismiss-bar":
-                return .dismissBar
+            case "help-place":
+                guard let edge = parseDouble(body["edge"]), edge.isFinite else { return nil }
+                return .helpPlace(line: parseRect(body["line"]), passage: parseRect(body["passage"]), edge: edge)
             case "copy":
                 guard let code = bridgeString(body["code"]) else { return nil }
                 return .copy(code: code)

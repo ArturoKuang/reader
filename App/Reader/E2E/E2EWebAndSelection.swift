@@ -135,6 +135,15 @@ enum E2EWebAndSelection {
             }
         }
 
+        // A quote that runs over a line break has no exact match in the page's text.
+        if candidates.isEmpty {
+            for pageIndex in 0..<document.pageCount {
+                guard let page = document.page(at: pageIndex), let range = LooseText.range(of: quote, in: page.string ?? ""),
+                      let selection = page.selection(for: range) else { continue }
+                candidates.append(Candidate(selection: selection, pageNumber: pageIndex + 1, score: 0, order: candidates.count))
+            }
+        }
+
         // Fallback to PDFDocument.findString for quotes spanning line breaks or ligatures.
         if candidates.isEmpty {
             let found = document.findString(quote, withOptions: .caseInsensitive)

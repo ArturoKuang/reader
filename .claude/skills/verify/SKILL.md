@@ -5,7 +5,7 @@ description: Launch, drive, and prove user-facing behavior of Reader (native mac
 
 # Verify Reader
 
-Reader's primary user-facing surface is the native macOS desktop app (`App/Reader/`), which opens PDF, EPUB, and Markdown documents in isolated windows with a sidebar, reading surface (`PDFView` or `WKWebView`), floating selection bar, inspector, Read Aloud player, Obsidian vault bridge, and sync status controls. Secondary surfaces are the headless two-client sync engine (`Scripts/synce2e.sh` against `apps/mobile/scripts/fake-sync-server.ts`) and the Expo phone companion (`Scripts/phone-e2e.sh` with Maestro flows under `apps/mobile/.maestro/`).
+Reader's primary user-facing surface is the native macOS desktop app (`App/Reader/`), which opens PDF, EPUB, and Markdown documents in isolated windows with a sidebar, reading surface (`PDFView` or `WKWebView`), help card beside a selected passage, inspector, Read Aloud player, Obsidian vault bridge, and sync status controls. Secondary surfaces are the headless two-client sync engine (`Scripts/synce2e.sh` against `apps/mobile/scripts/fake-sync-server.ts`) and the Expo phone companion (`Scripts/phone-e2e.sh` with Maestro flows under `apps/mobile/.maestro/`).
 
 In Debug builds (`SWIFT_ACTIVE_COMPILATION_CONDITIONS` includes `READER_E2E`), Reader exposes an in-app E2E driver over a `0600` Unix domain socket bound inside `READER_QA_ROOT` when `READER_TEST_MODE=1`. The driver speaks newline-delimited JSON directly to the app's responder chain, `NSAccessibility` tree, WebKit bridge, and window renderer — no macOS Accessibility permission, no Screen Recording permission, and no focus stealing. Release builds strip `READER_E2E` completely (verified by `Scripts/check-release-driver.sh`).
 

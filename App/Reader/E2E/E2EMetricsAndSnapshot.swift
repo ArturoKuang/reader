@@ -114,6 +114,7 @@ enum E2EMetricsAndSnapshot {
             guard bounds.width > 0, bounds.height > 0,
                   let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { continue }
             view.cacheDisplay(in: bounds, to: rep)
+            drawPDFPages(of: win, in: view, to: rep)
             guard let png = rep.representation(using: .png, properties: [:]) else { continue }
             snapshots.append(E2EWindowSnapshot(
                 window: E2ETreeWalker.shared.resolvedWindowTitle(win),
@@ -121,6 +122,41 @@ enum E2EMetricsAndSnapshot {
             ))
         }
         return E2ESnapshotResult(snapshots: snapshots)
+    }
+
+    /// PDFKit paints its tiles outside `cacheDisplay`, so pages come out as blank paper.
+    /// This prints the text and selection onto that paper, around any card lying on it.
+    private static func drawPDFPages(of window: NSWindow, in root: NSView, to rep: NSBitmapImageRep) {
+        guard let controller = window.windowController as? ReaderWindowController,
+              let graphics = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = graphics
+        let context = graphics.cgContext
+        for pane in controller.readingPanes.compactMap(\.pdf) where !pane.pdfView.isHidden {
+            let pdfView = pane.pdfView
+            context.saveGState()
+            context.clip(to: root.convert(pdfView.bounds, from: pdfView).intersection(root.convert(window.contentLayoutRect, from: nil)))
+            if let card = controller.helpCard.cardFrame {
+                context.addRect(root.bounds)
+                context.addRect(root.convert(card, from: nil))
+                context.clip(using: .evenOdd)
+            }
+            for page in pdfView.visiblePages {
+                let box = page.bounds(for: pdfView.displayBox)
+                let shown = root.convert(pdfView.convert(box, from: page), from: pdfView)
+                context.saveGState()
+                context.setBlendMode(.multiply)
+                context.translateBy(x: shown.minX, y: shown.minY)
+                context.scaleBy(x: shown.width / box.width, y: shown.height / box.height)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
+                pdfView.currentSelection?.draw(for: page, with: pdfView.displayBox, active: true)
+                page.draw(with: pdfView.displayBox, to: context)
+                context.endTransparencyLayer()
+                context.restoreGState()
+            }
+            context.restoreGState()
+        }
     }
 
     static func appearance(mode: String) throws -> E2EAppearanceResult {
