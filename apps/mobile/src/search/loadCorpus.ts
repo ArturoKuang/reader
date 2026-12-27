@@ -23,7 +23,7 @@ async function annotationsOf(book: LibraryBook, source: CorpusSource) {
 
 /** The notes and kept words of every book, for finding the ones about a passage. */
 export async function loadEarlierNotes(books: readonly LibraryBook[], source: CorpusSource): Promise<EarlierNote[]> {
-  const found = await Promise.all(books.map(async (book) => earlierNotes(await annotationsOf(book, source), book.fingerprint, book.title)));
+  const found = await Promise.all(books.map(async (book) => earlierNotes(await annotationsOf(book, source), book)));
   return found.flat();
 }
 

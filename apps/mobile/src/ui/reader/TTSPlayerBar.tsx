@@ -1,4 +1,4 @@
-import { layout, typeRamp } from "../Paper";
+import { layout, PaperAction, typeRamp } from "../Paper";
 import { Icon } from "../Icon";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { formatDuration } from "../../shared/ttsPlanner";
@@ -8,160 +8,65 @@ export interface TtsPlayerState {
   visible: boolean;
   playing: boolean;
   speaking: boolean;
-  chunkIndex: number;
-  totalChunks: number;
   elapsedSeconds: number;
   totalSeconds: number;
   rate: number;
-  followAlong: boolean;
   previewText: string;
   error?: string | null;
 }
 
-export function TTSPlayerBar({
-  state,
-  onPlayPause,
-  onSkipBack,
-  onSkipForward,
-  onCycleSpeed,
-  onToggleFollow,
-  onClose,
-}: {
+export function TTSPlayerBar({ state, onPlayPause, onBack, onForward, onExplain, onCycleSpeed, onClose }: {
   state: TtsPlayerState;
   onPlayPause: () => void;
-  onSkipBack: () => void;
-  onSkipForward: () => void;
+  onBack: () => void;
+  onForward: () => void;
+  /** Absent when nothing is being read. */
+  onExplain?: () => void;
   onCycleSpeed: () => void;
-  onToggleFollow: () => void;
   onClose: () => void;
 }) {
   const { palette } = useTheme();
-  const fraction = state.totalSeconds > 0 ? Math.min(1, state.elapsedSeconds / state.totalSeconds) : 0;
+  const { elapsedSeconds, totalSeconds } = state;
+  const fraction = totalSeconds > 0 ? Math.min(1, elapsedSeconds / totalSeconds) : 0;
 
   return (
-    <View
-      testID="tts-player-bar"
-      style={[
-        styles.bar,
-        { backgroundColor: palette.playerSurface, borderColor: palette.playerBorder },
-      ]}
-    >
-      <View style={styles.topRow}>
-        <Text testID={state.error ? "tts-error" : state.speaking ? "tts-speaking" : "tts-preview"} style={[styles.preview, { color: state.error ? palette.statusError : palette.ink }]} numberOfLines={state.error ? undefined : 2}>
+    <View testID="tts-player-bar" style={{ backgroundColor: palette.playerSurface }}>
+      <View accessible={false} importantForAccessibility="no-hide-descendants" style={[styles.track, { backgroundColor: palette.line }]}>
+        <View style={[styles.done, { backgroundColor: palette.ink, width: `${fraction * 100}%` }]} />
+      </View>
+      <View style={styles.row}>
+        <Text testID={state.error ? "tts-error" : state.speaking ? "tts-speaking" : "tts-preview"} numberOfLines={state.error ? undefined : 1}
+          style={[typeRamp.meta, styles.preview, { color: state.error ? palette.statusError : palette.muted }]}>
           {state.error || state.previewText || "Read Aloud"}
         </Text>
-        <Text testID="tts-time" style={[styles.time, { color: palette.inkSecondary }]}>
-          {formatDuration(state.elapsedSeconds)} / {formatDuration(state.totalSeconds)}
+        <Text testID="tts-time" style={[typeRamp.meta, styles.numbers, { color: palette.muted }]}>
+          {formatDuration(totalSeconds - elapsedSeconds)} left
         </Text>
-        <Pressable
-          testID="tts-close"
-          accessibilityRole="button"
-          accessibilityLabel="Close Read Aloud"
-          onPress={onClose}
-          style={styles.closeBtn}
-        >
-          <Icon name="close" />
-        </Pressable>
+        <PaperAction testID="tts-close" label="Stop listening" icon="close" iconOnly color={palette.ink} onPress={onClose} />
       </View>
-
-      <View style={styles.track} accessible={false} importantForAccessibility="no-hide-descendants">
-        {Array.from({ length: 58 }, (_, index) => (
-          <View key={index} style={[styles.tick, {
-            height: index % 5 === 0 ? 11 : 5,
-            backgroundColor: index <= Math.round(fraction * 57) ? palette.accent : palette.line,
-          }]} />
-        ))}
-      </View>
-
       <View style={styles.controls}>
-        <Pressable
-          testID="tts-speed"
-          accessibilityRole="button"
-          accessibilityLabel={`Playback speed ${state.rate}x`}
-          onPress={onCycleSpeed}
-          style={styles.ctrlBtn}
-        >
-          <Text style={[styles.speedLabel, { color: palette.ink }]}>{state.rate.toFixed(2).replace(/\.00$/, "")}×</Text>
+        <Pressable testID="tts-speed" accessibilityRole="button" accessibilityLabel={`Playback speed ${state.rate}x`} onPress={onCycleSpeed} style={styles.button}>
+          <Text style={[typeRamp.label, styles.numbers, { color: palette.ink }]}>{state.rate.toFixed(2).replace(/\.?0+$/, "")}×</Text>
         </Pressable>
-
-        <Pressable
-          testID="tts-skip-back"
-          accessibilityRole="button"
-          accessibilityLabel="Skip back 15 seconds"
-          onPress={onSkipBack}
-          style={styles.ctrlBtn}
-        >
-          <Icon name="rewind" size={27} />
-          <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15</Text>
+        <PaperAction testID="tts-back" label="Back a sentence" icon="sentenceBack" iconOnly color={palette.ink} onPress={onBack} />
+        <Pressable testID="tts-play-pause" accessibilityRole="button" accessibilityLabel={state.playing ? "Pause Read Aloud" : "Play Read Aloud"}
+          onPress={onPlayPause} style={[styles.play, { backgroundColor: palette.ink }]}>
+          <Icon name={state.playing ? "pause" : "play"} filled color={palette.paper} />
         </Pressable>
-
-        <Pressable
-          testID="tts-play-pause"
-          accessibilityRole="button"
-          accessibilityLabel={state.playing ? "Pause Read Aloud" : "Play Read Aloud"}
-          onPress={onPlayPause}
-          style={[styles.playBtn, { backgroundColor: palette.accent }]}
-        >
-          <Icon name={state.playing ? "pause" : "play"} filled color={palette.accentInk} />
-        </Pressable>
-
-        <Pressable
-          testID="tts-skip-forward"
-          accessibilityRole="button"
-          accessibilityLabel="Skip forward 15 seconds"
-          onPress={onSkipForward}
-          style={styles.ctrlBtn}
-        >
-          <Icon name="forward" size={27} />
-          <Text style={[styles.ctrlLabel, { color: palette.ink }]}>15</Text>
-        </Pressable>
-
-        <Pressable
-          testID="tts-follow"
-          accessibilityRole="button"
-          accessibilityState={{ selected: state.followAlong }}
-          accessibilityLabel={state.followAlong ? "Follow along enabled" : "Follow along disabled"}
-          onPress={onToggleFollow}
-          style={[styles.ctrlBtn, state.followAlong && { borderBottomColor: palette.rust, borderBottomWidth: 2 }]}
-        >
-          <Text style={[styles.followLabel, { color: state.followAlong ? palette.accent : palette.inkSecondary }]}>
-            Follow
-          </Text>
-        </Pressable>
+        <PaperAction testID="tts-forward" label="Forward a sentence" icon="sentenceNext" iconOnly color={palette.ink} onPress={onForward} />
+        <PaperAction testID="tts-explain" label="Explain this" color={palette.ink} disabled={!onExplain} onPress={() => onExplain?.()} />
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: {
-    paddingHorizontal: layout.inset,
-    paddingBottom: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 5,
-  },
-  topRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  preview: { ...typeRamp.folio, flex: 1 },
-  time: { ...typeRamp.meta, fontVariant: ["tabular-nums"] },
-  closeBtn: { minWidth: 48, minHeight: 48, alignItems: "center", justifyContent: "center" },
-  track: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 12 },
-  tick: { width: 2, borderRadius: 1 },
-  controls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
-  ctrlBtn: {
-    minWidth: 48,
-    minHeight: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 4,
-  },
-  speedLabel: { ...typeRamp.label, fontVariant: ["tabular-nums"] },
-  ctrlLabel: { position: "absolute", fontSize: 11, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  followLabel: typeRamp.label,
-  playBtn: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  track: { height: 2 },
+  done: { height: 2 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: layout.inset, paddingRight: 6 },
+  preview: { flex: 1 },
+  numbers: { fontVariant: ["tabular-nums"] },
+  controls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", paddingHorizontal: layout.inset, paddingBottom: 8 },
+  button: { minWidth: layout.target, minHeight: layout.target, alignItems: "center", justifyContent: "center" },
+  play: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
 });

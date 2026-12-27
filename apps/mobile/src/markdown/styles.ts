@@ -133,7 +133,6 @@ mark.reader-find.active { background: rgba(29, 99, 216, 0.38); outline: 2px soli
   border-radius: 2px;
 }
 
-.mark.dot { border-radius: 50%; }
 
 #reader-md-article {
   position: relative;

@@ -30,8 +30,8 @@ const paths = {
   note: "M4 16L17 3l4 4L8 20l-5 1ZM14 6l4 4M13 21h8",
   settings: "M3 7h4m6 0h8M7 7a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM3 17h8m6 0h4M11 17a3 3 0 1 1 6 0 3 3 0 1 1-6 0Z",
   words: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
-  rewind: "M4 9a9 9 0 1 1 0 7M4 4v5h5",
-  forward: "M20 9a9 9 0 1 0 0 7M20 4v5h-5",
+  sentenceBack: "M19 5v14L9 12ZM5 5v14",
+  sentenceNext: "M5 5v14l10-7ZM19 5v14",
 };
 
 export type IconName = keyof typeof paths;

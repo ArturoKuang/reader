@@ -1,10 +1,10 @@
 import { describe, expect, test } from "@jest/globals";
 import { CONTINUOUS_PACER_SCRIPT, PDF_RASTER_SCRIPT, PLAYBACK_SCRIPT } from "./playbackScript";
 import { epubViewerHtml, pdfViewerHtml } from "./viewerHtml";
-import { buildTtsPlan, elapsedPlanSeconds, skipBySeconds, totalPlanSeconds } from "../shared/ttsPlanner";
+import { buildTtsPlan, elapsedPlanSeconds, totalPlanSeconds } from "../shared/ttsPlanner";
 
 describe("playback work budgets", () => {
-  test("10,000 sentence progress updates are constant cost and seeks are logarithmic", () => {
+  test("10,000 sentence progress updates are constant cost", () => {
     const chunks = buildTtsPlan([{ page: 1, text: "A short sentence. ".repeat(10_000) }]);
     expect(chunks).toHaveLength(10_000);
     let reads = 0;
@@ -19,9 +19,6 @@ describe("playback work budgets", () => {
       totalPlanSeconds(counted);
     }
     expect(reads).toBeLessThanOrEqual(20_000);
-    reads = 0;
-    expect(skipBySeconds(counted, 9000, 15)).toBeGreaterThan(9000);
-    expect(reads).toBeLessThan(18);
   });
 
   test("PDF line breaks separate spoken words and preserve DOM offsets", () => {
@@ -41,10 +38,12 @@ describe("playback work budgets", () => {
       }};
       return [pdfPlaybackText(root), playbackRange(root, 5, 9)];
     `)(nodes);
-    expect(result).toEqual(["One. Two.", expect.objectContaining({ start: [2, 0], end: [2, 4] })]);
+    expect(result).toEqual(["One.\nTwo.", expect.objectContaining({ start: [2, 0], end: [2, 4] })]);
     const text = "  One. \n Two.   Three.";
     const chunks = buildTtsPlan([{ text }]);
     expect(chunks.map(({ start, end }) => text.slice(start, end))).toEqual(["One.", "Two.", "Three."]);
+    expect(buildTtsPlan([{ spineIndex: 0, text: "\nLoomingsCall me\nIshmael. Some years ago", blocks: [1, 9] }]).map((chunk) => chunk.text))
+      .toEqual(["Loomings", "Call me Ishmael.", "Some years ago"]);
   });
 
   test("1,000 words on the last PDF page reuse one index, layer, sentence and word box", () => {

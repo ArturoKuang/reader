@@ -6,7 +6,7 @@ function pdfPlaybackText(root) {
   let text = "";
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   let node;
-  while ((node = walker.nextNode())) text += node.nodeName === "BR" ? " " : node.nodeValue || "";
+  while ((node = walker.nextNode())) text += node.nodeName === "BR" ? "\\n" : node.nodeValue || "";
   return text;
 }
 let indexedRoot;
@@ -92,7 +92,7 @@ function paintPassage(root, item, word, spotlight, container, reveal, exclude) {
     lines.forEach((r, i) => {
       if (!boxes[i]) {
         const box = doc.createElement("div");
-        box.style.cssText = "position:absolute;border-radius:3px;pointer-events:none;background:rgba(30,155,131," + alpha + ");";
+        box.style.cssText = "position:absolute;border-radius:3px;pointer-events:none;background:rgba(128,124,116," + alpha + ");";
         boxes.push(box);
         passage.layer.append(box);
       }

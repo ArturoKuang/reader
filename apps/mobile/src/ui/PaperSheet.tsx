@@ -17,7 +17,7 @@ function KeyboardDismissal() {
 
 // Sheets stay above the keyboard and scroll independently of what is behind them.
 export function PaperSheet({ name, title, visible, busy = false, onClose, children }: {
-  name: "sync" | "update" | "page-note" | "note-peek";
+  name: "sync" | "update" | "page-note" | "note-peek" | "connect";
   title: string;
   visible: boolean;
   busy?: boolean;

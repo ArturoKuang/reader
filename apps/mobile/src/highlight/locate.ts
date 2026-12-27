@@ -4,18 +4,12 @@
  * characters of surrounding text. An EPUB slice also builds a CFI hint.
  */
 
+import type { TextSlice } from "../shared/passageText";
 import { graphemeClusters, takeFirstGraphemes, takeLastGraphemes } from "./graphemes";
 
 export const ANCHOR_CONTEXT = 80;
 
-export interface TextSlice {
-  page?: number;
-  spineIndex?: number;
-  markdownSection?: number;
-  anchorID?: string;
-  section?: string;
-  text: string;
-}
+export type { TextSlice };
 
 export interface AnchorHit {
   page?: number;

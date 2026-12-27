@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { HelpBlock, HelpView } from "../shared/helpView";
-import type { RelatedNote } from "../shared/relatedNotes";
+import type { EarlierNote, RelatedNote } from "../shared/relatedNotes";
 import { PassageHelp, type HelpHost, type HelpPassage, type SavedPassage } from "./help";
 import type { TutorTurn } from "./studioTutor";
 
@@ -8,7 +8,7 @@ const sentence = "But a plant on the edge of a desert is said to struggle for li
 const reply = "> the edge of a desert\nA dry place where little grows.\n\n> struggle for life\nIt needs water, not a fight.";
 const related: RelatedNote = {
   reason: "“a struggle”", score: 1,
-  note: { id: "n_old", book: "sha256:other", bookTitle: "Malthus", quote: "a struggle", body: "Hunger, again.", updated: "" },
+  note: { id: "n_old", mark: "n_old", book: "sha256:other", bookTitle: "Malthus", path: "Malthus.pdf", quote: "a struggle", body: "Hunger, again.", updated: "" },
 };
 
 interface Asked { quote: string; context: string; word?: string; question: string; last?: TutorTurn; signal: AbortSignal; answer: (text: string) => void; fail: (cause: Error) => void }
@@ -21,6 +21,7 @@ let definition: string;
 let host: HelpHost;
 let help: PassageHelp;
 let opened: boolean[];
+let connected: EarlierNote[];
 
 const passage = (quote: string, more: Partial<HelpPassage> = {}): HelpPassage =>
   ({ id: "s1", quote, before: "Before it. ", after: " After it.", sentence: `Before it. ${quote}`, rects: [], page: 3, offset: 11, ...more });
@@ -46,6 +47,7 @@ beforeEach(() => {
   opened = [];
   tutor = true;
   saved = {};
+  connected = [];
   definition = "A lack of something.";
   host = {
     book: "sha256:here",
@@ -61,6 +63,9 @@ beforeEach(() => {
     keepNote: jest.fn<HelpHost["keepNote"]>(() => "n_new"),
     keptUnfinished: jest.fn<HelpHost["keptUnfinished"]>(),
     deleteNote: jest.fn<HelpHost["deleteNote"]>(),
+    removeWord: jest.fn<HelpHost["removeWord"]>(),
+    connected: async () => connected,
+    connect: jest.fn<HelpHost["connect"]>(),
     highlight: jest.fn<HelpHost["highlight"]>(),
     peek: jest.fn<HelpHost["peek"]>(),
     copied: jest.fn<HelpHost["copied"]>(),
@@ -88,7 +93,7 @@ describe("the offer", () => {
     expect(buttons()).toEqual(["Say it plainly"]);
     expect(block("actions")!.menu!.rows.map((row) => row.label)).toEqual(["Select the whole paragraph", "Write a note", "Listen from here", "Copy", "Share"]);
     await press("peek", "n_old");
-    expect(host.peek).toHaveBeenCalledWith(related);
+    expect(host.peek).toHaveBeenCalledWith(related.note);
   });
 
   it("names what it will do by how much was selected", () => {
@@ -308,6 +313,18 @@ describe("in my words", () => {
   });
 });
 
+describe("help with what is being read aloud", () => {
+  it("explains at once, since the reader has asked", async () => {
+    help.select(passage(sentence, { ask: true }));
+    expect(view()).toMatchObject({ offer: false });
+    expect(block("think")).toBeDefined();
+    await settle();
+    expect(asked).toHaveLength(1);
+    await answer(reply);
+    expect(buttons()).toEqual(["In my words", "Another way", "Ask"]);
+  });
+});
+
 describe("something already saved", () => {
   const note = { id: "h1", question: "Why?", body: "Pride." };
 
@@ -315,7 +332,7 @@ describe("something already saved", () => {
     help.openSaved(passage(sentence), "h1", { highlight: { id: "h1", color: 2 }, note });
     expect(shown[0]).toMatchObject({ saved: "h1", view: { voice: "you", offer: false } });
     expect(block("yours")).toEqual({ kind: "yours", question: "Why?", body: "Pride." });
-    expect(buttons()).toEqual(["Edit", "Delete"]);
+    expect(buttons()).toEqual(["Edit", "Connect", "Delete"]);
     expect(block("actions")!.menu).toMatchObject({ color: 2 });
     await press("edit");
     expect(shown[1]!.saved).toBeUndefined();
@@ -325,6 +342,30 @@ describe("something already saved", () => {
     expect(block("yours")!.body).toBe("Pride.");
     help.close();
     expect(host.keepNote).not.toHaveBeenCalled();
+  });
+
+  it("shows the notes it is connected to, as they are now", async () => {
+    help.openSaved(passage(sentence), "h1", { note });
+    await press("connect");
+    expect(host.connect).toHaveBeenCalledWith("h1");
+    connected = [related.note];
+    help.connectionsChanged();
+    await settle();
+    expect(view().blocks.map((item) => item.kind)).toEqual(["yours", "mine", "actions"]);
+    expect(block("mine")).toMatchObject({ text: "Hunger, again.", reason: "Connected · Malthus" });
+    await press("peek", "n_old");
+    expect(host.peek).toHaveBeenCalledWith(related.note);
+  });
+
+  it("shows a kept word's meaning, and lets it go", async () => {
+    help.openSaved(passage("dearth"), "l_1", { word: { id: "w_dearth", text: "dearth", meaning: "A shortage." } });
+    expect(shown[0]!.saved).toBe("l_1");
+    expect(block("yours")).toEqual({ kind: "yours", word: "dearth", body: "A shortage." });
+    expect(buttons()).toEqual(["Remove"]);
+    await press("delete");
+    expect(host.removeWord).toHaveBeenCalledWith("w_dearth");
+    expect(host.deleteNote).not.toHaveBeenCalled();
+    expect(help.open).toBe(false);
   });
 
   it("never replaces a note with nothing, and leaves an unchanged one alone", async () => {

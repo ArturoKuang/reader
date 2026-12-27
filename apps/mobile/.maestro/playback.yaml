@@ -22,11 +22,18 @@ tags:
 - tapOn:
     id: tts-play-pause
 - assertVisible: "Play Read Aloud"
+# One sentence at a time, and help with the one just heard.
 - tapOn:
-    id: tts-follow
-- assertVisible: "Follow along disabled"
+    id: tts-forward
 - tapOn:
-    id: tts-follow
+    id: tts-back
+- tapOn:
+    id: tts-explain
+- extendedWaitUntil:
+    visible: "In my words"
+    timeout: 10000
+- tapOn: "Close"
+- assertNotVisible: "In my words"
 - tapOn:
     id: tts-speed
 - assertVisible: "Playback speed 1.25x"

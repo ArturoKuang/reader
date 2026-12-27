@@ -306,7 +306,7 @@ describe("Mobile reading features", () => {
   });
 
   it("shows the reader's own earlier note before any help, and opens it", async () => {
-    const elsewhere = { id: "n_old", book: "sha256:other", bookTitle: "Anatomy", quote: "the spleen breeds melancholy", body: "The spleen was thought the seat of low moods.", updated: "2026-01-01", page: 12 };
+    const elsewhere = { id: "n_old", mark: "n_old", book: "sha256:other", bookTitle: "Anatomy", path: "Anatomy.pdf", quote: "the spleen breeds melancholy", body: "The spleen was thought the seat of low moods.", updated: "2026-01-01", page: 12 };
     const onOpenNote = jest.fn();
     await render(wrap(
       <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="} loadNotes={async () => [elsewhere]} onOpenNote={onOpenNote}
@@ -319,6 +319,74 @@ describe("Mobile reading features", () => {
     expect(screen.getByText("The spleen was thought the seat of low moods.")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("note-peek-open"));
     expect(onOpenNote).toHaveBeenCalledWith("sha256:other", { highlightId: "n_old" });
+  });
+
+  it("connects a note to one in another book, keeps the link when it is edited, and follows it", async () => {
+    const elsewhere = { id: "n_old", mark: "n_old", book: "sha256:other", bookTitle: "Anatomy", path: "Anatomy.pdf", quote: "the spleen", body: "The seat of low moods.", updated: "2026-01-01" };
+    const loadNotes = async () => [elsewhere];
+    mockStorage.set(shelfKey(pdfBook.fingerprint), JSON.stringify({ highlights: [], notes: [
+      { id: "n_1", page: 1, quote: "driving off", prefix: "", suffix: "", ai: false, scope: "passage", body: "**Why?**\n\nHe goes to sea.", extras: {} },
+    ] }));
+    const onOpenNote = jest.fn();
+    await render(wrap(
+      <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="} loadNotes={loadNotes} onOpenNote={onOpenNote}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await screen.findByTestId("reader-surface");
+    await sendViewer({ type: "open-highlight", id: "n_1" });
+    expect(helpLabels(card()).slice(0, 3)).toEqual(["Edit", "Connect", "Delete"]);
+    await press("connect");
+    expect(await screen.findByText("Anatomy")).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId("connect-search"), "whales");
+    expect(screen.getByText("No note has those words.")).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId("connect-search"), "MOODS");
+    await fireEvent.press(screen.getByTestId("connect-note"));
+    expect(await screen.findByText("Connected. Tap to disconnect.")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("connect-sheet-close"));
+    const link = "↔ [The seat of low moods.](reader://open?path=Anatomy.pdf&id=n_old&fp=sha256%3Aother)";
+    await waitFor(() => expect(shelf().notes[0]?.body).toBe(`**Why?**\n\nHe goes to sea.\n\n${link}`));
+    expect(helpBlock(card(), "yours")).toEqual({ kind: "yours", question: "Why?", body: "He goes to sea." });
+    expect(helpBlock(card(), "mine")).toMatchObject({ id: "n_old", reason: "Connected · Anatomy" });
+
+    await press("edit");
+    await sendViewer({ type: "help-draft", id: card()!.id, question: "Why?", words: "To feel better." });
+    await press("keep");
+    await waitFor(() => expect(shelf().notes[0]?.body).toBe(`**Why?**\n\nTo feel better.\n\n${link}`));
+    await sendViewer({ type: "open-highlight", id: "n_1" });
+    await waitFor(() => expect(helpBlock(card(), "mine")).toBeDefined());
+    await press("peek", "n_old");
+    await waitFor(() => expect(screen.getByTestId("note-peek-connected")).toBeTruthy());
+    await fireEvent.press(screen.getByTestId("note-peek-connected"));
+    expect(screen.getByText("Go to this line")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("note-peek-back"));
+    await fireEvent.press(screen.getByTestId("note-peek-open"));
+    expect(onOpenNote).toHaveBeenCalledWith("sha256:other", { highlightId: "n_old" });
+  });
+
+  it("marks where an earlier note comes up again, and hides the mark while listening", async () => {
+    const elsewhere = { id: "n_old", mark: "n_old", book: "sha256:other", bookTitle: "Anatomy", path: "Anatomy.pdf", quote: "the spleen breeds melancholy", body: "The spleen was the seat of melancholy.", updated: "2026-01-01" };
+    const loadNotes = async () => [elsewhere];
+    await render(wrap(
+      <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="} loadNotes={loadNotes}
+        onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await screen.findByTestId("reader-surface");
+    await sendViewer({ type: "corpus", slices: [{ page: 1, section: "Page 1", text: "Call me Ishmael and nothing more.It is a way I have of driving off the spleen.",
+      playbackText: "Call me Ishmael and nothing more.\nIt is a way I have of driving off the spleen." }] });
+    const echoes = () => sentMessages(injectedScripts).flatMap((message) => (message.type === "restore" ? message.highlights : [])).filter((mark) => mark.look === "echo");
+    await waitFor(() => expect(echoes()).toHaveLength(1), { timeout: 4000 });
+    const [echo] = echoes();
+    expect(echo).toMatchObject({ page: 1, quote: "It is a way I have of driving off the spleen." });
+    await sendViewer({ type: "open-highlight", id: echo!.id });
+    expect(screen.getByText("The spleen was the seat of melancholy.")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("note-peek-sheet-close"));
+
+    await fireEvent.press(screen.getByTestId("reader-tool-tts"));
+    expect(sentMessages(injectedScripts)).toContainEqual({ type: "hide-echoes", hidden: true });
+    await sendViewer({ type: "open-highlight", id: echo!.id });
+    expect(screen.queryByTestId("note-peek-sheet")).toBeNull();
+    await fireEvent.press(screen.getByTestId("tts-close"));
+    expect(sentMessages(injectedScripts).at(-1)).toEqual({ type: "hide-echoes", hidden: false });
   });
 
   it("stops saying a word before Listen starts", async () => {

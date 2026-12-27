@@ -1,0 +1,18 @@
+# Shared subflow: write a note on a passage of the open book, without asking for help.
+# Required env: QUOTE (URL-encoded), NOTE
+appId: ${APP_ID}
+---
+- runFlow:
+    file: select-quote.yaml
+    env:
+      QUOTE: ${QUOTE}
+- tapOn: "More"
+- tapOn: "Write a note"
+# The cursor is already in the words.
+- extendedWaitUntil:
+    visible: "In your own words"
+    timeout: 10000
+- inputText: ${NOTE}
+- tapOn: "Keep"
+- assertNotVisible: "Keep"
+- waitForAnimationToEnd

@@ -8,6 +8,20 @@ export interface TextRange {
   end: number;
 }
 
+/** The text of one page, chapter or article section. */
+export interface TextSlice {
+  page?: number;
+  spineIndex?: number;
+  markdownSection?: number;
+  anchorID?: string;
+  section?: string;
+  text: string;
+  /** The same text of a printed page, character for character, with its line breaks. */
+  lines?: string;
+  /** Where each paragraph starts, for a chapter whose text runs them together. */
+  blocks?: number[];
+}
+
 /** The letters and digits of a text, folded, each with the UTF-16 range it came from. */
 export interface Letters {
   units: string;

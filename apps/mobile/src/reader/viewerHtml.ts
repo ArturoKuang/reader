@@ -304,7 +304,6 @@ export function pdfViewerHtml(): string {
   .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; transform-origin: 0% 0%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
   .mark { position: absolute; border-radius: 2px; }
-  .mark.dot { border-radius: 50%; }
   .page.cut { background: none; box-shadow: none; }
   .page.cut > canvas { display: none; }
   .page.cut .textLayer { overflow: visible; }
@@ -727,7 +726,7 @@ async function openPdf(base64, workerSource, startPage) {
     // PDF.js represents line breaks as BR elements. Anchor text deliberately omits
     // those. Speech and pacing need spaces there to avoid joining adjacent words.
     const playbackText = pdfPlaybackText(textLayer);
-    pages.push({ pageNumber: number, element, textLayer, viewport, text, playbackText });
+    pages.push({ pageNumber: number, element, textLayer, viewport, text, playbackText: playbackText.replaceAll("\\n", " ") });
     slices.push({ page: number, section: "Page " + number, text,
       ...(playbackText !== text ? { playbackText } : {}) });
 
@@ -849,6 +848,7 @@ window.__hostMessage = async (raw) => {
     if (message.type === "open-pdf") { stopPacer(false); await openPdf(message.base64, message.workerSource, message.page); }
     else if (message.type === "help") help.show(message.view, message.saved);
     else if (message.type === "glow") help.glow(message.id);
+    else if (message.type === "hide-echoes") hideEchoes(message.hidden);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight);
     else if (message.type === "remove") removeHighlight(message.id);
@@ -869,6 +869,14 @@ window.__hostMessage = async (raw) => {
         focusPdfPassage(page);
         paintPassage(page.textLayer, message, null, false, page.element, revealPassage);
       }
+    }
+    else if (message.type === "tts-explain") {
+      const page = pages[message.page - 1];
+      const range = page && playbackRange(page.textLayer, message.start, message.end);
+      if (!range) return;
+      focusPdfPassage(page);
+      revealPassage(range.getBoundingClientRect());
+      help.explain(flowOf(page), range);
     }
     else if (message.type === "tts-stop") clearPassage();
     else handlePacerMessage(message);
@@ -1252,15 +1260,17 @@ view.addEventListener("draw-annotation", (event) => {
     const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
     let line = false;
     for (const item of sharing(annotation.value)) {
-      if (item.look === "dot") {
-        const [dot] = markRects(item, rects);
-        if (!dot) continue;
-        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        circle.setAttribute("cx", dot.left + 3.5);
-        circle.setAttribute("cy", dot.top + 3.5);
-        circle.setAttribute("r", 3.5);
-        circle.setAttribute("fill", "var(--reader-note)");
-        group.append(circle);
+      if (inMargin(item)) {
+        const [spot] = markRects(item, rects);
+        if (!spot) continue;
+        const shape = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        const inset = item.look === "dot" ? 0 : 1;
+        for (const [name, value] of Object.entries({
+          x: spot.left + inset, y: spot.top + inset, width: spot.width - 2 * inset, height: spot.height - 2 * inset,
+          rx: inset ? 2 : spot.width / 2, fill: inset ? "none" : "var(--reader-note)",
+          stroke: inset ? "var(--reader-echo, var(--reader-note))" : "none", "stroke-width": 2 * inset,
+        })) shape.setAttribute(name, value);
+        group.append(shape);
         continue;
       }
       if (item.look !== "note") group.append(Overlayer.highlight(rects, { color: item.hex }));
@@ -1273,6 +1283,21 @@ view.addEventListener("draw-annotation", (event) => {
 view.addEventListener("create-overlay", () => {
   for (const highlight of highlights.values()) paint(highlight);
 });
+// A chapter's text runs its paragraphs together, or breaks lines in the middle of a sentence.
+function blockStarts(root) {
+  const starts = [];
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let node, last, offset = 0;
+  while ((node = walker.nextNode())) {
+    if (node.localName === "br") last = null;
+    if (node.nodeType !== 3) continue;
+    const block = node.data.trim() && node.parentElement.closest("p,h1,h2,h3,h4,h5,h6,li,dt,dd,td,th,pre,blockquote,figcaption,caption,div,section,article,aside,header,footer,body");
+    if (block && block !== last) starts.push(offset);
+    last = block || last;
+    offset += node.length;
+  }
+  return starts;
+}
 async function sectionDocs() {
   const docs = [];
   for (let index = 0; index < view.book.sections.length; index += 1) {
@@ -1380,7 +1405,9 @@ const help = new ReaderHelp.Help({
       leafWidth = window.innerWidth;
     }
     leaf.style.height = leafHeight ? leafHeight + "px" : "";
-    document.getElementById("tail").style.height = Math.max(0, leafHeight && bottom + 14 - leafHeight) + "px";
+    // An iPhone lays the keyboard over the window instead, so the page needs that much more to move up.
+    const covered = leafHeight && window.innerHeight - (window.visualViewport?.height ?? window.innerHeight);
+    document.getElementById("tail").style.height = Math.max(0, leafHeight && bottom + 14 - leafHeight) + covered + "px";
   },
   turn(direction) {
     if (direction > 0) view.goRight();
@@ -1388,16 +1415,14 @@ const help = new ReaderHelp.Help({
   },
   tap(x, y, target, doc) {
     if (target?.closest?.("a[href], button, input, select, summary, audio, video")) return;
-    let found = null;
+    const marks = [];
     for (const [cfi, place] of painted) {
       if (place.doc !== doc) continue;
       for (const item of sharing(cfi)) {
-        const reach = item.look === "dot" ? 14 : 0;
-        const hit = markRects(item, place.range.getClientRects()).some((box) =>
-          x >= box.left - reach && x <= box.right + reach && y >= box.top - reach && y <= box.bottom + reach);
-        if (hit) found = item.id;
+        for (const box of markRects(item, place.range.getClientRects())) marks.push({ id: item.id, box, margin: inMargin(item) });
       }
     }
+    const found = markAt(marks, x, y);
     emit(found ? { type: "open-highlight", id: found } : { type: "tap-center" });
   },
   emit,
@@ -1513,7 +1538,7 @@ async function openEpub(base64, startCfi) {
   } catch (e) {}
   emit({
     type: "corpus",
-    slices: sections.map((item) => ({ spineIndex: item.index, section: item.section, text: item.text })),
+    slices: sections.map((item) => ({ spineIndex: item.index, section: item.section, text: item.text, blocks: blockStarts(item.doc.body) })),
   });
 }
 window.__hostMessage = async (raw) => {
@@ -1530,6 +1555,7 @@ window.__hostMessage = async (raw) => {
       await arriving.catch(() => {});
       help.glow(message.id);
     }
+    else if (message.type === "hide-echoes") hideEchoes(message.hidden);
     else if (message.type === "restore") {
       for (const highlight of message.highlights) await restoreHighlight(highlight);
     }
@@ -1557,6 +1583,13 @@ window.__hostMessage = async (raw) => {
       if (generation === followGeneration && liveEpubDoc && liveEpubIndex === message.spineIndex) {
         paintPassage(liveEpubDoc.body, message, null, false, null, revealEpub);
       }
+    }
+    else if (message.type === "tts-explain") {
+      if (message.spineIndex !== liveEpubIndex) await view.goTo(message.spineIndex);
+      const range = liveEpubDoc && playbackRange(liveEpubDoc.body, message.start, message.end);
+      if (!range) return;
+      await view.renderer.scrollToAnchor(range, false);
+      help.explain(epubFlow(liveEpubDoc), range);
     }
     else if (message.type === "tts-stop") clearPassage();
     else if (message.type === "pacer-start") startEpubPacer(message);

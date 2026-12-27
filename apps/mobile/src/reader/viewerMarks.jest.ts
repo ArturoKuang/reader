@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
-import type { HighlightRecord, NoteRecord } from "../contract/types";
+import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import { emptyShelf, type BookShelf } from "../shared/shelf";
-import { changedMarks, openSavedPassage, savedAt, viewerMarks } from "./viewerMarks";
+import { changedMarks, echoMarks, openSavedPassage, savedAt, viewerMarks } from "./viewerMarks";
 
 const text = "Call me Ishmael. Some years ago, never mind how long precisely, I went to sea. It is a way I have.";
 const highlight = (id: string, quote: string, prefix = ""): HighlightRecord =>
@@ -10,6 +10,10 @@ const note = (id: string, quote: string, more: Partial<NoteRecord> = {}): NoteRe
   ({ id, page: 1, quote, prefix: "", suffix: "", ai: false, scope: "passage", body: "Mine", extras: {}, ...more });
 const shelf = (more: Partial<BookShelf>): BookShelf => ({ ...emptyShelf(), ...more });
 const slices = [{ page: 1, section: "Page 1", text }];
+const word: WordRecord = {
+  id: "w_precisely", word: "precisely", definition: "Exactly.", explanation: "He will not say how long.", learned: false, extras: {},
+  lookups: [{ id: "l_1", page: 1, quote: "precisely", prefix: "mind how long ", suffix: ", I went", sentence: text, date: "2026-01-01", extras: {} }],
+};
 
 describe("marks on the page", () => {
   it("draws a highlight, a line under a note, and a dot beside an argument", () => {
@@ -22,6 +26,27 @@ describe("marks on the page", () => {
       { id: "n1", hasNote: undefined, look: "note" }, { id: "n2", hasNote: undefined, look: "dot" },
     ]);
     expect(marks[0]!.hex).toMatch(/^#/);
+  });
+
+  it("draws a line under a kept word, in every place it was kept", () => {
+    const twice = { ...word, lookups: [...word.lookups, { ...word.lookups[0]!, id: "l_2", page: 4 }, { ...word.lookups[0]!, id: "l_3", quote: "" }] };
+    expect(viewerMarks(shelf({ words: [twice] })).map(({ id, look, page }) => [id, look, page])).toEqual([["l_1", "note", 1], ["l_2", "note", 4]]);
+    const kept = shelf({ words: [word] });
+    expect(changedMarks(shelf({}), kept).painted.map((item) => item.id)).toEqual(["l_1"]);
+    expect(changedMarks(kept, shelf({ words: [] })).removed).toEqual(["l_1"]);
+  });
+
+  it("marks the line where an earlier note comes up again", () => {
+    const start = text.indexOf("Some years");
+    const end = text.indexOf(" It is a way");
+    const [mark] = echoMarks([{
+      note: { id: "n_9", mark: "n_9", book: "sha256:other", bookTitle: "Other", path: "Other.pdf", quote: "", body: "The sea.", updated: "" },
+      sentence: { slice: slices[0]!, start, end, text: text.slice(start, end), place: 1 },
+    }]);
+    expect(mark).toMatchObject({
+      id: "echo sha256:other n_9", look: "echo", page: 1, prefix: "Call me Ishmael. ", suffix: " It is a way I have.",
+      quote: "Some years ago, never mind how long precisely, I went to sea.",
+    });
   });
 
   it("repaints only what changed", () => {
@@ -54,6 +79,9 @@ describe("what is already saved on a passage", () => {
     const saved = shelf({ highlights: [highlight("h1", "Ishmael", "Call me ")], notes: [note("n1", "never\nmind"), note("n2", " ")] });
     expect(openSavedPassage(saved, "h1", slices)).toMatchObject({
       saved: { highlight: { id: "h1", color: 2 } }, passage: { before: "Call me ", offset: 8, page: 1, sentence: "Call me Ishmael" },
+    });
+    expect(openSavedPassage(shelf({ words: [word] }), "l_1", slices)).toMatchObject({
+      saved: { word: { id: "w_precisely", text: "precisely", meaning: "He will not say how long." } }, passage: { quote: "precisely", offset: text.indexOf("precisely") },
     });
     const opened = openSavedPassage(saved, "n1", slices)!;
     expect(opened.saved.note?.id).toBe("n1");

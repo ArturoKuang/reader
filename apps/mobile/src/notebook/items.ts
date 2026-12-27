@@ -1,5 +1,6 @@
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import type { OpenConflict } from "../sync/wire";
+import { saidIn } from "../shared/noteText";
 
 export type NotebookTab = "highlights" | "notes" | "words";
 
@@ -57,7 +58,7 @@ export function buildNotebookItems(source: NotebookSource): NotebookItem[] {
       bookTitle: source.bookTitle,
       color: highlight.color,
       quote: highlight.quote,
-      note: note?.body.trim() || undefined,
+      note: (note && saidIn(note.body).trim()) || undefined,
       page: highlight.page,
       cfi: highlight.cfi,
       locationLabel: locationLabel(highlight),
@@ -75,7 +76,7 @@ export function buildNotebookItems(source: NotebookSource): NotebookItem[] {
       bookTitle: source.bookTitle,
       color: source.highlights.find((highlight) => highlight.id === note.id)?.color,
       quote: note.quote,
-      note: note.body,
+      note: saidIn(note.body),
       page: note.page,
       cfi: note.cfi,
       locationLabel: locationLabel(note),

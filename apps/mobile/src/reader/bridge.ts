@@ -18,14 +18,19 @@ export interface ViewerHighlight {
   rects: number[][];
   /** The highlight also has a note, so it is underlined too. */
   hasNote?: boolean;
-  /** A note with no highlight. One about a whole argument is a dot in the margin. */
-  look?: "note" | "dot";
+  /**
+   * A note with no highlight, or a kept word. A note about a whole argument is a dot in the margin.
+   * An echo is a hollow square there: an earlier note comes up again in this line.
+   */
+  look?: "note" | "dot" | "echo";
 }
 
 export type HostToViewer =
   /** Help for the selection `view.id` names. `saved` opens it on a highlight or a note instead. */
   | { type: "help"; view: HelpView | null; saved?: string }
   | { type: "glow"; id: string }
+  /** Echoes stay out of sight while the reader is getting help or listening. */
+  | { type: "hide-echoes"; hidden: boolean }
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
   | { type: "open-html"; source: string; title: string; anchor?: string; progression?: number }
@@ -55,6 +60,8 @@ export type HostToViewer =
   | { type: "tts-position" }
   | { type: "tts-follow"; page?: number; spineIndex?: number; markdownSection?: number; start: number; end: number }
   | { type: "tts-stop" }
+  /** The reader wants help with what is being read aloud. It comes back as a selection. */
+  | { type: "tts-explain"; page?: number; spineIndex?: number; markdownSection?: number; start: number; end: number }
   | { type: "pacer-start"; wpm: number; spotlight: boolean; rampEnabled: boolean; rampTargetWpm: number }
   | { type: "pacer-pause" }
   | { type: "pacer-resume" }
@@ -135,7 +142,7 @@ export type ViewerToHost =
   | { type: "help-draft"; id: string; question: string; words: string }
   | { type: "corpus"; slices: (TextSlice & { playbackText?: string })[] }
   | ViewerLocatedMessage
-  /** A tap on a highlight, or on a note that has none. */
+  /** A tap on a highlight, or on anything else marked on the page. */
   | { type: "open-highlight"; id: string }
   | { type: "error"; message: string }
   | ViewerLocationMessage
@@ -242,6 +249,7 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         typeof value.after !== "string" ||
         typeof value.sentence !== "string" ||
         (value.whole !== undefined && typeof value.whole !== "boolean") ||
+        (value.ask !== undefined && typeof value.ask !== "boolean") ||
         !isOptionalNumber(value.page) ||
         !isOptionalString(value.cfi) ||
         !isOptionalString(value.section) ||

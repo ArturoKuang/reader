@@ -99,11 +99,12 @@ export function AppShell() {
   }, [loadBase64, route]);
 
   // Other books change rarely while one is open, so their notes are read again only now and then.
-  const notesRef = useRef<{ readAt: number; notes: Promise<EarlierNote[]> } | null>(null);
-  const loadNotes = useCallback(() => {
+  const notesRef = useRef<{ here: string; readAt: number; notes: Promise<EarlierNote[]> } | null>(null);
+  const loadNotes = useCallback((here: string) => {
     const controller = syncRef.current;
-    if (!notesRef.current || Date.now() - notesRef.current.readAt > 30_000) {
+    if (notesRef.current?.here !== here || Date.now() - notesRef.current.readAt > 30_000) {
       notesRef.current = {
+        here,
         readAt: Date.now(),
         notes: loadEarlierNotes(lastBooksRef.current, {
           readShelf,

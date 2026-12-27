@@ -117,7 +117,10 @@ export class Help {
     };
     this.resized = new ResizeObserver(() => this.measure());
     window.addEventListener("resize", () => this.refresh());
-    window.visualViewport?.addEventListener("resize", () => this.keepFieldInView());
+    window.visualViewport?.addEventListener("resize", () => {
+      if (this.openings.length) this.sync();
+      this.keepFieldInView();
+    });
     host.scroller.addEventListener("scroll", () => this.updateFinish(), { passive: true });
     window.addEventListener("scroll", () => this.updateFinish(), { passive: true });
   }
@@ -199,8 +202,15 @@ export class Help {
 
   // MARK: - Selecting
 
-  /** Reports a selection. The app answers with an offer. */
-  select(passage: Passage): void {
+  /** The words being read aloud, as if the reader had selected their sentence and asked about it. */
+  explain(flow: Flow, words: Range): void {
+    const start = flow.indexOf(words.startContainer, words.startOffset);
+    const end = flow.indexOf(words.endContainer, words.endOffset);
+    if (start !== null && end !== null) this.select({ flow, ...snapped(flow, start, end, true) }, true);
+  }
+
+  /** Reports a selection. The app answers with an offer, or with help when the reader has already asked. */
+  select(passage: Passage, ask = false): void {
     this.drop();
     this.passage = passage;
     this.id = `${Date.now()}-${++this.count}`;
@@ -216,6 +226,7 @@ export class Help {
       after: flow.text.slice(end, end + 4000),
       sentence: this.sentenceOf(passage),
       rects: [],
+      ...(ask ? { ask } : {}),
       whole: paragraphs.every((part) => {
         const inner = trimmed(flow, part);
         return inner.start >= start && inner.end <= end;
