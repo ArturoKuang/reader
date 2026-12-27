@@ -16,6 +16,7 @@ protocol ReaderSessionPresenting: AnyObject {
     func presenterReadFromSelection(for session: ReaderSession)
     func presenterCaptureSelection(for session: ReaderSession, done: @escaping () -> Void)
     func presenterApplyChrome(for session: ReaderSession)
+    func presenterLineInView(for session: ReaderSession) -> String?
 }
 
 final class ReaderSession: ObservableObject {
@@ -139,6 +140,8 @@ final class ReaderSession: ObservableObject {
     var bookTextTask: Task<BookText?, Never>?
     /// The sentence at the top of the page, for the shelf.
     var lastLine: String?
+    /// When the reader last moved through the book. Opening it counts.
+    var readAt = ISO8601Clock.string()
     var pdfPassword: String?
     var onDirty: (() -> Void)?
     var onPageChange: (() -> Void)?
@@ -155,6 +158,8 @@ final class ReaderSession: ObservableObject {
     let hasSavedViewState: Bool
     /// Saved (or synced) opening reading position to restore before normal scroll saves begin.
     var openingPosition: ReadingPosition?
+    /// The device whose place the book opens at, until the reader has been told.
+    var openedFrom: String?
     /// Stays true until the saved page and window frame have been applied, so layout cannot overwrite them.
     var viewRestorePending: Bool
     var navigation = NavigationHistory() {
@@ -339,6 +344,8 @@ final class ReaderSession: ObservableObject {
         return live
     }
 
+    /// The sentence at the top of the page now, or when the book was last on screen.
+    func lineInView() -> String? { allPresenters().lazy.compactMap { $0.presenterLineInView(for: self) }.first ?? lastLine }
     func presentToast(_ text: String?) { activePresenter()?.presenterPresentToast(text, for: self) }
     func presentNote(_ id: String) { activePresenter()?.presenterPresentNote(id, for: self) }
     func lookUp() { activePresenter()?.presenterLookUp(for: self) }

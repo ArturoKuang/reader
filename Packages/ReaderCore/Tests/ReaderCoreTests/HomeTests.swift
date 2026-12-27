@@ -41,7 +41,7 @@ final class HomeTests: XCTestCase {
         var index = LibraryIndex()
         _ = try SidecarStore.open(bookPath: "/b/one.pdf", bookData: book, title: "one", index: &index, applicationSupport: "/support", fs: fs, now: "2026-01-01")
         let fingerprint = try XCTUnwrap(index.documents.first?.fingerprint)
-        index.remember(fingerprint: fingerprint, line: "Two canine animals.", section: "Chapter 3", now: "2026-01-02")
+        index.remember(fingerprint: fingerprint, line: "Two canine animals.", section: "Chapter 3", read: "2026-01-02")
         index.hide(fingerprint: fingerprint)
 
         _ = try SidecarStore.open(bookPath: "/b/one.pdf", bookData: book, title: "one", index: &index, applicationSupport: "/support", fs: fs, now: "2026-01-03")
@@ -49,6 +49,61 @@ final class HomeTests: XCTestCase {
         XCTAssertEqual(shelf.map(\.line), ["Two canine animals."])
         XCTAssertEqual(shelf.first?.section, "Chapter 3")
         XCTAssertEqual(shelf.first?.lastRead, "2026-01-03")
+    }
+
+    func testTheShelfFollowsTheDeviceReadLast() throws {
+        let fs = MemoryFileSystem()
+        try fs.createDirectory("/b")
+        for name in ["one", "two"] { try fs.write("/b/\(name).pdf", Data()) }
+        var one = entry("one", updated: "2026-01-01", read: "2026-01-03")
+        (one.line, one.section) = ("Call me Ishmael.", "Chapter 1")
+        let index = LibraryIndex(documents: [one, entry("two", updated: "2026-01-04")])
+        func shelf(_ read: String) -> [LibraryEntry] {
+            index.shelf(fs: fs, elsewhere: ["one": PlaceElsewhere(device: "your phone", read: read, line: "Two canine animals.", section: "Chapter 3", position: ReadingPosition(page: 40))])
+        }
+        XCTAssertEqual(shelf("2026-01-02").map(\.title), ["two", "one"])
+        XCTAssertEqual(shelf("2026-01-02").last?.line, "Call me Ishmael.")
+        XCTAssertEqual(shelf("2026-01-02").last?.lastPlace, "Chapter 1")
+
+        let newer = shelf("2026-01-05")
+        XCTAssertEqual(newer.map(\.title), ["one", "two"])
+        XCTAssertEqual(newer.first?.line, "Two canine animals.")
+        XCTAssertEqual(newer.first?.lastPlace, "Chapter 3 · last read on your phone")
+        var bare = try XCTUnwrap(newer.first)
+        bare.section = nil
+        XCTAssertEqual(bare.lastPlace, "Last read on your phone")
+        XCTAssertNil(newer.last?.lastPlace)
+        XCTAssertNil(index.documents.first?.readOn, "Only the shelf says so")
+    }
+
+    func testFindsALineAnotherDeviceRemembers() throws {
+        let page = "Two canine ani-\nmals, in a time of\ndearth, may \u{FB01}nd food.  The rest go on."
+        let found = try XCTUnwrap(ReadingLine.find("Two canine animals, in a time of dearth, may find food.", in: page))
+        XCTAssertEqual((page as NSString).substring(with: found), "Two canine ani-\nmals, in a time of\ndearth, may \u{FB01}nd food.")
+        XCTAssertEqual(ReadingLine.find("The rest go on.", in: page).map { ($0 as NSRange).upperBound }, (page as NSString).length)
+        XCTAssertNil(ReadingLine.find("Another book.", in: page))
+        XCTAssertEqual(ReadingLine.find("Nothing is easier than to say so.", in: "othing is easier than to say so. N"), NSRange(location: 7, length: 25))
+        XCTAssertNil(ReadingLine.find(" - ", in: page))
+        XCTAssertNil(ReadingLine.find("Longer than the text", in: "Longer"))
+    }
+
+    func testTellsALineFromTheSameLineElsewhere() {
+        let said = "\u{201C}I do not know,\u{201D} he said."
+        let chapter = "He waited. \(said) The rain went on for the whole afternoon. \(said) Then he left."
+        let text = BookText(title: "b", pages: [BookPage(marker: "", text: chapter)])
+        XCTAssertEqual(text.lead(of: said, page: 1, scroll: 0), "He waited. ")
+        XCTAssertEqual(text.lead(of: said, page: 1, scroll: 0.7), "e rain went on for the whole afternoon. ")
+        XCTAssertNil(text.lead(of: "Then he left.", page: 1, scroll: 1), "The line is enough")
+        XCTAssertNil(text.lead(of: said, page: 2, scroll: 0))
+    }
+
+    func testHowFarThroughTheText() {
+        let text = BookText(title: "b", pages: ["12345", "123", "12"].map { BookPage(marker: "", section: nil, text: $0) })
+        XCTAssertEqual(text.fraction(page: 1, scroll: 0), 0)
+        XCTAssertEqual(text.fraction(page: 2, scroll: 1), 0.8)
+        XCTAssertEqual(text.fraction(page: 3, scroll: 2), 1)
+        XCTAssertNil(text.fraction(page: 4, scroll: 0))
+        XCTAssertNil(BookText(title: "b", pages: []).fraction(page: 1, scroll: 0))
     }
 
     func testAnOlderIndexStillLoads() throws {

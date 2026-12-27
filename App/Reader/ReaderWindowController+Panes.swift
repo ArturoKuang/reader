@@ -277,6 +277,10 @@ extension ReaderWindowController: ReaderSessionPresenting {
         session === target && (window?.isKeyWindow == true || NSApp.keyWindow == nil)
     }
 
+    func presenterLineInView(for target: ReaderSession) -> String? {
+        readingPanes.first { $0.session === target && $0.controller.publishesPosition }?.controller.lineInView()
+    }
+
     func presenterDidChangePage(for target: ReaderSession) {
         guard session === target else { return }
         activePaneController?.consumePendingJump()

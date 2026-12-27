@@ -32,6 +32,12 @@ export function epubCfi(spineIndex: number, start: number, end: number): string 
   return `epubcfi(/6/${step}!/4,/1:${start},/1:${end})`;
 }
 
+/** The place of a CFI's chapter in the spine, from 0. */
+export function epubChapterIndex(cfi: string): number | null {
+  const step = /^epubcfi\(\/6\/(\d+)/.exec(cfi);
+  return step ? Number(step[1]) / 2 - 1 : null;
+}
+
 /** `mdloc(s={sectionIndex},a={anchorID},o={start},e={end})` matching `MarkdownAnchor` in ReaderCore. */
 export function markdownAnchor(sectionIndex: number, anchorID: string, start?: number, end?: number): string {
   let raw = `mdloc(s=${sectionIndex},a=${anchorID}`;

@@ -4,7 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { NotABookError, prepareBook, type IncomingBook, type PreparedBook } from "../library/addBook";
-import { buildLibrary, lastLine, librarySubtitle, parseBookFormat, percentRead, type LibraryBook, type LibraryCounts } from "../library/catalog";
+import { buildLibrary, lastLine, lastPlace, librarySubtitle, parseBookFormat, type LibraryBook, type LibraryCounts } from "../library/catalog";
 import { parseProgress, progressKey, type BookProgress } from "../library/progress";
 import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
@@ -15,6 +15,7 @@ import { useSync } from "./sync/SyncProvider";
 import { SyncSheet, SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
 import { highlightFromPayload, noteFromPayload } from "../sync/payload";
+import type { ReadElsewhere } from "../sync/engine";
 import type { OpenConflict } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
 import { availableReleaseOf } from "../updater/controller";
@@ -79,6 +80,7 @@ export function LibraryScreen({
     ]);
     const counts: Record<string, LibraryCounts> = {};
     const progress: Record<string, BookProgress | null> = {};
+    const elsewhere: Record<string, ReadElsewhere | null> = {};
     await Promise.all([...fingerprints].map(async (id) => {
       const [shelf, place] = await Promise.all([readShelf(id), AsyncStorage.getItem(progressKey(id))]);
       const merged = sync ? sync.mergeShelf(shelf, id) : shelf;
@@ -92,6 +94,7 @@ export function LibraryScreen({
       }
       counts[id] = { highlights: highlightIds.size, notes: noteIds.size };
       progress[id] = parseProgress(place);
+      elsewhere[id] = sync?.readElsewhere?.(id) ?? null;
     }));
     const cached = cachedShaSet([
       ...sampleBooks.map((sample) => ({ sha256: sample.sha256, format: sample.format })),
@@ -107,6 +110,7 @@ export function LibraryScreen({
       pausedBookIds: status.pausedBookIds,
       counts,
       progress,
+      elsewhere,
       cachedSha: cached,
       uploads: sync?.uploads,
       coverOf: coverUri,
@@ -201,8 +205,9 @@ export function LibraryScreen({
     }
   }
 
+  // A book read on another device is fetched when it is opened here.
   const recent = books.reduce<LibraryBook | undefined>((latest, book) =>
-    book.cached && book.progress !== 1 && book.lastReadAt > (latest?.lastReadAt ?? 0) ? book : latest, undefined);
+    (book.cached || (book.readOn && !book.notReady)) && book.progress !== 1 && book.lastReadAt > (latest?.lastReadAt ?? 0) ? book : latest, undefined);
   const shelf = useMemo(() => books.filter((book) => book !== recent), [books, recent]);
   const chip = <SyncStatusChip status={status} onPress={() => {
     if (status.state === "error") void sync?.retryNow();
@@ -269,7 +274,7 @@ export function LibraryScreen({
                 <PaperAction testID="library-retry" label="Try again" onPress={() => void sync?.retryNow()} />
               </View>
             ) : null}
-            {recent ? <Resume book={recent} onPress={() => onOpenBook(recent)} /> : null}
+            {recent ? <Resume book={recent} busy={downloadingId === recent.id} onPress={() => onOpenBook(recent)} /> : null}
           </>
         }
         renderItem={({ item: book }) => (
@@ -353,21 +358,21 @@ function AddBook({ busy, onPress }: { busy: boolean; onPress: () => void }) {
 }
 
 /** The book the reader left off in, with the line they stopped at. */
-function Resume({ book, onPress }: { book: LibraryBook; onPress: () => void }) {
+function Resume({ book, busy, onPress }: { book: LibraryBook; busy: boolean; onPress: () => void }) {
   const { palette, isDark } = useTheme();
   const { wide } = useHomeLayout();
   const line = lastLine(book);
-  const place = [book.section ?? (book.page ? `Page ${book.page}` : undefined), book.progress ? percentRead(book.progress) : undefined];
   return (
     <Pressable testID={book.testID ?? `library-book-${book.id}`} accessibilityRole="button" accessibilityLabel={`Continue ${book.title}`}
-      accessibilityHint={librarySubtitle(book)} onPress={onPress} style={({ pressed }) => [styles.resume, wide && styles.wideResume, pressed && styles.pressed]}>
-      <BookCover book={book} width={wide ? 176 : 108} />
+      accessibilityHint={[line, book.readOn && `Last read on ${book.readOn}.`, librarySubtitle(book)].filter(Boolean).join(" ")}
+      onPress={onPress} style={({ pressed }) => [styles.resume, wide && styles.wideResume, pressed && styles.pressed]}>
+      <BookCover book={book} width={wide ? 176 : 108} busy={busy} />
       <View style={styles.where}>
         <Text numberOfLines={3} style={[typeRamp.book, wide && styles.wideTitle, { color: palette.ink }]}>{book.title}</Text>
         {line ? (
           <Text testID="library-last-line" style={[styles.line, wide && styles.wideLine, { color: palette.ink, borderLeftColor: ownWords(isDark).line }]}>{line}</Text>
         ) : null}
-        <Text numberOfLines={2} style={[typeRamp.meta, { color: palette.muted }]}>{place.filter(Boolean).join(" · ")}</Text>
+        <Text testID="library-last-place" numberOfLines={3} style={[typeRamp.meta, { color: palette.muted }]}>{lastPlace(book)}</Text>
       </View>
     </Pressable>
   );

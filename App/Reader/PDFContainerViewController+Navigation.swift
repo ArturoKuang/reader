@@ -357,10 +357,15 @@ extension PDFContainerViewController {
         let destination = PDFDestination(page: page, at: NSPoint(x: position.pdfX ?? bounds.minX, y: y))
         pdfView.go(to: destination)
         if position.pdfY == nil, position.scrollY == nil, let quote = position.quote?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty, let pageText = page.string {
-            if let range = pageText.range(of: quote, options: [.caseInsensitive, .diacriticInsensitive]),
-               let selection = page.selection(for: NSRange(range, in: pageText)) {
-                pdfView.go(to: selection)
-                flashRect(selection.bounds(for: page), on: page)
+            let range = pageText.range(of: quote, options: [.caseInsensitive, .diacriticInsensitive]).map { NSRange($0, in: pageText) }
+            if let range = range ?? ReadingLine.find(quote, in: pageText), let selection = page.selection(for: range) {
+                if position.readsOn {
+                    let line = (selection.selectionsByLine().first ?? selection).bounds(for: page)
+                    pdfView.go(to: PDFDestination(page: page, at: NSPoint(x: bounds.minX, y: line.maxY + 10)))
+                } else {
+                    pdfView.go(to: selection)
+                    flashRect(selection.bounds(for: page), on: page)
+                }
             }
         }
         pinPageFromMark(position)

@@ -25,6 +25,8 @@ final class SyncController: ObservableObject {
     @Published private(set) var qrImage: NSImage?
     @Published var confirmRevokeId: String?
     @Published var lastMessage: String = ""
+    /// Goes up when a pass has ended, so the library can look for places from other devices.
+    @Published private(set) var passes = 0
 
     let engine: SyncEngine?
     private var timer: Timer?
@@ -154,12 +156,14 @@ final class SyncController: ObservableObject {
     func unregister(_ session: ReaderSession) {
         let staged = stageDeferredMutationsOnClose(for: session)
         let key = ObjectIdentifier(session)
+        // The page the reader closed the book at, too.
+        let unsent = engine.map { pendingIngest(for: session, engine: $0) != nil } ?? false
         openSessions.removeValue(forKey: key)
         ingested[key] = nil
         deferredEditorBaselines.removeValue(forKey: key)
         session.onSyncNeeded = nil
         session.onNoteEditEnded = nil
-        if staged {
+        if staged || unsent {
             changedSessions[key] = session
             scheduleDebouncedSync(for: session)
         }
@@ -227,6 +231,7 @@ final class SyncController: ObservableObject {
                 }
             }
             lastMessage = ""
+            passes &+= 1
             for session in liveSessions() {
                 await applyPulledRecords(to: session, baseline: preSyncBaselines[ObjectIdentifier(session)])
             }
@@ -382,7 +387,7 @@ final class SyncController: ObservableObject {
                 progression: progression
             )
         }
-        return BookSyncSnapshot(
+        var snapshot = BookSyncSnapshot(
             fileURL: url,
             sha256: session.fingerprint,
             fileSize: fileSize,
@@ -394,6 +399,42 @@ final class SyncController: ObservableObject {
             words: session.package.words.words,
             locator: locator
         )
+        if !session.viewRestorePending { snapshot.place = session.placeRead }
+        return snapshot
+    }
+
+    // MARK: - Other devices
+
+    /// The last place another device was at in each of these books, by fingerprint.
+    func placesElsewhere(in fingerprints: [String]) -> [String: PlaceElsewhere] {
+        guard let engine else { return [:] }
+        var books: [String: String] = [:]
+        for fingerprint in fingerprints {
+            books[fingerprint] = fingerprint
+            if let id = engine.store.bookId(forSha256: Self.sha(fingerprint)) { books[id] = fingerprint }
+        }
+        let others = engine.positions(forBookIds: Set(books.keys)).filter { $0.deviceId != engine.macDeviceId && $0.placeRead != nil }
+        return Dictionary(grouping: others) { books[$0.bookId] ?? $0.bookId }.compactMapValues { positions in
+            guard let newest = RecordEnvelope.newestPosition(positions), let place = newest.placeRead, let position = newest.readingPosition else { return nil }
+            var section = place.section
+            if section == nil, case .pdf(let page, _) = newest.positionLocator { section = "Page \(page)" }
+            return PlaceElsewhere(device: label(for: newest.deviceId), read: place.read, line: place.line, section: section, position: position)
+        }
+    }
+
+    /// Where another device went on in an open book after its page was last moved here.
+    func placeSince(_ session: ReaderSession) -> PlaceElsewhere? {
+        guard session.supportsSync, let place = placesElsewhere(in: [session.fingerprint])[session.fingerprint], place.read > session.readAt else { return nil }
+        return place
+    }
+
+    private func label(for deviceId: String?) -> String {
+        let device = devices.first { $0.deviceId == deviceId }
+        return device?.isPhone == true ? "your phone" : device?.name ?? "another device"
+    }
+
+    private static func sha(_ fingerprint: String) -> String {
+        fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
     }
 
     private func stageDeferredMutationsOnClose(for session: ReaderSession) -> Bool {
@@ -478,38 +519,28 @@ final class SyncController: ObservableObject {
         let fingerprint = session.fingerprint
         let sha = fingerprint.hasPrefix("sha256:") ? String(fingerprint.dropFirst(7)) : fingerprint
         let bookId = engine.store.bookId(forSha256: sha) ?? fingerprint
-        // Highest seq wins; toast if the source is another device and the spot differs.
-        let positions = engine.positions(forBookIds: [bookId, fingerprint])
-        guard let newest = positions.max(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) else { return }
-        guard newest.deviceId != engine.macDeviceId else { return }
-        guard let locator = newest.positionLocator else { return }
-        let device = engine.devices.first { $0.deviceId == newest.deviceId }
-        let deviceLabel = device?.isPhone == true ? "your phone" : (device?.name ?? "another device")
+        guard let newest = RecordEnvelope.newestPosition(engine.positions(forBookIds: [bookId, fingerprint])),
+              newest.deviceId != engine.macDeviceId, let locator = newest.positionLocator, var opening = newest.readingPosition else { return }
+        let here = LibraryIndexRepository.shared.load().documents.last { $0.fingerprint == fingerprint }
+        // This Mac has gone on in the book since.
+        if let read = newest.placeRead?.read, let own = here?.read, own >= read { return }
+        // A chapter is long, so two places in it are the same only when they are at the same line.
+        let sameLine = opening.quote == nil || opening.quote == here?.line
+        let previous = ReadingPosition(page: session.package.state.page, scrollY: session.package.state.scrollY)
         switch locator {
         case .pdf(let page, _) where session.isPDF:
-            if page >= 1, page <= session.pageCount, abs(page - session.package.state.page) > 0 {
-                let previous = session.package.state.page
-                session.setOpeningPosition(ReadingPosition(page: page, scrollY: nil, zoom: nil))
-                session.showToast("Opened where you left off on \(deviceLabel) · Back to p. \(previous)")
-            }
+            guard page >= 1, page <= session.pageCount, page != previous.page || !sameLine else { return }
         case .epub(let cfi, _) where session.isEPUB:
-            if !EPUBPosition.sameChapter(cfi, session.currentEPUBCFI()),
-               let parsed = EPUBCFI(value: cfi),
-               let spine = parsed.spineIndex {
-                let targetPage = min(max(spine + 1, 1), session.pageCount)
-                session.setOpeningPosition(ReadingPosition(page: targetPage, scrollY: nil, zoom: nil))
-                session.showToast("Opened where you left off on \(deviceLabel)")
-            }
+            guard !sameLine || !EPUBPosition.sameChapter(cfi, session.currentEPUBCFI()) else { return }
         case .markdown(let anchor, _) where session.isMarkdown:
-            if !MarkdownPosition.sameSection(anchor, session.currentLocation()),
-               let parsed = MarkdownAnchor(value: anchor) {
-                let targetPage = min(max(parsed.sectionIndex + 1, 1), session.pageCount)
-                session.setOpeningPosition(ReadingPosition(page: targetPage, scrollY: nil, zoom: nil, cfi: anchor))
-                session.showToast("Opened where you left off on \(deviceLabel)")
-            }
+            guard !sameLine || !MarkdownPosition.sameSection(anchor, session.currentLocation()) else { return }
         case .pdf, .epub, .markdown, .other:
-            break
+            return
         }
+        opening.page = min(max(opening.page ?? 1, 1), session.pageCount)
+        if here?.line != nil { session.recordJump(from: previous, to: opening) }
+        session.setOpeningPosition(opening)
+        session.openedFrom = label(for: newest.deviceId)
     }
 }
 

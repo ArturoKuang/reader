@@ -158,17 +158,25 @@ LookupEntry:
 
 ### Position (`kind: position`, rev 3 §3.4). Never written to vault markdown
 
-One record per (book, device): `id = "p_" + bookId + "_" + deviceId`. Only that device pushes it, there's no base check, and the newest is the highest server `seq`. Reader applies a remote position **only when it opens a book**. The record is never projected into notes, vocabulary or any vault `.md`. Locally it maps to the position part of `ViewState`, which lives in sidecar `state.json` (`App/Reader/ReaderSession.swift:207–210`) or the vault `.reader-state.json` `view` (`App/Reader/VaultCoordinator.swift:61, 194`; `Vault.swift:111`). Both files stay Mac-local.
+One record per (book, device): `id = "p_" + bookId + "_" + deviceId`. Only that device pushes it and there's no base check. The place to go on from is the one with the latest `extras.read`, so a device that was offline does not win by sending late. When the record with the highest server `seq` has no `read` (an older app), that record is the newest. Reader moves to a remote position **only when the reader opens the book**, from the library card too when its window is already open. The record is never projected into notes, vocabulary or any vault `.md`. Locally it maps to the position part of `ViewState`, which lives in sidecar `state.json` (`App/Reader/ReaderSession.swift:207–210`) or the vault `.reader-state.json` `view` (`App/Reader/VaultCoordinator.swift:61, 194`; `Vault.swift:111`). Both files stay Mac-local.
 
 | Wire (`locator`) | Reader source today | Gap |
 |---|---|---|
 | `format: "pdf"`, `page` (1-based) | `ViewState.page` (`Models.swift:81`), set from `document.index(for:) + 1` (`App/Reader/PDFContainerViewController.swift:588`) via `rememberScroll` (`App/Reader/ReaderSession.swift:322–328`) | None |
 | `point {x, y}`, unrotated page space, bottom-left origin | `currentPosition()` computes `pdfX = visible.minX`, `pdfY = visible.maxY` in page space (`PDFContainerViewController.swift:590, 597–598`), but **only `scrollY` (a 0…1 fraction from the page top) is saved** (`ReaderSession.swift:323`; `Models.swift:82`). `reveal` already accepts `pdfX`/`pdfY` (`PDFContainerViewController.swift:523–524`) | Push `point` from `currentPosition()` at push time, or derive `y = bounds.maxY − scrollY·height`. Clamp it to the page bounds, because the viewport corner can fall in the margin. On a rotated page, (minX, maxY) isn't the reader's visual top-left |
-| `format: "epub"`, `cfi` | Reader keeps only the **spine index**: `session.page = index + 1` (`App/Reader/EPUBContainerViewController.swift:319, 427`). `currentPosition()` builds a chapter-start CFI `epubcfi(/6/{2(i+1)}!/4,/1:0,/1:0)` (`EPUBContainerViewController.swift:231–234`; `EPUBCFI.swift:32–36`) | Mac → phone lands at the chapter start. Phone → Mac: `reveal` uses only `spineIndex` from the CFI (`EPUBContainerViewController.swift:196–197`; `EPUBCFI.swift:17–26`), so it also lands at the chapter start |
-| `progression` 0…1 | Not produced. The EPUB view doesn't save any scroll offset (only the PDF path calls `rememberScroll`) | Omit it from Reader in v1, and ignore it on apply until Reader gets an intra-chapter locator |
-| `extras` | Pass through | Don't put zoom, theme or fit mode here; they're reading settings and stay local |
+| `format: "epub"`, `cfi` | The Mac sends the chapter only: `epubcfi(/6/{2(i+1)}!)`. The phone sends the range on screen | The Mac reads only the chapter from a CFI. `extras.line` gives the place inside it, in both directions |
+| `progression` 0…1 | Sent by the phone. The Mac leaves it out | `extras.fraction` is the value both sides show |
+| `extras` | Pass through, apart from the keys below | Don't put zoom, theme or fit mode here; they're reading settings and stay local |
 
-Restore today runs only when `hasSavedViewState` is true (`PDFContainerViewController.swift:185–186`; `App/Reader/ReaderDocument.swift:29, 33–37`). A book with no local state but a remote position needs that guard widened.
+Both apps write these keys in `extras`. All are optional, and a record without them works as before.
+
+| Key | Meaning |
+|---|---|
+| `read` | When the reader was last at this place, ISO 8601 in UTC. It is the reading time, not the sending time. The phone sends nothing for a book it has only opened at another device's place, until the reader moves on |
+| `line` | The sentence at the top of the page, at most 300 characters. The library shows it, and the book opens at it. Readers compare letters only, because two devices agree on neither the spaces nor the hyphens of a PDF page |
+| `before` | Up to 40 characters before the line, only when the line occurs more than once in its chapter |
+| `section` | The chapter's title, for the library |
+| `fraction` | How much of the book is behind the reader, 0…1 with four decimals |
 
 ## 3. Block ids, `applyExternal`, and the server as source
 

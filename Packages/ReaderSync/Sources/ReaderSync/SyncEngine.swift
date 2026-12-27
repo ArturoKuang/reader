@@ -14,6 +14,8 @@ public struct BookSyncSnapshot: Sendable {
     public var notes: [NoteEntry]
     public var words: [WordEntry]
     public var locator: SyncLocator
+    /// Nil until the page is on screen.
+    public var place: PlaceRead?
 
     public init(
         fileURL: URL,
@@ -867,11 +869,19 @@ public final class SyncEngine: @unchecked Sendable {
             }
 
             let positionId = RecordAdapter.positionId(bookId: bookId, deviceId: store.deviceId)
-            let payload = RecordAdapter.positionPayload(
+            var payload = RecordAdapter.positionPayload(
                 bookId: bookId,
                 deviceId: store.deviceId,
-                locator: snapshot.locator
+                locator: snapshot.locator,
+                place: snapshot.place
             )
+            // A book is ingested again for a note that arrived from the phone, too. It was read when its place changed.
+            if let stored = existingByKey[RecordKey(bookId: bookId, kind: .position, recordId: positionId)]?.payloadJSON
+                .flatMap({ try? JSONSupport.jsonObject(from: $0) }),
+               stored["locator"] == payload["locator"], let extras = stored["extras"], let known = PlaceRead(extras: extras.object),
+               snapshot.place?.isSamePlace(as: known) != false {
+                payload["extras"] = extras
+            }
             enqueue(kind: .position, recordId: positionId, payload: payload)
         }
 

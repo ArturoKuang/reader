@@ -74,6 +74,9 @@ enum WebDocumentScript {
           return state;
         };
 
+        let restoring = 0;
+        // A line found since then is a better place than the one being restored.
+        window.readerStopRestoring = () => cancelAnimationFrame(restoring);
         window.readerRestoreScroll = function(index, fraction) {
           const frac = (typeof fraction === "number" && Number.isFinite(fraction)) ? Math.min(1, Math.max(0, fraction)) : 0;
           const apply = () => {
@@ -90,7 +93,7 @@ enum WebDocumentScript {
             return false;
           };
           const ok = apply();
-          requestAnimationFrame(apply);
+          restoring = requestAnimationFrame(apply);
           return ok;
         };
         window.readerScrollToAnchor = function(anchor) {

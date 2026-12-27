@@ -21,8 +21,10 @@ struct HomeNotesPage: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .accessibilityIdentifier(AccessibilityID.homeNotesGrouping)
-                    ForEach(byBook ? model.byBook : model.ideas) { group in
-                        NoteGroup(title: group.name, detail: !byBook && group.books > 1 ? "\(group.books) books" : nil, notes: group.notes, showsPassage: byBook)
+                    let groups = byBook ? model.byBook : model.ideas
+                    ForEach(groups) { group in
+                        // With nothing to tell apart yet, the notes need no heading.
+                        NoteGroup(title: !byBook && groups.count == 1 && group.name == NoteIdeas.rest ? nil : group.name, detail: !byBook && group.books > 1 ? "\(group.books) books" : nil, notes: group.notes, showsPassage: byBook)
                     }
                 }
             }
@@ -34,16 +36,18 @@ struct HomeNotesPage: View {
 }
 
 struct NoteGroup: View {
-    var title: String
+    var title: String?
     var detail: String?
     var notes: [EarlierNote]
     var showsPassage = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(title).font(.system(size: 20, weight: .semibold, design: .serif)).lineLimit(2).accessibilityAddTraits(.isHeader)
-                if let detail { Text(detail).font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.muted)) }
+            if let title {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(title).font(.system(size: 20, weight: .semibold, design: .serif)).lineLimit(2).accessibilityAddTraits(.isHeader)
+                    if let detail { Text(detail).font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.muted)) }
+                }
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                 ForEach(notes, id: \.address) { NoteCardButton(note: $0, showsPassage: showsPassage) }

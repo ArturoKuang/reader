@@ -518,7 +518,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             let book = pane.session
             book.lastLine = pane.controller.lineInView() ?? book.lastLine
             LibraryIndexRepository.shared.mutate { index, _ in
-                index.remember(fingerprint: book.fingerprint, line: book.lastLine, section: book.placeName, now: ISO8601Clock.string())
+                index.remember(fingerprint: book.fingerprint, line: book.lastLine, section: book.placeName, read: book.readAt)
             }
         }
     }

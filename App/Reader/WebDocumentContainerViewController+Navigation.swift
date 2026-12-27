@@ -74,6 +74,8 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
                 chapterScroll = opening.scrollY ?? 0
                 applySection(targetIndex)
                 restoreWebScroll(sectionIndex: targetIndex, fraction: chapterScroll)
+                // Another device left off at this line.
+                if opening.quote != nil { revealWebTarget(opening, sectionIndex: targetIndex, anchorID: nil) }
             } else {
                 scrollToCurrentSection()
             }
@@ -498,6 +500,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         if let suffix = position.suffix, !suffix.isEmpty { opts["suffix"] = suffix }
         if let sectionIndex { opts["sectionIndex"] = sectionIndex }
         if let anchorID, !anchorID.isEmpty { opts["anchor"] = anchorID }
+        if position.readsOn { opts["readsOn"] = true }
         guard let webView else { return }
         webView.callAsyncJavaScript(
             "return window.readerRevealTarget ? window.readerRevealTarget(opts) : null;",
@@ -510,9 +513,9 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
                 }
                 if let scrollY = (info["scrollY"] as? NSNumber)?.doubleValue {
                     self.chapterScroll = scrollY
-                    if self.publishesPosition, !self.session.viewRestorePending {
-                        self.session.rememberScroll(ReadingPosition(page: self.chapterIndex + 1, scrollY: scrollY))
-                    }
+                    guard self.publishesPosition else { return }
+                    let place = ReadingPosition(page: self.chapterIndex + 1, scrollY: scrollY)
+                    if self.session.viewRestorePending { self.session.setOpeningPosition(place) } else { self.session.rememberScroll(place) }
                 }
             }
         }

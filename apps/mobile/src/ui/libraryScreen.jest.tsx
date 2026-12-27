@@ -5,6 +5,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { unpairedStatus } from "../sync/controller";
+import type { ReadElsewhere } from "../sync/engine";
 import { LibraryScreen } from "./LibraryScreen";
 
 const longTitle =
@@ -31,6 +32,7 @@ const mockSyncState: {
     pairingError: null;
     mergeShelf: (shelf: unknown) => unknown;
     recordsFor: () => readonly never[];
+    readElsewhere?: (bookId: string) => ReadElsewhere | null;
     importBook: jest.Mock<
       (prepared: { sha256: string }) => Promise<{ bookId: string; existing: boolean }>
     >;
@@ -133,6 +135,23 @@ describe("what the library shows", () => {
     expect(screen.getAllByTestId("library-guide")).toHaveLength(1);
     await fireEvent.press(resume);
     expect(onOpenBook.mock.calls[0]![0].fingerprint).toBe("fp-guide");
+  });
+
+  it("goes on from the line read last on the Mac", async () => {
+    mockCached.add("cd".repeat(32));
+    mockStore.set("reader.progress.fp-guide", JSON.stringify({ updatedAt: 5, progression: 0.42, line: "The earth falls away." }));
+    mockSyncState.current = {
+      status: unpairedStatus, isPaired: true, books: [], uploads: {}, conflicts: [], pairingError: null,
+      mergeShelf: (shelf) => shelf, recordsFor: () => [], importBook: jest.fn<(prepared: { sha256: string }) => Promise<{ bookId: string; existing: boolean }>>(),
+      readElsewhere: (id) => (id === "fp-guide"
+        ? { device: "your Mac", at: 9, locator: { format: "markdown", anchor: "mdloc(s=1,a=light)" }, line: "Light falls evenly.", section: "Light" } : null),
+    };
+    await render(wrap(<LibraryScreen onOpenBook={() => undefined} />));
+    const resume = await screen.findByLabelText("Continue A Field Guide to Gravity");
+    expect(screen.getByTestId("library-last-line")).toHaveTextContent("Light falls evenly.");
+    expect(screen.getByTestId("library-last-place")).toHaveTextContent("Light · last read on your Mac");
+    expect(resume.props.accessibilityHint).toContain("Light falls evenly. Last read on your Mac.");
+    mockSyncState.current = null;
   });
 
   it("keeps everyday sync at the end of the shelf and brings a problem to the top", async () => {

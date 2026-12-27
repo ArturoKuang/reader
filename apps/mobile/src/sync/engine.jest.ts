@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "@jest/globals";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import { wordId } from "../contract/wordId";
 import { downloadBookBlob, sha256Hex } from "./blobs";
@@ -13,7 +13,7 @@ import { highlightFromPayload, highlightToPayload, noteFromPayload, noteToPayloa
 import { MemorySyncStorage, type PersistedSync, type SyncStorage } from "./storage";
 import { deriveSyncStatus, ERROR_AFTER_MS, POSITION_TOAST_MS, SYNC_STATES } from "./status";
 import { HttpTransport } from "./transport";
-import type { ChangeInput } from "./wire";
+import type { ChangeInput, JsonObject } from "./wire";
 
 const SHA = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 const BOOK = `sha256:${SHA}`;
@@ -501,6 +501,65 @@ describe("sync engine", () => {
     expect(other?.locator).toEqual({ format: "epub", cfi, progression: 0.5 });
   });
 
+  describe("where the reader left off on another device", () => {
+    const line = "Two canine animals, in a time of dearth, may be truly said to struggle.";
+    async function placeFrom(deviceId: string, credential: string, extras: JsonObject, locator: JsonObject = { format: "pdf", page: 40 }) {
+      const pushed = await pushRaw(env.server, credential, {
+        changeId: crypto.randomUUID(), bookId: BOOK, kind: "position", id: `p_${BOOK}_${deviceId}`, baseVersion: 0, deleted: false,
+        clientTime: "2026-01-01T00:00:02.000Z", payload: { bookId: BOOK, deviceId, locator, extras },
+      });
+      expect(pushed.results[0]?.status).toBe("applied");
+      await env.engine.pull();
+    }
+    let mac: string;
+    beforeEach(async () => {
+      await env.transport.registerBook({ sha256: SHA, size: 3, format: "pdf", title: "Book A", filename: "a.pdf", docId: "doc-a" });
+      mac = env.server.pairDevice({ deviceId: "mac-1", name: "Studio", platform: "mac", kind: "mac" });
+    });
+
+    it("says when, at which line and how far along this phone was", async () => {
+      env.engine.updatePosition(BOOK, { format: "pdf", page: 4 }, { line: `${"word ".repeat(80)}end.`, before: "Just before. ", section: "Chapter 3", fraction: 1 / 3 });
+      const read = env.clock.iso();
+      await env.engine.onBackground();
+      const { extras } = env.server.record(BOOK, "position", `p_${BOOK}_phone-1`)!.payload as { extras: JsonObject };
+      expect(extras).toEqual({ read, line: "word ".repeat(60).trim(), before: "Just before. ", section: "Chapter 3", fraction: 0.3333 });
+      expect(env.engine.readElsewhere(BOOK)).toBeNull();
+    });
+
+    it("knows the last place on another device, once that device says when it was read", async () => {
+      await placeFrom("mac-1", mac, {});
+      expect(env.engine.readElsewhere(BOOK)).toBeNull();
+      await placeFrom("mac-1", mac, { read: "2026-01-01T10:00:00Z", line, section: "Chapter 3", fraction: 0.4 });
+      expect(env.engine.readElsewhere(BOOK)).toEqual({
+        device: "your Mac", at: Date.parse("2026-01-01T10:00:00Z"), locator: { format: "pdf", page: 40, point: undefined }, line, section: "Chapter 3", fraction: 0.4,
+      });
+      const tablet = env.server.pairDevice({ deviceId: "tablet-1", name: "Reader phone", platform: "ios", kind: "phone" });
+      await placeFrom("tablet-1", tablet, { read: "2026-01-01T11:00:00Z" });
+      expect(env.engine.readElsewhere(BOOK)?.device).toBe("your other device");
+    });
+
+    it("goes on from the place read last, not from the one that arrived last", async () => {
+      const tablet = env.server.pairDevice({ deviceId: "tablet-1", name: "Tablet", platform: "ios", kind: "phone" });
+      await placeFrom("tablet-1", tablet, { read: "2026-01-01T11:00:00Z" }, { format: "pdf", page: 60 });
+      await placeFrom("mac-1", mac, { read: "2026-01-01T10:00:00Z", line });
+      expect((await env.engine.openBook(BOOK, { page: 1 }))?.locator).toMatchObject({ page: 60 });
+    });
+
+    it("stays where this phone went on without a connection", async () => {
+      await placeFrom("mac-1", mac, { read: "2026-01-01T10:00:00Z", line });
+      expect(await env.engine.openBook(BOOK, { page: 50, readAt: Date.parse("2026-01-01T12:00:00Z") })).toBeNull();
+      const offer = await env.engine.openBook(BOOK, { page: 50, readAt: Date.parse("2026-01-01T09:00:00Z") });
+      expect(offer).toMatchObject({ line, toastLead: "Opened where you left off on your Mac" });
+    });
+
+    it("offers the way back from another line of the same chapter", async () => {
+      const cfi = "epubcfi(/6/4!)";
+      await placeFrom("mac-1", mac, { read: "2026-01-01T10:00:00Z", line }, { format: "epub", cfi });
+      expect((await env.engine.openBook(BOOK, { chapterKey: epubChapterKey(cfi), line: "Another line." }))?.toastAction).toBe("Back to /6/4");
+      expect((await env.engine.openBook(BOOK, { chapterKey: epubChapterKey(cfi), line }))?.toast).toBeNull();
+    });
+  });
+
   it("shows offline until retries have failed for 30s, then error", async () => {
     env.server.offline = true;
     await env.engine.pull();
@@ -721,11 +780,22 @@ describe("unpair and library download", () => {
       },
     });
     expect(pushed.results[0]?.status).toBe("applied");
+    const devices = jest.spyOn(env.transport, "devices").mockRejectedValueOnce(new Error("busy"));
     await env.engine.pull();
     env.server.offline = true;
     const offer = await env.engine.openBook(BOOK, { page: 1 });
     expect(offer?.locator).toEqual({ format: "pdf", page: 22 });
     expect(offer?.deviceName).toBe("another device");
+
+    // What it is, is learned as soon as the server answers, so later it is known offline too.
+    env.server.offline = false;
+    await env.engine.pull();
+    env.server.offline = true;
+    expect((await env.engine.openBook(BOOK, { page: 1 }))?.deviceName).toBe("your Mac");
+    env.server.offline = false;
+    devices.mockClear();
+    await env.engine.pull();
+    expect(devices).not.toHaveBeenCalled();
   });
 });
 

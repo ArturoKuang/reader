@@ -753,6 +753,19 @@ enum WebAnnotationScript {
         return spans.length ? spans : null;
       }
 
+      // Brings a line to where `readerReportLine` looks first, but never the end of the chapter before it.
+      function readOnFrom({ index, slices }) {
+        const node = index.nodes[slices[0].node], range = document.createRange();
+        openAncestorDetails(node.parentElement);
+        range.setStart(node, slices[0].from);
+        range.setEnd(node, slices[0].to);
+        const line = range.getClientRects()[0] || range.getBoundingClientRect();
+        const section = node.parentElement.closest("section[data-tts-section], section[data-index]");
+        const top = Math.max(line.top - 48, section ? section.getBoundingClientRect().top : -Infinity);
+        window.scrollTo({ top: Math.max(0, window.scrollY + top), left: 0, behavior: "auto" });
+        return true;
+      }
+
       function revealAndFlashMatch(match) {
         const { index, slices } = match;
         const existingSpans = paintedHighlightSpansForSlices(index, slices);
@@ -814,7 +827,7 @@ enum WebAnnotationScript {
             if (sec) match = matchQuoteInRoot(sec, mark);
           }
           if (!match) match = matchQuoteInRoot(document.body, mark);
-          if (match) found = revealAndFlashMatch(match);
+          if (match) found = opts.readsOn ? readOnFrom(match) : revealAndFlashMatch(match);
         }
         if (!found && opts.anchor) {
           const anchor = String(opts.anchor);
@@ -825,6 +838,7 @@ enum WebAnnotationScript {
             found = true;
           }
         }
+        if (found && window.readerStopRestoring) window.readerStopRestoring();
         const state = window.readerCurrentScrollState ? window.readerCurrentScrollState() : { index: opts.sectionIndex ?? 0, scrollY: 0 };
         return { found, index: state.index, scrollY: state.scrollY };
       };

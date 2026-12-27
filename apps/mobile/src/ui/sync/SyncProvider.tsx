@@ -13,7 +13,8 @@ import {
   presentStatus,
   unpairedStatus,
 } from "../../sync/controller";
-import type { BookUploadState, LocalShelfPatch, ReadingPlace, ResumeOffer, SyncEngine } from "../../sync/engine";
+import type { BookUploadState, LocalShelfPatch, ReadElsewhere, ReadingPlace, ResumeOffer, SyncEngine } from "../../sync/engine";
+import type { PlaceRead } from "../../sync/payload";
 import type { LocalRecord, StoredPosition } from "../../sync/storage";
 import type { SyncStatus } from "../../sync/status";
 import type { BookListItem, ClientKind, Locator, OpenConflict, RegisterBookRequest } from "../../sync/wire";
@@ -48,9 +49,11 @@ export interface SyncController {
   refreshLibrary(): Promise<void>;
   downloadBook(bookId: string): Promise<{ sha256: string; bytes: Uint8Array; format: string; size: number }>;
   openBook(bookId: string, here?: ReadingPlace): Promise<ResumeOffer | null>;
-  updatePosition(bookId: string, locator: Locator): void;
+  updatePosition(bookId: string, locator: Locator, place?: Omit<PlaceRead, "read">): void;
   recordsFor(bookId: string): LocalRecord[];
   latestPosition(bookId: string): StoredPosition | null;
+  /** The last place another device was at in this book. */
+  readElsewhere?(bookId: string): ReadElsewhere | null;
   conflictsFor(bookId: string, kind: ClientKind, id: string): OpenConflict | null;
 }
 
@@ -322,11 +325,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (!engine) return null;
         return engine.openBook(bookId, here);
       },
-      updatePosition: (bookId, locator) => {
-        engineRef.current?.updatePosition(bookId, locator);
+      updatePosition: (bookId, locator, place) => {
+        engineRef.current?.updatePosition(bookId, locator, place);
       },
       recordsFor: (bookId) => engineRef.current?.recordsFor(bookId) ?? [],
       latestPosition: (bookId) => engineRef.current?.latestPosition(bookId) ?? null,
+      readElsewhere: (bookId) => engineRef.current?.readElsewhere(bookId) ?? null,
       conflictsFor: (bookId, kind, id) => engineRef.current?.conflictsFor(bookId, kind, id) ?? null,
     };
   }, [books, conflicts, isPaired, pair, pairingError, ready, refresh, runCycle, started, status, uploads]);

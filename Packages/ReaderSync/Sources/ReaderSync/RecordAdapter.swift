@@ -87,7 +87,7 @@ public enum RecordAdapter {
     }
 
     /// EPUB positions are chapter-start only in v1: drop intra-chapter offsets and progression.
-    public static func positionPayload(bookId: String, deviceId: String, locator: SyncLocator) -> JSONObject {
+    public static func positionPayload(bookId: String, deviceId: String, locator: SyncLocator, place: PlaceRead? = nil) -> JSONObject {
         let normalized: SyncLocator
         switch locator {
         case .pdf(let page, let point):
@@ -104,7 +104,7 @@ public enum RecordAdapter {
             "bookId": .string(bookId),
             "deviceId": .string(deviceId),
             "locator": .object(normalized.jsonObject()),
-            "extras": .object([:]),
+            "extras": .object(place?.extras ?? [:]),
         ]
     }
 

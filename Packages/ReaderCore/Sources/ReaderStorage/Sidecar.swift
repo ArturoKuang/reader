@@ -22,6 +22,8 @@ public struct LibraryEntry: Codable, Equatable, Sendable {
     public var read: String?
     public var line: String?
     public var section: String?
+    /// The device it was last read on, when that was not this Mac: "your phone". Only the shelf sets it.
+    public var readOn: String?
     /// Taken off the shelf by the reader. The notes stay, and opening the book again brings it back.
     public var hidden: Bool?
 
@@ -61,9 +63,9 @@ public struct LibraryIndex: Codable, Equatable, Sendable {
     }
 
     /// Remembers where the reader is, so the shelf can say it without opening the book.
-    public mutating func remember(fingerprint: String, line: String?, section: String?, now: String) {
+    public mutating func remember(fingerprint: String, line: String?, section: String?, read: String) {
         guard let at = documents.lastIndex(where: { $0.fingerprint == fingerprint }) else { return }
-        documents[at].read = now
+        documents[at].read = read
         documents[at].line = line
         documents[at].section = section
     }

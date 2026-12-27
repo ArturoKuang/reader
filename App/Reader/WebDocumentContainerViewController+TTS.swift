@@ -17,6 +17,18 @@ final class ReaderWebView: WKWebView {
     private var contextPoint = CGPoint.zero
     static let readAloudTitle = "Read Aloud from Here"
 
+    // WebKit answers Back and Forward for its own history, which a book does not have.
+    override func goBack(_ sender: Any?) { (window?.windowController as? ReaderWindowController)?.goBack(sender) }
+    override func goForward(_ sender: Any?) { (window?.windowController as? ReaderWindowController)?.goForward(sender) }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(goBack(_:)): session?.navigation.canGoBack == true
+        case #selector(goForward(_:)): session?.navigation.canGoForward == true
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+
     override func magnify(with event: NSEvent) {
         if let onMagnify {
             onMagnify(event)

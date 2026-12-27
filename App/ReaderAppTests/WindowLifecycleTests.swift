@@ -890,4 +890,79 @@ final class WindowLifecycleTests: XCTestCase {
         doc2.close()
         try hashGuard.verify()
     }
+
+    // MARK: - Where Another Device Left Off
+
+    func testBookOpensAtTheLineAnotherDeviceLeftOffAt() throws {
+        let caseDir = try AppTestHarness.scratchRoot()
+            .appendingPathComponent("cases", isDirectory: true)
+            .appendingPathComponent("resume-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: caseDir, withIntermediateDirectories: true)
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            try? FileManager.default.removeItem(at: caseDir)
+        }
+        // Both chapters have the line, so the chapter has to count too.
+        let lines = (1...80).map { "Paragraph \($0) of a chapter that is much taller than the window it is read in." }
+        let markdown = caseDir.appendingPathComponent("resume.md")
+        try "# One\n\n\(lines.joined(separator: "\n\n"))\n\n## Two\n\n\(lines.joined(separator: "\n\n"))\n".write(to: markdown, atomically: true, encoding: .utf8)
+        let epub = caseDir.appendingPathComponent("resume.epub")
+        let body = lines.map { "<p>\($0)</p>" }.joined(separator: "\n")
+        try buildTestEPUB(at: epub, entries: [
+            ("mimetype", "application/epub+zip"),
+            ("META-INF/container.xml", """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+              <rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+            </container>
+            """),
+            ("content.opf", """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uid" version="3.0">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                <dc:identifier id="uid">urn:uuid:resume-epub-test</dc:identifier><dc:title>Resume</dc:title><dc:language>en</dc:language>
+              </metadata>
+              <manifest>
+                <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+              </manifest>
+              <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
+            </package>
+            """),
+            ("ch1.xhtml", "<html><body><h1>One</h1>\(body)</body></html>"),
+            ("ch2.xhtml", "<html><body><h1>Two</h1>\(body)</body></html>"),
+        ])
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let pdf = caseDir.appendingPathComponent("resume.pdf")
+        try FileManager.default.copyItem(at: paths.url(for: XCTUnwrap(manifest.book(id: "pdf-text-10p"))), to: pdf)
+        let hashGuard = try BookHashGuard.snapshot(books: [markdown, epub, pdf], root: caseDir)
+
+        for (book, page, line) in [(markdown, 2, lines[39]), (epub, 2, lines[39]), (pdf, 5, "From the jetty the harbor beacon blinked twice.")] {
+            let document = try ReaderDocument(contentsOf: book, ofType: "public.data")
+            let session = try XCTUnwrap(document.session)
+            session.setOpeningPosition(ReadingPosition(page: page, quote: line, readsOn: true))
+            session.openedFrom = "your phone"
+            NSDocumentController.shared.addDocument(document)
+            document.makeWindowControllers()
+            document.showWindows()
+            let window = try XCTUnwrap(document.windowControllers.first as? ReaderWindowController)
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 20) { session.toast == "Opened where you left off on your phone" }, book.lastPathComponent)
+            XCTAssertEqual(session.page, page, book.lastPathComponent)
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.lineInView() == line }, "\(book.lastPathComponent) is at \(session.lineInView() ?? "no line")")
+            if !session.isPDF {
+                XCTAssertEqual(session.package.state.scrollY ?? 0, 0.5, accuracy: 0.05, book.lastPathComponent)
+                // Back from the menu, with the keyboard in the book.
+                let web = try XCTUnwrap(window.webController?.webView)
+                let back = NSMenuItem(title: "Back", action: #selector(ReaderWindowController.goBack(_:)), keyEquivalent: "")
+                XCTAssertFalse(web.validateUserInterfaceItem(back))
+                session.recordJump(from: ReadingPosition(page: 1, scrollY: 0), to: window.currentReadingPosition)
+                XCTAssertTrue(web.validateUserInterfaceItem(back))
+                XCTAssertTrue(NSApp.sendAction(#selector(ReaderWindowController.goBack(_:)), to: web, from: back))
+                XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { session.page == 1 }, book.lastPathComponent)
+            }
+            window.window?.close()
+            document.close()
+        }
+        try hashGuard.verify()
+    }
 }

@@ -52,14 +52,49 @@ export function sentencesOf(slice: TextSlice): BookSentence[] {
 }
 
 /** The sentence at the top of the page, which is how a reader recognises where they were. */
-export function readingLine(slice: TextSlice, offset: number): string | null {
-  let fallback: string | null = null;
-  for (const { start, end, text } of sentencesOf(slice)) {
+export function readingLine(slice: TextSlice, offset: number): BookSentence | null {
+  let fallback: BookSentence | null = null;
+  for (const sentence of sentencesOf(slice)) {
+    const { start, end, text } = sentence;
     // With only its last words on the page, a sentence is behind the reader.
     if (end - Math.max(offset, start) <= (end - start) / 3) continue;
     const words = text.split(" ").length;
-    if (words > 3 && /[.!?…”"’')]$/.test(text)) return text;
-    if (!fallback && words > 1) fallback = text;
+    if (words > 3 && /[.!?…”"’')]$/.test(text)) return sentence;
+    if (!fallback && words > 1) fallback = sentence;
   }
   return fallback;
+}
+
+/** The letters of a text and where each one is, without the spaces and hyphens that break its lines. */
+function lettersOf(text: string): { letters: string; at: number[] } {
+  let letters = "";
+  const at: number[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text[index]!;
+    if (/[\s\u00ad-]/.test(unit)) continue;
+    // One device reads "fi" where another reads the single letter "\ufb01".
+    const plain = unit < "\u0080" ? unit : unit.normalize("NFKC");
+    letters += plain;
+    for (let count = 0; count < plain.length; count += 1) at.push(index);
+  }
+  return { letters, at };
+}
+
+/** Where a line that another device remembers is in this text. The start of a long line is enough. */
+export function findLine(text: string, line: string, before = ""): TextRange | null {
+  const { letters, at } = lettersOf(text);
+  const lead = lettersOf(before).letters;
+  // The large first letter of a chapter can be somewhere else in the text of one of them.
+  for (const [skipped, words] of [[lead, line], ["", line], ["", line.replace(/^\s*\S+/, "")]] as const) {
+    const wanted = lettersOf(words).letters.slice(0, 80);
+    const start = wanted ? letters.indexOf(skipped + wanted) : -1;
+    if (start >= 0) return { start: at[start + skipped.length]!, end: at[start + skipped.length + wanted.length - 1]! + 1 };
+  }
+  return null;
+}
+
+/** The words before a sentence, if they are needed to tell it from the same sentence elsewhere in the text. */
+export function leadOf({ text }: TextSlice, { start, end }: TextRange): string | undefined {
+  const said = text.slice(start, end);
+  return text.indexOf(said) === text.lastIndexOf(said) ? undefined : text.slice(Math.max(0, start - 40), start);
 }
