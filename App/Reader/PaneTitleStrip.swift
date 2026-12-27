@@ -8,7 +8,7 @@ final class PaneFocusRing: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.borderColor = ReaderCardPalette.accent.cgColor
+        layer?.borderColor = ReaderCardPalette.secondary.cgColor
         identifier = Self.identifier
     }
 
@@ -19,7 +19,7 @@ final class PaneFocusRing: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.borderColor = ReaderCardPalette.accent.cgColor
+        layer?.borderColor = ReaderCardPalette.secondary.cgColor
     }
 }
 

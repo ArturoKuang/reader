@@ -22,7 +22,7 @@ struct AskAITurnView: View {
                     .frame(width: 2)
                     .padding(.vertical, 2)
                 Text(turn.prompt)
-                    .font(Paper.serif(16, italic: true))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(AITheme.inkPrimary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -114,7 +114,7 @@ struct AskAITurnView: View {
             }
             .font(AITheme.metaFont)
             .buttonStyle(.borderless)
-            .foregroundStyle(saved ? AITheme.statusReady : Paper.accent)
+            .foregroundStyle(saved ? AITheme.statusReady : Paper.ink)
             .help("Save this answer as a note on the passage")
         }
         .padding(.top, 2)

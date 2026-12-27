@@ -8,10 +8,9 @@ struct ReaderCardPalette {
     let ink: NSColor
     let rule: NSColor
 
-    static let paper = adaptive(day: 0xfcfbf8, night: 0x1b2026)
-    static let primary = adaptive(day: 0x252b29, night: 0xeef2ef)
-    static let secondary = adaptive(day: 0x555f59, night: 0xaebbb9)
-    static let accent = adaptive(day: 0x235e59, night: 0x93d4c6)
+    static let paper = HelpInk.page
+    static let primary = HelpInk.text
+    static let secondary = HelpInk.muted
     /// The reader's own words.
     static let note = Self(surface: HelpInk.ownFill, ink: HelpInk.ownText, rule: HelpInk.ownLine)
     /// A word they kept, with its meaning.
@@ -43,6 +42,7 @@ enum HelpInk {
     static let ownLine = ReaderCardPalette.adaptive(day: 0xefc441, night: 0xcfa836)
     static let ownText = ReaderCardPalette.adaptive(day: 0x40360f, night: 0xf6eabb)
     static let ownMuted = ReaderCardPalette.adaptive(day: 0x6b5e20, night: 0xcfc08a)
+    static let page = ReaderCardPalette.adaptive(day: 0xffffff, night: 0x191918)
     static let panel = ReaderCardPalette.adaptive(day: 0xffffff, night: 0x262625)
     static let text = ReaderCardPalette.adaptive(day: 0x23221f, night: 0xe9e7e2)
     static let muted = ReaderCardPalette.adaptive(day: 0x6b6a66, night: 0xa6a39d)
@@ -52,20 +52,17 @@ enum HelpInk {
     static let buttonText = ReaderCardPalette.adaptive(day: 0xffffff, night: 0x191918)
 }
 
-/// Desktop roles shared with the phone’s Paper components. Keep book-specific ink
-/// and the numbered highlighter swatches separate from interface actions.
+/// The interface around a book. It is plain ink on plain paper in the system font: serif is
+/// for the book's own words, red for the tutor and yellow for the reader's notes.
 enum Paper {
     static let ink = Color(nsColor: ReaderCardPalette.primary)
     static let secondary = Color(nsColor: ReaderCardPalette.secondary)
-    static let accent = Color(nsColor: ReaderCardPalette.accent)
     static let sheet = Color(nsColor: ReaderCardPalette.paper)
-    static let rustInk = ReaderCardPalette.adaptive(day: 0xa33f26, night: 0xf5a68d)
-    static let surface = ReaderCardPalette.adaptive(day: 0xf5f3ed, night: 0x11161c)
-    static let quiet = ReaderCardPalette.adaptive(day: 0xeeefea, night: 0x293239)
-    static let rust = Color(nsColor: rustInk)
+    static let surface = ReaderCardPalette.adaptive(day: 0xf6f6f4, night: 0x212120)
+    static let quiet = HelpInk.hover
     static let canvas = Color(nsColor: surface)
     static let subtle = Color(nsColor: quiet)
-    static let line = Color(nsColor: ReaderCardPalette.adaptive(day: 0xd6d7d0, night: 0x3d4a50))
+    static let line = Color(nsColor: HelpInk.line)
 
     static func serif(_ size: CGFloat, italic: Bool = false) -> Font {
         let face = size >= 19 ? "Baskerville" : "Georgia"
@@ -73,8 +70,7 @@ enum Paper {
     }
 
     static func kicker(_ title: String) -> Text {
-        Text(title.uppercased()).font(.system(size: 10, weight: .semibold))
-            .tracking(1.5).foregroundColor(rust)
+        Text(title).font(.system(size: 11, weight: .semibold)).foregroundColor(secondary)
     }
 }
 

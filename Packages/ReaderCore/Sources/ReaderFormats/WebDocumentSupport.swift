@@ -52,8 +52,9 @@ public struct WebAppearance: Equatable, Sendable {
             self.background = "#1c1c1e"
             self.foreground = "#f2f2f7"
         default:
-            self.background = "transparent"
-            self.foreground = "inherit"
+            // Follows the window, like every page but a PDF.
+            self.background = "light-dark(#ffffff, #191918)"
+            self.foreground = "light-dark(#23221f, #e9e7e2)"
         }
     }
 
@@ -234,11 +235,14 @@ public enum WebHTMLBuilder {
         }
         let family = appearance.fontCSS.isEmpty ? "inherit" : appearance.fontCSS
         let css = """
+        :root { color-scheme: light dark; }
         body { font: \(16 * fontScale)px \(family); line-height: \(appearance.lineHeight); margin: \(appearance.marginPx)px auto; padding: 0 24px; max-width: \(twoPages ? 920 : 680)px; \(columns) background: \(appearance.background); color: \(appearance.foreground); text-align: \(appearance.align); }
         img { max-width: 100%; height: auto; cursor: zoom-in; }
         \(HighlightAppearance.css(dark: false))
         @media (prefers-color-scheme: dark) {
         \(HighlightAppearance.css(dark: true))
+        a { color: #5b9ff0; }
+        img { background: #fff; }
         }
         h2 { overflow-wrap: anywhere; }
         \(annotationCSS)
@@ -359,6 +363,8 @@ public enum WebBridgeMessage: Equatable, Sendable {
     /// A kept word, or the mark beside a line that touches an earlier note, was clicked.
     case trace(id: String, rect: WebCSSRect)
     case scroll(scrollY: Double?, index: Int?)
+    /// The text around the top of the page, and where in it the visible part starts.
+    case line(text: String, offset: Int)
     case contextHighlight(id: String?)
     case spine(index: Int)
     case selection(WebSelectionPayload)
@@ -398,6 +404,9 @@ public enum WebBridgeMessage: Equatable, Sendable {
                 return .openImage(payload)
             case "scroll":
                 return .scroll(scrollY: body["scrollY"] as? Double, index: parseInt(body["index"]))
+            case "line":
+                guard let text = body["text"] as? String, let offset = parseInt(body["at"]) else { return nil }
+                return .line(text: text, offset: offset)
             case "context-highlight":
                 return .contextHighlight(id: bridgeString(body["id"]))
             case "spine":

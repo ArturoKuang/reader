@@ -46,7 +46,7 @@ struct AskComposerTextView: NSViewRepresentable {
         textView.font = NSFont.systemFont(ofSize: fontSize)
         textView.textColor = textColor
         textView.placeholderColor = placeholderColor
-        textView.insertionPointColor = submitsOnReturn ? ReaderCardPalette.accent : textColor
+        textView.insertionPointColor = submitsOnReturn ? .controlAccentColor : textColor
         textView.allowsUndo = true
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 2, height: 5)

@@ -89,6 +89,7 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
                   generation == self.healthMonitor.loadGeneration, self.spineLoaded else { return }
             self.acceptSpineReports = true
             self.session.finishViewRestore()
+            self.webView?.evaluateJavaScript("window.readerReportLine && readerReportLine()")
         }
     }
 
@@ -124,10 +125,12 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
         let initialLoad = navigationAction.navigationType == .other && navigationAction.targetFrame?.isMainFrame != false
         if isHTML, sameDocument, let fragment = url.fragment {
             decisionHandler(.cancel)
+            if navigationAction.navigationType == .linkActivated { rememberPlaceBeforeLink() }
             scrollToAnchor(fragment.removingPercentEncoding ?? fragment)
             return
         }
         if sameDocument || (initialLoad && (!isHTML || url == LocalAssetSchemeHandler.url(for: session.bookURL) || url.absoluteString == "about:blank")) {
+            if sameDocument, navigationAction.navigationType == .linkActivated { rememberPlaceBeforeLink() }
             return decisionHandler(.allow)
         }
         decisionHandler(.cancel)
@@ -146,10 +149,18 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             openWikiLink(target: relativeTarget(url.path), heading: url.fragment)
         case "file":
             // An EPUB link to a chapter, possibly the one on screen.
-            if let index = spineIndex(linkedBy: url) { followSpineLink(to: index, fragment: url.fragment) }
+            if let index = spineIndex(linkedBy: url) {
+                rememberPlaceBeforeLink()
+                followSpineLink(to: index, fragment: url.fragment)
+            }
         default:
             break
         }
+    }
+
+    private func rememberPlaceBeforeLink() {
+        let here = currentPosition()
+        session.recordJump(from: here, to: here)
     }
 
     /// Links resolve against the extraction root rather than the chapter's folder, so match on
@@ -273,6 +284,9 @@ extension WebDocumentContainerViewController: WKNavigationDelegate, WKScriptMess
             if publishesPosition, !session.viewRestorePending {
                 session.rememberScroll(ReadingPosition(page: chapterIndex + 1, scrollY: chapterScroll))
             }
+        case .line(let text, let offset):
+            guard publishesPosition else { return }
+            session.lastLine = ReadingLine.at(offset, in: text)
         case .contextHighlight(let id):
             webView?.contextHighlightID = id
         case .spine(let index):

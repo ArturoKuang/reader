@@ -282,7 +282,7 @@ enum WebHelpScript {
     body[data-theme="night"] ~ #reader-help-layer .reader-help-number { color: #1c1c1e; }
     @media (prefers-color-scheme: dark) {
       body:not([data-theme="paper"], [data-theme="quiet"]) ~ #reader-help-layer { --tutor: #ff7c65; }
-      body:not([data-theme="paper"], [data-theme="quiet"]) ~ #reader-help-layer .reader-help-number { color: #1b2026; }
+      body:not([data-theme="paper"], [data-theme="quiet"]) ~ #reader-help-layer .reader-help-number { color: #191918; }
       ::highlight(reader-help-lit) { background-color: rgba(255, 124, 101, .24); }
     }
     """#

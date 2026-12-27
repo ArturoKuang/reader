@@ -141,6 +141,7 @@ public enum ShortcutID: String, CaseIterable, Hashable, Sendable {
     case saveDocument
     case minimizeWindow
     case showWelcome
+    case showAllNotes
     case showShortcuts
 
     // Edit & Find
@@ -310,7 +311,8 @@ public enum AppShortcuts {
         ShortcutDefinition(id: .exportAllWords, title: "Export All Words…", category: .file, binding: KeyBinding("e", [.command, .shift])),
         ShortcutDefinition(id: .exportNotes, title: "Export Notes as Markdown…", category: .file, binding: KeyBinding("e", [.command, .shift, .option])),
         ShortcutDefinition(id: .minimizeWindow, title: "Minimize", category: .file, binding: KeyBinding("m", .command)),
-        ShortcutDefinition(id: .showWelcome, title: "Welcome to Reader", category: .file, binding: KeyBinding("1", [.command, .shift])),
+        ShortcutDefinition(id: .showWelcome, title: "Library", category: .file, binding: KeyBinding("1", [.command, .shift])),
+        ShortcutDefinition(id: .showAllNotes, title: "Notes from Every Book", category: .file, binding: KeyBinding("2", [.command, .shift])),
         ShortcutDefinition(id: .showShortcuts, title: "Keyboard Shortcuts", category: .file, binding: KeyBinding("?", .command)),
 
         // Edit & Find

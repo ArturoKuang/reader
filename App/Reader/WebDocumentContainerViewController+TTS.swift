@@ -299,6 +299,17 @@ extension WebDocumentContainerViewController: TTSDocumentBridge {
         webView?.evaluateJavaScript("window.getSelection().removeAllRanges()")
     }
 
+    func selectText(at locator: TTSSegmentLocator, completion: @escaping (Bool) -> Void) {
+        guard let webView, case .web(let section, let start, let length) = locator else { return completion(false) }
+        webView.callAsyncJavaScript(
+            "return window.readerTTSSelect(section, start, length);",
+            arguments: ["section": section, "start": start, "length": length], in: nil, in: .page
+        ) { [weak self] result in
+            guard let self, case .success(let found) = result, found as? Bool == true else { return completion(false) }
+            self.captureSelection { [weak self] in completion(self?.session.selection != nil) }
+        }
+    }
+
     func scrollToActiveTTSHighlight(animated: Bool) {
         guard let highlight = ttsActiveHighlight, let webView else { return }
         if session.epub != nil, !session.continuous, !loadedSpineIndices.contains(highlight.section) {

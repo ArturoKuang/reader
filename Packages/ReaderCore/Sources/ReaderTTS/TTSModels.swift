@@ -123,6 +123,21 @@ public struct TTSChapterPlan: Equatable, Sendable {
         estimatedDurationSec = elapsed
     }
 
+    /// The whole sentence a segment belongs to, as far as it runs on the same page or section.
+    public func sentence(at index: Int) -> TTSSegmentLocator? {
+        guard segments.indices.contains(index) else { return nil }
+        let spoken = segments[index]
+        let parts = segments.filter {
+            $0.sentenceIndex == spoken.sentenceIndex && $0.locator.pageOrSectionIndex == spoken.locator.pageOrSectionIndex
+        }.map(\.locator.sourceRange)
+        let start = parts.map(\.location).min() ?? spoken.locator.sourceRange.location
+        let end = parts.map(\.end).max() ?? spoken.locator.sourceRange.end
+        switch spoken.locator {
+        case .pdf(let page, _): return .pdf(pageIndex: page, utf16Range: TTSUTF16Range(location: start, length: end - start))
+        case .web(let section, _, _): return .web(sectionIndex: section, textOffset: start, textLength: end - start)
+        }
+    }
+
     /// The segment and offset for an offset into `fullText`, clamped to the chapter.
     public func position(atChapterOffset offset: Int) -> TTSSeekTarget? {
         guard let segment = segments.last(where: { $0.utf16RangeWithinChapter.location <= offset }) ?? segments.first else { return nil }

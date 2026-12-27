@@ -100,7 +100,7 @@ Inside the package:
 
 Every entry has a `<!-- reader {…} -->` comment with an id, a page, EPUB CFI, or section anchor (`mdloc` for Markdown and HTML), the quote, and a little text before and after. The comment is the machine-readable anchor; the Markdown around it is for you. An entry with a missing or damaged comment is ignored, reported as a warning, and preserved verbatim in the file across saves so hand-edited text is never discarded. Deleting a block deletes it in Reader. If you edit a sidecar file outside Reader while the book is open, saving detects the on-disk changes and merges them by entry id: outside edits win when only the file changed, both copies are kept when both sides edited the same entry, and deletions on either side are respected.
 
-Each file’s front matter stores `fingerprint: sha256:…` of the book bytes, plus `pdf-id` or `epub-id` when those survive a small edit. `~/Library/Application Support/Reader/index.json` remembers where each fingerprint was last seen.
+Each file’s front matter stores `fingerprint: sha256:…` of the book bytes, plus `pdf-id` or `epub-id` when those survive a small edit. `~/Library/Application Support/Reader/index.json` remembers where each fingerprint was last seen. For the Library it also keeps when you last read the book (`read`), the line at the top of the page (`line`), its chapter (`section`), and whether you removed the book from the Library (`hidden`).
 
 | What happened | What Reader does |
 | --- | --- |
@@ -119,9 +119,13 @@ A word is saved when you choose **Keep meaning** (word, definition, what it mean
 
 ## Reading
 
-Open the Library with **Window → Welcome to Reader** (⇧⌘1). Try **A Field Guide to Gravity**, the same illustrated chapter as on the phone. The Library makes a local copy the first time you open the sample. You can keep notes on it. That copy stays on the Mac.
+Open the Library with **Window → Library** (⇧⌘1) or the books button in a reading window. The book you read last comes first, with the line you stopped at. Below it are the books you have opened, with their own covers where they have one. **Remove from Library** hides a book and leaves its file and notes alone. The book comes back when you open it again.
 
-New books open with the page in focus. The bottom strip opens Contents, toggles a bookmark, jumps to a location or opens **Notebook**. The notebook keeps all the book’s highlights and notes together. Search, filter by color or select notes only. Use **Show passages** to read the quotations alongside them. Reader remembers your sidebar choices for each book.
+**Notes from Every Book** (⇧⌘2) shows your notes **By idea** or **By book**. An idea is a group of notes that share words. Reader finds these on your Mac without AI. Click a note to read it with its passage, then choose **Open the book here**. The search field looks through your notes, your books' titles and the text inside them, and opens a book at the line it found.
+
+Try **A Field Guide to Gravity**, the same illustrated chapter as on the phone. The Library makes a local copy the first time you open the sample. You can keep notes on it. That copy stays on the Mac.
+
+New books open with the page in focus. The strip under the page opens Contents, jumps to a location or toggles a bookmark. The toolbar has the sidebar, the Library, **Listen**, text size and theme, and **Notes**. Back and Forward appear once you have jumped somewhere. Sync and the vault appear there only when they need you. The Library always shows how sync is doing. The Notes panel keeps all the book’s highlights and notes together. Search, filter by color or select notes only. Use **Show passages** to read the quotations alongside them. Reader remembers your sidebar choices for each book.
 
 Select anything you are stuck on and press Return. A word gets its meaning in that sentence. A sentence gets its hardest parts, each beside plain wording. A paragraph gets the steps of its argument, numbered in the margin. The page moves over and the answer sits beside it, and closing with Escape puts the page back. **Another way** gives an everyday example. **Ask** takes a follow-up question and can point to the line that answers it. Nothing is sent until you ask. If you wrote about the same subject before, in this book or another, that note is shown first.
 
@@ -153,7 +157,7 @@ Markdown uses the same web view. Fenced ` ```mermaid ` blocks (any letter case) 
 
 ### HTML files
 
-Open a local UTF-8 `.html` or `.htm` file with **File → Open…** (⌘O), or drop it on the welcome window. Reader uses headings to build the Contents sidebar. Files without headings open as a single section. Find, Read Aloud, highlights, and notes use the rendered text. On macOS, Ask AI also uses the rendered text, and notes follow the usual sidecar or vault settings.
+Open a local UTF-8 `.html` or `.htm` file with **File → Open…** (⌘O), or drop it on the Library. Reader uses headings to build the Contents sidebar. Files without headings open as a single section. Find, Read Aloud, highlights, and notes use the rendered text. On macOS, Ask AI also uses the rendered text, and notes follow the usual sidecar or vault settings.
 
 On iPhone, iPad, and Android, tap **Add book** in Library or open the file with Reader. The phone applies its reading theme and keeps text formatting, tables, internal links, and embedded raster images. The picker imports one file, so neighboring assets and author styles are omitted. HTML books, reading positions, and annotations stay on each device. Open the file separately on each device where you want to read it.
 
@@ -170,6 +174,8 @@ With focus in the document, and not in a text field:
 A toast says `Mark a set` or `Jumped to a`. Reader stores the PDF page, scroll fraction, zoom, and PDF point for a PDF, an EPUB CFI for an EPUB, or a section anchor for Markdown and HTML. Local marks are in `marks.md`. The Bookmarks sidebar has a Marks section.
 
 ### Pacing and study
+
+Press **Listen** in the toolbar to hear the book. Step back or forward a sentence (an audiobook steps 15 seconds). When a sentence loses you, press **Explain this**. Listening pauses and help opens for that sentence. The page follows the voice until you scroll away. A button in the player then takes you back to it.
 
 Choose **Tools → Silent Visual Pacer** (⌥⌘P) to follow the text without audio. The player lets you change words per minute, step by sentence, switch to Read Aloud, or gradually increase speed. **Focus Spotlight** (⌥⌘S) dims the area around the current sentence.
 
@@ -188,7 +194,7 @@ If the book lives inside an Obsidian vault (a parent folder contains `.obsidian`
 - Marks and view state live in hidden `.reader-state.json` (notes folder, vocab path, Claude session id, and an unused concept-marker key that is kept so older builds can still read the file).
 - Reader watches the book folder and reloads external edits after about a quarter second. Its own writes are ignored. If the same Reader block changed on both sides, both copies are kept and flagged.
 - `reader://open?path=&loc=&id=` opens the book and can scroll to the passage. Tools → Reveal in Obsidian opens `obsidian://open`; Tools → Reveal Vocabulary in Obsidian opens the vocabulary file.
-- Tools → Vault Settings… (also in the toolbar's vault menu) turns saving into the vault on or off for this book and sets its notes folder and vocabulary file. Settings → Vault lists every vault book.
+- Tools → Vault Settings… turns saving into the vault on or off for this book and sets its notes folder and vocabulary file. Settings → Vault lists every vault book.
 - `curriculum/concepts.md` supplies `[[wikilinks]]`, find-terms, and Claim/Trap. Missing concept stubs can be created under `concepts/` and are never overwritten.
 - If `CLAUDE.md` is in the book folder, Ask AI can run Claude Code with that folder as the working directory, `--resume` / `--continue` (not a one-shot ephemeral session), and write access limited to `learner/`, `learning/`, and `reviews/`. Learn, Review, and Wrap send `/learn`, `/review`, and `/wrap`. Reader appends a `reader_passage_question` line to `learning/events.jsonl` without the passage text.
 
@@ -221,7 +227,7 @@ Not covered by automated tests. `Scripts/check.sh app` only proves the app compi
 - Highlights, bookmarks, and rotation are not written into the PDF. Other apps will not see them. “Edited” means the sidecar has unsaved changes.
 - Flip Horizontal and Flip Vertical are not implemented.
 - Preview’s image viewing, Customize Toolbar, and a polished slideshow are not in this version. Slideshow turns pages every three seconds until Escape.
-- File → Open Recent is not a separate menu. The welcome window lists recent books.
+- File → Open Recent is not a separate menu. The Library lists the books you have opened.
 - API answers are parsed from the full HTTP body, so they show up at once. CLI output is streamed. Suggested notes, quizzes, and “ask your notes” from the design’s extra-ideas list are not built; the suggested-notes setting stays off.
 - Very large ZIP64 EPUBs are not read.
 - The app icon is a simple generated image.

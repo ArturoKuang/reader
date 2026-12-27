@@ -173,6 +173,33 @@ enum WebDocumentScript {
             handler.postMessage({kind: "scroll", index: state.index, scrollY: state.scrollY});
           }
         };
+        // Tells the shelf what the reader last saw. Text is enough: no markup and no more than a screen of it.
+        window.readerReportLine = function() {
+          const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reader;
+          if (!handler) return;
+          const blocks = "p, li, blockquote, dd, dt, td, pre, figcaption, h1, h2, h3, h4, h5, h6";
+          for (let y = 56; y < Math.min(innerHeight, 420); y += 18) {
+            const caret = document.caretRangeFromPoint(innerWidth * 0.36, y) || document.caretRangeFromPoint(innerWidth * 0.5, y);
+            const node = caret && (caret.startContainer.nodeType === 1 ? caret.startContainer : caret.startContainer.parentElement);
+            const block = node && node.closest(blocks);
+            if (!block || block.getBoundingClientRect().bottom < 48) continue;
+            const before = document.createRange();
+            before.setStart(block, 0);
+            before.setEnd(caret.startContainer, caret.startOffset);
+            let text = block.textContent;
+            const at = before.toString().length;
+            // Read on past the end of a section: a heading is often alone in its own.
+            const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+            walk.currentNode = block;
+            for (let last = block, steps = 0; text.length < at + 900 && steps < 400 && walk.nextNode(); steps += 1) {
+              if (last.contains(walk.currentNode) || !walk.currentNode.matches(blocks)) continue;
+              last = walk.currentNode;
+              text += "\\n" + last.textContent;
+            }
+            handler.postMessage({kind: "line", text: text.slice(0, at + 1500), at});
+            return;
+          }
+        };
         window.addEventListener("scroll", () => {
           if (!scrollRaf) {
             scrollRaf = requestAnimationFrame(() => {
@@ -184,6 +211,7 @@ enum WebDocumentScript {
           scrollIdleTimer = setTimeout(() => {
             scrollIdleTimer = 0;
             emitScrollState(true);
+            window.readerReportLine();
           }, SCROLL_POST_INTERVAL_MS);
         }, { passive: true });
         document.addEventListener("mouseup", () => {

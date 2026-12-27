@@ -8,7 +8,6 @@ extension View {
         formStyle(.grouped)
             .scrollContentBackground(.hidden)
             .background(Paper.canvas)
-            .tint(Paper.accent)
     }
 }
 
@@ -22,7 +21,7 @@ struct SettingsView: View {
     @State private var tab = AccessibilityID.settingsGeneralTab
 
     private func tabButton(_ title: String, _ id: AccessibilityID) -> some View {
-        NotebookTabButton(title: title, selected: tab == id, size: 17) { tab = id }
+        NotebookTabButton(title: title, selected: tab == id) { tab = id }
             .accessibilityIdentifier(id)
     }
 
@@ -89,7 +88,6 @@ struct SettingsView: View {
             }
         }
         .frame(width: 560, height: 620)
-        .tint(Paper.accent)
         .background(Paper.sheet)
     }
 
@@ -235,8 +233,8 @@ struct VaultLibrarySettings: View {
         Group {
             if books.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "link").font(.title2).foregroundStyle(Paper.accent)
-                    Text("No vault books").font(Paper.serif(23)).foregroundStyle(Paper.ink)
+                    Image(systemName: "link").font(.title2).foregroundStyle(Paper.secondary)
+                    Text("No vault books").font(.system(size: 17, weight: .semibold)).foregroundStyle(Paper.ink)
                     Text("Link a book from File, or open one that already lives in a vault.")
                         .foregroundStyle(Paper.secondary)
                         .multilineTextAlignment(.center)
@@ -268,7 +266,7 @@ private struct VaultBookRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(entry.title).font(Paper.serif(19)).foregroundStyle(Paper.ink)
+            Text(entry.title).font(.headline).foregroundStyle(Paper.ink)
             Text(folder).font(.caption).foregroundStyle(Paper.secondary).lineLimit(1)
             Toggle("Save notes here", isOn: $enabled)
                 .onChange(of: enabled) { _, value in

@@ -24,14 +24,14 @@ final class PaneHostController: NSViewController, NSSplitViewDelegate {
             strip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            strip.heightAnchor.constraint(equalToConstant: 38),
+            strip.heightAnchor.constraint(equalToConstant: 34),
         ])
         showFolio(true)
     }
 
     func showFolio(_ visible: Bool) {
         folio?.isHidden = !visible
-        lowerEdge?.constant = visible ? -38 : 0
+        lowerEdge?.constant = visible ? -34 : 0
     }
     private(set) var panes: [NSViewController] = []
     private(set) var activeIndex = 0

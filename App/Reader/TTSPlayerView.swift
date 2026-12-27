@@ -13,22 +13,19 @@ enum TTSPlayerTheme: Equatable {
         switch self {
         case .dark:
             return TTSPlayerPalette(
-                tint: rgb(27, 32, 38, 0.98), border: rgb(255, 255, 255, 0.16), primary: rgb(238, 242, 239),
-                accent: rgb(147, 212, 198),
-                secondary: rgb(174, 187, 185), track: rgb(255, 255, 255, 0.20), hover: rgb(255, 255, 255, 0.11),
+                tint: rgb(38, 38, 37, 0.98), border: rgb(255, 255, 255, 0.14), primary: rgb(236, 236, 234),
+                secondary: rgb(168, 167, 163), track: rgb(255, 255, 255, 0.20), hover: rgb(255, 255, 255, 0.11),
                 shadow: 0.38
             )
         case .light:
             return TTSPlayerPalette(
-                tint: rgb(252, 251, 248, 0.98), border: rgb(37, 43, 41, 0.18), primary: rgb(37, 43, 41),
-                accent: rgb(35, 94, 89),
-                secondary: rgb(85, 95, 89), track: rgb(0, 0, 0, 0.16), hover: rgb(0, 0, 0, 0.07),
+                tint: rgb(255, 255, 255, 0.98), border: rgb(0, 0, 0, 0.12), primary: rgb(34, 33, 31),
+                secondary: rgb(110, 108, 103), track: rgb(0, 0, 0, 0.16), hover: rgb(0, 0, 0, 0.07),
                 shadow: 0.18
             )
         case .paper:
             return TTSPlayerPalette(
                 tint: rgb(249, 243, 230, 0.98), border: rgb(43, 33, 24, 0.18), primary: rgb(43, 33, 24),
-                accent: rgb(35, 94, 89),
                 secondary: rgb(96, 78, 64), track: rgb(43, 33, 24, 0.16), hover: rgb(43, 33, 24, 0.07),
                 shadow: 0.18
             )
@@ -40,7 +37,6 @@ private struct TTSPlayerPalette {
     var tint: NSColor
     var border: NSColor
     var primary: NSColor
-    var accent: NSColor
     var secondary: NSColor
     var track: NSColor
     var hover: NSColor
@@ -49,11 +45,11 @@ private struct TTSPlayerPalette {
 
 /// The floating Read Aloud pill. It renders `TTSEngineState` and reports intents.
 final class TTSPlayerView: NSView {
-    static let height: CGFloat = 104
+    static let height: CGFloat = 78
     static let cornerRadius: CGFloat = 16
 
     static func width(forPane paneWidth: CGFloat) -> CGFloat {
-        min(444, max(288, paneWidth - 32))
+        min(460, max(288, paneWidth - 32))
     }
 
     var onClose: (() -> Void)?
@@ -62,6 +58,8 @@ final class TTSPlayerView: NSView {
     var onStepSentence: ((Int) -> Void)?
     /// A scrubber commit: the position `0...1` and the chapter it is a position in.
     var onSeek: ((Double, Int) -> Void)?
+    /// Stop listening and get help with the sentence being read.
+    var onExplain: (() -> Void)?
     var onSelectMode: ((TTSReadingMode) -> Void)?
     var onSelectSpeed: ((Double) -> Void)?
     var onSelectPacerWPM: ((Int) -> Void)?
@@ -79,16 +77,18 @@ final class TTSPlayerView: NSView {
 
     private let effect = NSVisualEffectView()
     private let content = TTSPillContentView()
-    private let titleLabel = NSTextField(labelWithString: "")
+    /// What the voice is doing while there is nothing to hear yet. It stands in for the track.
+    private let statusLabel = NSTextField(labelWithString: "")
     private let timeLabel = NSTextField(labelWithString: "0:00")
     private let scrubber = TTSScrubberControl()
     private let closeButton = TTSPillButton(symbol: "xmark", pointSize: 12.5, weight: .semibold, radius: 14)
-    private let backButton = TTSPillButton(symbol: "gobackward.15", pointSize: 15, weight: .medium, radius: 7)
+    private let backButton = TTSPillButton(symbol: "backward.end.fill", pointSize: 13, weight: .medium, radius: 7)
     private let playButton = TTSPillButton(symbol: "play.fill", pointSize: 17, weight: .semibold, radius: 16)
-    private let forwardButton = TTSPillButton(symbol: "goforward.15", pointSize: 15, weight: .medium, radius: 7)
+    private let forwardButton = TTSPillButton(symbol: "forward.end.fill", pointSize: 13, weight: .medium, radius: 7)
+    private let explainButton = TTSPillButton(symbol: nil, pointSize: 13, weight: .medium, radius: 8)
     private let speedButton = TTSPillButton(symbol: nil, pointSize: 13, weight: .semibold, radius: 6)
     private let spotlightButton = TTSPillButton(symbol: "viewfinder", pointSize: 13, weight: .medium, radius: 7)
-    private let followButton = TTSPillButton(symbol: "text.alignleft", pointSize: 13, weight: .medium, radius: 7)
+    private let followButton = TTSPillButton(symbol: "text.line.first.and.arrowtriangle.forward", pointSize: 13, weight: .medium, radius: 7)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -113,22 +113,22 @@ final class TTSPlayerView: NSView {
         content.layer?.borderWidth = 0.5
         effect.addSubview(content)
 
-        titleLabel.font = NSFont(name: "Georgia-Italic", size: 16) ?? .systemFont(ofSize: 15)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        statusLabel.font = .systemFont(ofSize: 11.5)
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.maximumNumberOfLines = 1
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
         timeLabel.alignment = .right
 
-        let controls: [NSView] = [titleLabel, timeLabel, scrubber, closeButton, backButton, playButton, forwardButton, speedButton, spotlightButton, followButton]
+        let controls: [NSView] = [statusLabel, timeLabel, scrubber, closeButton, backButton, playButton, forwardButton, explainButton, speedButton, spotlightButton, followButton]
         controls.forEach(content.addSubview)
 
         closeButton.describe("Close Read Aloud (Esc)")
         closeButton.setAccessibilityIdentifier(AccessibilityID.ttsCloseButton)
-        backButton.describe("Back 15 seconds")
         backButton.setAccessibilityIdentifier(AccessibilityID.ttsBackButton)
         playButton.setAccessibilityIdentifier(AccessibilityID.ttsPlayPauseButton)
-        forwardButton.describe("Forward 15 seconds")
         forwardButton.setAccessibilityIdentifier(AccessibilityID.ttsForwardButton)
+        explainButton.describe("Stop listening and explain this sentence")
+        explainButton.setAccessibilityIdentifier(AccessibilityID.ttsExplainButton)
         speedButton.describe("Playback mode, speed & voice")
         speedButton.setAccessibilityIdentifier(AccessibilityID.ttsSpeedVoiceButton)
         spotlightButton.describe("Toggle Focus Spotlight")
@@ -136,13 +136,14 @@ final class TTSPlayerView: NSView {
         followButton.setAccessibilityIdentifier(AccessibilityID.ttsFollowButton)
         scrubber.setAccessibilityIdentifier(AccessibilityID.ttsScrubber)
 
-        for button in [closeButton, backButton, playButton, forwardButton, speedButton, spotlightButton, followButton] {
+        for button in [closeButton, backButton, playButton, forwardButton, explainButton, speedButton, spotlightButton, followButton] {
             button.target = self
         }
         closeButton.action = #selector(closeClicked)
         backButton.action = #selector(backClicked)
         playButton.action = #selector(playClicked)
         forwardButton.action = #selector(forwardClicked)
+        explainButton.action = #selector(explainClicked)
         speedButton.action = #selector(speedClicked)
         spotlightButton.action = #selector(spotlightClicked)
         followButton.action = #selector(followClicked)
@@ -167,10 +168,12 @@ final class TTSPlayerView: NSView {
 
     func render(_ state: TTSEngineState) {
         self.state = state
-        let baseTitle = state.chapterTitle.isEmpty ? fallbackTitle : state.chapterTitle
-        let title = (state.statusDetail?.isEmpty == false) ? state.statusDetail! : baseTitle
-        titleLabel.stringValue = title
-        titleLabel.toolTip = title
+        let status = state.statusDetail ?? ""
+        statusLabel.stringValue = status
+        statusLabel.isHidden = status.isEmpty
+        scrubber.isHidden = !status.isEmpty
+        timeLabel.isHidden = !status.isEmpty
+        scrubber.toolTip = state.chapterTitle.isEmpty ? fallbackTitle : state.chapterTitle
         if !scrubber.isDragging {
             scrubber.duration = state.duration
             scrubber.chapterIndex = state.chapterIndex
@@ -180,28 +183,26 @@ final class TTSPlayerView: NSView {
         let playing = state.status == .playing
         playButton.symbol = playing ? "pause.fill" : "play.fill"
         playButton.describe(playing ? "Pause" : "Play")
+        let suffix = state.rampEnabled ? "↗" : ""
+        // An audiobook file has no sentences of its own to step by.
+        backButton.symbol = skipsSeconds ? "gobackward.15" : "backward.end.fill"
+        backButton.describe(skipsSeconds ? "Back 15 seconds" : state.mode == .pacer ? "Back a sentence (←)" : "Back a sentence")
+        forwardButton.symbol = skipsSeconds ? "goforward.15" : "forward.end.fill"
+        forwardButton.describe(skipsSeconds ? "Forward 15 seconds" : state.mode == .pacer ? "Forward a sentence (→)" : "Forward a sentence")
         if state.mode == .pacer {
-            backButton.symbol = "backward.frame"
-            backButton.describe("Previous sentence (←)")
-            forwardButton.symbol = "forward.frame"
-            forwardButton.describe("Next sentence (→)")
-            let suffix = state.rampEnabled ? "↗" : ""
             speedButton.title = "\(state.effectiveWPM) wpm\(suffix)"
             closeButton.describe("Close Silent Pacer (Esc)")
         } else {
-            backButton.symbol = "gobackward.15"
-            backButton.describe("Back 15 seconds")
-            forwardButton.symbol = "goforward.15"
-            forwardButton.describe("Forward 15 seconds")
-            let suffix = state.rampEnabled ? "↗" : ""
             speedButton.title = TTSRateMapper.formatMultiplier(state.rate) + suffix
             closeButton.describe("Close Read Aloud (Esc)")
         }
+        // Following the voice is the normal state, so its button shows only once the reader has scrolled away.
+        followButton.isHidden = state.autoScrollEnabled
         spotlightButton.isOn = state.spotlightEnabled
         spotlightButton.describe(state.spotlightEnabled ? "Turn off Focus Spotlight" : "Turn on Focus Spotlight")
         speedButton.describe(state.mode == .pacer ? "Reading speed" : state.isUsingAudiobook ? "Playback speed & voice (Audiobook)" : "Playback speed & voice")
-        followButton.isOn = state.autoScrollEnabled
-        followButton.describe(state.autoScrollEnabled ? "Turn off automatic scrolling" : "Turn on automatic scrolling")
+        spotlightButton.isHidden = !state.spotlightEnabled
+        followButton.describe("Back to the voice")
         needsLayout = true
     }
 
@@ -216,14 +217,16 @@ final class TTSPlayerView: NSView {
         content.layer?.backgroundColor = palette.tint.cgColor
         content.layer?.borderColor = palette.border.cgColor
         layer?.shadowOpacity = palette.shadow
-        titleLabel.textColor = palette.primary
+        statusLabel.textColor = palette.secondary
         timeLabel.textColor = palette.secondary
-        scrubber.apply(active: palette.accent, inactive: palette.track)
-        playButton.apply(foreground: palette.tint, hover: palette.hover, fill: palette.accent)
+        scrubber.apply(active: palette.primary, inactive: palette.track)
+        playButton.apply(foreground: palette.tint, hover: palette.hover, fill: palette.primary)
         closeButton.apply(foreground: palette.secondary, hover: palette.hover)
         for button in [backButton, forwardButton, speedButton, spotlightButton, followButton] {
-            button.apply(foreground: palette.accent, hover: palette.hover)
+            button.apply(foreground: palette.primary, hover: palette.hover)
         }
+        explainButton.apply(foreground: palette.primary, hover: palette.hover)
+        explainButton.outline = palette.border
     }
 
     override func layout() {
@@ -232,47 +235,50 @@ final class TTSPlayerView: NSView {
         content.frame = effect.bounds
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
 
-        // Two columns: a flexible one, then a 32pt rail for close and follow-text.
-        let left: CGFloat = 18
-        let railX = bounds.width - 14 - 32
-        let right = railX - 12
-        let row1: CGFloat = 14
-        let sliderY: CGFloat = row1 + 20 + 4
-        let row2: CGFloat = sliderY + 18 + 8
-
-        let timeWidth = ceil(timeLabel.intrinsicContentSize.width)
-        timeLabel.frame = NSRect(x: right - timeWidth, y: row1 + 2, width: timeWidth, height: 16)
-        titleLabel.frame = NSRect(x: left - 2, y: row1 - 1, width: max(0, right - timeWidth - 8 - left + 2), height: 22)
-        scrubber.frame = NSRect(x: left, y: sliderY, width: right - left, height: 18)
-        closeButton.frame = NSRect(x: railX + 2, y: row1 - 4, width: 28, height: 28)
-
-        let spacing: CGFloat = bounds.width < 340 ? 8 : 14
-        // The first glyph lines up with the title and track.
-        var x = left - 6
-        backButton.frame = NSRect(x: x, y: row2, width: 28, height: 28)
+        let tight = bounds.width < 380
+        explainButton.title = tight ? "Explain" : "Explain this"
+        let margin: CGFloat = 12
+        let row: CGFloat = 10
+        let spacing: CGFloat = tight ? 2 : 8
+        var x = margin
+        backButton.frame = NSRect(x: x, y: row + 2, width: 28, height: 28)
         x += 28 + spacing
-        playButton.frame = NSRect(x: x, y: row2 - 2, width: 32, height: 32)
+        playButton.frame = NSRect(x: x, y: row, width: 32, height: 32)
         x += 32 + spacing
-        forwardButton.frame = NSRect(x: x, y: row2, width: 28, height: 28)
+        forwardButton.frame = NSRect(x: x, y: row + 2, width: 28, height: 28)
+        x += 28 + spacing + 4
+        explainButton.frame = NSRect(x: x, y: row + 2, width: explainButton.titleWidth + (tight ? 14 : 22), height: 28)
 
+        x = bounds.width - margin - 28
+        closeButton.frame = NSRect(x: x, y: row + 2, width: 28, height: 28)
         let speedWidth = max(36, speedButton.titleWidth + 12)
-        // Spotlight sits immediately to the left of the speed button, keeping follow on the right rail.
-        let speedX = right - speedWidth + (speedWidth - speedButton.titleWidth) / 2
-        speedButton.frame = NSRect(x: speedX, y: row2 + 1, width: speedWidth, height: 26)
-        spotlightButton.frame = NSRect(x: speedX - 32, y: row2, width: 28, height: 28)
-        followButton.frame = NSRect(x: railX + 2, y: row2, width: 28, height: 28)
+        x -= speedWidth + 4
+        speedButton.frame = NSRect(x: x, y: row + 3, width: speedWidth, height: 26)
+        for button in [spotlightButton, followButton] where !button.isHidden {
+            x -= 28 + 2
+            button.frame = NSRect(x: x, y: row + 2, width: 28, height: 28)
+        }
+
+        let track: CGFloat = row + 32 + 7
+        let inset = margin + 6
+        let timeWidth = ceil(timeLabel.intrinsicContentSize.width)
+        timeLabel.frame = NSRect(x: bounds.width - inset - timeWidth, y: track + 1, width: timeWidth, height: 16)
+        scrubber.frame = NSRect(x: inset, y: track, width: max(0, timeLabel.frame.minX - 10 - inset), height: 18)
+        statusLabel.frame = NSRect(x: inset - 2, y: track + 1, width: bounds.width - 2 * inset + 2, height: 16)
     }
 
     // MARK: - Actions
 
     @objc private func closeClicked() { onClose?() }
+    private var skipsSeconds: Bool { state.mode == .audio && state.isUsingAudiobook }
     @objc private func backClicked() {
-        if state.mode == .pacer { onStepSentence?(-1) } else { onSkip?(-15) }
+        if skipsSeconds { onSkip?(-15) } else { onStepSentence?(-1) }
     }
     @objc private func playClicked() { onPlayPause?() }
     @objc private func forwardClicked() {
-        if state.mode == .pacer { onStepSentence?(1) } else { onSkip?(15) }
+        if skipsSeconds { onSkip?(15) } else { onStepSentence?(1) }
     }
+    @objc private func explainClicked() { onExplain?() }
     @objc private func spotlightClicked() { onSetSpotlight?(!state.spotlightEnabled) }
     @objc private func followClicked() { onSetFollow?(!state.autoScrollEnabled) }
 
@@ -384,6 +390,10 @@ final class TTSPlayerView: NSView {
         spotlight.target = self
         spotlight.state = state.spotlightEnabled ? .on : .off
         menu.addItem(spotlight)
+        let follow = NSMenuItem(title: "Follow the Text", action: #selector(followClicked), keyEquivalent: "")
+        follow.target = self
+        follow.state = state.autoScrollEnabled ? .on : .off
+        menu.addItem(follow)
         return menu
     }
 
@@ -532,6 +542,8 @@ private final class TTSPillButton: NSControl {
         }
     }
     var isOn = false { didSet { needsDisplay = true } }
+    /// A hairline edge, for a button whose words need to look pressable.
+    var outline: NSColor? { didSet { needsDisplay = true } }
     private var fill: NSColor?
     private let pointSize: CGFloat
     private let weight: NSFont.Weight
@@ -628,6 +640,12 @@ private final class TTSPillButton: NSControl {
                 foreground.setFill()
                 NSBezierPath(roundedRect: NSRect(x: bounds.midX - 4, y: 2, width: 8, height: 2), xRadius: 1, yRadius: 1).fill()
             }
+        }
+        if let outline {
+            outline.setStroke()
+            let edge = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+            edge.lineWidth = 1
+            edge.stroke()
         }
         let alpha: CGFloat = pressed ? 0.6 : 1
         if let symbol {

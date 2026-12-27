@@ -217,7 +217,7 @@ struct AskAIView: View {
         let btn = Button(title, action: action)
             .font(.system(size: 12, weight: .medium))
             .buttonStyle(.borderless)
-            .foregroundStyle(Paper.accent)
+            .foregroundStyle(Paper.ink)
             .help(help)
         return Group {
             if let id {
@@ -272,7 +272,7 @@ struct AskAIView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     Paper.kicker(session.askFocusState == .none ? "This book" : "Selected passage")
                     Text("What would you like to understand?")
-                        .font(Paper.serif(23))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(Paper.ink)
                         .fixedSize(horizontal: false, vertical: true)
 

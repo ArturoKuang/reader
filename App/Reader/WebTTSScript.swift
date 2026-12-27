@@ -11,21 +11,20 @@ import ReaderCore
 /// paint behind when a highlight is removed or replaced (bugs 266250, 259897,
 /// 307491). Removing an element always repaints what it covered.
 enum WebTTSScript {
-    /// Highlight colors for the four themes, SPEC.md Part 2 §3. They are indigo
-    /// washes, so they stay apart from the six highlight swatches and the
-    /// selection blue. `data-tts-theme` is set on `<html>` by `readerTTSSetTheme`.
+    /// Highlight colors for the four themes, SPEC.md Part 2 §3. They are washes
+    /// of the text's own ink, so they stay apart from highlights, notes, the tutor and the selection. `data-tts-theme` is set on `<html>` by `readerTTSSetTheme`.
     static let css = #"""
     #reader-tts-layer { position: absolute; left: 0; top: 0; width: 0; height: 0; margin: 0; padding: 0; pointer-events: none; -webkit-user-select: none; z-index: 2147483000; }
-    #reader-tts-layer div { position: absolute; margin: 0; padding: 0; border-radius: 3px; pointer-events: none; background: var(--tts-sentence-bg, rgba(67, 83, 255, 0.08)); }
-    #reader-tts-layer div.word { background: var(--tts-word-bg, rgba(67, 83, 255, 0.24)); }
+    #reader-tts-layer div { position: absolute; margin: 0; padding: 0; border-radius: 3px; pointer-events: none; background: var(--tts-sentence-bg, rgba(55, 53, 47, 0.07)); }
+    #reader-tts-layer div.word { background: var(--tts-word-bg, rgba(55, 53, 47, 0.20)); }
     #reader-tts-spotlight { position: fixed; inset: 0; margin: 0; padding: 0; pointer-events: none; -webkit-user-select: none; z-index: 2147482999; }
     #reader-tts-spotlight .veil { position: fixed; left: 0; right: 0; pointer-events: none; background: var(--tts-spotlight-bg, rgba(15, 18, 30, 0.34)); transition: top 0.12s ease, height 0.12s ease; }
     @media (prefers-color-scheme: dark) {
-      :root[data-tts-theme="original"] { --tts-sentence-bg: rgba(129, 146, 255, 0.14); --tts-word-bg: rgba(129, 146, 255, 0.34); --tts-spotlight-bg: rgba(0, 0, 0, 0.48); }
+      :root[data-tts-theme="original"] { --tts-sentence-bg: rgba(255, 255, 255, 0.08); --tts-word-bg: rgba(255, 255, 255, 0.22); --tts-spotlight-bg: rgba(0, 0, 0, 0.48); }
     }
-    :root[data-tts-theme="paper"] { --tts-sentence-bg: rgba(58, 78, 176, 0.09); --tts-word-bg: rgba(58, 78, 176, 0.23); --tts-spotlight-bg: rgba(32, 24, 16, 0.34); }
-    :root[data-tts-theme="quiet"] { --tts-sentence-bg: rgba(58, 76, 210, 0.09); --tts-word-bg: rgba(58, 76, 210, 0.24); --tts-spotlight-bg: rgba(15, 18, 30, 0.34); }
-    :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(136, 152, 255, 0.14); --tts-word-bg: rgba(136, 152, 255, 0.34); --tts-spotlight-bg: rgba(0, 0, 0, 0.50); }
+    :root[data-tts-theme="paper"] { --tts-sentence-bg: rgba(43, 33, 24, 0.07); --tts-word-bg: rgba(43, 33, 24, 0.20); --tts-spotlight-bg: rgba(32, 24, 16, 0.34); }
+    :root[data-tts-theme="quiet"] { --tts-sentence-bg: rgba(55, 53, 47, 0.07); --tts-word-bg: rgba(55, 53, 47, 0.20); --tts-spotlight-bg: rgba(15, 18, 30, 0.34); }
+    :root[data-tts-theme="night"] { --tts-sentence-bg: rgba(255, 255, 255, 0.08); --tts-word-bg: rgba(255, 255, 255, 0.22); --tts-spotlight-bg: rgba(0, 0, 0, 0.50); }
     """#
 
     /// The script text, with the highlight CSS and the follow-scroll spring embedded.
@@ -443,6 +442,16 @@ enum WebTTSScript {
       window.readerTTSHighlight = function (sectionIndex, sentStart, sentLen, wordStart, wordLen, intent) {
         last = { sectionIndex, sentStart, sentLen, wordStart, wordLen };
         return apply(last, intent);
+      };
+
+      window.readerTTSSelect = function (sectionIndex, start, length) {
+        const data = dataFor(sectionIndex);
+        const range = data && !data.stale ? rangeFor(data, start, length) : null;
+        if (!range) return false;
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return true;
       };
 
       window.readerTTSClear = function () {

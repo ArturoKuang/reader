@@ -81,7 +81,7 @@ struct AIMarkdownView: View {
         case .blockquote(let inlines):
             HStack(alignment: .top, spacing: 8) {
                 Rectangle()
-                    .fill(AITheme.ruleUser)
+                    .fill(AITheme.hairline)
                     .frame(width: 2)
                 Text(attributed(inlines, baseFont: AITheme.quoteFont))
                     .lineSpacing(3.5)

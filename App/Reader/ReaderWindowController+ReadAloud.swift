@@ -17,6 +17,7 @@ extension ReaderWindowController {
         player.onSkip = { [weak self] seconds in self?.tts.skip(bySeconds: seconds) }
         player.onStepSentence = { [weak self] delta in self?.tts.stepSentence(delta: delta) }
         player.onSeek = { [weak self] fraction, chapter in self?.tts.seek(toFraction: fraction, chapterIndex: chapter) }
+        player.onExplain = { [weak self] in self?.explainSpokenSentence() }
         player.onSelectMode = { [weak self] mode in self?.tts.setMode(mode) }
         player.onSelectSpeed = { [weak self] rate in self?.tts.setRateMultiplier(rate) }
         player.onSelectPacerWPM = { [weak self] wpm in self?.tts.setPacerWPM(wpm) }
@@ -76,7 +77,7 @@ extension ReaderWindowController {
     }
 
     func readAloudImage() -> NSImage? {
-        let symbol = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Read Aloud")
+        let symbol = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Listen")
         guard isTTSPresented else { return symbol }
         return symbol?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.controlAccentColor]))
     }
@@ -156,6 +157,26 @@ extension ReaderWindowController {
             } else {
                 self.startReading(from: selection, mode: .audio)
             }
+        }
+    }
+
+    /// Listening stops, the sentence it was on stays selected, and help opens for it.
+    func explainSpokenSentence() {
+        guard let sentence = tts.spokenSentence, let pane = tts.bridge as? any ReadingPaneContent else { return }
+        tts.stop()
+        if let index = readingPanes.firstIndex(where: { $0.controller === pane }), index != paneHost.activeIndex {
+            paneHost.focus(at: index)
+            activateCurrentPane()
+        }
+        pane.selectText(at: sentence) { [weak self, weak pane] found in
+            guard let self, let pane, pane.view.window != nil else { return }
+            guard found, let selection = pane.session.selection else {
+                pane.session.showToast("That sentence could not be found on the page")
+                return
+            }
+            let model = PassageHelpModel(selection: selection, session: pane.session)
+            self.helpCard.open(model, in: pane, window: self)
+            model.start()
         }
     }
 

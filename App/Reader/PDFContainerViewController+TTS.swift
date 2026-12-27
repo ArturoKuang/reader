@@ -179,6 +179,14 @@ extension PDFContainerViewController: TTSDocumentBridge {
         pdfView.clearSelection()
     }
 
+    func selectText(at locator: TTSSegmentLocator, completion: @escaping (Bool) -> Void) {
+        guard case .pdf(let index, let range) = locator, let page = pdfView.document?.page(at: index),
+              let selection = page.selection(for: range.nsRange) else { return completion(false) }
+        pdfView.setCurrentSelection(selection, animate: false)
+        captureSelection(showBar: false)
+        completion(session.selection != nil)
+    }
+
     func scrollToActiveTTSHighlight(animated: Bool) {
         revealTTSHighlight(.recenter, animated: animated)
     }
@@ -189,6 +197,8 @@ extension PDFContainerViewController: TTSDocumentBridge {
     /// the inset) and its selection coordinates. Follow-text accounts for the pill instead.
     func setTTSBottomInset(_ inset: CGFloat) {
         ttsSessionActive = inset > 0
+        // The player takes the place of the strip under the page, and the page moves as it grows.
+        if ttsSessionActive { beginTTSProgrammaticScroll() }
         overlay.hidesEchoes = ttsSessionActive || help != nil
         ttsBottomInset = max(0, inset)
         if !ttsSessionActive { cancelTTSScrollAnimation() }
@@ -275,6 +285,13 @@ extension PDFContainerViewController: TTSDocumentBridge {
     /// Marks the next scroll notifications as the bridge's own.
     func beginTTSProgrammaticScroll(_ duration: TimeInterval = PDFContainerViewController.programmaticScrollWindow) {
         ttsProgrammaticUntil = max(ttsProgrammaticUntil, Date().addingTimeInterval(duration))
+    }
+
+    /// The page is about to move because its view was laid out again, often at a new size.
+    func noteTTSRelayout() {
+        if view.bounds.size != ttsLaidOutSize { ttsRelayoutUntil = Date().addingTimeInterval(0.3) }
+        ttsLaidOutSize = view.bounds.size
+        beginTTSProgrammaticScroll(0.3)
     }
 
     /// True for a scroll the user did, which detaches follow-text.
@@ -401,7 +418,8 @@ extension PDFContainerViewController: TTSDocumentBridge {
                 guard abs(clip.bounds.origin.y - self.ttsScrollExpectedY) <= 1.5 else {
                     self.cancelTTSScrollAnimation()
                     timer.invalidate()
-                    self.noteUserNavigation()
+                    // After a resize the next spoken line brings the view along again.
+                    if Date() > self.ttsRelayoutUntil { self.noteUserNavigation() }
                     return
                 }
                 let now = CACurrentMediaTime()

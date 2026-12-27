@@ -11,17 +11,17 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                NotebookTabButton(title: "Pages", selected: session.sidebar == .thumbnails, size: 14) {
+                NotebookTabButton(title: "Pages", selected: session.sidebar == .thumbnails, size: 12) {
                     session.setSidebar(.thumbnails)
                 }
                 .accessibilityIdentifier(AccessibilityID.sidebarTabPages)
                 Spacer(minLength: 0)
-                NotebookTabButton(title: "Contents", selected: session.sidebar == .tableOfContents, size: 14) {
+                NotebookTabButton(title: "Contents", selected: session.sidebar == .tableOfContents, size: 12) {
                     session.setSidebar(.tableOfContents)
                 }
                 .accessibilityIdentifier(AccessibilityID.sidebarTabContents)
                 Spacer(minLength: 0)
-                NotebookTabButton(title: "Marks", selected: session.sidebar == .marks, size: 14) {
+                NotebookTabButton(title: "Marks", selected: session.sidebar == .marks, size: 12) {
                     session.setSidebar(.marks)
                 }
                 .accessibilityIdentifier(AccessibilityID.sidebarTabMarks)
@@ -66,7 +66,6 @@ struct SidebarView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .tint(Paper.accent)
         .background(Paper.canvas)
     }
 
@@ -100,12 +99,12 @@ struct SidebarView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                            .stroke(session.page == index + 1 ? Paper.rust : Color.black.opacity(0.12), lineWidth: session.page == index + 1 ? 2 : 1)
+                                            .stroke(session.page == index + 1 ? Color.accentColor : Color.black.opacity(0.12), lineWidth: session.page == index + 1 ? 2 : 1)
                                     )
                                     .shadow(color: .black.opacity(0.18), radius: 1, y: 1)
                                 Text("\(index + 1)")
-                                    .font(Paper.serif(15, italic: session.page == index + 1))
-                                    .foregroundStyle(session.page == index + 1 ? Paper.rust : Paper.secondary)
+                                    .font(.system(size: 11, weight: session.page == index + 1 ? .semibold : .regular).monospacedDigit())
+                                    .foregroundStyle(session.page == index + 1 ? Paper.ink : Paper.secondary)
                             }
                             .padding(.horizontal, 18)
                             .contentShape(Rectangle())
@@ -118,11 +117,11 @@ struct SidebarView: View {
                     ForEach(Array(session.webThumbnailTitles.enumerated()), id: \.offset) { index, title in
                         Button { jump(page: index + 1) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text("\(index + 1)").font(Paper.serif(13, italic: true)).foregroundStyle(Paper.rust)
-                                Text(title).font(Paper.serif(15)).lineLimit(3)
+                                Text("\(index + 1)").font(.system(size: 11).monospacedDigit()).foregroundStyle(Paper.secondary)
+                                Text(title).font(.system(size: 13, weight: session.page == index + 1 ? .semibold : .regular)).lineLimit(3)
                                 Spacer(minLength: 0)
                             }
-                            .foregroundStyle(session.page == index + 1 ? Paper.accent : Paper.ink)
+                            .foregroundStyle(Paper.ink)
                             .padding(7)
                             .background(session.page == index + 1 ? Paper.subtle : Color.clear, in: RoundedRectangle(cornerRadius: 7))
                             .contentShape(Rectangle())
@@ -143,7 +142,7 @@ struct SidebarView: View {
             List(session.outline, selection: $outlineSelection) { row in
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(row.title)
-                        .font(Paper.serif(row.depth == 0 ? 15 : 14))
+                        .font(.system(size: row.depth == 0 ? 13 : 12.5))
                         .padding(.leading, CGFloat(min(row.depth, 4)) * 9)
                     Spacer(minLength: 0)
                     if let page = row.page {
@@ -254,9 +253,9 @@ struct SidebarView: View {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                                     Text(line.symbol).font(.body.monospaced().weight(.semibold)).frame(width: 22, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(line.location).font(Paper.serif(15))
+                                        Text(line.location).font(.system(size: 13))
                                         if !line.snippet.isEmpty {
-                                            Text(line.snippet).font(Paper.serif(13, italic: true)).foregroundStyle(.secondary).lineLimit(2)
+                                            Text(line.snippet).font(Paper.serif(13)).foregroundStyle(.secondary).lineLimit(2)
                                         }
                                     }
                                     Spacer(minLength: 4)
@@ -342,7 +341,7 @@ struct SidebarView: View {
                 }
                 ForEach(session.bookmarks) { bookmark in
                     VStack(alignment: .leading) {
-                        Text(bookmark.title).font(Paper.serif(15))
+                        Text(bookmark.title).font(.system(size: 13))
                         Text(bookmark.page.map { "p. \($0)" } ?? bookmark.section ?? "").font(.caption).foregroundStyle(.secondary)
                     }
                     .onTapGesture {

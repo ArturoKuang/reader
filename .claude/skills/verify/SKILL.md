@@ -21,7 +21,7 @@ RV=.claude/skills/verify/scripts/reader-verify
 
 - The user's own Reader is often running. **Never drive, focus, or kill it** (`pkill Reader` and `open -a Reader` / `open 'reader://…'` are off-limits).
 - `$RV launch` copies Debug `Reader.app` into a short scratch directory under `${READER_QA_TMP_ROOT:-/private/tmp}/rv-<stamp>-<hex>` and starts its binary directly with `-ApplePersistenceIgnoreState YES`, `HOME`, `CFFIXED_USER_HOME`, `READER_QA_ROOT`, `READER_QA_SUPPORT`, `READER_QA_CACHES`, `TMPDIR`, `READER_TEST_MODE=1`, `READER_E2E_SOCKET`, and `READER_TEST_SIGNALS`.
-- In `READER_TEST_MODE=1`, `AppEnvironment` fails closed on any path escape, uses an in-memory secret store (zero login Keychain access), disables the self-updater, disables live sync unless `--sync-url` is passed, uses system-voice TTS unless `--kokoro-models` is passed, routes AI providers through `FakeAITransport` / `FakeCommandRunner` (`--ai-script`), and suppresses the welcome window and first-run tips.
+- In `READER_TEST_MODE=1`, `AppEnvironment` fails closed on any path escape, uses an in-memory secret store (zero login Keychain access), disables the self-updater, disables live sync unless `--sync-url` is passed, uses system-voice TTS unless `--kokoro-models` is passed, routes AI providers through `FakeAITransport` / `FakeCommandRunner` (`--ai-script`), and suppresses the Library window on an empty launch and first-run tips.
 - Every book opened in a run is copied into scratch and SHA-256 hashed. Reader must never modify book bytes.
 
 ## Launch

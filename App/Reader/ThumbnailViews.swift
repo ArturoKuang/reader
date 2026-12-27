@@ -163,7 +163,7 @@ struct WebContactSheet: View {
                     Button { select(index) } label: {
                         VStack(alignment: .leading, spacing: 7) {
                             Paper.kicker("Section \(index + 1)")
-                            Text(title).font(Paper.serif(18)).foregroundStyle(Paper.ink)
+                            Text(title).font(.system(size: 14, weight: .medium)).foregroundStyle(Paper.ink)
                         }
                         .frame(maxWidth: .infinity, minHeight: 80, alignment: .leading)
                         .padding(14)

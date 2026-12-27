@@ -18,6 +18,12 @@ public struct LibraryEntry: Codable, Equatable, Sendable {
     public var updated: String
     /// Set when this book is linked to a vault book folder that is not its parent.
     public var vaultBookFolder: String?
+    /// When this book was last read, and the sentence and section then at the top of the page.
+    public var read: String?
+    public var line: String?
+    public var section: String?
+    /// Taken off the shelf by the reader. The notes stay, and opening the book again brings it back.
+    public var hidden: Bool?
 
     public init(fingerprint: String, pdfID: String?, epubID: String?, title: String, bookPath: String, sidecarPath: String, placement: Placement, updated: String, vaultBookFolder: String? = nil) {
         self.fingerprint = fingerprint
@@ -52,6 +58,14 @@ public struct LibraryIndex: Codable, Equatable, Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try fs.write(path, encoder.encode(self))
+    }
+
+    /// Remembers where the reader is, so the shelf can say it without opening the book.
+    public mutating func remember(fingerprint: String, line: String?, section: String?, now: String) {
+        guard let at = documents.lastIndex(where: { $0.fingerprint == fingerprint }) else { return }
+        documents[at].read = now
+        documents[at].line = line
+        documents[at].section = section
     }
 }
 
@@ -422,13 +436,15 @@ public enum SidecarStore {
     }
 
     private static func record(_ result: OpenResult, fingerprint: String, pdfID: String?, epubID: String?, title: String, bookPath: String, index: inout LibraryIndex, now: String) {
-        index.documents.removeAll { entry in
+        func same(_ entry: LibraryEntry) -> Bool {
             entry.fingerprint == fingerprint
                 || (pdfID != nil && entry.pdfID == pdfID)
                 || (epubID != nil && entry.epubID == epubID)
                 || entry.bookPath == bookPath
         }
-        index.documents.append(LibraryEntry(
+        let before = index.documents.last(where: same)
+        index.documents.removeAll(where: same)
+        var entry = LibraryEntry(
             fingerprint: fingerprint,
             pdfID: pdfID,
             epubID: epubID,
@@ -437,6 +453,10 @@ public enum SidecarStore {
             sidecarPath: result.directory,
             placement: result.placement,
             updated: now
-        ))
+        )
+        entry.read = before?.read
+        entry.line = before?.line
+        entry.section = before?.section
+        index.documents.append(entry)
     }
 }

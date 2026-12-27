@@ -20,7 +20,7 @@ struct VaultBookSettingsForm: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Vault Settings")
-                    .font(Paper.serif(25))
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(Paper.ink)
                 Text(folderCaption)
                     .font(.caption)
@@ -61,7 +61,6 @@ struct VaultBookSettingsForm: View {
         }
         .padding(20)
         .frame(width: 400)
-        .tint(Paper.accent)
         .background(Paper.sheet)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.vaultSettingsSheet)

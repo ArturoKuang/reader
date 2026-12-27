@@ -28,8 +28,8 @@ final class PDFTTSOverlay: NSView {
         didSet { needsDisplay = true }
     }
 
-    private let sentenceFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.10)
-    private let wordFill = NSColor(srgbRed: 67 / 255, green: 83 / 255, blue: 1, alpha: 0.28)
+    private let sentenceFill = NSColor(srgbRed: 55 / 255, green: 53 / 255, blue: 47 / 255, alpha: 0.08)
+    private let wordFill = NSColor(srgbRed: 55 / 255, green: 53 / 255, blue: 47 / 255, alpha: 0.20)
     private let spotlightVeil = NSColor(srgbRed: 15 / 255, green: 18 / 255, blue: 30 / 255, alpha: 0.28)
     private let cornerRadius: CGFloat = 3
 

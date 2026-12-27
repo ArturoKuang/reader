@@ -15,7 +15,7 @@ struct RightPanelView: View {
                                   count: session.words.count) { session.panelTab = .words }
                     .accessibilityIdentifier(AccessibilityID.inspectorTabWords)
                 Spacer(minLength: 0)
-                NotebookTabButton(title: "Ask AI", selected: session.panelTab == .askAI, size: 16) {
+                NotebookTabButton(title: "Ask AI", selected: session.panelTab == .askAI) {
                     session.panelTab = .askAI
                 }
                 .accessibilityIdentifier(AccessibilityID.inspectorTabAskAI)
@@ -38,7 +38,6 @@ struct RightPanelView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
-        .tint(Paper.accent)
         .background(Paper.sheet)
     }
 
@@ -52,7 +51,7 @@ struct NotebookTabButton: View {
     let title: String
     let selected: Bool
     var count: Int?
-    var size: CGFloat = 20
+    var size: CGFloat = 13
     var action: () -> Void
     @State private var hovering = false
 
@@ -60,20 +59,20 @@ struct NotebookTabButton: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(title)
-                    .font(Paper.serif(size))
-                    .foregroundStyle(selected ? Paper.ink : hovering ? Paper.accent : Paper.secondary)
+                    .font(.system(size: size, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Paper.ink : hovering ? Paper.ink : Paper.secondary)
                     .layoutPriority(1)
                 if selected, let count {
                     Text("\(count)")
-                        .font(Paper.serif(14, italic: true))
-                        .foregroundStyle(Paper.rust)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(Paper.secondary)
                 }
             }
             .lineLimit(1)
             .frame(minHeight: 37)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
-                if selected { Rectangle().fill(Paper.rust).frame(height: 1.5) }
+                if selected { Rectangle().fill(Paper.ink).frame(height: 1.5) }
             }
         }
         .buttonStyle(.plain)
@@ -120,7 +119,7 @@ struct NotebookSearch: View {
         .background(Paper.subtle, in: RoundedRectangle(cornerRadius: 8))
         .overlay {
             if focused {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Paper.accent, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }

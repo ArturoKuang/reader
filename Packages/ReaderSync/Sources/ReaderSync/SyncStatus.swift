@@ -10,6 +10,9 @@ public enum SyncChipState: String, Equatable, Sendable, CaseIterable {
     case syncing
     case synced
 
+    /// Something only the reader can put right.
+    public var needsAttention: Bool { self == .error || self == .storageFull || self == .conflict }
+
     public static let priority: [SyncChipState] = SharedTokens.SyncStatus.priority.compactMap(SyncChipState.init(rawValue:))
 
     public var dotHex: String {

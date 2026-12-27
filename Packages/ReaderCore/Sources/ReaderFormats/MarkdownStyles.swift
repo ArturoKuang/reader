@@ -24,8 +24,8 @@ extension MarkdownHTMLRenderer {
   --tok-op: #cf222e;
   --tok-prop: #0550ae;
   /* TTS tokens */
-  --tts-sentence-bg: rgba(67, 83, 255, 0.08);
-  --tts-word-bg: rgba(67, 83, 255, 0.24);
+  --tts-sentence-bg: rgba(55, 53, 47, 0.07);
+  --tts-word-bg: rgba(55, 53, 47, 0.20);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -47,8 +47,8 @@ extension MarkdownHTMLRenderer {
     --tok-type: #ffa657;
     --tok-op: #ff7b72;
     --tok-prop: #79c0ff;
-    --tts-sentence-bg: rgba(129, 146, 255, 0.14);
-    --tts-word-bg: rgba(129, 146, 255, 0.34);
+    --tts-sentence-bg: rgba(255, 255, 255, 0.08);
+    --tts-word-bg: rgba(255, 255, 255, 0.22);
   }
 }
 
@@ -56,16 +56,16 @@ body[data-theme="paper"] {
   --bg: #f4ecd8; --fg: #2b2118; --fg-muted: #6e5c4a;
   --border: rgba(43, 33, 24, 0.14); --surface: #ebe1c8; --surface-elev: #e3d6b8;
   --accent: #8b4c1c; --code-bg: #ebe1c8; --code-fg: #2b2118;
-  --tts-sentence-bg: rgba(58, 78, 176, 0.09);
-  --tts-word-bg: rgba(58, 78, 176, 0.23);
+  --tts-sentence-bg: rgba(43, 33, 24, 0.07);
+  --tts-word-bg: rgba(43, 33, 24, 0.20);
 }
 
 body[data-theme="quiet"] {
   --bg: #ececec; --fg: #1c1c1e; --fg-muted: #5c5c60;
   --border: rgba(0, 0, 0, 0.11); --surface: #e2e2e4; --surface-elev: #d9d9dc;
   --accent: #0066cc; --code-bg: #e3e3e6; --code-fg: #1c1c1e;
-  --tts-sentence-bg: rgba(58, 76, 210, 0.09);
-  --tts-word-bg: rgba(58, 76, 210, 0.24);
+  --tts-sentence-bg: rgba(55, 53, 47, 0.07);
+  --tts-word-bg: rgba(55, 53, 47, 0.20);
 }
 
 body[data-theme="night"] {
@@ -74,8 +74,8 @@ body[data-theme="night"] {
   --accent: #0a84ff; --code-bg: #242427; --code-fg: #e6edf3;
   --tok-kw: #ff7b72; --tok-str: #a5d6ff; --tok-num: #79c0ff; --tok-com: #8b949e;
   --tok-fn: #d2a8ff; --tok-type: #ffa657; --tok-op: #ff7b72; --tok-prop: #79c0ff;
-  --tts-sentence-bg: rgba(136, 152, 255, 0.14);
-  --tts-word-bg: rgba(136, 152, 255, 0.34);
+  --tts-sentence-bg: rgba(255, 255, 255, 0.08);
+  --tts-word-bg: rgba(255, 255, 255, 0.22);
 }
 
 /* Base Typography */
