@@ -3,6 +3,7 @@
 /**
  * Help in the line of the text. The reader holds a word, or drags on to a sentence or more. An
  * offer floats beside the selection, and only what they ask for opens the page under that line.
+ * A window wide enough for a card next to the text shows it there, and no line of text moves apart.
  * The app decides what help says (`shared/helpView.ts`). This decides where it goes.
  */
 import type { HelpBlock, HelpMenu, HelpView } from "../shared/helpView";
@@ -37,6 +38,10 @@ export interface Host {
   open(flow: Flow, index: number, last: boolean): Gap | null;
   /** How much of the window the phone covers at its top and bottom. */
   covered(): { top: number; bottom: number };
+  /** The sides of the page, or of the text on it, in window coordinates. */
+  column?(flow: Flow): { left: number; right: number };
+  /** Moves the page this far to the left, to make room beside it. */
+  aside?(distance: number): void;
   /** The bottom of the text on a turned page, in window coordinates. */
   floor?(): number;
   /** Everything is closed and the text is back in place. */
@@ -58,12 +63,20 @@ interface Opening {
   card: HTMLElement;
   inner: HTMLElement;
   gap: Gap | null;
+  beside: boolean;
   height: number;
   from: number;
   goal: number;
+  /** How far above its line a card beside the page starts, to be on the screen as a whole. */
+  rise: number;
+  riseFrom: number;
+  riseGoal: number;
   begun: number;
   closing: boolean;
 }
+
+/** Instead of a place in the text. */
+const BESIDE = -1;
 
 interface StepGroup {
   sentence: TextRange;
@@ -73,6 +86,12 @@ interface StepGroup {
 const HOLD_MS = 320;
 const OPEN_MS = 340;
 const PAD = 7;
+/** From this width on, help goes beside the page when the page leaves room for it. */
+export const WIDE = 1000;
+const CARD = 320;
+const APART = 26;
+/** What a page has to leave free for help beside it, with a little air at both edges of the window. */
+export const LANE = APART + CARD + 32;
 
 export class Help {
   private readonly root = document.createElement("reader-help");
@@ -94,6 +113,9 @@ export class Help {
   private numbers: { element: HTMLElement; tick: HTMLElement; group: StepGroup }[] = [];
   private folded = new Set<number>();
   private inLine = false;
+  private beside = false;
+  private readonly aside = { now: 0, from: 0, goal: 0, begun: 0 };
+  private wire: SVGElement | null = null;
   private lit: TextRange | null = null;
   private litTimer = 0;
   private finish: HTMLElement | null = null;
@@ -121,7 +143,8 @@ export class Help {
     window.addEventListener("resize", () => this.refresh());
     window.visualViewport?.addEventListener("resize", () => {
       if (this.openings.length) this.sync();
-      this.keepFieldInView();
+      if (this.beside) this.measure();
+      else this.keepFieldInView();
     });
     host.scroller.addEventListener("scroll", () => this.updateFinish(), { passive: true });
     window.addEventListener("scroll", () => this.updateFinish(), { passive: true });
@@ -160,6 +183,7 @@ export class Help {
     if (!this.passage && !this.view) return;
     const { held } = this;
     this.drop();
+    this.slide(0);
     this.host.extend?.(0);
     if (held !== null && Math.abs(this.host.scroller.scrollTop - held) > 1) {
       this.host.scroller.scrollTo({ top: held, behavior: this.calm?.matches ? "auto" : "smooth" });
@@ -481,6 +505,7 @@ export class Help {
     }
     this.closeBubble();
     this.hideHandles();
+    this.beside = this.makeRoom();
     this.readSteps(view);
     const blocks = view.blocks.filter((block) => !(this.inLine && block.kind === "steps")).map((block): HelpBlock => {
       if (block.kind !== "actions" || !this.inLine || !this.groups) return block;
@@ -488,11 +513,11 @@ export class Help {
       return { ...block, quiet: [{ act: "fold", label: open ? "Fold steps" : "Open steps" }, ...block.quiet] };
     });
     const fresh = this.openings.length === 0 || this.openings.every((opening) => opening.closing);
-    if (passage) this.host.steady?.(passage);
+    if (passage && !this.beside) this.host.steady?.(passage);
     if (this.inLine && this.groups) this.openSteps();
     const thinking = view.blocks.some((block) => block.kind === "think");
     const index = passage ? (thinking || this.host.paged ? this.lastInView(passage) : passage.end) : 0;
-    const main = this.opening("main", index, "ui card");
+    const main = this.opening("main", this.beside ? BESIDE : index, "ui card");
     main.card.classList.toggle("tutor", view.voice === "tutor");
     main.inner.setAttribute("aria-live", "polite");
     fill(main.inner, blocks, this.hands);
@@ -514,12 +539,7 @@ export class Help {
   private readSteps(view: HelpView): void {
     const block = view.blocks.find((item) => item.kind === "steps");
     if (!block || !this.passage) {
-      if (this.groups && !view.blocks.some((item) => item.kind === "write")) {
-        this.groups = null;
-        this.inLine = false;
-        this.clearNumbers();
-        for (const opening of this.openings) if (opening.key !== "main") this.shut(opening);
-      }
+      if (this.groups && !view.blocks.some((item) => item.kind === "write")) this.clearSteps();
       return;
     }
     if (this.groups) return;
@@ -540,7 +560,7 @@ export class Help {
     });
     groups.sort((a, b) => a.sentence.start - b.sentence.start);
     this.groups = groups;
-    this.inLine = !missing && groups.length > 0 && this.hasRoom(groups);
+    this.inLine = !this.beside && !missing && groups.length > 0 && this.hasRoom(groups);
     this.numbers = groups.map((group, order) => {
       const element = h("button", {
         class: "ui num", style: `animation-delay:${order * 90}ms`, "aria-label": `Step ${group.steps[0]!.number}`,
@@ -552,12 +572,19 @@ export class Help {
     });
   }
 
+  private clearSteps(): void {
+    this.groups = null;
+    this.inLine = false;
+    this.clearNumbers();
+    for (const opening of this.openings) if (opening.key !== "main") this.shut(opening);
+  }
+
   private hasRoom(groups: StepGroup[]): boolean {
     if (!this.host.paged || !this.passage) return true;
     const { flow, start, end } = this.passage;
     const lines = flow.lines(start, end);
     // All of the passage must be on this page, and stay on it.
-    if (lines.some((line) => line.left < 0 || line.left >= window.innerWidth)) return false;
+    if (this.seen(lines).length < lines.length) return false;
     const width = window.innerWidth - 60;
     const tall = groups.flatMap((group) => group.steps).reduce((sum, step) => sum + 26 + Math.ceil((step.text.length * 7.4) / width) * 23, 0);
     return lines[lines.length - 1]!.bottom + tall + 90 < (this.host.floor?.() ?? window.innerHeight);
@@ -613,10 +640,12 @@ export class Help {
       inner.append(...existing.inner.children);
       this.shut(existing);
     }
-    const gap = this.passage ? this.host.open(this.passage.flow, index, key === "main") : null;
-    card.classList.toggle("lifted", !gap);
+    const beside = index === BESIDE;
+    const gap = this.passage && !beside ? this.host.open(this.passage.flow, index, key === "main") : null;
+    card.classList.toggle("beside", beside);
+    card.classList.toggle("lifted", !gap && !beside);
     this.ui.append(card);
-    const opening = { key, index, card, inner, gap, height: 0, from: 0, goal: 0, begun: 0, closing: false };
+    const opening = { key, index, card, inner, gap, beside, height: 0, from: 0, goal: 0, rise: 0, riseFrom: 0, riseGoal: 0, begun: 0, closing: false };
     this.openings.push(opening);
     this.resized.observe(inner);
     return opening;
@@ -637,15 +666,76 @@ export class Help {
       if (opening.closing) continue;
       this.fit(opening);
       const goal = opening.inner.offsetHeight + PAD * 2;
-      if (Math.abs(goal - opening.goal) < 0.5) continue;
-      Object.assign(opening, { from: opening.height, goal, begun: performance.now() });
+      const rise = opening.beside ? this.riseOf(opening, goal - PAD * 2) : 0;
+      if (Math.abs(goal - opening.goal) < 0.5 && Math.abs(rise - opening.riseGoal) < 0.5) continue;
+      // A card beside the page comes in whole. After that it grows with what it says.
+      if (opening.beside && !opening.goal) Object.assign(opening, { height: goal, rise });
+      Object.assign(opening, { from: opening.height, goal, riseFrom: opening.rise, riseGoal: rise, begun: performance.now() });
     }
     this.run();
     this.keepFieldInView();
   }
 
+  /** Moves the page over when that leaves room for a card. Otherwise the text opens for it. */
+  private makeRoom(): boolean {
+    const column = this.passage && window.innerWidth >= WIDE ? this.host.column?.(this.passage.flow) : null;
+    const spare = column ? window.innerWidth - (column.right - column.left) - APART - CARD : 0;
+    const fits = spare >= 24;
+    this.slide(column && fits ? Math.max(0, column.left + this.aside.now - spare / 2) : 0);
+    return fits;
+  }
+
+  private slide(goal: number): void {
+    if (Math.abs(goal - this.aside.goal) < 1) return;
+    Object.assign(this.aside, { from: this.aside.now, goal, begun: performance.now() });
+    this.run();
+  }
+
+  /** The lines on this page. A turned page has the rest of its chapter lying to the left and right of it. */
+  private seen(lines: readonly Box[]): readonly Box[] {
+    const page = this.host.paged && this.passage ? this.host.column?.(this.passage.flow) : null;
+    return page ? lines.filter((line) => line.left < page.right && line.right > page.left) : lines;
+  }
+
+  private passageLines(): readonly Box[] {
+    return this.passage ? this.seen(this.passage.flow.lines(this.passage.start, this.passage.end)) : [];
+  }
+
+  private riseOf(opening: Opening, tall: number): number {
+    const { top, bottom } = this.host.covered();
+    const lines = this.passageLines();
+    // A reader who has moved on is not followed by the card.
+    if (!lines.some((line) => line.bottom > top && line.top < window.innerHeight - bottom)) return opening.riseGoal;
+    const wanted = lines[0]!.top - 8 - this.ahead(lines);
+    // Of a card too tall for the screen, the start is shown, or the field someone is writing in.
+    const field = this.writing();
+    const over = field && opening.card.contains(field) ? Math.max(0, field.getBoundingClientRect().top - opening.card.getBoundingClientRect().top - 10) : 0;
+    return wanted - Math.max(top + 14 - over, Math.min(wanted, this.lowest() - tall - 14));
+  }
+
+  private writing(): Element | null {
+    const field = this.ui.activeElement;
+    return field?.matches("input,textarea") ? field : null;
+  }
+
+  /** How much further the page scrolls, so that someone writing beside it sees the passage above the keyboard. */
+  private ahead(lines: readonly Box[]): number {
+    const [first, last] = [lines[0], lines[lines.length - 1]];
+    if (!first || !last || !this.writing()) return 0;
+    const { scrollHeight, clientHeight, scrollTop } = this.host.scroller;
+    const wanted = Math.min(last.bottom + 14 - this.lowest(), first.top - this.host.covered().top - 40);
+    return Math.max(0, Math.min(wanted, scrollHeight - clientHeight - scrollTop));
+  }
+
   private fit(opening: Opening): void {
     const origin = this.root.getBoundingClientRect();
+    if (opening.beside) {
+      const column = this.passage && this.host.column?.(this.passage.flow);
+      // Where the page will be once it has moved, so the card itself stays in one place.
+      const left = column ? column.right + this.aside.now - this.aside.goal + APART - origin.left : 0;
+      if (column) Object.assign(opening.card.style, { width: `${CARD}px`, left: `${left}px` });
+      return;
+    }
     let width = window.innerWidth - 16;
     let left = 8;
     if (this.passage && (this.host.paged || window.innerWidth > 720)) {
@@ -666,7 +756,8 @@ export class Help {
   }
 
   private run(): void {
-    if (this.host.paged || this.calm?.matches) {
+    // Laying out a turned page again and again is slow, so it opens at once.
+    if (this.calm?.matches || (this.host.paged && this.openings.some((opening) => opening.gap))) {
       cancelAnimationFrame(this.frame);
       this.frame = 0;
       this.advance(Infinity);
@@ -678,9 +769,19 @@ export class Help {
   private advance(now: number): void {
     this.frame = 0;
     let moving = false;
+    const timeOf = (begun: number) => (now === Infinity ? 1 : Math.min(1, Math.max(0, (now - begun) / OPEN_MS)));
+    const between = (from: number, goal: number, time: number) => from + (goal - from) * (1 - (1 - time) ** 3.4);
+    const { aside } = this;
+    const moved = between(aside.from, aside.goal, timeOf(aside.begun));
+    if (moved !== aside.now) {
+      aside.now = moved;
+      this.host.aside?.(moved);
+    }
+    if (moved !== aside.goal) moving = true;
     for (const opening of [...this.openings]) {
-      const time = now === Infinity ? 1 : Math.min(1, Math.max(0, (now - opening.begun) / OPEN_MS));
-      const next = opening.from + (opening.goal - opening.from) * (1 - (1 - time) ** 3.4);
+      const time = timeOf(opening.begun);
+      const next = between(opening.from, opening.goal, time);
+      opening.rise = between(opening.riseFrom, opening.riseGoal, time);
       if (next !== opening.height) {
         opening.height = next;
         opening.gap?.set(next);
@@ -693,12 +794,19 @@ export class Help {
       }
     }
     const origin = this.root.getBoundingClientRect();
-    this.host.moved(this.openings.filter((opening) => opening.gap).map((opening) => ({ top: opening.gap!.top() - origin.top, height: opening.height })), !moving);
+    const open = this.openings.filter((opening) => opening.gap).map((opening) => ({ top: opening.gap!.top() - origin.top, height: opening.height }));
+    if (open.length || !moving) this.host.moved(open, !moving);
     this.sync();
     if (moving) this.frame = requestAnimationFrame((later) => this.advance(later));
   }
 
   private settle(): void {
+    if (!this.view || this.view.offer) this.slide(0);
+    else if (this.makeRoom() !== this.beside) {
+      // The window was turned, or shares the screen now.
+      this.clearSteps();
+      this.render();
+    }
     if (this.host.paged) for (const opening of this.openings) opening.height = -1; // The room on the page may have changed.
     this.measure();
     this.advance(Infinity);
@@ -712,25 +820,31 @@ export class Help {
     const { passage } = this;
     if (passage) {
       const lines = passage.flow.lines(passage.start, passage.end);
-      for (const line of lines) this.boxes.prepend(this.box(line, origin, "box sel"));
+      const seen = this.seen(lines);
+      for (const line of seen) this.boxes.prepend(this.box(line, origin, "box sel"));
       const first = lines[0];
       const last = lines[lines.length - 1];
       if (first && last && this.handles.length) {
         place(this.handles[0]!, first.left - 1, first.top, first.bottom - first.top);
         place(this.handles[1]!, last.right - 1, last.top, last.bottom - last.top);
+        this.handles[0]!.hidden = !seen.includes(first);
+        this.handles[1]!.hidden = !seen.includes(last);
       }
-      if (this.lit) for (const line of passage.flow.lines(this.lit.start, this.lit.end)) this.boxes.prepend(this.box(line, origin, "box lit"));
+      if (this.lit) for (const line of this.seen(passage.flow.lines(this.lit.start, this.lit.end))) this.boxes.prepend(this.box(line, origin, "box lit"));
       this.placeNumbers(origin);
     }
     let bottom = 0;
     for (const opening of this.openings) {
-      const top = opening.gap ? opening.gap.top() + PAD : this.liftedTop(opening);
-      opening.card.style.top = `${top - origin.top}px`;
+      const { card, gap, closing } = opening;
+      card.style.opacity = closing ? String(opening.height / (opening.from || 1)) : "";
+      if (closing && !gap) continue; // It fades where it is.
+      const top = gap ? gap.top() + PAD : opening.beside ? this.besideTop(opening) : this.liftedTop(opening);
+      card.style.top = `${top - origin.top}px`;
       const settled = Math.abs(opening.height - opening.goal) < 0.5;
-      opening.card.style.height = settled && !opening.closing ? "" : `${Math.max(0, opening.height - PAD * 2)}px`;
-      opening.card.style.opacity = opening.closing ? String(opening.height / (opening.from || 1)) : "";
-      if (!opening.closing) bottom = Math.max(bottom, top - origin.top + opening.goal);
+      card.style.height = settled && !closing ? "" : `${Math.max(0, opening.height - PAD * 2)}px`;
+      if (!closing) bottom = Math.max(bottom, top + opening.rise - opening.riseGoal - origin.top + this.tall(opening));
     }
+    this.drawWire(origin);
     if (this.openings.length) this.host.extend?.(bottom);
 
     function place(element: HTMLElement, left: number, top: number, height: number) {
@@ -741,6 +855,45 @@ export class Help {
   private box(line: Box, origin: { left: number; top: number }, name: string): HTMLElement {
     return h("div", { class: name.includes("box") ? name : `box ${name}`, style:
       `left:${line.left - origin.left - 1}px;top:${line.top - origin.top}px;width:${line.right - line.left + 2}px;height:${line.bottom - line.top}px` });
+  }
+
+  /** The room an open card takes. In the text that includes the air around it. */
+  private tall(opening: Opening): number {
+    return opening.goal - (opening.beside ? PAD * 2 : 0);
+  }
+
+  private besideTop(opening: Opening, rise = opening.rise): number {
+    const line = this.passageLines()[0];
+    return line ? line.top - 8 - rise : opening.card.getBoundingClientRect().top;
+  }
+
+  /** A thin line from the passage to the card beside the page. */
+  private drawWire(origin: { left: number; top: number }): void {
+    const main = this.openings.find((opening) => opening.beside && !opening.closing);
+    const first = main && this.passageLines()[0];
+    if (!main || !first || !this.passage) {
+      this.wire?.remove();
+      this.wire = null;
+      return;
+    }
+    if (!this.wire) {
+      this.wire = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("pathLength", "1");
+      this.wire.append(path);
+      this.wire.setAttribute("aria-hidden", "true");
+      this.boxes.after(this.wire);
+    }
+    // It leaves from where the printed line ends, so it crosses no words.
+    const { flow, start } = this.passage;
+    const part = flow.paragraphAt(start);
+    const middle = (first.top + first.bottom) / 2;
+    const beside = this.seen(flow.lines(part.start, part.end)).filter((line) => line.top < middle && line.bottom > middle);
+    const from = { x: Math.max(first.right, ...beside.map((line) => line.right)) + 5 - origin.left, y: middle - origin.top };
+    const to = { x: parseFloat(main.card.style.left), y: parseFloat(main.card.style.top) + 24 };
+    const half = (from.x + to.x) / 2;
+    this.wire.setAttribute("class", this.view?.voice === "you" ? "wire you" : "wire");
+    this.wire.firstElementChild!.setAttribute("d", `M${from.x} ${from.y}C${half} ${from.y} ${half} ${to.y} ${to.x} ${to.y}`);
   }
 
   /** Where the page cannot open, such as inside a table, the card lies over it. */
@@ -762,9 +915,11 @@ export class Help {
     for (const { element, tick, group } of this.numbers) {
       const { flow } = this.passage;
       const part = flow.paragraphAt(group.sentence.start);
-      const line = flow.lines(group.sentence.start, group.sentence.start + 1)[0];
+      const line = this.seen(flow.lines(group.sentence.start, group.sentence.start + 1))[0];
+      element.hidden = !line;
+      tick.hidden = true;
       if (!line) continue;
-      const left = Math.min(...flow.lines(part.start, part.end).filter((other) => Math.abs(other.left - line.left) < window.innerWidth).map((other) => other.left));
+      const left = Math.min(line.left, ...this.seen(flow.lines(part.start, part.end)).map((other) => other.left));
       const midway = line.left > left + 20;
       const twin = Math.abs(last - line.top) < 6;
       last = line.top;
@@ -784,7 +939,7 @@ export class Help {
     fill(this.bubble, blocks, this.hands);
     if (!this.handles.length && this.passage) this.showHandles();
     const origin = this.root.getBoundingClientRect();
-    const lines = this.passage?.flow.lines(this.passage.start, this.passage.end).filter((line) => line.left < window.innerWidth && line.right > 0) ?? [];
+    const lines = this.passageLines();
     const { offsetHeight: tall, offsetWidth: wide } = this.bubble;
     const first = lines[0]?.top ?? window.innerHeight / 2;
     const last = lines[lines.length - 1]?.bottom ?? first;
@@ -836,20 +991,21 @@ export class Help {
   private lastInView(passage: Passage): number {
     const words = passage.flow.words(passage.start, passage.end);
     const limit = this.host.paged ? window.innerHeight : window.innerHeight - 110;
+    const edge = (this.host.paged && this.host.column?.(passage.flow).right) || window.innerWidth;
     let low = 0;
     let high = words.length;
     while (low < high) {
       const middle = (low + high) >> 1;
       const line = passage.flow.lines(words[middle]!.start, words[middle]!.end)[0];
-      if (line && line.left < window.innerWidth && line.bottom < limit) low = middle + 1;
+      if (line && line.left < edge && line.bottom < limit) low = middle + 1;
       else high = middle;
     }
     return low === words.length ? passage.end : words[Math.max(0, low - 1)]?.end ?? passage.end;
   }
 
   private reveal(opening: Opening): void {
-    const top = opening.gap ? opening.gap.top() : opening.card.getBoundingClientRect().top;
-    const over = top + opening.goal + 8 - this.lowest();
+    const top = opening.gap ? opening.gap.top() : opening.beside ? this.besideTop(opening, opening.riseGoal) : opening.card.getBoundingClientRect().top;
+    const over = top + this.tall(opening) + 8 - this.lowest();
     // The line it belongs to stays on the screen.
     this.scrollBy(Math.min(over, top - this.host.covered().top - 72));
   }
@@ -869,8 +1025,9 @@ export class Help {
 
   /** Someone writing also sees the buttons under the field, as long as the field itself stays on the screen. */
   private keepFieldInView(): void {
-    const field = this.ui.activeElement;
-    const opening = field?.matches("input,textarea") && this.openings.find((item) => !item.closing && item.card.contains(field));
+    if (this.beside) return this.scrollBy(this.ahead(this.passageLines()));
+    const field = this.writing();
+    const opening = field && this.openings.find((item) => !item.closing && item.card.contains(field));
     if (!field || !opening) return;
     const over = opening.card.getBoundingClientRect().top + opening.goal + 8 - this.lowest();
     this.scrollBy(Math.min(over, field.getBoundingClientRect().top - this.host.covered().top - 24));
@@ -906,7 +1063,7 @@ export class Help {
     const { flow, start, end } = this.passage;
     const here = flow.find(quote, { start, end }) ?? flow.find(quote, { start: 0, end: flow.text.length });
     if (here) {
-      if (this.host.paged && !flow.lines(here.start, here.end).some((line) => line.left >= 0 && line.left < window.innerWidth)) return false;
+      if (!this.seen(flow.lines(here.start, here.end)).length) return false;
       this.light(here);
       return true;
     }
@@ -949,6 +1106,7 @@ export class Help {
     this.held = null;
     this.groups = null;
     this.inLine = false;
+    this.beside = false;
     this.folded.clear();
     this.closeBubble();
     this.hideHandles();

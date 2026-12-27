@@ -22,8 +22,14 @@ const article = () => document.getElementById("reader-md-article")!;
 const show = (id: string, blocks: HelpBlock[], offer = false) =>
   send({ type: "help", view: { id, offer, size: "word", voice: "tutor", blocks } });
 
+const resize = (width: number) => {
+  Object.assign(window, { innerWidth: width });
+  window.dispatchEvent(new Event("resize"));
+};
+
 beforeEach(async () => {
   stubLayout();
+  resize(390);
   messages = [];
   const line = { top: 100, bottom: 120, left: 10, right: 60, x: 10, y: 100, width: 50, height: 20 };
   const lines = () => [line] as unknown as DOMRectList;
@@ -97,6 +103,28 @@ describe("help inside the page", () => {
     await send({ type: "help", view: null });
     expect(article().innerHTML.replace(' style=""', "")).toBe(html);
     expect(card().textContent).not.toContain("excited");
+  });
+
+  it("goes beside the text in a wide window, and back into it in a narrow one", async () => {
+    const html = article().innerHTML;
+    const wrap = document.getElementById("article-wrap")!;
+    const opened = () => [card().querySelectorAll(".card.beside").length, card().querySelectorAll("[class=wire]").length, article().querySelectorAll("reader-gap").length];
+    resize(1180);
+    await send({ type: "select-quote", quote: "calm" });
+    const { id } = of("selection")[0]!;
+    await show(id, [actions], true);
+    expect(wrap.style.left).toBe(""); // Selecting never moves the page.
+    await show(id, [gloss, actions]);
+    expect(opened()).toEqual([1, 1, 0]);
+    expect(article().innerHTML).toBe(html);
+    resize(820);
+    expect(opened()).toEqual([0, 0, 1]);
+    expect(card().querySelectorAll(".gloss")).toHaveLength(1);
+    resize(1180);
+    expect(opened()).toEqual([1, 1, 0]);
+    await send({ type: "help", view: null });
+    expect(opened()).toEqual([0, 0, 0]);
+    expect(wrap.style.left).toBe("");
   });
 
   it("ignores an answer for a passage the reader has left", async () => {

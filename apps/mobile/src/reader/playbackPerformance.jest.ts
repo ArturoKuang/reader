@@ -125,12 +125,14 @@ describe("playback work budgets", () => {
     const html = epubViewerHtml();
     const runtime = html.slice(html.indexOf("function revealEpub("), html.indexOf("function paintEpubPacer("));
     const result = new Function(runtime + `
-      const window = { innerWidth: 390, innerHeight: 640 };
+      const window = { innerWidth: 1180, innerHeight: 640 };
+      // On a wide window the next page lies beside this one, and still has to be turned to.
+      const epubColumn = () => ({ left: 260, right: 920 });
       const moves = [];
       const view = { renderer: { async scrollToAnchor(range) { moves.push(range); } } };
-      const rect = { left: 430, top: 10, bottom: 40 };
+      const rect = { left: 980, right: 1060, top: 10, bottom: 40 };
       revealEpub(rect, "next column", { left: 0, top: 0 });
-      revealEpub(rect, "in view", { left: -390, top: 0 });
+      revealEpub(rect, "in view", { left: -720, top: 0 });
       return moves;
     `)();
     expect(result).toEqual(["next column"]);

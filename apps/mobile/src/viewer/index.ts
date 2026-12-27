@@ -3,7 +3,7 @@ import { lettersOf, looseQuoteRange, type Letters } from "../shared/passageText"
 
 export { Flow } from "./flow";
 export { openProse, Paper } from "./gaps";
-export { Help } from "./help";
+export { Help, LANE, WIDE } from "./help";
 export { MovingMarks } from "./marks";
 
 const folded = new Map<string, Letters>();

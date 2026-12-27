@@ -20,7 +20,7 @@ Try **A Field Guide to Gravity** in the Library. Hold a word, or hold and drag t
 | A sentence | **Say it plainly** | Short quotes from it, each with plain wording. **Another way** tries once more |
 | A longer passage | **Show the steps** | The steps of the argument, numbered in the margin beside the sentences they come from. **Fold steps** leaves only the numbers |
 
-Help opens in the line, between the last selected line and the next, and the text goes back to where it was when you close it. **Ask** answers a question of your own and shows the line it rests on, or says **Beyond this book**. **In my words** hides the explanation so you can write your own. **Compare** then lists what the passage says, and **Keep** saves your note.
+Help opens in the line, between the last selected line and the next, and the text goes back to where it was when you close it. On an iPad held sideways it opens beside the page instead, with a line to your passage, and the page moves over to make room. A page you have zoomed in on keeps its place, and help opens in the line. **Ask** answers a question of your own and shows the line it rests on, or says **Beyond this book**. **In my words** hides the explanation so you can write your own. **Compare** then lists what the passage says, and **Keep** saves your note.
 
 If you wrote about something similar before, in this book or another, your own note comes first. Tap it to read it whole and go to its place.
 

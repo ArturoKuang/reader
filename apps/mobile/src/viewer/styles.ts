@@ -37,7 +37,12 @@ button:disabled{opacity:.45;cursor:default}
 
 .card{position:absolute;overflow:hidden}.card>.in{position:relative;padding:14px 18px 11px;border-radius:18px;background:var(--soft)}
 .card.lifted{overflow:visible}.card.lifted>.in{background:var(--panel);box-shadow:var(--lift)}
-:host([data-paper]) .card:not(.lifted)>.in{background:none;padding-top:10px;padding-bottom:8px}
+.card.beside{border-radius:22px;background:var(--panel);box-shadow:var(--lift);animation:aside .3s var(--ease)}.card.beside>.in{padding:16px 17px 12px;border-radius:0;background:none}
+.card.beside .actions{gap:4px 0}.card.beside.tutor>.in::before{content:none}
+@keyframes aside{from{opacity:0;transform:translateX(14px)}}
+.wire{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible}.wire path{fill:none;stroke:var(--tutor);stroke-width:1.5;stroke-linecap:round;stroke-dasharray:1;animation:draw .3s var(--ease)}.wire.you path{stroke:var(--youline);stroke-width:2}
+@keyframes draw{from{stroke-dashoffset:1}}
+:host([data-paper]) .card:not(.lifted,.beside)>.in{background:none;padding-top:10px;padding-bottom:8px}
 .card.tutor>.in::before{content:"";position:absolute;left:0;top:15px;bottom:16px;width:3px;border-radius:0 2px 2px 0;background:var(--tutor)}
 .strip>.in,:host([data-paper]) .strip:not(.lifted)>.in{padding:0 4px;background:none}
 .shut{position:absolute;z-index:2;right:4px;top:4px;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;color:var(--mut)}.shut:active{background:var(--hover)}

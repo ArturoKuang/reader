@@ -335,7 +335,7 @@ export function pdfViewerHtml(): string {
 <style>
   html, body { margin: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   html { scroll-padding-top: calc(var(--room-top, 0px) + 8px); }
-  #pages { padding: calc(var(--room-top, 0px) + var(--room-start, 0px) + 12px) 0 calc(var(--room-bottom, 0px) + 120px); }
+  #pages { position: relative; padding: calc(var(--room-top, 0px) + var(--room-start, 0px) + 12px) 0 calc(var(--room-bottom, 0px) + 120px); }
   .page { position: relative; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
   .page > canvas { display: block; width: 100%; height: 100%; }
   /* pdf.js 4.10 sizes spans as calc(var(--scale-factor) * Npx) and then scale(1/minFontSize). --scale-factor is the viewport scale, set on each page. */
@@ -546,6 +546,10 @@ const help = new ReaderHelp.Help({
   parent: document.body,
   scroller: document.scrollingElement,
   covered: () => room,
+  column: (flow) => pageOf(flow).element.getBoundingClientRect(),
+  aside(distance) {
+    document.getElementById("pages").style.left = distance ? -distance + "px" : "";
+  },
   paper: true,
   flowAt(element) {
     const page = pageRecord(element.closest(".page"));
@@ -730,7 +734,9 @@ async function openPdf(base64, workerSource, startPage) {
   host.replaceChildren();
   pages.length = 0;
   const slices = [];
-  const width = Math.max(document.documentElement.clientWidth - 24, 280);
+  const across = document.documentElement.clientWidth;
+  // On a wide window the page leaves room for help beside it, as long as its print stays easy to read.
+  const width = across - ReaderHelp.LANE >= 740 ? across - ReaderHelp.LANE : Math.max(across - 24, 280);
   // Extract PDF outline (TOC) when available.
   try {
     const outline = await pdf.getOutline();
@@ -998,6 +1004,7 @@ const highlights = new Map();
 let sections = [];
 let epubRelocateBound = false;
 let epubAppearance = null;
+let epubBackground = "";
 let epubFindResults = [];
 let epubFindIndex = -1;
 const epubLoadedDocs = new Set();
@@ -1020,7 +1027,8 @@ function applyEpubCssToDoc(doc) {
     "html, body { background: " + theme.background + " !important; color: " + theme.ink + " !important; " +
     (font ? "font-family: " + font + " !important; " : "font-family: " + READING_SERIF + "; ") +
     "line-height: " + lh + " !important; } " +
-    "html { font-size: " + Math.round(scale * 118.75) + "% !important; } " +
+    // Foliate paints the space around the text itself, and takes this color for it.
+    "html { --theme-bg-color: " + theme.background + "; font-size: " + Math.round(scale * 118.75) + "% !important; } " +
     "body { font-size: 1rem !important; margin-inline: 0 !important; " +
     "padding-inline: " + margin + "px !important; " +
     "text-align: " + align + " !important; } " +
@@ -1032,11 +1040,14 @@ function applyEpubCssToDoc(doc) {
 function applyEpubAppearance(app) {
   epubAppearance = app;
   const theme = READING_THEMES[app.theme] || READING_THEMES.original;
+  const repaint = view.renderer?.render && epubBackground !== theme.background;
+  epubBackground = theme.background;
   document.documentElement.style.setProperty("--reader-note", theme.isDark ? NOTE_LINE.dark : NOTE_LINE.light);
   help.setColors({ background: theme.background, ink: theme.ink, dark: theme.isDark });
   document.documentElement.style.background = theme.background;
   document.body.style.background = theme.background;
   for (const doc of epubLoadedDocs) applyEpubCssToDoc(doc);
+  if (repaint) view.renderer.render();
 }
 
 async function runEpubFind(query) {
@@ -1107,12 +1118,27 @@ function emitEpubPacerState() {
     sentenceCount: epubPacer.sentences.length,
   });
 }
+// The text that can be seen, without its margins. On a wide window the pages before and after it lie within the window too.
+function epubColumn() {
+  const { left, width } = view.getBoundingClientRect();
+  const size = view.renderer?.size || width;
+  const margin = size * (0.07 / 0.93) / 2 + (MARGINS_PX[epubAppearance?.margins] || MARGINS_PX.normal);
+  const middle = left + width / 2;
+  return { left: middle - size / 2 + margin, right: middle + size / 2 - margin };
+}
+// A wide window shows one page and leaves room beside it. Two pages would leave none.
+function fitEpubColumns() {
+  const count = window.innerWidth >= ReaderHelp.WIDE ? "1" : "2";
+  if (view.renderer && view.renderer.getAttribute("max-column-count") !== count) view.renderer.setAttribute("max-column-count", count);
+}
+window.addEventListener("resize", fitEpubColumns);
 function revealEpub(rect, range, frame) {
   if (!rect) return;
   // Foliate can lay out an entire chapter in an iframe wider than the screen.
   const x = frame?.left || 0;
   const y = frame?.top || 0;
-  if (x + rect.left < 0 || x + rect.left >= window.innerWidth ||
+  const column = epubColumn();
+  if (x + rect.right <= column.left || x + rect.left >= column.right ||
       y + rect.top < 0 || y + rect.bottom > window.innerHeight) {
     if (view.renderer?.scrollToAnchor) {
       view.renderer.scrollToAnchor(range, false).catch(() => {});
@@ -1430,6 +1456,10 @@ const help = new ReaderHelp.Help({
   parent: leaf,
   scroller: stage,
   covered: () => room,
+  column: epubColumn,
+  aside(distance) {
+    view.style.left = distance ? -distance + "px" : "";
+  },
   paged: true,
   floor: () => (liveEpubDoc ? pageFloor(liveEpubDoc) : window.innerHeight),
   flowAt(element) {
@@ -1610,6 +1640,7 @@ async function openEpub(base64, startCfi) {
   const file = new File([bytes], "book.epub", { type: "application/epub+zip" });
   await view.open(file);
   view.renderer.setAttribute("margin", "16px");
+  fitEpubColumns();
   if (!epubRelocateBound) {
     epubRelocateBound = true;
     view.addEventListener("relocate", (event) => emitEpubLocation(event.detail));
