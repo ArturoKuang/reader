@@ -104,7 +104,7 @@ extension ReaderWindowController {
     /// Starts or jumps to `anchor` in `pane`. Another pane's playback stops first, so the
     /// anchor is never searched for in the wrong pane's book.
     func startReading(_ anchor: TTSStartAnchor, in pane: any ReadingPaneContent, key: TTSStartKey?, mode: TTSReadingMode = .audio) {
-        dismissSelectionBar()
+        closeHelp()
         if tts.isActive, tts.bridge !== pane { tts.stop() }
         if !tts.isActive {
             tts.bridge = pane

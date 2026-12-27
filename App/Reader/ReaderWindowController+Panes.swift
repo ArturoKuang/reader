@@ -190,6 +190,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
             tts.stop()
             tts.bridge = nil
         }
+        helpCard.tearDown(ifIn: pane.controller)
         pane.controller.tearDown()
     }
 
@@ -291,9 +292,9 @@ extension ReaderWindowController: ReaderSessionPresenting {
         presentNote(id)
     }
 
-    func presenterPresentLookup(for target: ReaderSession) {
+    func presenterLookUp(for target: ReaderSession) {
         guard session === target else { return }
-        presentLookup()
+        lookUpSelection()
     }
 
     func presenterRevealInObsidian(id: String?, for target: ReaderSession) {

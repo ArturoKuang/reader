@@ -1,0 +1,274 @@
+import AppKit
+import PDFKit
+import ReaderCore
+import ReaderTestSupport
+import XCTest
+@testable import Reader
+
+/// Help with a selected passage, from the offer to the note on disk.
+final class PassageHelpTests: XCTestCase {
+    private var staged: StagedBook?
+    private var document: ReaderDocument?
+    private var windowController: ReaderWindowController?
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        AppTestHarness.closeAllOpenDocuments()
+        AppTestHarness.resetIsolatedAppState()
+        let env = AppEnvironment.current
+        var settings = env.settings.load()
+        settings.claudeCLIPath = "/fake/bin/claude"
+        settings.defaultProvider = .claudeCLI
+        env.settings.save(settings)
+        FastLookupRouter.shared.resetCooldowns()
+    }
+
+    override func tearDownWithError() throws {
+        AppTestHarness.closeAllOpenDocuments()
+        staged?.cleanup()
+        staged = nil
+        AppTestHarness.resetIsolatedAppState()
+        try super.tearDownWithError()
+    }
+
+    private func open(_ id: String, named name: String) throws -> (session: ReaderSession, window: ReaderWindowController, pane: any ReadingPaneContent) {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let staged = try AppTestHarness.stageBook(try XCTUnwrap(manifest.book(id: id)), mode: .sidecar, paths: paths, caseName: name)
+        self.staged = staged
+        let seq = AppEnvironment.current.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL)
+        document = doc
+        windowController = wc
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path))
+        wc.window?.setContentSize(NSSize(width: 1240, height: 800))
+        wc.window?.makeKeyAndOrderFront(nil)
+        AppTestHarness.drainRunLoop(cycles: 4)
+        return (try XCTUnwrap(doc.session), wc, try XCTUnwrap(wc.activePaneController))
+    }
+
+    /// Selects the page's text from `first` to the end of `last`, as a finished drag would.
+    private func select(from first: String, to last: String, page number: Int, in pdf: PDFContainerViewController) throws -> String {
+        let page = try XCTUnwrap(pdf.pdfView.document?.page(at: number - 1))
+        let text = try XCTUnwrap(page.string) as NSString
+        let start = text.range(of: first)
+        let end = text.range(of: last, range: NSRange(location: start.location, length: text.length - start.location))
+        let selection = try XCTUnwrap(page.selection(for: NSUnionRange(start, end)))
+        pdf.pdfView.go(to: selection)
+        pdf.pdfView.setCurrentSelection(selection, animate: false)
+        AppTestHarness.drainRunLoop(cycles: 2)
+        pdf.captureSelection()
+        return selection.string ?? ""
+    }
+
+    private var tutor: FakeCommandRunner { AppEnvironment.current.fakeCommandRunner! }
+
+    func testASentenceIsExplainedBesideThePageAndTheReadersWordsReachTheDisk() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-sentence")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "lazy", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        let help = try XCTUnwrap(wc.helpCard.model)
+        XCTAssertEqual(help.phase, .offer)
+        XCTAssertEqual(help.size, .sentence)
+        XCTAssertTrue(tutor.recordedInvocations.isEmpty, "The tutor never speaks first")
+        let width = pdf.pdfView.frame.width
+
+        tutor.enqueueClaude(text: "> brown\nThe color of the animal.\n\n> lazy\nIt does not want to move.")
+        XCTAssertTrue(wc.helpCard.handleReturn())
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { help.phase == .answer && !help.pieces.isEmpty })
+        XCTAssertEqual(help.pieces.map(\.quote), ["brown", "lazy"])
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { wc.helpCard.isBeside })
+        XCTAssertLessThan(pdf.pdfView.frame.width, width, "The page makes room for the card")
+        XCTAssertEqual(pdf.helpOverlay.marks.count, 2)
+        XCTAssertTrue(pdf.helpOverlay.marks.allSatisfy { !$0.rects.isEmpty && $0.number == nil })
+
+        tutor.enqueueClaude(text: "It is an animal story.")
+        help.draft = "What is this about?"
+        help.sendQuestion()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { help.turns.last?.answer != nil })
+
+        help.write()
+        XCTAssertEqual(help.question, "What is this about?", "The heading is the reader's last question")
+        XCTAssertFalse(help.hasDraftNote)
+        help.words = "A quick one jumps over a slow one."
+        help.compare()
+        XCTAssertTrue(help.comparing)
+        help.keep()
+        XCTAssertFalse(wc.helpCard.isShowing)
+        XCTAssertEqual(pdf.pdfView.frame.width, width, accuracy: 1, "The page takes its room back")
+        let note = try XCTUnwrap(session.notes.last)
+        XCTAssertEqual(NoteQuestion.split(note.body).question, "What is this about?")
+
+        try session.saveNow()
+        let onDisk = try String(contentsOfFile: Paths.join(session.directory, "notes.md"), encoding: .utf8)
+        XCTAssertTrue(onDisk.contains("A quick one jumps over a slow one."), onDisk)
+        try staged?.hashGuard.verify()
+    }
+
+    func testAnArgumentsStepsAreNumberedOnThePageAndRememberedForNextTime() throws {
+        let (_, wc, pane) = try open("markdown-journal", named: "help-argument")
+        let web = try XCTUnwrap(pane as? WebDocumentContainerViewController)
+        let webView = try XCTUnwrap(web.webView)
+        let first = try XCTUnwrap(try AppTestHarness.evaluateJS("""
+        (() => {
+          const block = [...document.querySelectorAll("p")].sort((a, b) => b.textContent.length - a.textContent.length)[0];
+          const range = document.createRange();
+          range.selectNodeContents(block);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          return block.textContent.trim();
+        })()
+        """, in: webView) as? String)
+        let words = first.split(separator: " ").map(String.init)
+        let selection = SelectionContext(text: first, page: nil, cfi: nil, section: nil, prefix: "", suffix: "", sentence: first, rects: [], ttsStart: nil)
+        let session = try XCTUnwrap(document?.session)
+        tutor.enqueueClaude(text: "> \(words.prefix(2).joined(separator: " "))\nIt opens.\n\n> \(words.suffix(2).joined(separator: " "))\nIt closes.")
+        let help = PassageHelpModel(selection: selection, session: session, size: .argument)
+        wc.helpCard.open(help, in: web, window: wc)
+        help.start()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { help.phase == .answer })
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            (try? AppTestHarness.evaluateJS("[...document.querySelectorAll('.reader-help-number')].map(node => node.textContent).join()", in: webView) as? String) == "1,2"
+        }, "Both steps must be numbered beside the text")
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { wc.helpCard.isBeside })
+
+        XCTAssertTrue(wc.helpCard.handleEscape())
+        XCTAssertFalse(wc.helpCard.isShowing)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
+            (try? AppTestHarness.evaluateJS("document.querySelectorAll('.reader-help-number').length", in: webView) as? Int) == 0
+        }, "Nothing is left on the page once help closes")
+
+        let again = PassageHelpModel(selection: selection, session: session, size: .argument)
+        again.start()
+        XCTAssertEqual(again.phase, .answer)
+        XCTAssertEqual(again.pieces, help.pieces)
+        XCTAssertEqual(tutor.recordedInvocations.count, 1)
+    }
+
+    func testAnEPUBMakesRoomAndTakesItBack() throws {
+        let (session, wc, pane) = try open("epub-v3-nav", named: "help-epub")
+        let web = try XCTUnwrap(pane as? WebDocumentContainerViewController)
+        let webView = try XCTUnwrap(web.webView)
+        func left() -> Double { (try? AppTestHarness.evaluateJS("document.querySelector('p').getBoundingClientRect().left", in: webView) as? Double) ?? -1 }
+        let before = left()
+        let text = "Morning crews open the tidal observatory at six."
+        let selection = SelectionContext(text: text, page: nil, cfi: nil, section: nil, prefix: "", suffix: "", sentence: text, rects: [], ttsStart: nil)
+        let help = PassageHelpModel(selection: selection, session: session)
+        wc.helpCard.open(help, in: web, window: wc)
+        AppTestHarness.drainRunLoop(cycles: 4)
+        XCTAssertEqual(left(), before, "An offer never moves the page")
+        tutor.enqueueClaude(text: "> tidal observatory\nA place for watching the sea's rise and fall.")
+        help.start()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { wc.helpCard.isBeside })
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { left() < before - 1 }, "The text slides left to make room")
+        wc.helpCard.close()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { abs(left() - before) < 1 })
+    }
+
+    func testTheMenuHighlightsWritesAndWidensTheSelection() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-menu")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        let word = try select(from: "brown", to: "brown", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        func choose(_ title: String) throws {
+            let menu = try XCTUnwrap(wc.helpCard.moreMenu())
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
+        }
+
+        try choose("Select the Whole Paragraph")
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { (wc.helpCard.model?.selection.text.count ?? 0) > word.count })
+        XCTAssertTrue(wc.helpCard.model?.selection.text.contains(word) == true)
+
+        try choose("Write a Note")
+        let help = try XCTUnwrap(wc.helpCard.model)
+        XCTAssertEqual(help.phase, .writing)
+        XCTAssertTrue(wc.helpCard.handleEscape())
+        XCTAssertEqual(help.phase, .offer, "Escape goes back one step at a time")
+        help.peeking = RelatedNote(
+            note: EarlierNote(id: "n", bookTitle: "Malthus", bookPath: "", fingerprint: "", quote: "", body: "Hunger.", position: ReadingPosition(), updated: ""),
+            reason: "", score: 1
+        )
+        XCTAssertTrue(wc.helpCard.handleEscape())
+        XCTAssertNil(help.peeking)
+        XCTAssertTrue(wc.helpCard.isShowing, "Escape closes the preview first")
+
+        let swatches = try XCTUnwrap(wc.helpCard.moreMenu()?.items.first?.view)
+        let yellow = try XCTUnwrap(swatches.subviews.compactMap { $0 as? NSControl }.first { $0.tag == 1 })
+        yellow.sendAction(yellow.action, to: yellow.target)
+        XCTAssertEqual(session.highlights.map(\.color), [1])
+        XCTAssertFalse(wc.helpCard.isShowing)
+        XCTAssertTrue(tutor.recordedInvocations.isEmpty)
+    }
+
+    func testAFailedAnswerSaysWhyAndCanBeTriedAgain() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-failure")
+        let selection = SelectionContext(text: "The quick brown fox jumps over it.", page: 3, cfi: nil, section: nil, prefix: "", suffix: "", sentence: "", rects: [], ttsStart: nil)
+        let help = PassageHelpModel(selection: selection, session: session)
+        wc.helpCard.open(help, in: pane, window: wc)
+        tutor.enqueue(stdout: "", stderr: "Error: Not logged in. Please run `claude login`.", exitCode: 1)
+        help.start()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { help.failure != nil })
+        XCTAssertEqual(help.phase, .answer)
+        tutor.enqueueClaude(text: "> quick brown fox\nA fast animal.")
+        help.start()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { !help.pieces.isEmpty })
+        XCTAssertNil(help.failure)
+    }
+
+    func testWordsStillBeingWrittenSurviveANewSelection() throws {
+        let (_, wc, pane) = try open("pdf-text-10p", named: "help-draft")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "brown", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        let help = try XCTUnwrap(wc.helpCard.model)
+        help.write()
+        help.words = "Not finished"
+        _ = try select(from: "lazy", to: "lazy", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        XCTAssertTrue(wc.helpCard.model === help)
+        XCTAssertEqual(help.words, "Not finished")
+    }
+
+    func testUnfinishedWordsAreNeverLost() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-unfinished")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "brown", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        wc.helpCard.model?.write()
+        wc.helpCard.model?.words = "Put aside"
+        XCTAssertTrue(wc.helpCard.handleEscape())
+        XCTAssertTrue(wc.helpCard.handleEscape())
+        XCTAssertFalse(wc.helpCard.isShowing)
+        XCTAssertTrue(session.notes.isEmpty, "Closing help is not keeping")
+        wc.offerHelp(in: pdf)
+        XCTAssertEqual(wc.helpCard.model?.words, "Put aside")
+
+        wc.helpCard.model?.write()
+        session.lookUp()
+        XCTAssertEqual(session.notes.map(\.body), ["Put aside"], "Another command keeps the words")
+        XCTAssertEqual(wc.helpCard.model?.words, "")
+
+        _ = try select(from: "lazy", to: "lazy", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        wc.helpCard.model?.write()
+        wc.helpCard.model?.words = "Written as the window closed"
+        AppTestHarness.closeDocument(document, windowController: wc)
+        document = nil
+        let notes = try String(contentsOfFile: Paths.join(session.directory, "notes.md"), encoding: .utf8)
+        XCTAssertTrue(notes.contains("Put aside") && notes.contains("Written as the window closed"))
+    }
+
+    func testTheCardStaysInViewWhereverThePassageIs() {
+        let view = NSRect(x: 0, y: 0, width: 700, height: 600)
+        let top = HelpCardController.under(NSRect(x: 40, y: 0, width: 200, height: 20), in: view, width: 228, height: 44, small: true)
+        XCTAssertEqual(top.minY, 29, "No room above, so the offer goes below")
+        let middle = HelpCardController.under(NSRect(x: 40, y: 300, width: 200, height: 20), in: view, width: 228, height: 44, small: true)
+        XCTAssertEqual(middle.maxY, 291)
+        for passage in [NSRect(x: 640, y: 560, width: 50, height: 20), NSRect(x: 0, y: 0, width: 700, height: 600), NSRect(x: -20, y: 250, width: 300, height: 90)] {
+            for height in [44.0, 300, 900] {
+                let frame = HelpCardController.under(passage, in: view, width: 380, height: height, small: false)
+                XCTAssertTrue(view.contains(frame), "\(frame) for \(passage)")
+            }
+        }
+    }
+}

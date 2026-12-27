@@ -30,7 +30,7 @@ All of Reader's secrets (both API keys and the Mac mini sync credential) live in
 
 The release build is ad-hoc signed, so macOS treats each update as a new app and asks again the first time it reads the item. Choose **Always Allow** to stop the prompts until the next update.
 
-Look Up starts with the on-device dictionary and saved definitions. **Explain in context** requests an AI explanation. Agy (`agy`) is the default for this action and for Ask AI. Pick another provider in Settings, or just for one question in the Ask AI panel. Reader sends the book as soon as you ask. It does not show a confirmation step.
+Look Up starts with the on-device dictionary. **What it means here** asks the tutor. Agy (`agy`) is the default for help and for Ask AI. Pick another provider in Settings, or just for one question in the Ask AI panel. To explain a passage, Reader sends that passage and the text around it. For a follow-up question or Ask AI, it sends the book. It does this as soon as you ask, without a confirmation step, and never before.
 
 ### Agy, Claude Code, and Codex
 
@@ -113,13 +113,17 @@ Each file’s front matter stores `fingerprint: sha256:…` of the book bytes, p
 
 Global vim marks (A–Z) live in `~/Library/Application Support/Reader/global-marks.md`, not in the sidecar. There is no git history of sidecars. Git is only for this source tree.
 
-Lookups are saved automatically (word, dictionary definition, sentence, section, page or CFI). **Undo save** in the lookup popover removes that one lookup. **File → Export All Words…** (⇧⌘E) reads every sidecar in the index and writes one alphabetical Markdown file, or CSV if you choose a `.csv` name. Books the index can no longer find are listed.
+A word is saved when you choose **Keep meaning** (word, definition, what it means here, sentence, section, page or CFI). ⌘Z takes it back. **File → Export All Words…** (⇧⌘E) reads every sidecar in the index and writes one alphabetical Markdown file, or CSV if you choose a `.csv` name. Books the index can no longer find are listed.
 
 ## Reading
 
 Open the Library with **Window → Welcome to Reader** (⇧⌘1). Try **A Field Guide to Gravity**, the same illustrated chapter as on the phone. The Library makes a local copy the first time you open the sample. You can keep notes on it. That copy stays on the Mac.
 
 New books open with the page in focus. The bottom strip opens Contents, toggles a bookmark, jumps to a location or opens **Notebook**. The notebook keeps all the book’s highlights and notes together. Search, filter by color or select notes only. Use **Show passages** to read the quotations alongside them. Reader remembers your sidebar choices for each book.
+
+Select anything you are stuck on and press Return. A word gets its meaning in that sentence. A sentence gets its hardest parts, each beside plain wording. A paragraph gets the steps of its argument, numbered in the margin. The page moves over and the answer sits beside it, and closing with Escape puts the page back. **Another way** gives an everyday example. **Ask** takes a follow-up question and can point to the line that answers it. Nothing is sent until you ask. If you wrote about the same subject before, in this book or another, that note is shown first.
+
+**In my words** hides the explanation while you write. **Compare** lists what the passage says next to your words. **Keep** saves the note. If you asked a question, it becomes the note’s first line in bold. **⋯** has the highlight colors, **Select the Whole Paragraph**, **Write a Note**, **Listen from Here** and **Copy**. To turn the card off, open Settings and clear **Offer help when selecting text**.
 
 Click a highlight’s pencil to unfold its note. **Edit** reveals the color controls. **Save** leaves the card open, and **×** or Escape closes it. Notes also save as you type. To ask about the source, choose **… → Ask About Passage…** and enter a question. In **Words**, expand a row to see its definition and sentence together. **Full definition** reveals long entries in place. **Open in book** or **Go to Page** returns to a passage. Cards unfold and sidebars slide, respecting Reduce Motion. See the [Mac design and screenshots](docs/tutor-design/DESKTOP.md) and [cross-platform spec](docs/tutor-design/PRODUCTION.md).
 
@@ -202,7 +206,7 @@ Covered by unit tests in `Packages/ReaderCore`: vault tests cover block preserva
 
 Not covered by automated tests. `Scripts/check.sh app` only proves the app compiles, and `Scripts/smoke-test.sh` only proves it launches:
 
-- No test drives the window: PDFView smoothness, pinch zoom, contact sheet, note overlay, lookup popover, keychain, or Dictionary Services.
+- No test drives the window: PDFView smoothness, pinch zoom, contact sheet, note overlay, keychain, or Dictionary Services.
 - Tests assert the exact `claude` and `codex` argument lists but never run either tool. A future CLI can rename a flag; the panel shows the tool’s own error text.
 - EPUB rendering quality is below Readium: spine-level “pages”, CSS columns for two-page mode, and a CFI subset.
 - PDF notes are cards anchored under the passage. PDFKit does not reflow text, so the note does not push the paragraph down. Space scrolls the page, as in Preview; it expands a note when that note’s margin control is focused.

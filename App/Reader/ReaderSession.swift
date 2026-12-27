@@ -8,7 +8,7 @@ protocol ReaderSessionPresenting: AnyObject {
     func presenterDidChangePage(for session: ReaderSession)
     func presenterPresentToast(_ text: String?, for session: ReaderSession)
     func presenterPresentNote(_ id: String, for session: ReaderSession)
-    func presenterPresentLookup(for session: ReaderSession)
+    func presenterLookUp(for session: ReaderSession)
     func presenterRevealInObsidian(id: String?, for session: ReaderSession)
     func presenterDismissNoteEditors(_ tokens: [NoteEditToken], for session: ReaderSession)
     func presenterReadFromSelection(for session: ReaderSession)
@@ -42,6 +42,9 @@ final class ReaderSession: ObservableObject {
     @Published var unpackState: UnpackPassageLoadState = .idle
     @Published var recallAIState: RecallAIState = .idle
     var unpackCache = UnpackCache()
+    var helpCache = HelpCache()
+    /// Words the reader closed help on without keeping, by passage. They are there when help opens again.
+    var unfinishedNotes: [String: (question: String, words: String)] = [:]
     var askPromptHistory: [String] = []
     var askGeneration = 0
     var usesVault = false
@@ -80,7 +83,6 @@ final class ReaderSession: ObservableObject {
     @Published var sectionTitle: String
     @Published var outline: [OutlineRow]
     @Published var selection: SelectionContext?
-    @Published var lookup: LookupPresentation?
     @Published var question: String = ""
     @Published var answer: String = ""
     @Published var answerLabel: String = ""
@@ -150,12 +152,7 @@ final class ReaderSession: ObservableObject {
     var viewRestorePending: Bool
     var navigation = NavigationHistory()
     var markChord = MarkChord.idle
-    var lastLookupUndo: WordUndo?
-    var lastLookupSelection: SelectionContext?
-    var lastLookupTerm: String?
-    var lookupGeneration = 0
     var runner: CommandRunning = AppEnvironment.current.makeCommandRunner()
-    var lookupRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var noteSuggestRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var studyRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var activeAskTask: Task<Void, Never>?
@@ -286,7 +283,6 @@ final class ReaderSession: ObservableObject {
         studyTask?.cancel()
         bookTextTask?.cancel()
         runner.cancel()
-        lookupRunner.cancel()
         noteSuggestRunner.cancel()
         studyRunner.cancel()
     }
@@ -335,7 +331,7 @@ final class ReaderSession: ObservableObject {
 
     func presentToast(_ text: String?) { activePresenter()?.presenterPresentToast(text, for: self) }
     func presentNote(_ id: String) { activePresenter()?.presenterPresentNote(id, for: self) }
-    func presentLookup() { activePresenter()?.presenterPresentLookup(for: self) }
+    func lookUp() { activePresenter()?.presenterLookUp(for: self) }
     func revealInObsidian(id: String?) { activePresenter()?.presenterRevealInObsidian(id: id, for: self) }
     func readFromSelection() { activePresenter()?.presenterReadFromSelection(for: self) }
     func applyChrome() { activePresenter()?.presenterApplyChrome(for: self) }

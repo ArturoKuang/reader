@@ -7,6 +7,8 @@ import SwiftUI
 /// - ↑ on empty text recalls previous prompts.
 /// - Esc stops in-flight AI or returns focus to the reading surface.
 /// - Auto-grows cleanly between 1 and 5 lines (28–112pt).
+///
+/// The help card uses it for follow-up questions and, with `submitsOnReturn` off, for the reader's own words.
 struct AskComposerTextView: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String
@@ -15,6 +17,14 @@ struct AskComposerTextView: NSViewRepresentable {
     var onSubmit: () -> Void
     var onEscape: () -> Void
     @Binding var measuredHeight: CGFloat
+    var submitsOnReturn = true
+    var identifier = AccessibilityID.askAIInput
+    var label = "Ask AI question"
+    var fontSize: CGFloat = 13
+    var textColor = ReaderCardPalette.primary
+    var placeholderColor = ReaderCardPalette.secondary
+    var heights: ClosedRange<CGFloat> = 28...112
+    var focusesOnAppear = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -33,12 +43,14 @@ struct AskComposerTextView: NSViewRepresentable {
         textView.isRichText = false
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
-        textView.font = NSFont.systemFont(ofSize: 13)
-        textView.textColor = ReaderCardPalette.primary
-        textView.insertionPointColor = ReaderCardPalette.accent
+        textView.font = NSFont.systemFont(ofSize: fontSize)
+        textView.textColor = textColor
+        textView.placeholderColor = placeholderColor
+        textView.insertionPointColor = submitsOnReturn ? ReaderCardPalette.accent : textColor
+        textView.allowsUndo = true
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 2, height: 5)
-        textView.minSize = NSSize(width: 0, height: 28)
+        textView.minSize = NSSize(width: 0, height: heights.lowerBound)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -47,14 +59,15 @@ struct AskComposerTextView: NSViewRepresentable {
         textView.textContainer?.lineFragmentPadding = 3
         textView.placeholder = placeholder
         textView.string = text
-        textView.setAccessibilityIdentifier(AccessibilityID.askAIInput)
-        textView.setAccessibilityLabel("Ask AI question")
+        textView.setAccessibilityIdentifier(identifier)
+        textView.setAccessibilityLabel(label)
 
         scroll.documentView = textView
         context.coordinator.textView = textView
         context.coordinator.lastFocusToken = focusToken
         DispatchQueue.main.async {
             context.coordinator.recomputeHeight()
+            if focusesOnAppear { textView.window?.makeFirstResponder(textView) }
         }
         return scroll
     }
@@ -110,6 +123,7 @@ struct AskComposerTextView: NSViewRepresentable {
                 return false
             }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                guard parent.submitsOnReturn else { return false }
                 let flags = NSApp.currentEvent?.modifierFlags ?? []
                 if flags.contains(.shift) || flags.contains(.option) {
                     textView.insertNewlineIgnoringFieldEditor(nil)
@@ -151,7 +165,7 @@ struct AskComposerTextView: NSViewRepresentable {
             guard let textView, let layoutManager = textView.layoutManager, let container = textView.textContainer else { return }
             layoutManager.ensureLayout(for: container)
             let used = layoutManager.usedRect(for: container).height
-            let clamped = min(max(ceil(used + textView.textContainerInset.height * 2), 28), 112)
+            let clamped = min(max(ceil(used + textView.textContainerInset.height * 2), parent.heights.lowerBound), parent.heights.upperBound)
             if abs(parent.measuredHeight - clamped) > 0.5 {
                 DispatchQueue.main.async {
                     self.parent.measuredHeight = clamped
@@ -163,13 +177,14 @@ struct AskComposerTextView: NSViewRepresentable {
 
 final class ComposerNSTextView: NSTextView {
     var placeholder = ""
+    var placeholderColor = ReaderCardPalette.secondary
     weak var coordinator: AskComposerTextView.Coordinator?
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
-            .foregroundColor: ReaderCardPalette.secondary,
+            .foregroundColor: placeholderColor,
             .font: font ?? NSFont.systemFont(ofSize: 13),
         ]
         let pad = textContainer?.lineFragmentPadding ?? 3

@@ -35,6 +35,13 @@
     "host": ["ImageLightboxAppTests"],
     "invariant": "Only discrete PDF figures open. Release the viewer after dismissal."
   },
+  "help": {
+    "sources": ["App/Reader/PassageHelpModel.swift", "App/Reader/HelpCardController.swift", "App/Reader/HelpCardView.swift", "App/Reader/PDFHelpOverlay.swift", "App/Reader/WebHelpScript.swift", "Packages/ReaderCore/Sources/ReaderAI/PassageHelp.swift", "Packages/ReaderCore/Sources/ReaderStorage/RelatedNotes.swift"],
+    "core": ["PassageHelpTests", "DictionaryEntryTests"],
+    "host": ["PassageHelpTests", "DeallocationTests/testDeallocationClosingWithHelpOpen"],
+    "guide": "passage-help",
+    "invariant": "Ask the tutor only after the reader does. Give the page its place back and leave the book unchanged."
+  },
   "ai": {
     "sources": ["App/Reader/ReaderSession+AI.swift", "App/Reader/ReaderSession+Lookup.swift", "Packages/ReaderCore/Sources/ReaderAI/AIRouter.swift", "Packages/ReaderCore/Sources/ReaderAI/Prompt.swift"],
     "core": ["AIReliabilityTests", "CoreTests/testProviderCommandsParseAndRouterSendsWithoutAsking"],

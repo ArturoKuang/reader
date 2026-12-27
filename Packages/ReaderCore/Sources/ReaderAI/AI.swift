@@ -441,6 +441,7 @@ public enum CLIOutput {
 /// `claude --output-format stream-json`, `codex exec --json`) that surfaces live tool phases and clean assistant text.
 public enum CLIWorkspace {
     public static let prompt = "Answer the question in focus.md. Use book.txt for context and cite pages. Do not modify any files."
+    static let promptWithoutCitations = "Answer the question in focus.md. Use book.txt for context. Do not modify any files."
 
     public static func write(
         directory: String,
@@ -449,11 +450,12 @@ public enum CLIWorkspace {
         question: String,
         history: [ConversationTurn] = [],
         originalBookPath: String?,
+        citesPages: Bool = true,
         fs: FileSystem
     ) throws {
         try fs.createDirectory(directory)
         try fs.writeString(Paths.join(directory, "book.txt"), PromptAssembly.bookFile(book))
-        try fs.writeString(Paths.join(directory, "focus.md"), PromptAssembly.focusFile(book: book, focus: focus, question: question, history: history))
+        try fs.writeString(Paths.join(directory, "focus.md"), PromptAssembly.focusFile(book: book, focus: focus, question: question, history: history, citesPages: citesPages))
         if let originalBookPath {
             let linkName = Paths.name(originalBookPath)
             if !linkName.isEmpty {

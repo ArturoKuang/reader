@@ -206,7 +206,9 @@ extension PDFContainerViewController {
         findController = nil
         NotificationCenter.default.removeObserver(self)
         session.unwatchAnnotations(self)
-        lookupPopover.close()
+        help = nil
+        helpOverlay.pdfView = nil
+        helpOverlay.removeFromSuperview()
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         for annotation in annotations {
@@ -372,7 +374,7 @@ extension PDFContainerViewController {
         overlay.needsLayout = true
     }
 
-    private func flashRect(_ rect: NSRect, on page: PDFPage, duration: TimeInterval = 1.2) {
+    func flashRect(_ rect: NSRect, on page: PDFPage, duration: TimeInterval = 1.2) {
         let flash = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
         flash.color = NSColor.systemYellow.withAlphaComponent(0.55)
         page.addAnnotation(flash)

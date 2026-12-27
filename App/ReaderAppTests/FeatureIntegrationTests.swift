@@ -580,39 +580,28 @@ final class FeatureIntegrationTests: XCTestCase {
             XCTFail("Expected failed turn with AIErrorDiagnostic, got \(failedTurn.status)")
         }
 
-        // 4. Cached 0ms Lookup recall + Ask AI handoff.
+        // 4. A word asks the tutor once. Its kept meaning then answers without another run.
         fakeCLI.reset()
-        fakeCLI.enqueueClaude(text: #"{"partOfSpeech":"noun","definition":"A swift fox.","inContext":"Refers to the fox in this passage."}"#)
-        session.selection = sel1
-        session.lookUp()
-        guard case .dictionary = session.lookup?.status else {
-            return XCTFail("Look Up must show a local result before any provider runs")
-        }
-        XCTAssertTrue(fakeCLI.recordedInvocations.isEmpty)
-        let occurrences = session.words.flatMap(\.lookups).count
-        session.refreshLookup()
-        XCTAssertEqual(session.words.flatMap(\.lookups).count, occurrences)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            if case .ready = session.lookup?.status { return true }
-            return false
-        }, "First lookup timed out")
+        fakeCLI.enqueueAgy(text: #"{"partOfSpeech":"noun","definition":"A swift fox.","inContext":"Refers to the fox in this passage."}"#)
+        let word = SelectionContext(
+            text: "fox", page: quote.page, cfi: nil, section: "Chapter 1", prefix: "", suffix: "", sentence: quote.sentence, rects: [], ttsStart: nil
+        )
+        let help = PassageHelpModel(selection: word, session: session)
+        XCTAssertEqual(help.phase, .offer)
+        help.consultDictionary()
+        XCTAssertTrue(fakeCLI.recordedInvocations.isEmpty, "Nothing may run before the reader asks")
+        help.start()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { help.phase == .answer }, "The word's meaning timed out")
+        XCTAssertEqual(help.gloss?.meaning, "A swift fox.")
         XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
-
-        // Looking up the same word again hits 0ms cached recall without spawning a new CLI call.
-        session.lookUp()
-        if case .cached = session.lookup?.status {
-            // Expected
-        } else {
-            XCTFail("Expected 0ms cached lookup status, got \(String(describing: session.lookup?.status))")
-        }
+        XCTAssertFalse(session.words.contains { $0.word == "fox" }, "A word is saved only when the reader keeps it")
+        help.keepMeaning()
+        XCTAssertEqual(session.words.first { $0.word == "fox" }?.explanation, "Refers to the fox in this passage.")
+        let again = PassageHelpModel(selection: word, session: session)
+        again.start()
+        XCTAssertEqual(again.phase, .answer)
+        XCTAssertEqual(again.gloss?.here, "Refers to the fox in this passage.")
         XCTAssertEqual(fakeCLI.recordedInvocations.count, 1)
-
-        // Handoff to Ask AI opens inspector with prefilled prompt and pinned passage.
-        session.handoffLookupToAskAI()
-        XCTAssertNil(session.lookup)
-        XCTAssertEqual(session.panelTab, .askAI)
-        XCTAssertTrue(session.question.contains("used in this passage?"))
-        XCTAssertTrue(session.askFocusPinned)
 
         // 5. Opt-in NotePopover suggestNote flow.
         fakeHTTP.reset()

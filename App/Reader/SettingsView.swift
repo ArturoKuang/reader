@@ -96,7 +96,7 @@ struct SettingsView: View {
     private var general: some View {
         Form {
             Section(header: Paper.kicker("General")) {
-                Toggle("Show the annotation bar when selecting text", isOn: $settings.showSelectionBar)
+                Toggle("Offer help when selecting text", isOn: $settings.showSelectionBar)
                     .accessibilityIdentifier(AccessibilityID.settingsSelectionBarToggle)
                 Toggle("Open the inspector for notes and lookups", isOn: $openInspector)
                     .accessibilityIdentifier(AccessibilityID.settingsOpenInspectorToggle)

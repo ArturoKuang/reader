@@ -86,7 +86,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     var isImageLightboxPresented: Bool { imageLightbox != nil }
     var reappliedSavedFrame = false
     let notePopover = NotePopoverController()
-    let selectionBar = SelectionBarController()
+    let helpCard = HelpCardController()
     var previousSidebar: SidebarMode = .thumbnails
     let toastView = PassThroughView()
     let toastLabel = NSTextField(labelWithString: "")
@@ -264,13 +264,8 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 return event
             }
             if self.handlePaneChord(event) { return nil }
-            // Read before dismissing: an Escape that closes the bar leaves the player open.
-            let selectionBarWasShowing = self.selectionBar.isShowing
             if event.keyCode == 53 {
-                self.dismissSelectionBar()
-                if self.activePaneController?.dismissLookupIfShown() == true {
-                    return nil
-                }
+                if self.helpCard.handleEscape() { return nil }
                 if self.notePopover.handleEscape() { return nil }
                 if self.activePaneController?.isFindVisible == true {
                     self.activePaneController?.dismissFind()
@@ -292,6 +287,9 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 return nil
             }
             let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+            // Return asks for the help on offer. A field or a focused button keeps its own Return.
+            if event.keyCode == 36 || event.keyCode == 76, plain, !self.isTextInputFocused, !self.isControlFocused,
+               self.helpCard.handleReturn() { return nil }
             // A focused button takes Space itself (Full Keyboard Access).
             if event.keyCode == 49, plain, self.isControlFocused { return event }
             self.noteNavigationKey(event)
@@ -320,7 +318,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
                 return nil
             }
             // Last in line, after the search results, slideshow, and mark chords above.
-            if event.keyCode == 53, plain, self.tts.isActive, !selectionBarWasShowing, !self.isTextInputFocused {
+            if event.keyCode == 53, plain, self.tts.isActive, !self.isTextInputFocused {
                 self.tts.stop()
                 return nil
             }
@@ -375,8 +373,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
 
     func presentImageLightbox(_ content: LightboxImageContent) {
         guard let host = window?.contentView else { return }
-        dismissSelectionBar()
-        activePaneController?.dismissLookupIfShown()
+        closeHelp()
         dismissImageLightbox()
 
         let controller = ImageLightboxViewController(content: content) { [weak self] in
@@ -479,7 +476,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         tts.onToast = nil
         tts.onStateChange = nil
         tts.bridge = nil
-        dismissSelectionBar()
+        closeHelp()
         dismissImageLightbox()
         hideMarkOverlay()
         storeWindowFrame()
@@ -516,6 +513,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             pane.controller.capturePositionForSave()
         }
         notePopover.closeIfShown()
+        helpCard.tearDown()
         session?.flushAllPendingEdits()
         let host = document
         var closing = Set<ObjectIdentifier>()

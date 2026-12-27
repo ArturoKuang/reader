@@ -244,33 +244,9 @@ public final class AIRouter {
         guard let executable = cliExecutable(for: provider), !executable.isEmpty else {
             throw AIErrorDiagnostic.missingCLI(provider: provider)
         }
-        let question = PromptAssembly.questionText(purpose)
-        onEvent(.phase("Staging workspace…"))
-        try CLIWorkspace.write(
-            directory: directory,
-            book: book,
-            focus: focus,
-            question: question,
-            history: history,
-            originalBookPath: originalBookPath,
-            fs: fs
-        )
-        let invocation: CLIInvocation
-        switch provider {
-        case .agyCLI:
-            invocation = AgyCommand.invocation(
-                executable: executable,
-                prompt: CLIWorkspace.prompt,
-                workingDirectory: directory,
-                model: settings.agyModel
-            )
-        case .claudeCLI:
-            invocation = ClaudeCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
-        case .codexCLI:
-            invocation = CodexCommand.invocation(executable: executable, prompt: CLIWorkspace.prompt, workingDirectory: directory)
-        default:
-            throw ReaderFailure("Not a terminal provider.")
-        }
+        let invocation = purpose.fitsInPrompt
+            ? try inlineInvocation(provider, executable: executable, book: book, focus: focus, purpose: purpose, history: history, directory: directory, fs: fs)
+            : try stagedInvocation(provider, executable: executable, book: book, focus: focus, purpose: purpose, history: history, directory: directory, originalBookPath: originalBookPath, fs: fs)
         let streamParser = CLIStreamParser(provider: provider)
         var rawBuffer = ""
         var cleanText = ""
@@ -298,5 +274,53 @@ public final class AIRouter {
         if result.timedOut { throw AIErrorDiagnostic.timeout(provider: provider, seconds: Int(timeout.rounded())) }
         let text = try CLIOutput.extract(provider: provider, result: result, fallbackStdout: rawBuffer)
         return AIResult(text: text, provider: provider, providerLabel: ProviderLabels.describe(provider, contextMode: .wholeBook), contextMode: .wholeBook)
+    }
+
+    /// The tutor reads the book from files in its own scratch folder.
+    private func stagedInvocation(
+        _ provider: ProviderID, executable: String, book: BookText, focus: Focus?, purpose: AIPurpose,
+        history: [ConversationTurn], directory: String, originalBookPath: String?, fs: FileSystem
+    ) throws -> CLIInvocation {
+        onEvent(.phase("Staging workspace…"))
+        try CLIWorkspace.write(
+            directory: directory,
+            book: book,
+            focus: focus,
+            question: PromptAssembly.questionText(purpose),
+            history: history,
+            originalBookPath: originalBookPath,
+            citesPages: purpose.citesPages,
+            fs: fs
+        )
+        let prompt = purpose.citesPages ? CLIWorkspace.prompt : CLIWorkspace.promptWithoutCitations
+        switch provider {
+        case .agyCLI:
+            return AgyCommand.invocation(executable: executable, prompt: prompt, workingDirectory: directory, model: settings.agyModel)
+        case .claudeCLI:
+            return ClaudeCommand.invocation(executable: executable, prompt: prompt, workingDirectory: directory)
+        case .codexCLI:
+            return CodexCommand.invocation(executable: executable, prompt: prompt, workingDirectory: directory)
+        default:
+            throw ReaderFailure("Not a terminal provider.")
+        }
+    }
+
+    /// The passage and the text around it go in the prompt, with no files and no tools.
+    private func inlineInvocation(
+        _ provider: ProviderID, executable: String, book: BookText, focus: Focus?, purpose: AIPurpose,
+        history: [ConversationTurn], directory: String, fs: FileSystem
+    ) throws -> CLIInvocation {
+        try fs.createDirectory(directory)
+        let prompt = PromptAssembly.inline(PromptAssembly.assemble(book: book, focus: focus, purpose: purpose, history: history, tokenBudget: 12_000))
+        switch provider {
+        case .agyCLI:
+            return AgyCommand.fastLookupInvocation(executable: executable, prompt: prompt, workingDirectory: directory, model: settings.agyModel)
+        case .claudeCLI:
+            return ClaudeCommand.fastLookupInvocation(executable: executable, prompt: prompt, workingDirectory: directory)
+        case .codexCLI:
+            return CodexCommand.fastLookupInvocation(executable: executable, prompt: prompt, workingDirectory: directory)
+        default:
+            throw ReaderFailure("Not a terminal provider.")
+        }
     }
 }

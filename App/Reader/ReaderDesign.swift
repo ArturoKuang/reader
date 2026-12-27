@@ -29,7 +29,7 @@ struct ReaderCardPalette {
                 blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 
-    fileprivate static func adaptive(day: Int, night: Int) -> NSColor {
+    static func adaptive(day: Int, night: Int) -> NSColor {
         NSColor(name: nil) { appearance in
             color(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day)
         }
@@ -88,6 +88,23 @@ struct ReaderCardPalette {
         func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
         return 0.2126 * linear(sRGB.redComponent) + 0.7152 * linear(sRGB.greenComponent) + 0.0722 * linear(sRGB.blueComponent)
     }
+}
+
+/// Who is speaking. The book is set in serif, the tutor is red, and the reader's own words
+/// are yellow. Controls stay plain ink so they never look like any of the three.
+enum HelpInk {
+    static let tutor = ReaderCardPalette.adaptive(day: 0xc93d28, night: 0xff7c65)
+    static let ownFill = ReaderCardPalette.adaptive(day: 0xfff2bd, night: 0x3d3516)
+    static let ownLine = ReaderCardPalette.adaptive(day: 0xefc441, night: 0xcfa836)
+    static let ownText = ReaderCardPalette.adaptive(day: 0x40360f, night: 0xf6eabb)
+    static let ownMuted = ReaderCardPalette.adaptive(day: 0x6b5e20, night: 0xcfc08a)
+    static let panel = ReaderCardPalette.adaptive(day: 0xffffff, night: 0x262625)
+    static let text = ReaderCardPalette.adaptive(day: 0x23221f, night: 0xe9e7e2)
+    static let muted = ReaderCardPalette.adaptive(day: 0x6b6a66, night: 0xa6a39d)
+    static let line = ReaderCardPalette.adaptive(day: 0xe4e3df, night: 0x3f3e3a)
+    static let hover = ReaderCardPalette.adaptive(day: 0xf1f1ef, night: 0x343432)
+    static let button = ReaderCardPalette.adaptive(day: 0x23221f, night: 0xe9e7e2)
+    static let buttonText = ReaderCardPalette.adaptive(day: 0xffffff, night: 0x191918)
 }
 
 /// Desktop roles shared with the phone’s Paper components. Keep book-specific ink

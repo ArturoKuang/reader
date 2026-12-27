@@ -270,23 +270,17 @@ class CorpusIntegrationTestBase: XCTestCase {
             wc.notePopover.closeIfShown()
 
             record("annotations")
-            // Look up one word from the primary quote.
-            env.fakeHTTPTransport?.enqueueOpenAI(text: "noun\nA curated test definition.\nIn context: used for integration testing.")
-            session.selection = primarySelection
-            let priorLookups = session.words.reduce(0) { $0 + $1.lookups.count }
-            session.lookUp()
-            session.refreshLookup() // Explicitly request the contextual explanation from the fake.
-            // Occurrences are recorded synchronously. A transient popover can
-            // dismiss and cancel the request before its fake reply arrives.
-            XCTAssertEqual(session.words.reduce(0) { $0 + $1.lookups.count }, priorLookups + 1)
-            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) {
-                if case .loading = session.lookup?.status { return false }
-                return true
-            }, "Lookup still loading in \(caseName)")
-            record("lookup")
+            // Keep the meaning of one word from the primary quote.
             let expectedWord = primarySelection.text
                 .split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" && $0 != "-" })
                 .first.map(String.init) ?? primarySelection.text
+            let priorLookups = session.words.reduce(0) { $0 + $1.lookups.count }
+            session.keepWord(
+                expectedWord, meaning: "A curated test definition.", here: "Used for integration testing.", partOfSpeech: "noun",
+                provider: "Test", selection: primarySelection
+            )
+            XCTAssertEqual(session.words.reduce(0) { $0 + $1.lookups.count }, priorLookups + 1)
+            record("lookup")
 
             // Add a bookmark (toggle on if not present).
             if !session.bookmarkExistsForCurrentPosition() {

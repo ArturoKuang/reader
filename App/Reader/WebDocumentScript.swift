@@ -11,9 +11,9 @@ enum WebDocumentScript {
         theme: String,
         computedVisibility: Bool
     ) -> String {
-        let annotationCSS = WebHTMLBuilder.javaScriptString(WebAnnotationScript.css + "\n" + WebReadingSurface.style)
+        let annotationCSS = WebHTMLBuilder.javaScriptString(WebAnnotationScript.css + "\n" + WebReadingSurface.style + "\n" + WebHelpScript.css)
         let themeLiteral = WebHTMLBuilder.javaScriptString(theme)
-        return WebReadingSurface.script + "\n" + WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + WebMermaidScript.source + "\n" + """
+        return WebReadingSurface.script + "\n" + WebTTSScript.source + "\n" + WebAnnotationScript.source + "\n" + WebMermaidScript.source + "\n" + WebHelpScript.source + "\n" + """
         window.__readerTTSComputedVisibility = \(computedVisibility);
         const allSections = () => [...document.querySelectorAll("section[id^='spine-'], section[data-tts-section]")];
         const sectionIndexOf = el => Number(el.dataset.index ?? el.dataset.ttsSection ?? 0);
@@ -159,7 +159,6 @@ enum WebDocumentScript {
         let scrollRaf = 0;
         let scrollIdleTimer = 0;
         let lastScrollPostAt = 0;
-        let lastDismissBarAt = 0;
         const SCROLL_POST_INTERVAL_MS = 140;
         const emitScrollState = force => {
           const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.reader;
@@ -174,12 +173,6 @@ enum WebDocumentScript {
           }
         };
         window.addEventListener("scroll", () => {
-          const now = performance.now();
-          // Follow-text scrolling must not take the bar away while it is being clicked.
-          if ((now - lastDismissBarAt) >= 200 && !(now < window.__readerTTSProgrammaticUntil)) {
-            lastDismissBarAt = now;
-            if (window.webkit && window.webkit.messageHandlers.reader) window.webkit.messageHandlers.reader.postMessage({kind: "dismiss-bar"});
-          }
           if (!scrollRaf) {
             scrollRaf = requestAnimationFrame(() => {
               scrollRaf = 0;

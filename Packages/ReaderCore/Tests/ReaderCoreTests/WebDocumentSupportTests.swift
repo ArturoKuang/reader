@@ -48,7 +48,11 @@ final class WebDocumentSupportTests: XCTestCase {
     func testWebBridgeMessageParsesAllKindsAndRejectsMalformedPayloads() {
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "tts-manual-scroll"]), .ttsManualScroll)
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "tts-stale"]), .ttsContentStale)
-        XCTAssertEqual(WebBridgeMessage.parse(["kind": "dismiss-bar"]), .dismissBar)
+        let box: [String: Any] = ["x": 10.0, "y": 20.0, "width": 300.0, "height": 24.0]
+        let rect = WebCSSRect(x: 10, y: 20, width: 300, height: 24)
+        XCTAssertEqual(WebBridgeMessage.parse(["kind": "help-place", "line": box, "passage": box, "edge": 700]), .helpPlace(line: rect, passage: rect, edge: 700))
+        XCTAssertEqual(WebBridgeMessage.parse(["kind": "help-place", "line": NSNull(), "passage": NSNull(), "edge": 700]), .helpPlace(line: nil, passage: nil, edge: 700))
+        XCTAssertNil(WebBridgeMessage.parse(["kind": "help-place", "edge": Double.nan]))
         XCTAssertEqual(WebBridgeMessage.parse(["kind": "copy", "code": "let x = 1"]), .copy(code: "let x = 1"))
         XCTAssertNil(WebBridgeMessage.parse(["kind": "copy"]))
 

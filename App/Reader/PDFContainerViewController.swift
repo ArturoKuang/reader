@@ -23,6 +23,12 @@ final class PDFContainerViewController: NSViewController {
     private var pdfTrailing: NSLayoutConstraint?
     var lastMarginNotesEnabled = false
     let ttsOverlay = PDFTTSOverlay()
+    let helpOverlay = PDFHelpOverlay()
+    var help: PDFHelp?
+    /// Extra room to the right of the page while a help card sits there.
+    var helpGutter: CGFloat = 0
+    /// The passage the page moved for, so that closing help can put it back where it was.
+    var helpSpot: (page: PDFPage, point: NSPoint)?
     var onManualScrollDuringTTS: (() -> Void)?
     /// The player is open, so scrolls the user makes detach follow-text.
     var ttsSessionActive = false
@@ -31,7 +37,10 @@ final class PDFContainerViewController: NSViewController {
     var isProgrammaticScrolling = false
     /// Kept so a rebuilt scroll view gets the player's padding back.
     var ttsBottomInset: CGFloat = 0 {
-        didSet { noteEditor?.updateViewport(bottomInset: ttsBottomInset) }
+        didSet {
+            noteEditor?.updateViewport(bottomInset: ttsBottomInset)
+            reportHelpPlace()
+        }
     }
     var ttsSentenceCache: (pageIndex: Int, range: NSRange, rects: [NSRect])?
     var ttsFollowPlanner = TTSFollowPlanner()
@@ -45,7 +54,6 @@ final class PDFContainerViewController: NSViewController {
     var contactHost: NSHostingController<ContactSheetView>?
     var annotations: [PDFAnnotation] = []
     var highlightIDs: [ObjectIdentifier: String] = [:]
-    let lookupPopover = LookupPopoverController()
 
     var didRestorePosition = false
     var didFinishOpeningLayout = false
@@ -95,6 +103,9 @@ final class PDFContainerViewController: NSViewController {
         ttsOverlay.pdfView = pdfView
         ttsOverlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(ttsOverlay)
+        helpOverlay.pdfView = pdfView
+        helpOverlay.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(helpOverlay)
         marginRail.pdfView = pdfView
         marginRail.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(marginRail)
@@ -102,7 +113,9 @@ final class PDFContainerViewController: NSViewController {
         overlay.session = session
         overlay.railView = marginRail
         overlay.onLayout = { [weak self] in
-            guard let self, let noteEditor = self.noteEditor,
+            guard let self else { return }
+            self.reportHelpPlace()
+            guard let noteEditor = self.noteEditor,
                   let id = noteEditor.activeID(in: self.pdfView) else { return }
             noteEditor.updateAnchor(self.noteRect(for: id), in: self.pdfView, bottomInset: self.ttsBottomInset)
         }
@@ -131,6 +144,10 @@ final class PDFContainerViewController: NSViewController {
             ttsOverlay.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor),
             ttsOverlay.topAnchor.constraint(equalTo: pdfView.topAnchor),
             ttsOverlay.bottomAnchor.constraint(equalTo: pdfView.bottomAnchor),
+            helpOverlay.leadingAnchor.constraint(equalTo: pdfView.leadingAnchor),
+            helpOverlay.trailingAnchor.constraint(equalTo: pdfView.trailingAnchor),
+            helpOverlay.topAnchor.constraint(equalTo: pdfView.topAnchor),
+            helpOverlay.bottomAnchor.constraint(equalTo: pdfView.bottomAnchor),
             marginRail.leadingAnchor.constraint(equalTo: pdfView.trailingAnchor),
             marginRail.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             marginRail.topAnchor.constraint(equalTo: pdfView.topAnchor),
@@ -191,10 +208,10 @@ final class PDFContainerViewController: NSViewController {
         pdfView.isTTSActive = { [weak self] in self?.ttsSessionActive ?? false }
         pdfView.onTTSMouseDown = { [weak self] in
             self?.cancelTTSScrollAnimation()
-            self?.dismissSelectionBar()
+            self?.closeHelp()
         }
         pdfView.onTTSClickSeek = { [weak self] point in
-            self?.dismissSelectionBar()
+            self?.closeHelp()
             // A click on blank paper must not restart from the top of the view.
             self?.readAloud(at: point, fallingBackToViewport: false)
         }
@@ -233,7 +250,7 @@ final class PDFContainerViewController: NSViewController {
     /// margin cards stay readable in fit-page, fit-width, zoomed, and two-page layouts.
     func updateMarginGutter(refit: Bool = false) {
         let gutter = MarginLayout.pdfGutterWidth(containerWidth: Double(view.bounds.width), showMarginNotes: session.showMarginNotes)
-        let target = -CGFloat(gutter)
+        let target = -max(CGFloat(gutter), helpGutter)
         let changed = pdfTrailing.map { abs($0.constant - target) > 0.5 } ?? false
         if changed {
             pdfTrailing?.constant = target
@@ -444,13 +461,17 @@ final class PDFContainerViewController: NSViewController {
     }
 
     func setContactSheet(_ visible: Bool) {
-        if visible { noteEditor?.closeIfShown() }
+        if visible {
+            noteEditor?.closeIfShown()
+            closeHelp()
+        }
         contactHost?.view.removeFromSuperview()
         contactHost = nil
         pdfView.isHidden = visible
         marginRail.isHidden = visible
         overlay.isHidden = visible
         ttsOverlay.isHidden = visible
+        helpOverlay.isHidden = visible
         guard visible, let document = session.pdfDocument else { return }
         let host = NSHostingController(rootView: ContactSheetView(document: document, session: session) { [weak self] page in
             self?.session.setSidebar(.thumbnails)
@@ -606,13 +627,13 @@ final class PDFContainerViewController: NSViewController {
             session.rememberScroll(currentPosition())
         }
         overlay.needsLayout = true
-        dismissSelectionBar()
+        reportHelpPlace()
         ttsOverlay.needsDisplay = true
         reportUserScrollIfNeeded()
     }
 
-    private func dismissSelectionBar() {
-        (view.window?.windowController as? ReaderWindowController)?.dismissSelectionBar()
+    private func closeHelp() {
+        (view.window?.windowController as? ReaderWindowController)?.closeHelp()
     }
 
     /// Trackpad and wheel gestures are always the user's, even inside the bridge's own scroll window.
@@ -622,7 +643,6 @@ final class PDFContainerViewController: NSViewController {
     }
 
     @objc private func userBeganMagnifying() {
-        dismissSelectionBar()
         if ttsSessionActive { beginTTSProgrammaticScroll(0.5) }
     }
 

@@ -256,15 +256,6 @@ extension ReaderWindowController {
 
     // MARK: - Lookup and AI
 
-    func presentLookup() {
-        dismissSelectionBar()
-        if let pdf = pdfController {
-            pdf.showLookup()
-        } else if let web = webController {
-            web.showLookup()
-        }
-    }
-
     @objc func lookUp(_ sender: Any?) {
         session?.withSelection { [weak self] in
             guard let self, let session = self.session else { return }
@@ -328,7 +319,7 @@ extension ReaderWindowController {
                 session.showToast("Select a passage to unpack")
                 return
             }
-            self.dismissSelectionBar()
+            self.closeHelp()
             session.unpackPassage(selection, forceRegenerate: false)
             weak var sheetWindow: NSWindow?
             let view = UnpackPassageSheetView(

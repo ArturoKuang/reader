@@ -11,7 +11,7 @@ import XCTest
 /// After closing the window and draining the main run loop twice, verifies via weak references
 /// that ReaderDocument, ReaderSession, ReaderWindowController, PDFContainerViewController /
 /// WebDocumentContainerViewController, PDFView / WKWebView, TTSEngine, NotePopoverController,
-/// SelectionBarController, and MarkdownFileWatcher are all deallocated.
+/// HelpCardController, PassageHelpModel, and MarkdownFileWatcher are all deallocated.
 final class DeallocationTests: XCTestCase {
     private struct WeakObjectGraph {
         weak var document: ReaderDocument?
@@ -23,7 +23,8 @@ final class DeallocationTests: XCTestCase {
         weak var webView: WKWebView?
         weak var tts: TTSEngine?
         weak var notePopover: NotePopoverController?
-        weak var selectionBar: SelectionBarController?
+        weak var helpCard: HelpCardController?
+        weak var help: PassageHelpModel?
         weak var markdownWatcher: MarkdownFileWatcher?
 
         var aliveNames: [String] {
@@ -37,7 +38,8 @@ final class DeallocationTests: XCTestCase {
             if webView != nil { alive.append("WKWebView") }
             if tts != nil { alive.append("TTSEngine") }
             if notePopover != nil { alive.append("NotePopoverController") }
-            if selectionBar != nil { alive.append("SelectionBarController") }
+            if helpCard != nil { alive.append("HelpCardController") }
+            if help != nil { alive.append("PassageHelpModel") }
             if markdownWatcher != nil { alive.append("MarkdownFileWatcher") }
             return alive
         }
@@ -313,12 +315,29 @@ final class DeallocationTests: XCTestCase {
                 rects: [],
                 ttsStart: nil
             )
-            if let host = wc.webController?.view {
-                wc.showSelectionBar(relativeTo: NSRect(x: 80, y: 80, width: 120, height: 24), in: host)
-            }
             session.addNote(body: "Note left open on close")
             AppTestHarness.drainRunLoop(cycles: 2)
             // Intentionally leave the note popover open and close the window directly!
+        }
+    }
+
+    // Closing while the tutor is still working on the selected passage.
+    func testDeallocationClosingWithHelpOpen() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        for format in [CorpusFormat.pdf, .markdown] {
+            let book = try XCTUnwrap(manifest.books(format: format, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+            let quote = try XCTUnwrap(book.expect.quotes?.first)
+            try assertCleanDeallocation(book: book, mode: .sidecar, paths: paths, label: "closing-with-help-\(format.rawValue)") { doc, wc in
+                let session = try XCTUnwrap(doc.session)
+                let selection = SelectionContext(
+                    text: quote.quote, page: quote.page, cfi: nil, section: nil, prefix: quote.prefix, suffix: quote.suffix,
+                    sentence: quote.sentence, rects: [], ttsStart: nil
+                )
+                wc.helpCard.open(PassageHelpModel(selection: selection, session: session, size: .sentence), in: try XCTUnwrap(wc.activePaneController), window: wc)
+                wc.helpCard.model?.start()
+                XCTAssertTrue(wc.helpCard.isShowing)
+                AppTestHarness.drainRunLoop(cycles: 2)
+            }
         }
     }
 
@@ -371,6 +390,7 @@ final class DeallocationTests: XCTestCase {
                 XCTAssertNotNil(graph.markdownWatcher, "Markdown document must have a MarkdownFileWatcher")
             }
             try beforeClose?(doc, wc)
+            graph.help = wc.helpCard.model
             AppTestHarness.closeDocument(doc, windowController: wc)
         }
 
@@ -389,7 +409,7 @@ final class DeallocationTests: XCTestCase {
         graph.webView = wc.webController?.webView
         graph.tts = wc.tts
         graph.notePopover = wc.notePopover
-        graph.selectionBar = wc.selectionBar
+        graph.helpCard = wc.helpCard
         graph.markdownWatcher = wc.webController?.watcher
         return graph
     }
