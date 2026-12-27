@@ -1,0 +1,20 @@
+# Shared subflow: bring the sync state into view. It is at the end of the Library, or at the top when it needs the reader.
+# Optional env: SYNC_STATE (a pattern for its text)
+appId: ${APP_ID}
+env:
+  SYNC_STATE: ${SYNC_STATE || '.*'}
+---
+- scrollUntilVisible:
+    element:
+      id: sync-status-chip
+      text: ${SYNC_STATE}
+    direction: DOWN
+    timeout: 30000
+# The tabs float over the end of the page, so what is behind them counts as visible too.
+- runFlow:
+    when:
+      visible:
+        id: library-updates-footer
+    commands:
+      - scroll
+      - waitForAnimationToEnd

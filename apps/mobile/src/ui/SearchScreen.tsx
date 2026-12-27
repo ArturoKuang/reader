@@ -1,310 +1,220 @@
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { ActivityIndicator, Pressable, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
-import { readShelf } from "../reader/shelfWrites";
-import type { SearchEntry } from "../search/corpus";
-import {
-  accessibilityText,
-  filterCounts,
-  metaLine,
-  noMatchCopy,
-  rememberSearch,
-  rowText,
-  type SearchFilter,
-} from "../search/display";
-import { loadSearchCorpus } from "../search/loadCorpus";
-import { groupByBook, queryTerms, search, type MatchRange, type SearchMatch } from "../search/match";
-import { useSync } from "./sync/SyncProvider";
-import { useTheme } from "./ThemeProvider";
-import { cardPalette, tokens } from "./tokens";
-import type { SearchView } from "./navigation";
+import { rememberSearch, type BookLine } from "../search/librarySearch";
+import type { JumpTo } from "../shared/navigation";
+import { ownWords } from "../shared/ownWords";
+import type { EarlierNote } from "../shared/relatedNotes";
+import { Glass } from "./Glass";
+import { floatingBottom, PageFade } from "./HomeTabs";
+import { homeKind, useHomeLayout } from "./homeLayout";
+import { useLibrarySearch } from "./hooks/useLibrarySearch";
 import { Icon } from "./Icon";
-import { layout, PaperField, PaperHeader, SectionLabel, typeRamp } from "./Paper";
+import { layout, PageTitle, PaperAction, typeRamp } from "./Paper";
+import { OwnNote } from "./reader/OwnNote";
+import { ShelfBook } from "./ShelfBook";
+import { useTheme } from "./ThemeContext";
 
-const DEBOUNCE_MS = 120;
-const SPINNER_AFTER_MS = 300;
 const RECENT_KEY = "reader.search.recent";
 
-const FILTERS: { id: SearchFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "highlight", label: "Highlights" },
-  { id: "note", label: "Notes" },
-  { id: "word", label: "Words" },
-];
-
-interface Section {
-  book: LibraryBook;
-  data: SearchMatch[];
-}
-
-function Marked({ text, ranges, mark, ink }: { text: string; ranges: readonly MatchRange[]; mark: string; ink: string }) {
-  const parts: { text: string; on: boolean }[] = [];
-  let at = 0;
-  for (const [start, end] of ranges) {
-    if (start > at) parts.push({ text: text.slice(at, start), on: false });
-    parts.push({ text: text.slice(start, end), on: true });
-    at = end;
-  }
-  if (at < text.length) parts.push({ text: text.slice(at), on: false });
-  return (
-    <Text style={[typeRamp.passage, { color: ink }]} numberOfLines={3} ellipsizeMode="tail">
-      {parts.map((part, index) => (
-        <Text key={index} style={part.on ? { backgroundColor: mark, textDecorationLine: "underline" } : undefined}>
-          {part.text}
-        </Text>
-      ))}
-    </Text>
-  );
-}
-
-export function SearchScreen({
-  books,
-  downloadingId,
-  error,
-  onCancel,
-  onOpen,
-  view,
-}: {
+/** One search: the reader's notes, the words inside their books, and the books themselves. */
+export function SearchScreen({ books, active, downloadingId, error, onCancel, onOpen, onOpenNote }: {
   books: readonly LibraryBook[];
+  active: boolean;
   downloadingId?: string | null;
   error?: string | null;
   onCancel: () => void;
-  onOpen: (book: LibraryBook, entry: SearchEntry, view: SearchView) => void;
-  view?: SearchView;
+  onOpen: (book: LibraryBook, jumpTo?: JumpTo) => void;
+  onOpenNote: (note: EarlierNote) => void;
 }) {
-  const sync = useSync();
   const { palette } = useTheme();
+  const home = useHomeLayout();
   const insets = useSafeAreaInsets();
-  const colors = useMemo(() => cardPalette(palette.paper), [palette.paper]);
-  const [input, setInput] = useState(view?.query ?? "");
-  const [query, setQuery] = useState(view?.query ?? "");
-  const [filter, setFilter] = useState<SearchFilter>(view?.filter ?? "all");
-  const [corpus, setCorpus] = useState<SearchEntry[] | null>(null);
-  const [slow, setSlow] = useState(false);
+  const [input, setInput] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
-  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const entries = await loadSearchCorpus(books, {
-        readShelf,
-        ...(sync ? { mergeShelf: sync.mergeShelf, recordsFor: sync.recordsFor } : {}),
-      });
-      if (!cancelled) setCorpus(entries);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [books, sync]);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const typed = useRef("");
+  const { found, unread } = useLibrarySearch(active, books, input);
+  const searching = input.trim().length > 0;
 
   useEffect(() => {
     void AsyncStorage.getItem(RECENT_KEY).then((raw) => {
-      try {
-        const parsed: unknown = raw ? JSON.parse(raw) : [];
-        if (Array.isArray(parsed)) setRecent(parsed.filter((item): item is string => typeof item === "string").slice(0, 5));
-      } catch {
-        // Ignore a broken list; it is rewritten on the next search.
-      }
-    });
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) setRecent(parsed.filter((item): item is string => typeof item === "string").slice(0, 5));
+    }).catch(() => {}); // A broken list is rewritten by the next search.
   }, []);
 
+  // The keyboard comes with the tab, and stays away when the reader comes back to their results.
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(input), DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [input]);
+    if (!active || typed.current) return;
+    // Android gives focus only to a field it has already drawn.
+    const drawn = setTimeout(() => field.current?.focus(), 60);
+    return () => clearTimeout(drawn);
+  }, [active]);
 
-  const searching = queryTerms(query).length > 0;
-  const waiting = searching && corpus === null;
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => setSlow(true), SPINNER_AFTER_MS);
-    return () => {
-      clearTimeout(timer);
-      setSlow(false);
-    };
-  }, [waiting]);
-
-  const entries = useMemo(() => new Map((corpus ?? []).map((entry) => [`${entry.kind}:${entry.bookId}:${entry.id}`, entry])), [corpus]);
-  const matches = useMemo(() => (corpus && searching ? search(corpus, query) : []), [corpus, query, searching]);
-  const counts = useMemo(() => filterCounts(matches), [matches]);
-  const sections = useMemo<Section[]>(() => {
-    const visible = filter === "all" ? matches : matches.filter((match) => match.record.kind === filter);
-    const byId = new Map(books.map((book) => [book.id, book]));
-    return groupByBook(visible, books).map((group) => ({ book: byId.get(group.book.id)!, data: group.matches }));
-  }, [books, filter, matches]);
-
-  function open(book: LibraryBook, match: SearchMatch) {
-    const entry = entries.get(`${match.record.kind}:${match.record.bookId}:${match.record.id}`);
-    if (!entry) return;
-    const next = rememberSearch(recent, query);
+  function open(go: () => void) {
+    const next = rememberSearch(recent, input);
     setRecent(next);
     void AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next));
-    onOpen(book, entry, { query, filter });
+    go();
   }
 
-  function pickRecent(value: string) {
+  function type(value: string) {
+    typed.current = value;
     setInput(value);
-    setQuery(value);
-    inputRef.current?.focus();
   }
 
-  const downloading = downloadingId ? books.find((book) => book.id === downloadingId) : undefined;
+  function cancel() {
+    type("");
+    field.current?.blur();
+    onCancel();
+  }
 
-  const suggestions = useMemo(() => {
-    const saved = (corpus ?? []).filter((entry) => entry.kind === "word" && entry.fields[0])
-      .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-    return Array.from(new Set(saved.map((entry) => entry.fields[0]))).filter((term) => !recent.includes(term)).slice(0, 4);
-  }, [corpus, recent]);
+  const box = (
+    <TextInput
+      ref={field} testID="search-input" value={input} onChangeText={type} accessibilityLabel="Search books and notes"
+      placeholder="Books and notes" placeholderTextColor={palette.muted} selectionColor={palette.rust}
+      autoCapitalize="none" autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"
+      style={[styles.input, { color: palette.ink }]}
+    />
+  );
+  const reading = downloadingId ? books.find((book) => book.id === downloadingId) : undefined;
+  const nothing = found && !found.notes.length && !found.lines.length && !found.books.length;
 
   return (
-    <View style={[styles.screen, { backgroundColor: palette.paper }]} testID="search-screen">
-      <View style={styles.column}>
-        <PaperHeader title="Search" backLabel="Back to Library" backTestID="search-cancel" onBack={onCancel} />
-        <View style={styles.field}>
-          <PaperField
-            ref={inputRef}
-            testID="search-input"
-            value={input}
-            onChangeText={setInput}
-            autoFocus={!view}
-            returnKeyType="search"
-            placeholder="Search highlights, notes and words"
-            accessibilityLabel="Search highlights, notes and words"
-          />
+    // The field floats a little closer to the keyboard than to the edge of the phone.
+    <KeyboardAvoidingView testID="search-screen" behavior="padding" enabled={homeKind === "iphone"} keyboardVerticalOffset={insets.top - 14} style={{ flex: 1, backgroundColor: palette.paper }}>
+      <View style={styles.screen}>
+      {homeKind === "iphone" ? null : (
+        <View style={[styles.top, { marginTop: homeKind === "ipad" ? home.top : 8, backgroundColor: homeKind === "android" ? palette.bar : palette.subtle }]}>
+          {homeKind === "android" ? <PaperAction label="Back to Library" testID="search-cancel" icon="back" iconOnly onPress={cancel} />
+            : <View style={styles.glyph}><Icon name="search" size={19} color={palette.muted} /></View>}
+          {box}
         </View>
-        {searching ? (
-          <View style={[styles.tabs, { borderBottomColor: palette.line }]} accessibilityRole="tablist">
-            {FILTERS.map((entry) => {
-              const on = filter === entry.id;
-              const count = counts[entry.id];
-              return (
-                <Pressable
-                  key={entry.id}
-                  testID={`search-filter-${entry.id}`}
-                  onPress={() => setFilter(entry.id)}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                  accessibilityLabel={`${entry.label} ${count}`}
-                  style={[styles.tab, { borderBottomColor: on ? palette.rust : "transparent" }]}
-                >
-                  <Text style={[typeRamp.label, { color: on ? palette.ink : palette.muted, fontWeight: on ? "600" : "400" }]}>
-                    {entry.label}<Text style={[typeRamp.folio, { color: on ? palette.rust : palette.muted }]}> {count}</Text>
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
-        {error ? <Text accessibilityLiveRegion="polite" style={[styles.message, { color: palette.statusError }]}>{error}</Text> : null}
-        {downloading ? (
+      )}
+      <ScrollView
+        testID="search-results" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        style={[styles.page, { maxWidth: home.maxWidth }]}
+        contentContainerStyle={{ paddingHorizontal: home.gutter, paddingTop: homeKind === "iphone" ? home.top : 18, paddingBottom: home.bottom }}
+      >
+        {homeKind === "iphone" ? <PageTitle title="Search" /> : null}
+        {error ? <Text accessibilityLiveRegion="polite" style={[typeRamp.body, { color: palette.statusError }]}>{error}</Text> : null}
+        {reading ? (
           <View style={styles.downloading} testID="search-downloading">
-            <ActivityIndicator size="small" color={palette.accent} />
-            <Text style={[typeRamp.meta, { color: palette.muted, flex: 1 }]}>Downloading {downloading.title}…</Text>
+            <ActivityIndicator size="small" color={palette.muted} />
+            <Text style={[typeRamp.meta, styles.shrink, { color: palette.muted }]}>Downloading {reading.title}…</Text>
           </View>
         ) : null}
         {!searching ? (
-          <ScrollView
-            automaticallyAdjustKeyboardInsets
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) }}
-          >
-            {[
-              { id: "recent", title: "Recent searches", terms: recent },
-              { id: "saved", title: "Saved words", terms: suggestions },
-            ].map((group) => group.terms.length ? (
-              <View key={group.id} testID={`search-${group.id}`} style={styles.group}>
-                <SectionLabel>{group.title}</SectionLabel>
-                {group.terms.map((item) => (
-                  <Pressable
-                    key={item}
-                    onPress={() => pickRecent(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Search for ${item}`}
-                    style={({ pressed }) => [styles.term, { borderBottomColor: palette.line, opacity: pressed ? 0.65 : 1 }]}
-                  >
-                    <Text style={[typeRamp.passage, { color: palette.ink, flex: 1 }]} numberOfLines={1}>{item}</Text>
-                    <Icon name="search" size={16} color={palette.muted} />
+          <>
+            <Text style={[typeRamp.body, { color: palette.muted }]}>Search titles, your notes, and the text of your books.</Text>
+            {recent.length ? (
+              <Section title="Recent" testID="search-recent">
+                {recent.map((item) => (
+                  <Pressable key={item} accessibilityRole="button" accessibilityLabel={`Search for ${item}`} onPress={() => type(item)}
+                    style={({ pressed }) => [styles.recent, { borderTopColor: palette.line, opacity: pressed ? 0.6 : 1 }]}>
+                    <Text numberOfLines={1} style={[typeRamp.body, { color: palette.ink }]}>{item}</Text>
                   </Pressable>
                 ))}
-              </View>
-            ) : null)}
-            {corpus && !recent.length && !suggestions.length ? (
-              <Text style={[styles.message, { color: palette.muted }]}>
-                Search the passages you’ve highlighted and notes you’ve written across your library.
+              </Section>
+            ) : null}
+          </>
+        ) : !found ? <ActivityIndicator testID="search-spinner" style={styles.spinner} color={palette.muted} /> : (
+          <>
+            {nothing ? <Text testID="search-empty" style={[typeRamp.body, { color: palette.muted }]}>Nothing matches “{found.query}.”</Text> : null}
+            {found.notes.length ? (
+              <Section title="Your notes">
+                {found.notes.slice(0, 20).map((note) => (
+                  <OwnNote key={`${note.book}:${note.id}`} testID={`search-note-${note.id}`} note={note} detail={note.bookTitle} lines={4} onPress={() => open(() => onOpenNote(note))} />
+                ))}
+              </Section>
+            ) : null}
+            {found.lines.length ? (
+              <Section title="In your books" tight>
+                {found.lines.map((line, index) => <Line key={index} testID={`search-line-${index}`} line={line} onPress={() => open(() => onOpen(line.book, line.jumpTo))} />)}
+              </Section>
+            ) : null}
+            {found.books.length ? (
+              <Section title="Books">
+                <View style={[styles.shelf, { columnGap: home.gap }]}>
+                  {found.books.map((book) => (
+                    <ShelfBook key={book.id} testID={`search-book-${book.id}`} book={book} width={home.book} busy={downloadingId === book.id} onPress={() => open(() => onOpen(book))} />
+                  ))}
+                </View>
+              </Section>
+            ) : null}
+            {unread ? (
+              <Text testID="search-scope" style={[typeRamp.meta, styles.scope, { color: palette.muted }]}>
+                {unread === 1 ? "One book has" : `${unread} books have`} not been opened here, so only {unread === 1 ? "its title, notes and highlights were" : "their titles, notes and highlights were"} searched.
               </Text>
             ) : null}
-          </ScrollView>
-        ) : waiting ? (
-          slow ? <ActivityIndicator style={styles.spinner} color={palette.accent} testID="search-spinner" /> : null
-        ) : sections.length === 0 ? (
-          <Text style={[styles.message, { color: palette.inkSecondary }]} testID="search-empty">
-            {counts.all === 0 ? noMatchCopy(query) : `No ${filter === "word" ? "words" : `${filter}s`} match “${query.trim()}”.`}
-          </Text>
-        ) : (
-          <SectionList
-            testID="search-results"
-            sections={sections}
-            keyExtractor={(match) => `${match.record.kind}:${match.record.bookId}:${match.record.id}`}
-            automaticallyAdjustKeyboardInsets
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            stickySectionHeadersEnabled={false}
-            contentContainerStyle={{ paddingHorizontal: layout.gutter, paddingBottom: Math.max(insets.bottom, 16) }}
-            renderSectionHeader={({ section }) => (
-              <Text style={[styles.sectionTitle, { color: palette.rust }]} numberOfLines={2} accessibilityRole="header">
-                {section.book.title}
-              </Text>
-            )}
-            renderItem={({ item: match, section }) => {
-              const entry = entries.get(`${match.record.kind}:${match.record.bookId}:${match.record.id}`);
-              const shown = rowText(match);
-              const word = match.record.kind === "word";
-              const color = tokens.highlight.palette.find((swatch) => swatch.id === entry?.color)?.hex;
-              return (
-                <Pressable
-                  testID={`search-result-${match.record.kind}-${match.record.id}`}
-                  onPress={() => open(section.book, match)}
-                  accessibilityRole="button"
-                  accessibilityLabel={entry ? accessibilityText(entry, shown.text, section.book.title) : shown.text}
-                  style={({ pressed }) => [styles.row, { borderBottomColor: palette.line, opacity: pressed ? 0.65 : 1 }]}
-                >
-                  <Marked text={shown.text} ranges={shown.ranges} ink={colors.ink} mark={word ? colors.wordMark : colors.noteMark} />
-                  {entry ? (
-                    <View style={styles.caption}>
-                      {color ? <View style={[styles.swatch, { backgroundColor: color, borderColor: palette.line }]} /> : null}
-                      <Text style={[typeRamp.meta, { color: palette.muted, flex: 1 }]}>{metaLine(entry)}</Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            }}
-          />
+          </>
         )}
+      </ScrollView>
+      {homeKind === "iphone" ? (
+        <>
+          <PageFade />
+          <View style={[styles.floating, { bottom: floatingBottom(insets.bottom) }]}>
+            <Glass style={styles.grow}>
+              <View style={styles.glyph}><Icon name="search" size={19} color={palette.muted} /></View>
+              {box}
+            </Glass>
+            <Glass style={styles.round}>
+              <Pressable testID="search-cancel" accessibilityRole="button" accessibilityLabel="Close search" onPress={cancel} style={styles.close}>
+                <Icon name="close" size={20} color={palette.ink} />
+              </Pressable>
+            </Glass>
+          </View>
+        </>
+      ) : null}
       </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+function Section({ title, tight, testID, children }: { title: string; tight?: boolean; testID?: string; children: ReactNode }) {
+  const { palette } = useTheme();
+  return (
+    <View testID={testID} style={styles.section}>
+      <Text accessibilityRole="header" style={[typeRamp.title, { color: palette.ink }]}>{title}</Text>
+      <View style={{ gap: tight ? 0 : 9 }}>{children}</View>
     </View>
+  );
+}
+
+function Line({ line, onPress, testID }: { line: BookLine; onPress: () => void; testID: string }) {
+  const { palette, isDark } = useTheme();
+  const own = ownWords(isDark);
+  return (
+    <Pressable testID={testID} accessibilityRole="button" accessibilityHint="Opens the book at this line" onPress={onPress}
+      style={({ pressed }) => [styles.line, { borderTopColor: palette.line, opacity: pressed ? 0.6 : 1 }]}>
+      <Text style={[typeRamp.passage, styles.quote, { color: palette.ink }]}>
+        {line.before}<Text style={{ backgroundColor: own.fill, color: own.ink }}>{line.match}</Text>{line.after}
+      </Text>
+      <Text numberOfLines={1} style={[typeRamp.meta, { color: palette.muted }]}>{line.book.title}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, alignItems: "center" },
-  column: { flex: 1, width: "100%", maxWidth: layout.maxWidth },
-  field: { marginHorizontal: layout.gutter, marginTop: 8 },
-  tabs: {
-    marginHorizontal: layout.gutter, borderBottomWidth: layout.hairline, flexDirection: "row",
-    flexWrap: "wrap", justifyContent: "space-between", columnGap: 8,
-  },
-  tab: { minWidth: layout.target, minHeight: 48, alignItems: "center", justifyContent: "center", borderBottomWidth: 1.5 },
-  message: { ...typeRamp.body, marginTop: 20, marginHorizontal: layout.gutter },
-  group: { marginTop: 22, marginHorizontal: layout.gutter },
-  term: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 53, borderBottomWidth: layout.hairline },
+  page: { flex: 1, width: "100%" },
+  top: { flexDirection: "row", alignItems: "center", alignSelf: "center", width: "92%", maxWidth: 560, minHeight: 56, borderRadius: 28, paddingHorizontal: 8 },
+  glyph: { width: 40, alignItems: "center" },
+  input: { flex: 1, minHeight: 48, fontSize: 17, paddingVertical: 0, paddingRight: 14 },
+  downloading: { flexDirection: "row", gap: 8, alignItems: "center", paddingVertical: 8 },
+  shrink: { flexShrink: 1 },
   spinner: { marginTop: 40 },
-  downloading: { marginHorizontal: layout.gutter, flexDirection: "row", gap: 8, alignItems: "center", paddingVertical: 8 },
-  sectionTitle: { ...typeRamp.kicker, marginTop: 24, marginBottom: 2 },
-  row: { paddingVertical: layout.gap, gap: 6, minHeight: layout.target, borderBottomWidth: layout.hairline },
-  caption: { flexDirection: "row", alignItems: "center", gap: 6 },
-  swatch: { width: 9, height: 9, borderRadius: 5, borderWidth: layout.hairline },
+  section: { marginBottom: 26, gap: 11 },
+  recent: { minHeight: 48, justifyContent: "center", borderTopWidth: layout.hairline },
+  line: { paddingVertical: 11, gap: 3, borderTopWidth: layout.hairline },
+  quote: { fontSize: 16, lineHeight: 24 },
+  shelf: { flexDirection: "row", flexWrap: "wrap", rowGap: 22 },
+  scope: { marginTop: 28 },
+  floating: { position: "absolute", left: 20, right: 20, flexDirection: "row", alignItems: "center", gap: 10 },
+  grow: { flex: 1, flexDirection: "row", alignItems: "center", borderRadius: 25, height: 50 },
+  round: { borderRadius: 25 },
+  close: { width: 50, height: 50, alignItems: "center", justifyContent: "center" },
 });

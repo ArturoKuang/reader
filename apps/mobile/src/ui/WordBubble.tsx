@@ -1,16 +1,16 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { Locator, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { locationLabel } from "../notebook/items";
 import { passageLocator } from "../shared/navigation";
+import { ownWords } from "../shared/ownWords";
 import type { WordFilterOption } from "../shared/words";
 import { layout, PaperAction, typeRamp } from "./Paper";
 import { Unfold } from "./CardMotion";
 import { Icon } from "./Icon";
 import { PronounceWord } from "./PronounceWord";
 import { useTheme } from "./ThemeContext";
-import { cardPalette } from "./tokens";
 
 export function useExpandedWords(initial?: Set<string>) {
   const [expanded, setExpanded] = useState(() => initial ?? new Set<string>());
@@ -54,16 +54,15 @@ export function WordBubble({
   onRemove: () => void;
   onJump: (locator: Locator) => void;
 }) {
-  const { palette } = useTheme();
-  const colors = useMemo(() => cardPalette(palette.paper), [palette.paper]);
+  const { palette, isDark } = useTheme();
+  const own = ownWords(isDark);
   const first = word.lookups[0];
   const where = word.lookups.length > 1 ? `${word.lookups.length} passages` : first ? locationLabel(first) : "";
   return (
     <View
       testID={inNotebook ? undefined : `words-row-${word.id}`}
       style={[styles.bubble, {
-        borderColor: expanded ? colors.wordEdge : palette.line,
-        backgroundColor: expanded ? colors.word : palette.paper,
+        borderColor: expanded ? own.line : palette.line, backgroundColor: palette.paper,
       }]}
     >
       <Pressable
@@ -76,29 +75,29 @@ export function WordBubble({
       >
         <View style={styles.heading}>
           <View style={styles.term}>
-            <Text style={[typeRamp.heading, { color: colors.ink }]}>{word.word}</Text>
-            {word.partOfSpeech ? <Text style={[typeRamp.folio, { color: colors.muted }]}>{word.partOfSpeech}</Text> : null}
+            <Text style={[typeRamp.heading, { color: palette.ink }]}>{word.word}</Text>
+            {word.partOfSpeech ? <Text style={[typeRamp.folio, { color: palette.muted }]}>{word.partOfSpeech}</Text> : null}
           </View>
-          {word.learned ? <Text accessibilityLabel="Learned" style={[typeRamp.label, { color: colors.noteInk }]}>✓</Text> : null}
-          {where ? <Text style={[styles.where, { color: colors.muted }]} numberOfLines={1}>{where}</Text> : null}
-          <Icon name={expanded ? "up" : "down"} size={16} color={colors.wordInk} />
+          {word.learned ? <Text accessibilityLabel="Learned" style={[typeRamp.label, { color: palette.ink }]}>✓</Text> : null}
+          {where ? <Text style={[styles.where, { color: palette.muted }]} numberOfLines={1}>{where}</Text> : null}
+          <Icon name={expanded ? "up" : "down"} size={16} color={palette.ink} />
         </View>
         {word.definition ? (
           <Text style={[styles.definition, { color: palette.inkSecondary }]} numberOfLines={expanded ? undefined : 2}>
             {word.definition}
           </Text>
         ) : null}
-        {!inNotebook ? <Text style={[typeRamp.folio, { color: colors.muted }]} numberOfLines={1}>{book.title}</Text> : null}
+        {!inNotebook ? <Text style={[typeRamp.folio, { color: palette.muted }]} numberOfLines={1}>{book.title}</Text> : null}
       </Pressable>
       <Unfold open={expanded} animateOnMount={false}>
         {expanded ? (
           <View style={styles.body}>
             <View style={[styles.actions, { borderTopColor: palette.line }]}>
-              <PronounceWord word={word.word} pronunciation={word.pronunciation} color={colors.wordInk} />
+              <PronounceWord word={word.word} pronunciation={word.pronunciation} color={palette.ink} />
               <PaperAction
                 testID={inNotebook ? `notebook-word-learned-${word.id}` : `words-toggle-learned-${word.id}`}
                 icon="check"
-                color={colors.noteInk}
+                color={palette.ink}
                 selected={word.learned}
                 label={word.learned ? "Learned" : "Mark learned"}
                 accessibilityLabel={word.learned ? "Mark learning" : "Mark learned"}
@@ -113,7 +112,7 @@ export function WordBubble({
               return (
                 <View key={lookup.id} style={styles.passage}>
                   <View style={styles.sourceRow}>
-                    <Text style={[typeRamp.kicker, styles.source, { color: palette.rust }]}>{source || book.title}</Text>
+                    <Text style={[typeRamp.kicker, styles.source, { color: palette.muted }]}>{source || book.title}</Text>
                     {locator ? (
                       <Pressable
                         testID={`word-source-${lookup.id}`}
@@ -122,14 +121,14 @@ export function WordBubble({
                         onPress={() => onJump(locator)}
                         style={styles.jump}
                       >
-                        <Text style={[typeRamp.meta, { color: colors.wordInk }]}>Open in book</Text>
-                        <Icon name="arrow" color={colors.wordInk} size={15} />
+                        <Text style={[typeRamp.meta, { color: palette.ink }]}>Open in book</Text>
+                        <Icon name="arrow" color={palette.ink} size={15} />
                       </Pressable>
                     ) : null}
                   </View>
                   {sentence ? (
-                    <View style={[styles.quotation, { borderLeftColor: palette.rust }]}>
-                      <Quotation sentence={sentence} word={lookup.quote || word.word} mark={colors.wordMark} ink={colors.ink} />
+                    <View style={[styles.quotation, { borderLeftColor: own.line }]}>
+                      <Quotation sentence={sentence} word={lookup.quote || word.word} mark={own.fill} ink={palette.ink} />
                     </View>
                   ) : null}
                 </View>
@@ -138,7 +137,7 @@ export function WordBubble({
             {word.explanation ? (
               <View style={styles.explanation}>
                 <Icon name="spark" size={15} color={palette.rust} />
-                <Text style={[styles.definition, { flex: 1, color: colors.ink }]}>{word.explanation}</Text>
+                <Text style={[styles.definition, { flex: 1, color: palette.ink }]}>{word.explanation}</Text>
               </View>
             ) : null}
             <View style={[styles.actions, { borderTopColor: palette.line }]}>
@@ -148,10 +147,10 @@ export function WordBubble({
                 accessibilityLabel={`Remove ${word.word}`}
                 icon="trash"
                 iconOnly
-                color={colors.error}
+                color={palette.statusError}
                 onPress={onRemove}
               />
-              <PaperAction label="Close" icon="up" accessibilityLabel={`Close ${word.word}`} color={colors.wordInk} onPress={onToggle} />
+              <PaperAction label="Close" icon="up" accessibilityLabel={`Close ${word.word}`} color={palette.ink} onPress={onToggle} />
             </View>
           </View>
         ) : null}

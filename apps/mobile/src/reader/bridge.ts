@@ -1,5 +1,6 @@
 import type { TocItem } from "../contract/types";
 import type { TextSlice } from "../highlight/locate";
+import type { TextPlace } from "../shared/bookText";
 import type { HelpView } from "../shared/helpView";
 import type { ReadingAppearance } from "../shared/settings";
 import type { HelpPassage } from "./help";
@@ -62,6 +63,10 @@ export type HostToViewer =
   | { type: "tts-stop" }
   /** The reader wants help with what is being read aloud. It comes back as a selection. */
   | { type: "tts-explain"; page?: number; spineIndex?: number; markdownSection?: number; start: number; end: number }
+  /** Brings a line of the book's text into view. */
+  | ({ type: "reveal" } & TextPlace)
+  /** Asks for a small picture of the book's cover, or of its first page. */
+  | { type: "cover" }
   | { type: "pacer-start"; wpm: number; spotlight: boolean; rampEnabled: boolean; rampTargetWpm: number }
   | { type: "pacer-pause" }
   | { type: "pacer-resume" }
@@ -135,6 +140,15 @@ export type ViewerPacerStateMessage = {
   sentenceCount: number;
 };
 
+/** The first character in view, after the page has come to rest. */
+export interface ViewerPlaceMessage {
+  type: "place";
+  page?: number;
+  spineIndex?: number;
+  markdownSection?: number;
+  offset: number;
+}
+
 export type ViewerToHost =
   | { type: "ready"; format: "pdf" | "epub" | "markdown" }
   | ({ type: "selection" } & HelpPassage)
@@ -151,6 +165,8 @@ export type ViewerToHost =
   | { type: "find-result"; query: string; total: number; active: number }
   | { type: "tap-center" }
   | { type: "tts-position"; markdownSection: number; offset: number }
+  | ViewerPlaceMessage
+  | { type: "cover"; jpeg: string }
   | ViewerPacerStateMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -392,6 +408,13 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
       return { type: "find-result", query: value.query, total: value.total, active: value.active };
     case "tap-center":
       return { type: "tap-center" };
+    case "place": {
+      const { page, spineIndex, markdownSection, offset } = value;
+      if (!isOptionalNumber(page) || !isOptionalNumber(spineIndex) || !isOptionalNumber(markdownSection) || typeof offset !== "number") return null;
+      return { type: "place", page, spineIndex, markdownSection, offset };
+    }
+    case "cover":
+      return typeof value.jpeg === "string" && value.jpeg ? { type: "cover", jpeg: value.jpeg } : null;
     case "tts-position":
       if (typeof value.markdownSection !== "number" || !Number.isSafeInteger(value.markdownSection) || value.markdownSection < 0 ||
           typeof value.offset !== "number" || !Number.isSafeInteger(value.offset) || value.offset < 0) return null;

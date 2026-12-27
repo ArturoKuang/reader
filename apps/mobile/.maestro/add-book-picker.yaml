@@ -12,7 +12,6 @@ env:
 ---
 - launchApp:
     clearState: true
-- assertVisible: "Not paired"
 - tapOn:
     id: library-add-book
 - tapOn: ${FILE_NAME}
@@ -21,12 +20,12 @@ env:
       id: library-notice
     timeout: 15000
 - assertVisible: "Added “${BOOK_TITLE}”"
-- assertVisible: "PDF · On this phone · uploads when you're connected"
+- assertVisible: "Only on this phone|.*uploads when you're connected"
 - runFlow:
     file: common/pair-server.yaml
     env:
       PAIR_URL: ${PAIR_URL}
 - extendedWaitUntil:
-    notVisible: "PDF · On this phone · uploads when you're connected"
+    notVisible: "Only on this phone|.*uploads when you're connected"
     timeout: 20000
 - assertVisible: ${BOOK_TITLE}

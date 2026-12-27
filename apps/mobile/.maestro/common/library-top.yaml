@@ -1,0 +1,8 @@
+# Shared subflow: go back to the top of the Library.
+appId: ${APP_ID}
+---
+- scrollUntilVisible:
+    element:
+      id: library-settings
+    direction: UP
+    timeout: 20000

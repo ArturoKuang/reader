@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { ownWords } from "../../shared/cardPalette";
+import { ownWords } from "../../shared/ownWords";
 import { layout, PaperAction, typeRamp } from "../Paper";
 import { PaperSheet } from "../PaperSheet";
 import { useTheme } from "../ThemeContext";

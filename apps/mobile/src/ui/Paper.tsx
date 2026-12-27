@@ -3,42 +3,31 @@ import {
   Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type TextInputProps, type TextStyle,
 } from "react-native";
-import Svg, { Path } from "react-native-svg";
 import { Icon, type IconName } from "./Icon";
 import { useTheme } from "./ThemeContext";
 import { tokens, type ThemePalette } from "./tokens";
-import { serif } from "./typography";
+import { serif, serifStrong } from "./typography";
 
 // Mobile roles compose the shared scale. Never bake colors into typography.
-const display = Platform.OS === "ios" ? "Baskerville" : serif;
+// Serif is for the book: its title, its words, and what it is about. The rest is the phone's own type.
+const android = Platform.OS === "android";
 export const typeRamp = {
-  display: { fontFamily: display, fontSize: 36, lineHeight: 42, letterSpacing: -1 },
-  heading: { fontFamily: display, fontSize: 26, lineHeight: 32, letterSpacing: -0.45 },
-  title: { fontFamily: serif, fontSize: 21, lineHeight: 27, letterSpacing: -0.35 },
+  display: android ? { fontSize: 30, lineHeight: 38, fontWeight: "400" } : { fontSize: 33, lineHeight: 40, fontWeight: "700", letterSpacing: -0.6 },
+  heading: android ? { fontSize: 22, lineHeight: 28, fontWeight: "400" } : { fontSize: 20, lineHeight: 26, fontWeight: "600", letterSpacing: -0.3 },
+  title: { fontSize: 17, lineHeight: 23, fontWeight: "600" },
+  book: { fontFamily: serif, fontSize: 19, lineHeight: 24, fontWeight: serifStrong },
   passage: { fontFamily: serif, fontSize: 18, lineHeight: 26 },
-  note: { fontFamily: serif, fontStyle: "italic", fontSize: 20, lineHeight: 26 },
-  folio: { fontFamily: display, fontStyle: "italic", fontSize: 16, lineHeight: 21 },
+  folio: { fontSize: 15, lineHeight: 20 },
   body: { fontSize: tokens.type.body.size, lineHeight: 23 },
   label: { fontSize: 14, lineHeight: 19, fontWeight: "600" },
   meta: { fontSize: tokens.type.caption.size, lineHeight: tokens.type.caption.lineHeight },
-  kicker: { fontSize: 11, lineHeight: 16, fontWeight: "600", textTransform: "uppercase", letterSpacing: 1.8 },
+  kicker: { fontSize: 13, lineHeight: 18, fontWeight: "600" },
 } satisfies Record<string, TextStyle>;
 
 export const layout = {
   gutter: 22, gap: tokens.space[2], inset: tokens.space[3], radius: tokens.radius.card,
   target: tokens.touchTarget, hairline: StyleSheet.hairlineWidth, maxWidth: 720,
 };
-
-export function ReaderMark({ size = 32 }: { size?: number }) {
-  const { palette } = useTheme();
-  return (
-    <Svg width={size} height={size} viewBox="0 0 32 32" accessible={false}>
-      <Path d="M1.5 6Q9 4 16 9Q23 4 30.5 6V26Q23 24 16 29Q9 24 1.5 26ZM16 9V29"
-        stroke={palette.ink} strokeWidth={1.8} strokeLinejoin="round" fill="none" />
-      <Path d="M20 3.5Q23 2.2 26 2V18L23 15.5 20 19Z" fill={palette.rust} />
-    </Svg>
-  );
-}
 
 export function PaperAction({ label, accessibilityLabel, icon, iconOnly, onPress, disabled, selected, color, testID }: {
   label: string; accessibilityLabel?: string; icon?: IconName; iconOnly?: boolean; onPress: () => void;
@@ -77,9 +66,20 @@ export function PaperHeader({ title, onBack, backLabel = "Back", backTestID, tra
   );
 }
 
+/** The name of one of the app's places, with what can be done there. */
+export function PageTitle({ title, children }: { title: string; children?: ReactNode }) {
+  const { palette } = useTheme();
+  return (
+    <View style={styles.pageTitle}>
+      <Text accessibilityRole="header" style={[typeRamp.display, { color: palette.ink }]}>{title}</Text>
+      <View style={styles.pageActions}>{children}</View>
+    </View>
+  );
+}
+
 export function SectionLabel({ children }: { children: ReactNode }) {
   const { palette } = useTheme();
-  return <Text accessibilityRole="header" style={[typeRamp.kicker, { color: palette.rust }]}>{children}</Text>;
+  return <Text accessibilityRole="header" style={[typeRamp.kicker, { color: palette.muted }]}>{children}</Text>;
 }
 
 export const PaperField = forwardRef<ComponentRef<typeof TextInput>, TextInputProps>(function PaperField({ style, ...props }, ref) {
@@ -111,6 +111,8 @@ export function FolioTicks({ progress, palette: custom }: { progress: number; pa
 }
 
 const styles = StyleSheet.create({
+  pageTitle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48, marginBottom: 14 },
+  pageActions: { flexDirection: "row", alignItems: "center", marginRight: -8 },
   header: { paddingHorizontal: 10, paddingBottom: 4 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 52, gap: 4 },
   leading: { flex: 1, minWidth: layout.target, alignItems: "flex-start" },

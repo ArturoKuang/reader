@@ -21,7 +21,8 @@ import { parseViewerMessage } from "../reader/bridge";
 import { recordViewerPerfMark } from "../reader/perfMarks";
 import { parseTestSelectUrl, type TestSelectRequest } from "../reader/testSelect";
 import { isTestSelectEnabled } from "../shared/devFlags";
-import type { HostToViewer, ViewerLocationMessage } from "../reader/bridge";
+import type { HostToViewer, ViewerLocationMessage, ViewerPlaceMessage } from "../reader/bridge";
+import { coverUri, saveBookText, saveCover } from "../reader/bookText";
 import { changedMarks, viewerMarks } from "../reader/viewerMarks";
 import { File } from "expo-file-system";
 import { viewerRoot } from "../reader/installViewer";
@@ -47,6 +48,7 @@ import { tokens } from "./tokens";
 import { readingPaper } from "./ReadingPaper";
 import { serif } from "./typography";
 import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
+import { readingLine } from "../shared/bookText";
 import { passageLocator, type JumpTo } from "../shared/navigation";
 import { reconnected } from "../shared/noteText";
 import { earlierNotes, type EarlierNote } from "../shared/relatedNotes";
@@ -165,6 +167,7 @@ export function BookReader({
   const openedRef = useRef(false);
   const resumeSettledRef = useRef(false);
   const pendingLocation = useRef<ViewerLocationMessage | null>(null);
+  const pendingPlace = useRef<ViewerPlaceMessage | null>(null);
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const loadBase64Ref = useRef(loadBase64);
@@ -316,6 +319,7 @@ export function BookReader({
 
   // Read Aloud (TTS) state
   const [slices, setSlices] = useState<TextSlice[]>([]);
+  const slicesRef = useRef<TextSlice[]>([]);
   const articleUnavailable = useMemo(
     () => isArticle && !slices.some((slice) => /\S/.test(slice.text)),
     [isArticle, slices],
@@ -429,7 +433,8 @@ export function BookReader({
   }
 
   async function persistProgress(update: Omit<BookProgress, "updatedAt">, locator?: Locator) {
-    const next = { ...progressRef.current, ...update, updatedAt: nowMs() };
+    // The remembered line belongs to the place it was read at.
+    const next = { ...progressRef.current, line: undefined, section: undefined, ...update, updatedAt: nowMs() };
     progressRef.current = next;
     await AsyncStorage.setItem(progressKey(book.fingerprint), serializeProgress(next));
     if (locator) syncRef.current?.updatePosition(book.fingerprint, locator);
@@ -478,6 +483,7 @@ export function BookReader({
         openedRef.current = false;
         resumeSettledRef.current = false;
         pendingLocation.current = null;
+        pendingPlace.current = null;
         backLocatorRef.current = null;
         lastLocationRef.current = {};
         corpusReadyRef.current = false;
@@ -636,6 +642,7 @@ export function BookReader({
 
   function applyJump(target: JumpTo | undefined) {
     if (!target) return;
+    if (target.line) return send({ type: "reveal", ...target.line });
     const { highlights, notes, words = [] } = shelfRef.current;
     const saved = target.highlightId
       ? [...highlights, ...notes, ...words.flatMap((word) => word.lookups)].find((item) => item.id === target.highlightId) : undefined;
@@ -648,7 +655,7 @@ export function BookReader({
     if (openedRef.current) return;
     openedRef.current = true;
     const target = jumpRef.current;
-    if (target?.highlightId || target?.locator) {
+    if (target) {
       resumeSettledRef.current = true;
       applyJump(target);
       return;
@@ -670,7 +677,9 @@ export function BookReader({
     if (!loadedRef.current) return;
     const planned = planResume(offer, prior);
     const waiting = pendingLocation.current;
+    const place = pendingPlace.current;
     pendingLocation.current = null;
+    pendingPlace.current = null;
     resumeSettledRef.current = true;
     if (planned.jump) {
       backLocatorRef.current = planned.jump;
@@ -695,6 +704,7 @@ export function BookReader({
     // PDF can post its only initial position before the async resume decision.
     // Discard it on a remote jump so it never overwrites the remote position.
     if (waiting && !planned.jump) receivePosition(waiting);
+    if (place && !planned.jump) receivePlace(place);
     if (planned.toast) showToast(planned.toast);
   }
 
@@ -932,6 +942,18 @@ export function BookReader({
     }
   }
 
+  /** The library shows the line the reader stopped at, and the chapter it is in. */
+  function receivePlace({ page, spineIndex, markdownSection, offset }: ViewerPlaceMessage) {
+    if (backLocatorRef.current) return;
+    const slice = slicesRef.current.find((item) =>
+      item.page === page && item.spineIndex === spineIndex && item.markdownSection === markdownSection);
+    const line = slice && readingLine(slice, offset);
+    if (!line) return;
+    const section = page === undefined ? lastLocationRef.current.section
+      : toc.filter((item) => item.page !== undefined && item.page <= page).at(-1)?.label;
+    void persistProgress({ line, section });
+  }
+
   function onViewerMessage(raw: string) {
     const message = parseViewerMessage(raw);
     if (!message) return;
@@ -1005,9 +1027,14 @@ export function BookReader({
     if (message.type === "corpus") {
       setRenderedBook(book.fingerprint);
       corpusReadyRef.current = true;
-      setSlices(message.slices.map(({ playbackText: lines, ...slice }) => (
+      const text = message.slices.map(({ playbackText: lines, ...slice }) => (
         lines ? { ...slice, text: lines.replace(/\n/g, " "), lines } : slice
-      )));
+      ));
+      slicesRef.current = text;
+      setSlices(text);
+      // Search and the shelf do without them if the phone is out of room.
+      saveBookText(book.sha256, text).catch(() => {});
+      if (!isArticle && !coverUri(book.sha256)) send({ type: "cover" });
       const current = shelfRef.current;
       const restored = autoReanchorOnOpen(current.highlights, current.notes, message.slices);
       const next =
@@ -1037,6 +1064,15 @@ export function BookReader({
     if (message.type === "location") {
       if (resumeSettledRef.current) receivePosition(message);
       else if (openedRef.current) pendingLocation.current = message;
+      return;
+    }
+    if (message.type === "place") {
+      if (resumeSettledRef.current) receivePlace(message);
+      else pendingPlace.current = message;
+      return;
+    }
+    if (message.type === "cover") {
+      saveCover(book.sha256, message.jpeg).catch(() => {});
       return;
     }
     if (message.type === "error") {

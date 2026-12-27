@@ -7,6 +7,9 @@ export interface BookProgress {
   chapterKey?: string;
   cfi?: string;
   anchor?: string;
+  /** The sentence at the top of the page, and the chapter it is in. The library shows them. */
+  line?: string;
+  section?: string;
   updatedAt: number;
 }
 
@@ -26,6 +29,8 @@ export function parseProgress(raw: string | null): BookProgress | null {
     if (typeof value.chapterKey === "string") progress.chapterKey = value.chapterKey;
     if (typeof value.cfi === "string") progress.cfi = value.cfi;
     if (typeof value.anchor === "string") progress.anchor = value.anchor;
+    if (typeof value.line === "string") progress.line = value.line;
+    if (typeof value.section === "string") progress.section = value.section;
     return progress;
   } catch {
     return null;

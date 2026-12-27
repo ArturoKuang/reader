@@ -178,7 +178,17 @@ export class Help {
 
   glow(id: string): void {
     const passage = this.host.find(id);
-    if (!passage) return;
+    if (passage) this.shine(passage);
+  }
+
+  /** Shows the reader which line they were brought to. */
+  point(flow: Flow, words: Range): void {
+    const start = flow.indexOf(words.startContainer, words.startOffset);
+    const end = flow.indexOf(words.endContainer, words.endOffset);
+    if (start !== null && end !== null) this.shine({ flow, start, end });
+  }
+
+  private shine(passage: Passage): void {
     const origin = this.root.getBoundingClientRect();
     for (const line of passage.flow.lines(passage.start, passage.end)) {
       const box = this.box(line, origin, "fresh");

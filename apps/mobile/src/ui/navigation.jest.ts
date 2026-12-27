@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { passageLocator } from "../shared/navigation";
-import { backFrom, backLabel, libraryRoute, notebookRoute, readerRoute, searchRoute, settingsRoute, wordsRoute } from "./navigation";
+import { backFrom, backLabel, homeRoute, homeTab, libraryRoute, notebookRoute, readerRoute, settingsRoute, wordsRoute } from "./navigation";
 import type { LibraryBook } from "../library/catalog";
 
 const book: LibraryBook = {
@@ -44,8 +44,8 @@ describe("v1 navigation", () => {
 });
 
 describe("returning from a passage", () => {
-  it("returns to the originating query and filter, including when visiting the notebook", () => {
-    const search = { ...searchRoute([book]), view: { query: "curve", filter: "word" as const } };
+  it("returns to the search, including when visiting the notebook", () => {
+    const search = homeRoute("search");
     const notebook = notebookRoute(book, search);
     const fromNote = readerRoute(book, { highlightId: "h1" }, notebook);
     expect(backFrom(fromNote)).toEqual(notebook);
@@ -61,13 +61,21 @@ describe("returning from a passage", () => {
     expect(backFrom(readerRoute(book, { locator: { format: "pdf", page: 7 } }, words))).toEqual(words);
   });
 
+  it("goes from Notes and Search to the Library, and from the word bank to Notes", () => {
+    expect(backFrom(homeRoute("notes"))).toEqual(libraryRoute);
+    expect(backFrom(homeRoute("search"))).toEqual(libraryRoute);
+    expect(backFrom(wordsRoute([book]))).toEqual(homeRoute("notes"));
+    expect(homeTab(homeRoute("notes"))).toBe("notes");
+    expect(homeTab(readerRoute(book))).toBeNull();
+  });
+
   it("returns from a conflict review directly to its shelf", () => {
     expect(backFrom(notebookRoute(book, libraryRoute))).toEqual(libraryRoute);
   });
 
   it("returns to the book a related note or Settings was opened from", () => {
     const other = { ...book, id: "sha256:bb", fingerprint: "sha256:bb", title: "Book B" };
-    const reading = readerRoute(book, undefined, searchRoute([book, other]));
+    const reading = readerRoute(book, undefined, homeRoute("search"));
     const note = readerRoute(other, { highlightId: "n1" }, reading);
     expect(backLabel(note.origin)).toBe("Back to Book A");
     expect(backFrom(note)).toEqual(reading);

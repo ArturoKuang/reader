@@ -12,6 +12,27 @@ function emit(message) {
   const raw = JSON.stringify(message);
   if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(raw);
 }
+let placeTimer = 0;
+let restingPlace = null;
+// Once the page has come to rest, the app learns which line is at the top of it.
+// While help is open, that waits until the text is back in place.
+function restAt(place) {
+  clearTimeout(placeTimer);
+  restingPlace = place;
+  placeTimer = setTimeout(() => {
+    if (help.active) return;
+    restingPlace = null;
+    const at = place();
+    if (at) emit({ type: "place", ...at });
+  }, 250);
+}
+function helpClosed() {
+  if (restingPlace) restAt(restingPlace);
+}
+const COVER_WIDTH = 360;
+function emitCover(canvas) {
+  emit({ type: "cover", jpeg: canvas.toDataURL("image/jpeg", 0.82).split(",")[1] });
+}
 function graphemeParts(text) {
   if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
     try {
@@ -340,6 +361,7 @@ const pages = [];
 const highlights = new Map();
 let workerObjectUrl = null;
 let lastEmittedPdfPage = null;
+let openedPdf = null;
 let pdfScrollRaf = 0;
 let pdfListenersBound = false;
 function buildPacerPlan() {
@@ -502,6 +524,7 @@ function pageOf(flow) {
   return pages.find((page) => page.textLayer === flow.root);
 }
 const help = new ReaderHelp.Help({
+  closed: helpClosed,
   parent: document.body,
   scroller: document.scrollingElement,
   paper: true,
@@ -600,8 +623,33 @@ function emitPdfLocation(force) {
   if (!force && page === lastEmittedPdfPage) return;
   lastEmittedPdfPage = page;
   emit({ type: "location", format: "pdf", page, pageCount: pages.length });
+  restAt(pdfPlace);
+}
+// The first text below the top of the window.
+function pdfPlace() {
+  const page = pages[currentPdfPage() - 1];
+  if (!page) return null;
+  let offset = 0;
+  if (!page.rotation && page.element.getBoundingClientRect().top < 0) {
+    const walker = document.createTreeWalker(page.textLayer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === 3 && node.data.trim() && node.parentElement.getBoundingClientRect().bottom > 8) break;
+      offset += node.nodeName === "BR" ? 1 : (node.nodeValue || "").length;
+    }
+  }
+  return { page: page.pageNumber, offset };
+}
+async function drawPdfCover() {
+  const page = await openedPdf.getPage(1);
+  const viewport = page.getViewport({ scale: COVER_WIDTH / page.getViewport({ scale: 1 }).width });
+  const canvas = document.createElement("canvas");
+  canvas.width = COVER_WIDTH;
+  canvas.height = Math.round(viewport.height);
+  await page.render({ canvasContext: canvas.getContext("2d"), viewport, canvas }).promise;
+  emitCover(canvas);
 }
 function onPdfScroll() {
+  restAt(pdfPlace);
   if (pdfScrollRaf) return;
   pdfScrollRaf = requestAnimationFrame(() => {
     pdfScrollRaf = 0;
@@ -658,6 +706,7 @@ async function openPdf(base64, workerSource, startPage) {
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   const pdf = await pdfjs.getDocument({ data: bytes }).promise;
+  openedPdf = pdf;
   const host = document.getElementById("pages");
   host.replaceChildren();
   pages.length = 0;
@@ -878,6 +927,16 @@ window.__hostMessage = async (raw) => {
       revealPassage(range.getBoundingClientRect());
       help.explain(flowOf(page), range);
     }
+    else if (message.type === "reveal") {
+      const page = pages[message.page - 1];
+      const range = page && playbackRange(page.textLayer, message.start, message.end);
+      if (!range) return;
+      showPdfSinglePage(message.page);
+      revealPassage(range.getBoundingClientRect());
+      help.point(flowOf(page), range);
+      emitPdfLocation(true);
+    }
+    else if (message.type === "cover") await drawPdfCover().catch(() => {});
     else if (message.type === "tts-stop") clearPassage();
     else handlePacerMessage(message);
   } catch (error) {
@@ -1443,11 +1502,36 @@ view.addEventListener("load", (event) => {
   }
   help.watch(doc);
 });
+function epubPlace() {
+  const seen = view.lastLocation?.range;
+  if (!seen || seen.startContainer.ownerDocument !== liveEpubDoc) return null;
+  const before = liveEpubDoc.createRange();
+  before.setStart(liveEpubDoc.body, 0);
+  before.setEnd(seen.startContainer, seen.startOffset);
+  return { spineIndex: liveEpubIndex, offset: before.toString().length };
+}
+async function drawEpubCover() {
+  const file = await view.book.getCover?.();
+  if (!file) return;
+  const image = new Image();
+  image.src = URL.createObjectURL(file);
+  try {
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = COVER_WIDTH;
+    canvas.height = Math.round(COVER_WIDTH * image.naturalHeight / image.naturalWidth);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    emitCover(canvas);
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+}
 function emitEpubLocation(detail) {
   if (help.active) {
     help.refresh();
     return; // The page is open, so its places are not the book's.
   }
+  restAt(epubPlace);
   const location = detail || view.lastLocation || {};
   const fraction = typeof location.fraction === "number"
     ? location.fraction
@@ -1591,6 +1675,14 @@ window.__hostMessage = async (raw) => {
       await view.renderer.scrollToAnchor(range, false);
       help.explain(epubFlow(liveEpubDoc), range);
     }
+    else if (message.type === "reveal") {
+      if (message.spineIndex !== liveEpubIndex) await view.goTo(message.spineIndex);
+      const range = liveEpubDoc && playbackRange(liveEpubDoc.body, message.start, message.end);
+      if (!range) return;
+      await view.renderer.scrollToAnchor(range, false);
+      help.point(epubFlow(liveEpubDoc), range);
+    }
+    else if (message.type === "cover") await drawEpubCover().catch(() => {});
     else if (message.type === "tts-stop") clearPassage();
     else if (message.type === "pacer-start") startEpubPacer(message);
     else if (message.type === "pacer-pause") pauseEpubPacer();

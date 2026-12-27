@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, Linking, StyleSheet, Text } from "react-native";
+import { BackHandler, Linking, StyleSheet, Text, View } from "react-native";
 import type { MarkRecord } from "../contract/types";
 import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
@@ -16,19 +16,23 @@ import { ReadingPaper } from "./ReadingPaper";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
+import { HomeTabs } from "./HomeTabs";
+import { NotesScreen } from "./NotesScreen";
 import { SearchScreen } from "./SearchScreen";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import {
   backFrom,
   backLabel,
+  homeRoute,
+  homeTab,
   libraryRoute,
   notebookRoute,
   readerRoute,
-  searchRoute,
   settingsRoute,
   wordsRoute,
   type AppRoute,
+  type HomeTab,
   type JumpTo,
   type PassageOrigin,
 } from "./navigation";
@@ -41,9 +45,11 @@ export function AppShell() {
   const { palette } = useTheme();
   const syncRef = useRef(sync);
   const lastBooksRef = useRef<readonly LibraryBook[]>([]);
-  const rememberBooks = useCallback((books: readonly LibraryBook[]) => {
+  const [books, setBooks] = useState<readonly LibraryBook[]>([]);
+  const rememberBooks = useCallback((next: readonly LibraryBook[]) => {
     // Global marks can be followed from a book opened directly from the shelf.
-    lastBooksRef.current = books;
+    lastBooksRef.current = next;
+    setBooks(next);
   }, []);
   const [route, setRoute] = useState<AppRoute>(libraryRoute);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -142,6 +148,20 @@ export function AppShell() {
     setRoute(readerRoute(book, jumpTo, origin));
   }
 
+  /** Opens the book an earlier note is in, at its own line. */
+  function openNote(note: EarlierNote) {
+    const target = books.find((book) => book.fingerprint === note.book);
+    if (target) void openBook(target, { highlightId: note.mark }, route.name === "settings" ? undefined : route);
+  }
+
+  function showTab(tab: HomeTab) {
+    setDownloadError(null);
+    setRoute(homeRoute(tab));
+  }
+
+  const tab = homeTab(route);
+  const page = (name: HomeTab) => [StyleSheet.absoluteFill, tab !== name && styles.hidden];
+
   function handleJumpGlobalMark(mark: MarkRecord) {
     const target = lastBooksRef.current.find(
       (b) => b.fingerprint === mark.bookId || b.id === mark.bookId,
@@ -164,49 +184,60 @@ export function AppShell() {
 
   return (
     <ReadingPaper format={route.name === "reader" ? route.book.format : undefined}>
-      {downloadError && (route.name === "library" || route.name === "reader") ? (
+      {downloadError && route.name === "reader" ? (
         <Text style={[styles.error, { color: palette.statusError }]}>{downloadError}</Text>
       ) : null}
-      {route.name === "library" ? (
-        <LibraryScreen
-          downloadingId={downloadingId}
-          onBooksChange={rememberBooks}
-          incoming={incoming}
-          onIncomingHandled={clearIncoming}
-          onOpenBook={(book) => {
-            void openBook(book);
-          }}
-          onOpenConflict={(_conflict, book) => setRoute(notebookRoute(book, libraryRoute))}
-          onOpenSearch={(books) => {
-            setDownloadError(null);
-            setRoute(searchRoute(books));
-          }}
-          onOpenWords={(books) => {
-            setDownloadError(null);
-            setRoute(wordsRoute(books));
-          }}
-          onOpenSettings={(books) => {
-            setDownloadError(null);
-            setRoute(settingsRoute(books));
-          }}
-        />
-      ) : null}
-      {route.name === "search" ? (
-        <SearchScreen
-          books={route.books}
-          downloadingId={downloadingId}
-          error={downloadError}
-          onCancel={() => setRoute(libraryRoute)}
-          view={route.view}
-          onOpen={(book, entry, view) => {
-            void openBook(book, entry.jumpTo, { ...route, view });
-          }}
-        />
-      ) : null}
+      {/* A place keeps its scrolling and its search while another one, or a book, is open. */}
+      <View style={[StyleSheet.absoluteFill, !tab && styles.hidden]}>
+        <View style={page("library")}>
+          <LibraryScreen
+            active={tab === "library"}
+            downloadingId={downloadingId}
+            error={downloadError}
+            onBooksChange={rememberBooks}
+            incoming={incoming}
+            onIncomingHandled={clearIncoming}
+            onOpenBook={(book) => {
+              void openBook(book);
+            }}
+            onOpenConflict={(_conflict, book) => setRoute(notebookRoute(book, libraryRoute))}
+            onOpenSettings={(shelf) => {
+              setDownloadError(null);
+              setRoute(settingsRoute(shelf));
+            }}
+          />
+        </View>
+        <View style={page("notes")}>
+          <NotesScreen
+            books={books}
+            active={tab === "notes"}
+            error={downloadError}
+            onOpen={openNote}
+            onOpenWords={() => {
+              setDownloadError(null);
+              setRoute(wordsRoute(books));
+            }}
+          />
+        </View>
+        <View style={page("search")}>
+          <SearchScreen
+            books={books}
+            active={tab === "search"}
+            downloadingId={downloadingId}
+            error={downloadError}
+            onCancel={() => showTab("library")}
+            onOpen={(book, jumpTo) => {
+              void openBook(book, jumpTo, homeRoute("search"));
+            }}
+            onOpenNote={openNote}
+          />
+        </View>
+        {tab ? <HomeTabs tab={tab} onTab={showTab} /> : null}
+      </View>
       {route.name === "words" ? (
         <WordsBrowserScreen
           books={route.books}
-          onBack={() => setRoute(libraryRoute)}
+          onBack={() => setRoute(backFrom(route))}
           view={route.view}
           downloadingId={downloadingId}
           error={downloadError}
@@ -223,7 +254,7 @@ export function AppShell() {
       ) : null}
       {route.name === "reader" ? (
         <BookReader
-          key={route.book.id + (route.jumpTo?.highlightId ?? "")}
+          key={route.book.id + (route.jumpTo?.highlightId ?? JSON.stringify(route.jumpTo?.line ?? ""))}
           book={route.book}
           jumpTo={route.jumpTo}
           loadBase64={loadOpenBookBase64}
@@ -256,4 +287,5 @@ export function AppShell() {
 
 const styles = StyleSheet.create({
   error: { paddingHorizontal: 14, paddingTop: 8 },
+  hidden: { display: "none" },
 });

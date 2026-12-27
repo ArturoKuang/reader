@@ -2,6 +2,14 @@
 
 Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown can sync to Reader on Mac. The [mobile design system](DESIGN.md) covers the library, reading controls, playback and study tools.
 
+## Library, Notes and Search
+
+**Library** opens on the book you are reading, with the last line you saw. The rest of your books follow as covers. A book shows its title on cloth until you open it on this phone, then its own cover or first page. Sync state and updates are at the end of the page, and move to the top only when they need you.
+
+**Notes** has everything you wrote and every word you kept, from all your books. **By idea** puts notes that share a subject together. The phone sorts them itself and sends nothing. **By book** follows each book’s own order. Tap a note to read it whole, then **Open the book here**.
+
+**Search** looks through your notes, the text of your books, and titles. Tap a line to open the book there. Text is searched in books you have opened on this phone. For the others, Reader searches titles, notes and highlights, and says so.
+
 ## On the page
 
 Try **A Field Guide to Gravity** in the Library. Hold a word, or hold and drag to a sentence or a paragraph. Reader offers help for what you selected, and nothing happens until you take it:
@@ -22,7 +30,7 @@ If you wrote about something similar before, in this book or another, your own n
 
 A hollow yellow square in the margin means the page has come back to something you wrote elsewhere. Tap it to read that note. Reader compares words on the phone and sends nothing. The squares are hidden while help is open or the book is being read aloud.
 
-Open **Notebook → Notes** for the book’s notes. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. The Library’s **Words** button searches across books.
+Open **Notebook → Notes** for the book’s notes. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. **Words** at the top of Notes holds the words from every book.
 
 Tap the position at the bottom for Contents, bookmarks and marks. Use **…** beside Back for Find, reading appearance, bookmarks, page notes and Silent Pacer. Tap the center of the page to hide or restore the controls.
 
@@ -95,7 +103,7 @@ The sampler only reads metrics. It reports Reader RSS, CPU by process group (100
 
 ## Updates
 
-On Android, scroll to the bottom of Library and tap **Check for updates**, or open **App Updates** in the sync sheet. Older installations without these controls need a manual install. If the old app used a debug certificate, save and verify any local books, notes and unsynced changes before replacing it. Android will reject a direct update signed with a different certificate. TestFlight manages updates for iPhone and iPad builds distributed through Apple.
+On Android, scroll to the end of the Library and tap **Updates**, or open **App Updates** in the sync sheet. Older installations without these controls need a manual install. If the old app used a debug certificate, save and verify any local books, notes and unsynced changes before replacing it. Android will reject a direct update signed with a different certificate. TestFlight manages updates for iPhone and iPad builds distributed through Apple.
 
 The Android app checks `mobile-main-latest/manifest.json` on GitHub Releases. It verifies the Ed25519 signature against the same pinned public key used by the macOS app and checks the build number and download URL. Before opening the Android installer it checks the APK's SHA-256 and package name (`com.reader`).
 

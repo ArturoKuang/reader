@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@jest/globals";
 import fs from "node:fs";
 import path from "node:path";
-import { ORIGINAL_ARTICLE_DARK_BACKGROUND } from "../shared/readingThemes";
-import { cardPalette, conflictVersionsLabel, tokens } from "./tokens";
+import { ownWords } from "../shared/ownWords";
+import { conflictVersionsLabel, tokens } from "./tokens";
 
 interface SharedTokens {
   highlight: {
@@ -78,32 +78,21 @@ function contrast(a: string, b: string) {
 describe("reading surface contrast", () => {
   it("keeps text legible on each chrome surface", () => {
     for (const theme of Object.values(tokens.themes)) {
-      for (const bg of [theme.paper, theme.canvas, theme.subtle]) {
+      for (const bg of [theme.paper, theme.canvas, theme.subtle, theme.bar]) {
         for (const ink of [theme.ink, theme.inkSecondary, theme.muted, theme.accent, theme.rust,
           theme.statusReady, theme.statusWarn, theme.statusError]) {
           expect(contrast(bg, ink)).toBeGreaterThanOrEqual(4.5);
         }
       }
-      expect(contrast(theme.rust, cardPalette(theme.paper).word)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(theme.pill, theme.ink)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(theme.accent, theme.accentInk)).toBeGreaterThanOrEqual(4.5);
     }
   });
 
-  it("adapts cards and text marks to reading themes, every gray and saturated papers", () => {
-    const papers = new Set([
-      ...Object.values(tokens.themes).flatMap(({ paper, canvas }) => [paper, canvas]),
-      ...Object.values(tokens.readingThemes).flatMap(({ background, canvas }) => [background, canvas]),
-      ORIGINAL_ARTICLE_DARK_BACKGROUND,
-    ]);
-    for (let level = 0; level < 256; level++) papers.add("#" + level.toString(16).padStart(2, "0").repeat(3));
-    const channels = ["00", "33", "66", "99", "cc", "ff"];
-    for (const r of channels) for (const g of channels) for (const b of channels) papers.add("#" + r + g + b);
-    for (const paper of papers) {
-      const c = cardPalette(paper);
-      const surfaces = [paper, c.note, c.word, c.noteMark, c.wordMark];
-      const worst = (inks: string[]) => Math.min(...inks.flatMap((ink) => surfaces.map((bg) => contrast(bg, ink))));
-      expect(worst([c.ink, c.noteInk, c.wordInk, c.muted, c.error])).toBeGreaterThanOrEqual(4.5);
-      expect(worst([c.noteEdge, c.wordEdge])).toBeGreaterThanOrEqual(3);
+  it("keeps the reader's own words legible on their yellow", () => {
+    for (const own of [ownWords(false), ownWords(true)]) {
+      expect(contrast(own.fill, own.ink)).toBeGreaterThanOrEqual(7);
+      expect(contrast(own.fill, own.muted)).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

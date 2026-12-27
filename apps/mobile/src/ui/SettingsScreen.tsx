@@ -112,7 +112,7 @@ export function SettingsScreen({
           <Text style={[typeRamp.body, { color: palette.inkSecondary }]}>
             {sync?.isPaired
               ? `Paired · ${sync.status.pendingCount} pending change${sync.status.pendingCount === 1 ? "" : "s"}`
-              : "Not paired yet. Use the sync chip in Library to scan the QR code from Reader on your Mac."}
+              : "Not paired yet. Tap Not paired at the end of your Library, then scan the code shown in Reader on your Mac."}
           </Text>
           {sync?.isPaired ? (
             <PaperAction testID="settings-sync-now" label="Sync now" onPress={() => void sync.syncNow()} />

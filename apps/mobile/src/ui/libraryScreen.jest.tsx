@@ -3,16 +3,20 @@ import type { ReactElement } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import type { LibraryBook } from "../library/catalog";
 import { unpairedStatus } from "../sync/controller";
 import { LibraryScreen } from "./LibraryScreen";
 
 const longTitle =
   "A very long book title that should wrap onto two lines and then ellipsize at the tail when it keeps going";
 
+const mockStore = new Map<string, string>();
+const mockCached = new Set<string>();
+jest.mock("../reader/bookText");
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
   default: {
-    getItem: jest.fn(async () => null),
+    getItem: jest.fn(async (key: string) => mockStore.get(key) ?? null),
     setItem: jest.fn(async () => undefined),
   },
 }));
@@ -42,7 +46,7 @@ jest.mock("./sync/SyncProvider", () => ({
 }));
 
 jest.mock("../reader/bookCache", () => ({
-  cachedShaSet: () => new Set(),
+  cachedShaSet: () => mockCached,
   readIncomingBytes: (uri: string) => mockReadIncomingBytes(uri),
   writeAddedBook: () => mockWriteAddedBook(),
   discardIncomingCopy: (uri: string) => mockDiscardIncomingCopy(uri),
@@ -104,24 +108,52 @@ describe("add book", () => {
     await render(wrap(<LibraryScreen onOpenBook={() => undefined} />));
     const button = await screen.findByRole("button", { name: "Add book" });
     expect(button).toBeTruthy();
-    expect(screen.getByTestId("library-add-book")).toHaveStyle({ minHeight: 44, minWidth: 44 });
+    expect(screen.getByTestId("library-add-book")).toHaveStyle({ width: 48, height: 48 });
   });
 });
 
-describe("library search field", () => {
-  it("filters the shelf while keeping search scoped to the whole library", async () => {
-    const onOpenSearch = jest.fn();
-    await render(wrap(<LibraryScreen onOpenBook={() => undefined} onOpenSearch={onOpenSearch} />));
-    await waitFor(() => expect(screen.getByTestId("library-long-title")).toBeTruthy());
-    const markdown = screen.getByRole("button", { name: "Markdown" });
-    await fireEvent.press(markdown);
-    expect(markdown.props.accessibilityState.selected).toBe(true);
-    expect(screen.getByTestId("library-guide")).toBeTruthy();
-    expect(screen.queryByTestId("library-long-title")).toBeNull();
-    expect(screen.getByText("Search highlights, notes and words")).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("library-search"));
-    expect(onOpenSearch).toHaveBeenCalledTimes(1);
-    expect((onOpenSearch.mock.calls[0]![0] as { id: string }[]).map((book) => book.id).sort()).toEqual(["fp-guide", "fp-long"]);
+describe("what the library shows", () => {
+  afterEach(() => {
+    mockSyncState.current = null;
+    mockCached.clear();
+    mockStore.clear();
+  });
+
+  it("puts the book being read first, with the line the reader stopped at", async () => {
+    mockCached.add("cd".repeat(32));
+    mockStore.set("reader.progress.fp-guide", JSON.stringify({
+      updatedAt: 5, progression: 0.42, section: "Falling", line: "The earth falls away as fast as the stone does.",
+    }));
+    const onOpenBook = jest.fn<(book: LibraryBook) => void>();
+    await render(wrap(<LibraryScreen onOpenBook={onOpenBook} />));
+    const resume = await screen.findByLabelText("Continue A Field Guide to Gravity");
+    expect(screen.getByTestId("library-last-line")).toHaveTextContent("The earth falls away as fast as the stone does.");
+    expect(screen.getByText("Falling · 42%")).toBeTruthy();
+    // It is not on the shelf a second time.
+    expect(screen.getAllByTestId("library-guide")).toHaveLength(1);
+    await fireEvent.press(resume);
+    expect(onOpenBook.mock.calls[0]![0].fingerprint).toBe("fp-guide");
+  });
+
+  it("keeps everyday sync at the end of the shelf and brings a problem to the top", async () => {
+    await render(wrap(<LibraryScreen onOpenBook={() => undefined} />));
+    await fireEvent.press(await screen.findByLabelText("sync unpaired"));
+    expect(screen.getByText("Connect to your Mac")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Close sync sheet"));
+    expect(screen.queryByTestId("sync-sheet")).toBeNull();
+    expect(screen.getAllByTestId("sync-status-chip")).toHaveLength(1);
+  });
+
+  it("reads the shelf again when it comes back on screen, and leaves it alone meanwhile", async () => {
+    mockCached.add("cd".repeat(32));
+    const page = (active: boolean) => wrap(<LibraryScreen active={active} onOpenBook={() => undefined} />);
+    const shown = await render(page(true));
+    await waitFor(() => expect(screen.getByTestId("library-guide")).toBeTruthy());
+    await shown.rerender(page(false));
+    mockStore.set("reader.progress.fp-guide", JSON.stringify({ updatedAt: 5, progression: 0.42 }));
+    expect(screen.queryByLabelText("Continue A Field Guide to Gravity")).toBeNull();
+    await shown.rerender(page(true));
+    expect(await screen.findByLabelText("Continue A Field Guide to Gravity")).toBeTruthy();
   });
 });
 

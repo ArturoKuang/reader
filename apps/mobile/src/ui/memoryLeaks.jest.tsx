@@ -10,7 +10,7 @@ import { SyncEngine } from "../sync/engine";
 import { MockSyncServer } from "../../test-support/sync-mock/server";
 import { MemorySyncStorage } from "../sync/storage";
 import { SyncProvider } from "./sync/SyncProvider";
-import { SyncChrome } from "./sync/SyncStatusChip";
+import { SyncSheet, SyncStatusChip } from "./sync/SyncStatusChip";
 import { HttpTransport } from "../sync/transport";
 import { unpairedStatus } from "../sync/controller";
 import { AppShell } from "./AppShell";
@@ -18,7 +18,10 @@ import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
 import { LibraryScreen } from "./LibraryScreen";
 import { NotebookScreen } from "./NotebookScreen";
+import { NotesScreen } from "./NotesScreen";
+import { SearchScreen } from "./SearchScreen";
 
+jest.mock("../reader/bookText");
 jest.mock("react-native-webview", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { View } = jest.requireActual<typeof import("react-native")>("react-native");
@@ -380,8 +383,16 @@ describe("C9.4 phone memory and listener leak checks", () => {
         element: <NotebookScreen book={sampleBook} onBack={() => undefined} onJump={() => undefined} />,
       },
       {
-        name: "SyncChrome",
-        element: <SyncChrome status={unpairedStatus} conflicts={[]} />,
+        name: "NotesScreen",
+        element: <NotesScreen books={[sampleBook]} active onOpen={() => undefined} onOpenWords={() => undefined} />,
+      },
+      {
+        name: "SearchScreen",
+        element: <SearchScreen books={[sampleBook]} active onCancel={() => undefined} onOpen={() => undefined} onOpenNote={() => undefined} />,
+      },
+      {
+        name: "Sync",
+        element: <><SyncStatusChip status={unpairedStatus} /><SyncSheet visible onClose={() => undefined} status={unpairedStatus} conflicts={[]} /></>,
       },
       {
         name: "AppShell",

@@ -41,6 +41,8 @@ export interface SyncController {
   deleteHighlight(bookId: string, highlightId: string): Promise<void>;
   deleteNote(bookId: string, noteId: string): Promise<void>;
   mergeShelf(shelf: BookShelf, bookId: string): BookShelf;
+  /** False until the books and changes kept on this phone have been read. */
+  ready?: boolean;
   books: BookListItem[];
   unpair(): Promise<void>;
   refreshLibrary(): Promise<void>;
@@ -75,6 +77,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [pairingError, setPairingError] = useState<string | null>(null);
   const [isPaired, setIsPaired] = useState(false);
   const [books, setBooks] = useState<BookListItem[]>([]);
+  const [ready, setReady] = useState(false);
   const [uploads, setUploads] = useState<Record<string, BookUploadState>>({});
 
   const refresh = useCallback(() => {
@@ -163,6 +166,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         }
         startedRef.current = true;
         started.settle(engine);
+        setReady(true);
         refreshRef.current();
         const queued = pendingUrlRef.current;
         pendingUrlRef.current = null;
@@ -170,6 +174,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         started.settle(null);
         if (!cancelled) {
+          setReady(true);
           setPairingError(error instanceof Error ? error.message : String(error));
           refreshRef.current();
         }
@@ -295,6 +300,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         const engine = engineRef.current;
         return engine ? mergeBookShelf(shelf, engine, bookId) : shelf;
       },
+      ready,
       books,
       unpair: () =>
         withEngine(async (engine) => {
@@ -323,7 +329,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       latestPosition: (bookId) => engineRef.current?.latestPosition(bookId) ?? null,
       conflictsFor: (bookId, kind, id) => engineRef.current?.conflictsFor(bookId, kind, id) ?? null,
     };
-  }, [books, conflicts, isPaired, pair, pairingError, refresh, runCycle, started, status, uploads]);
+  }, [books, conflicts, isPaired, pair, pairingError, ready, refresh, runCycle, started, status, uploads]);
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }

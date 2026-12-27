@@ -41,12 +41,15 @@ env:
     when:
       true: ${OFFLINE_PHASE == 'reconnect'}
     commands:
-      - runFlow: common/sync-now.yaml
       - extendedWaitUntil:
-          visible:
-            id: sync-status-chip
-            text: "Synced|sync synced"
+          notVisible: "Can't reach Mac mini|sync error"
           timeout: 20000
+      - runFlow: common/sync-now.yaml
+      - runFlow:
+          file: common/sync-chip.yaml
+          env:
+            SYNC_STATE: "Synced|sync synced"
+      - runFlow: common/library-top.yaml
       - runFlow:
           file: common/open-book.yaml
           env:
