@@ -1,8 +1,5 @@
 import type { ReadingThemeOption } from "./settings";
 
-// The original article stylesheet follows the system color scheme. In the dark it is the night page.
-export const ORIGINAL_ARTICLE_DARK_BACKGROUND = "#191918";
-
 export interface ReadingThemeSpec {
   id: ReadingThemeOption;
   label: string;
@@ -66,3 +63,8 @@ export const readingThemes: Record<ReadingThemeOption, ReadingThemeSpec> = {
     isDark: true,
   },
 };
+
+/** The theme a page is shown in. "Original" follows the app into the dark. */
+export function pageTheme(chosen: ReadingThemeOption, dark: boolean): ReadingThemeSpec {
+  return readingThemes[chosen === "original" && dark ? "night" : chosen];
+}

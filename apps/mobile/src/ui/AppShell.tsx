@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, Linking, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Linking, StyleSheet, View } from "react-native";
 import type { MarkRecord } from "../contract/types";
 import { isBookFileUrl, type IncomingBook } from "../library/addBook";
 import { readAssetBase64 } from "../reader/installViewer";
@@ -36,13 +36,11 @@ import {
   type JumpTo,
   type PassageOrigin,
 } from "./navigation";
-import { useTheme } from "./ThemeProvider";
 
 const NOT_READY = "This book is still uploading to your Mac mini. It will be ready after the next sync.";
 
 export function AppShell() {
   const sync = useSync();
-  const { palette } = useTheme();
   const syncRef = useRef(sync);
   const lastBooksRef = useRef<readonly LibraryBook[]>([]);
   const [books, setBooks] = useState<readonly LibraryBook[]>([]);
@@ -183,10 +181,7 @@ export function AppShell() {
   }
 
   return (
-    <ReadingPaper format={route.name === "reader" ? route.book.format : undefined}>
-      {downloadError && route.name === "reader" ? (
-        <Text style={[styles.error, { color: palette.statusError }]}>{downloadError}</Text>
-      ) : null}
+    <ReadingPaper open={route.name === "reader"}>
       {/* A place keeps its scrolling and its search while another one, or a book, is open. */}
       <View style={[StyleSheet.absoluteFill, !tab && styles.hidden]}>
         <View style={page("library")}>
@@ -260,6 +255,9 @@ export function AppShell() {
           loadBase64={loadOpenBookBase64}
           backLabel={backLabel(route.origin)}
           loadNotes={loadNotes}
+          cameFrom={route.origin?.name === "reader" ? route.origin.book.title : undefined}
+          problem={downloadError}
+          onAllNotes={() => showTab("notes")}
           onOpenNote={(fingerprint, jumpTo) => {
             const target = lastBooksRef.current.find((other) => other.fingerprint === fingerprint);
             if (target) void openBook(target, jumpTo, readerRoute(route.book, undefined, route.origin));
@@ -286,6 +284,5 @@ export function AppShell() {
 }
 
 const styles = StyleSheet.create({
-  error: { paddingHorizontal: 14, paddingTop: 8 },
   hidden: { display: "none" },
 });

@@ -1,4 +1,5 @@
 import { StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../ThemeContext";
 import { layout, PaperAction, PaperField, typeRamp } from "../Paper";
 
@@ -27,11 +28,12 @@ export function FindBar({
   onClose: () => void;
 }) {
   const { palette } = useTheme();
+  const insets = useSafeAreaInsets();
   const hasQuery = query.trim().length > 0;
   const countLabel = !hasQuery ? "" : total === 0 ? "0 / 0" : `${active} / ${total}`;
 
   return (
-    <View testID="reader-find-bar" style={[styles.bar, { backgroundColor: palette.paper, borderBottomColor: palette.line }]}>
+    <View testID="reader-find-bar" style={[styles.bar, { backgroundColor: palette.paper, borderBottomColor: palette.line, paddingTop: insets.top + 6 }]}>
       <View style={styles.search}>
         <PaperField
           testID="reader-find-input"
@@ -67,6 +69,7 @@ export function FindBar({
 
 const styles = StyleSheet.create({
   bar: {
+    position: "absolute", top: 0, left: 0, right: 0, zIndex: 14,
     flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", columnGap: 8,
     paddingHorizontal: layout.inset, paddingVertical: 8, borderBottomWidth: layout.hairline,
   },

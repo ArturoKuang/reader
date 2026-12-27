@@ -55,12 +55,7 @@ env:
     file: common/open-book.yaml
     env:
       BOOK_ID: ${BOOK_ID}
-- tapOn:
-    id: reader-notebook
-- extendedWaitUntil:
-    visible:
-      id: notebook-screen
-    timeout: 10000
+- runFlow: common/open-notebook.yaml
 - assertVisible:
     id: notebook-tab-highlights
     text: "Highlights 6"

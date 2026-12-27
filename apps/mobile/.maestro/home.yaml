@@ -50,6 +50,7 @@ tags:
     visible:
       id: reader-surface
     timeout: 20000
+- runFlow: common/show-controls.yaml
 - tapOn:
     id: reader-library
 # The search is still there.

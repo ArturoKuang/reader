@@ -25,6 +25,8 @@ const REQUIRED_FLOWS = [
   "common/write-note.yaml",
   "common/open-book.yaml",
   "common/close-book.yaml",
+  "common/show-controls.yaml",
+  "common/open-notebook.yaml",
   "common/pair-server.yaml",
   "common/sync-now.yaml",
   "common/open-close-cycle.yaml",

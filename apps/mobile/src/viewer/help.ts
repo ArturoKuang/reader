@@ -35,6 +35,8 @@ export interface Host {
   search(quote: string): Passage | null;
   /** Opens the page after a character. Of two openings at one place, `last` is the lower. */
   open(flow: Flow, index: number, last: boolean): Gap | null;
+  /** How much of the window the phone covers at its top and bottom. */
+  covered(): { top: number; bottom: number };
   /** The bottom of the text on a turned page, in window coordinates. */
   floor?(): number;
   /** Everything is closed and the text is back in place. */
@@ -290,7 +292,9 @@ export class Help {
     const pull = () => {
       scroll = 0;
       if (!drag || this.host.paged) return;
-      const step = point.y < 54 ? point.y - 54 : point.y > window.innerHeight - 54 ? point.y - window.innerHeight + 54 : 0;
+      const { top, bottom } = this.host.covered();
+      const [first, last] = [top + 54, window.innerHeight - bottom - 54];
+      const step = point.y < first ? point.y - first : point.y > last ? point.y - last : 0;
       if (step) {
         this.host.scroller.scrollBy(0, Math.max(-14, Math.min(14, step / 3)));
         extend();
@@ -744,10 +748,11 @@ export class Help {
     const lines = this.passage?.flow.lines(this.passage.start, this.passage.end) ?? [];
     const last = lines[lines.length - 1];
     const tall = opening.inner.offsetHeight;
-    if (!last) return Math.max(12, (window.innerHeight - tall) / 2);
+    const { top, bottom } = this.host.covered();
+    if (!last) return Math.max(top + 12, (window.innerHeight - tall) / 2);
     const below = last.bottom + 10;
-    if (this.host.scroller.scrollHeight > this.host.scroller.clientHeight || below + tall < window.innerHeight) return below;
-    return Math.max(8, Math.min(below, lines[0]!.top - tall - 10));
+    if (this.host.scroller.scrollHeight > this.host.scroller.clientHeight || below + tall < window.innerHeight - bottom) return below;
+    return Math.max(top + 8, Math.min(below, lines[0]!.top - tall - 10));
   }
 
   /** Numbers sit in the margin beside the line where a step starts, never on a word. */
@@ -785,9 +790,10 @@ export class Help {
     const last = lines[lines.length - 1]?.bottom ?? first;
     const left = lines.length ? Math.min(...lines.map((line) => line.left)) - 8 : 8;
     const above = first - tall - 22;
-    const below = Math.min(last + 26, window.innerHeight - tall - 12);
+    const { top, bottom } = this.host.covered();
+    const below = Math.min(last + 26, window.innerHeight - bottom - tall - 12);
     Object.assign(this.bubble.style, {
-      top: `${(above > 8 ? above : below) - origin.top}px`,
+      top: `${(above > top + 8 ? above : below) - origin.top}px`,
       left: `${Math.max(8, Math.min(left, window.innerWidth - wide - 8)) - origin.left}px`,
     });
   }
@@ -813,7 +819,8 @@ export class Help {
     const origin = this.root.getBoundingClientRect();
     const at = button.getBoundingClientRect();
     const tall = this.menu.offsetHeight;
-    const top = at.bottom + 8 + tall < window.innerHeight ? at.bottom + 8 : Math.max(8, at.top - tall - 8);
+    const covered = this.host.covered();
+    const top = at.bottom + 8 + tall < window.innerHeight - covered.bottom ? at.bottom + 8 : Math.max(covered.top + 8, at.top - tall - 8);
     const left = Math.max(8, Math.min(at.right - this.menu.offsetWidth, window.innerWidth - this.menu.offsetWidth - 8));
     Object.assign(this.menu.style, { top: `${top - origin.top}px`, left: `${left - origin.left}px` });
   }
@@ -842,17 +849,17 @@ export class Help {
 
   private reveal(opening: Opening): void {
     const top = opening.gap ? opening.gap.top() : opening.card.getBoundingClientRect().top;
-    const bottom = window.visualViewport?.height ?? window.innerHeight;
-    const over = top + opening.goal + 8 - bottom;
+    const over = top + opening.goal + 8 - this.lowest();
     // The line it belongs to stays on the screen.
-    this.scrollBy(Math.min(over, top - 72));
+    this.scrollBy(Math.min(over, top - this.host.covered().top - 72));
   }
 
   private showStart(): void {
     const first = this.passage?.flow.lines(this.passage.start, this.passage.end)[0];
     if (!first) return;
-    const gap = first.top - 40;
-    if (first.top < 30 || first.top > window.innerHeight * 0.35) this.scrollBy(gap, true);
+    const { top } = this.host.covered();
+    const gap = first.top - top - 40;
+    if (first.top < top + 30 || first.top > window.innerHeight * 0.35) this.scrollBy(gap, true);
   }
 
   private scrollBy(distance: number, back = false): void {
@@ -865,9 +872,14 @@ export class Help {
     const field = this.ui.activeElement;
     const opening = field?.matches("input,textarea") && this.openings.find((item) => !item.closing && item.card.contains(field));
     if (!field || !opening) return;
-    const bottom = window.visualViewport?.height ?? window.innerHeight;
-    const over = opening.card.getBoundingClientRect().top + opening.goal + 8 - bottom;
-    this.scrollBy(Math.min(over, field.getBoundingClientRect().top - 24));
+    const over = opening.card.getBoundingClientRect().top + opening.goal + 8 - this.lowest();
+    this.scrollBy(Math.min(over, field.getBoundingClientRect().top - this.host.covered().top - 24));
+  }
+
+  /** The bottom of what can be seen, above the home bar or the keyboard. */
+  private lowest(): number {
+    const { innerHeight, visualViewport } = window;
+    return Math.min(visualViewport?.height ?? innerHeight, innerHeight - this.host.covered().bottom);
   }
 
   /** While the end of a long explanation is off the screen, this closes it from anywhere. */
@@ -885,7 +897,7 @@ export class Help {
     const main = this.openings.find((opening) => opening.key === "main" && !opening.closing);
     if (!this.finish || !main) return;
     const box = main.card.getBoundingClientRect();
-    this.finish.hidden = box.top < window.innerHeight - 40 && box.bottom > 0;
+    this.finish.hidden = box.top < window.innerHeight - 40 && box.bottom > this.host.covered().top;
   }
 
   /** False when the line is not on this page. */
@@ -919,7 +931,7 @@ export class Help {
     this.lit = range;
     this.sync();
     const line = this.passage?.flow.lines(range.start, range.end)[0];
-    if (line && !this.host.paged && (line.top < 24 || line.bottom > window.innerHeight - 24)) this.scrollBy(line.top - window.innerHeight / 3, true);
+    if (line && !this.host.paged && (line.top < this.host.covered().top + 24 || line.bottom > this.lowest() - 24)) this.scrollBy(line.top - window.innerHeight / 3, true);
     this.litTimer = window.setTimeout(() => {
       this.lit = null;
       this.sync();

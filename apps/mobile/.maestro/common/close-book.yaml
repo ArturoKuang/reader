@@ -1,6 +1,7 @@
 # Shared subflow: return from the Reader screen to the Library screen.
 appId: ${APP_ID}
 ---
+- runFlow: show-controls.yaml
 - tapOn:
     id: reader-library
 - extendedWaitUntil:

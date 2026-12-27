@@ -1,5 +1,5 @@
 # Shared subflow: open a book from the Library by testID (BOOK_ID) or title (BOOK_TITLE)
-# and wait for the reader surface and position label to be ready.
+# and wait for its page. The reading controls are up when it ends.
 appId: ${APP_ID}
 ---
 - runFlow:
@@ -28,6 +28,6 @@ appId: ${APP_ID}
       id: reader-surface
     timeout: 30000
 - extendedWaitUntil:
-    visible:
-      id: reader-position
-    timeout: 15000
+    notVisible: "Opening book"
+    timeout: 30000
+- runFlow: show-controls.yaml

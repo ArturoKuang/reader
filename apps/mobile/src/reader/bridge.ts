@@ -54,6 +54,8 @@ export type HostToViewer =
   | { type: "goto"; scrollFraction: number }
   | { type: "goto"; anchor: string; progression?: number }
   | { type: "set-appearance"; appearance: ReadingAppearance }
+  /** What lies over the page: the status bar, the home bar, and the controls above its first line. */
+  | { type: "set-room"; top: number; bottom: number; start: number }
   | { type: "set-rotations"; rotations: Record<string, number> }
   | { type: "find"; query: string }
   | { type: "find-step"; direction: "next" | "prev" }
@@ -164,6 +166,8 @@ export type ViewerToHost =
   | { type: "toc"; items: TocItem[] }
   | { type: "find-result"; query: string; total: number; active: number }
   | { type: "tap-center" }
+  /** The reader scrolled or turned the page. */
+  | { type: "moved" }
   | { type: "tts-position"; markdownSection: number; offset: number }
   | ViewerPlaceMessage
   | { type: "cover"; jpeg: string }
@@ -407,7 +411,8 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
       }
       return { type: "find-result", query: value.query, total: value.total, active: value.active };
     case "tap-center":
-      return { type: "tap-center" };
+    case "moved":
+      return { type: value.type };
     case "place": {
       const { page, spineIndex, markdownSection, offset } = value;
       if (!isOptionalNumber(page) || !isOptionalNumber(spineIndex) || !isOptionalNumber(markdownSection) || typeof offset !== "number") return null;

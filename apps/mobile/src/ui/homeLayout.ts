@@ -8,6 +8,11 @@ export type HomeKind = "iphone" | "ipad" | "android";
 
 export const homeKind: HomeKind = Platform.OS === "android" ? "android" : Platform.OS === "ios" && Platform.isPad ? "ipad" : "iphone";
 
+/** How far something that floats over the page is from the bottom of the screen. */
+export function floatingBottom(inset: number): number {
+  return Math.max(inset - 10, 14);
+}
+
 /** The room each platform's tabs leave for the page under them. */
 export function useHomeLayout() {
   const { width } = useWindowDimensions();

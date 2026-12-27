@@ -1,4 +1,4 @@
-import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
+import { readingThemes } from "../shared/readingThemes";
 
 /**
  * Offline stylesheet for rendered Markdown on mobile, ported from
@@ -72,31 +72,11 @@ body[data-theme="night"] {
   --code-bg: ${readingThemes.night.codeBg};
 }
 
-@media (prefers-color-scheme: dark) {
-  body[data-theme="original"] {
-    --bg: ${ORIGINAL_ARTICLE_DARK_BACKGROUND};
-    --fg: ${readingThemes.night.ink};
-    --fg-muted: ${readingThemes.night.secondary};
-    --border: rgba(255, 255, 255, 0.12);
-    --surface: ${readingThemes.night.codeBg};
-    --surface-elev: #2c2c2a;
-    --accent: ${readingThemes.night.link};
-    --code-bg: ${readingThemes.night.codeBg};
-    --code-fg: #e6edf3;
-    --tok-kw: #ff7b72;
-    --tok-str: #a5d6ff;
-    --tok-num: #79c0ff;
-    --tok-com: #8b949e;
-    --tok-fn: #d2a8ff;
-    --tok-type: #ffa657;
-    --tok-op: #ff7b72;
-    --tok-prop: #79c0ff;
-  }
-}
-
 /* Leave the native reading surface visible until the saved theme arrives.
    With a transparent root, the body background fills even a short article. */
 body[data-theme] { background: var(--bg); }
+
+html { scroll-padding-top: calc(var(--room-top, 0px) + 8px); }
 
 html, body {
   margin: 0;
@@ -115,7 +95,7 @@ html, body {
   position: relative;
   max-width: 720px;
   margin: 0 auto;
-  padding: 18px var(--md-margin) 120px;
+  padding: calc(var(--room-top, 0px) + var(--room-start, 0px) + 18px) var(--md-margin) calc(var(--room-bottom, 0px) + 120px);
   text-align: var(--md-align);
 }
 

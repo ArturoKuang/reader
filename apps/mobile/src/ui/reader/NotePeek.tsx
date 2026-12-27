@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { connectedTo, sameNote } from "../../shared/noteText";
 import { placeOf, type EarlierNote } from "../../shared/relatedNotes";
-import { PaperAction, typeRamp } from "../Paper";
+import { PaperAction, PaperButton, typeRamp } from "../Paper";
 import { PaperSheet } from "../PaperSheet";
 import { useTheme } from "../ThemeContext";
 import { OwnNote } from "./OwnNote";
@@ -32,7 +32,9 @@ export function NotePeek({ note: first, book, everyNote, onOpen, onClose }: {
   const connected = connectedTo(notes.find((item) => sameNote(item, note)) ?? note, notes);
   const here = note.book === book;
   return (
-    <PaperSheet name="note-peek" title={note.word ? "Your word" : "Your note"} visible onClose={onClose}>
+    <PaperSheet name="note-peek" title={note.word ? "Your word" : "Your note"} onClose={onClose}
+      actions={trail.length > 1 ? <PaperAction testID="note-peek-back" label="Back" icon="back" onPress={() => setTrail(trail.slice(0, -1))} /> : null}
+      footer={<PaperButton testID="note-peek-open" label={here ? "Go to this line" : "Open the book here"} onPress={() => onOpen(note)} />}>
       <OwnNote note={note} />
       {note.quote ? <Text style={[typeRamp.passage, { color: palette.ink }]}>{note.quote}</Text> : null}
       <Text style={[typeRamp.meta, { color: palette.muted }]}>
@@ -47,15 +49,10 @@ export function NotePeek({ note: first, book, everyNote, onOpen, onClose }: {
           ))}
         </View>
       ) : null}
-      <View style={styles.actions}>
-        <PaperAction testID="note-peek-open" label={here ? "Go to this line" : "Open the book here"} icon="arrow" onPress={() => onOpen(note)} />
-        {trail.length > 1 ? <PaperAction testID="note-peek-back" label="Back" icon="back" onPress={() => setTrail(trail.slice(0, -1))} /> : null}
-      </View>
     </PaperSheet>
   );
 }
 
 const styles = StyleSheet.create({
   connected: { gap: 8 },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });

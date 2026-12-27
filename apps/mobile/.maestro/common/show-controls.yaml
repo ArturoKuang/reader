@@ -1,0 +1,16 @@
+# Shared subflow: bring the reading controls over the page. They leave by themselves a moment after a book
+# opens, when the page moves and when help opens. An iPad keeps them until then, so there they may be up already.
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      visible:
+        id: reader-show-controls
+    commands:
+      - tapOn:
+          id: reader-show-controls
+- extendedWaitUntil:
+    visible:
+      id: reader-library
+    timeout: 10000
+- waitForAnimationToEnd

@@ -25,8 +25,7 @@ tags:
 - takeScreenshot: writing
 - tapOn: "Keep"
 - assertNotVisible: "Keep"
-- tapOn:
-    id: reader-notebook
+- runFlow: common/open-notebook.yaml
 - tapOn:
     id: notebook-tab-notes
 - tapOn:
@@ -42,14 +41,15 @@ tags:
     timeout: 10000
 - assertVisible: "Edit"
 - takeScreenshot: saved-note
-- tapOn:
-    id: reader-tools
+- tapOn: "Close"
+- runFlow: common/show-controls.yaml
 - tapOn:
     id: reader-tool-appearance
 - tapOn:
     id: appearance-theme-night
+- takeScreenshot: appearance
 - tapOn:
-    id: appearance-close
+    id: appearance-sheet-close
 - runFlow:
     file: common/select-quote.yaml
     env:
@@ -57,6 +57,9 @@ tags:
 # The reader's own note on this passage comes before any help.
 - assertVisible: ".*You wrote this here.*"
 - takeScreenshot: night
+# A tap on the page puts the offer away.
+- tapOn: "That is what an orbit is.*"
+- runFlow: common/show-controls.yaml
 - tapOn:
     id: reader-library
 - assertVisible:

@@ -12,7 +12,7 @@ These captures show the running app on an emulator and simulator. **A Field Guid
 
 ## Foundations
 
-Use [Paper](src/ui/Paper.tsx) for typography, page titles, geometry, controls, tabs, fields and progress ticks. Use [Glass](src/ui/Glass.tsx) for what floats over a page on iPhone and iPad. Use [Icon](src/ui/Icon.tsx) for strokes and [PaperSheet](src/ui/PaperSheet.tsx) for panels. Reuse these components when adding a screen. Read shared highlight IDs, sync states, dimensions and base text sizes from [generated tokens](src/contract/tokens.generated.ts). Change those values at [the source](../../spec/tokens.json).
+Use [Paper](src/ui/Paper.tsx) for typography, page titles, geometry, controls, tabs and fields. Use [Glass](src/ui/Glass.tsx) for what floats over a page on iPhone and iPad. It is tinted with the sheet color, so that its icons stay readable over a white PDF at night. Use [Icon](src/ui/Icon.tsx) for strokes and [PaperSheet](src/ui/PaperSheet.tsx) for panels. Reuse these components when adding a screen. Read shared highlight IDs, sync states, dimensions and base text sizes from [generated tokens](src/contract/tokens.generated.ts). Change those values at [the source](../../spec/tokens.json).
 
 | Role | Size / line | Use |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ The three places share [one layout](src/ui/homeLayout.ts): a gutter of 20 on a p
 | Red | `#C5391F` | `#FF7C65` | The tutor, and where you are |
 | Bar, pill | `#F1EFE9`, `#E2DFD5` | `#211F1D`, `#46433B` | Android’s navigation bar and add button |
 
-App appearance is System, Light or Dark. Book appearance is Original, Paper, Quiet or Night. [ReadingPaper](src/ui/ReadingPaper.tsx) carries the book surface through the reader controls, status bar, safe areas and player. Returning to a list restores the app theme. Original Markdown and HTML follow the system. Keep the author’s PDF layout and EPUB artwork intact.
+App appearance is System, Light or Dark. Book appearance is Original, Paper, Quiet or Night. [ReadingPaper](src/ui/ReadingPaper.tsx) carries the book surface through the reader controls, status bar, safe areas and player. Returning to a list restores the app theme. Original follows the app into the dark in every format, where a PDF’s pages stay white and only the desk around them darkens. Keep the author’s PDF layout and EPUB artwork intact.
 
 Whatever the reader wrote is yellow, everywhere: [ownWords](src/shared/ownWords.ts) has the fill, line and ink for light and dark. A kept word is a plain card with a yellow outline. Keep the six saved highlighter IDs and their ordering intact. An underline, dot, label or disclosure gives each color cue a second signal.
 
@@ -49,15 +49,16 @@ Whatever the reader wrote is yellow, everywhere: [ownWords](src/shared/ownWords.
 | Library | Go on with the book being read, shown with its last line and place | The other books as covers. Add a book, Settings. Everyday sync state and updates wait at the end of the page and move to the top only when they need the reader |
 | Notes | Read what you wrote and kept, **By idea** or **By book** | Tap a note to read it whole and go to its place. **Words** opens the word bank |
 | Search | One field over notes, the text of books and titles | A line opens the book there and lights it up. Back returns to the results |
-| Header | Back returns to the place that opened this book. **Notebook** opens the current book’s annotations | **…** opens Find, Reading appearance, Bookmark page, Add page note and Silent Pacer where supported |
-| Page | Tap the center to hide or restore the bars. Hold a word, or hold and drag, for help with it | Tap a highlight, a yellow line or a dot to see what was saved there |
-| Footer | Contents or current location opens navigation. **Listen** starts device speech | Keep page jump, history, bookmarks and local and global marks together. Hide progress ticks first when space is tight |
-| Playback | The transport replaces the footer and the position moves up | Keep playback available when the bars hide. Preserve Follow, speed, skips and voice recovery. Silent Pacer supports stepping, WPM, Ramp and Spotlight |
+| Page | It has the whole screen. The controls show when a book opens and leave by themselves, or as soon as the reader moves on. Tap the center to bring them back. Hold a word, or hold and drag, for help with it | Tap a highlight, a yellow line or a dot to see what was saved there |
+| [Controls](src/ui/reader/ReaderChrome.tsx) | Back, then **Contents**, **Listen**, **Text size and theme** and **Notes in this book** | On an iPhone a round glass Back and a glass dock, on an iPad glass along the top with the title for Contents, on Android a top bar and a bottom bar. The place shows above the dock |
+| [Sheets](src/ui/PaperSheet.tsx) | They rise from the bottom. On an iPad they float at the right beside the page | **Contents** also has Find, bookmarks, marks, page jump and history. **Notes in this book** has page notes and the full notebook. **Text size and theme** has Silent Pacer and leaves the page in view while it changes |
+| Playback | The player takes the place of the dock and stays when the controls hide | Preserve Follow, speed, steps by sentence, **Explain this** and voice recovery. Silent Pacer supports stepping, WPM, Ramp and Spotlight |
+| After a jump | **Back to where you were** stays for 12 seconds | Undo takes its place, and never the other way around |
 | Settings | App appearance, reading defaults and listening | Pairing, storage and conflict recovery, Mac Studio setup and check. HTML stays local |
 
 Each platform keeps the three places where it always does: [floating glass](src/ui/HomeTabs.tsx) at the bottom of an iPhone with search as its own button, glass at the top of an iPad, and a navigation bar with a round add button on Android. A place keeps its scrolling and its search while another one, or a book, is open.
 
-Draw [cloth covers](src/ui/BookCover.tsx) for books not opened yet. A PDF then shows its first page and an EPUB its own cover. Put one short fact under a title: how far, or where the file is. Separate file transfer and storage errors from ordinary metadata. Use underlined tabs consistently in search, appearance and Notebook.
+Draw [cloth covers](src/ui/BookCover.tsx) for books not opened yet. A PDF then shows its first page and an EPUB its own cover. Put one short fact under a title: how far, or where the file is. Separate file transfer and storage errors from ordinary metadata. Use underlined tabs in Notebook, and [segments](src/ui/Segments.tsx) to switch what one page or sheet lists.
 
 [Article styles](src/markdown/styles.ts) start at 19 px with 1.54 line spacing and 28 px normal margins. Honor typography controls. Give recognized chapter openings a small rust label, serif heading and drop cap. Keep ordinary headings, code, diagrams, math, tables and embedded images readable. Show loading feedback until the first render or an error.
 
@@ -79,11 +80,13 @@ Draw [cloth covers](src/ui/BookCover.tsx) for books not opened yet. A PDF then s
 | --- | --- | --- |
 | Opening in the line | 340 ms | Move the text below with the card. In a paginated EPUB, open at once |
 | Unfold | 310 / 210 ms | Reveal measured content from the attached edge. Fade in at full text size |
-| Slide | 250 / 210 ms | Contents enters from the left. Appearance and Notebook enter from the right. Keep the underlying page still |
+| Slide | 250 / 210 ms | Notebook enters from the right. Keep the underlying page still |
+| Controls | 260 ms | Fade, from 10 above and 16 below. With a screen reader on, they never leave |
+| Sheet | 380 / 260 ms | Rise with the scrim. Follow a finger that pulls the sheet down, and close after 90 or a flick. A sheet opened from another takes its place without rising again |
 | Restore or Reduce Motion | Immediate | Use final geometry while the preference is unknown or enabled. Skip entrance motion for restored word rows |
 
 [CardMotion](src/ui/CardMotion.tsx) cancels stale completions on reversal. Hide closing controls from touch and accessibility as soon as dismissal starts. Keep Follow and Pacer tints transient. Avoid idle motion and layout changes on word ticks.
 
 - Run `Scripts/check.sh mobile` and the local two-client sync test when changing stored locations. Check [card motion](src/ui/cardMotion.jest.tsx), [the card in a real page](src/reader/helpViewer.jest.ts) and [contrast](src/ui/tokens.jest.ts).
-- Run [reading-cards](.maestro/reading-cards.yaml) on a disposable install. It clears app data. Take help without a tutor, write and reopen a note, visit Notebook and check Night. Also run playback, notebook, highlight and six-color reopen flows.
+- Run [reading-cards](.maestro/reading-cards.yaml) on a disposable install. It clears app data. Take help without a tutor, write and reopen a note, visit Notebook and check Night. A flow brings the controls back with [show-controls](.maestro/common/show-controls.yaml). Also run playback, notebook, highlight and six-color reopen flows.
 - Compare the live chapter with the [prototype](../../docs/tutor-design/screens/reference.png). Check opening and reversing a card, keyboard clearance, long notes, narrow widths, large text, reduced motion, source jumps and Back. Verify stored annotations after reopening the book.

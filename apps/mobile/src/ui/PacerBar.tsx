@@ -1,3 +1,5 @@
+import { Glass } from "./Glass";
+import { homeKind } from "./homeLayout";
 import { typeRamp } from "./Paper";
 import { Icon } from "./Icon";
 import { useTheme } from "./ThemeContext";
@@ -31,10 +33,8 @@ export function PacerBar({
   const progressText =
     runtime.sentenceCount > 0 ? `${Math.min(runtime.sentenceIndex + 1, runtime.sentenceCount)} / ${runtime.sentenceCount}` : "Ready";
 
-  return (
-    <View testID="pacer-bar" style={[styles.container, {
-      backgroundColor: palette.playerSurface, borderColor: palette.line, paddingBottom: Math.max(bottomInset, 8),
-    }]}>
+  const controls = (
+    <>
       <View style={styles.row}>
         <Text testID="pacer-progress-label" style={[styles.label, { color: palette.inkSecondary }]}>{progressText}</Text>
         {([
@@ -44,7 +44,7 @@ export function PacerBar({
           <Pressable key={id} testID={`pacer-${id}-toggle`} accessibilityRole="switch"
             accessibilityState={{ checked: selected }} accessibilityLabel={label} onPress={press} style={styles.button}>
             <Text style={[styles.toggle, { color: selected ? palette.accent : palette.inkSecondary,
-              borderBottomColor: selected ? palette.rust : "transparent" }]}>{text}</Text>
+              borderBottomColor: selected ? palette.ink : "transparent" }]}>{text}</Text>
           </Pressable>
         ))}
         <Pressable testID="pacer-close" accessibilityRole="button" accessibilityLabel="Close Silent Pacer"
@@ -74,12 +74,21 @@ export function PacerBar({
             style={styles.button}><Icon name="add" size={18} /></Pressable>
         </View>
       </View>
+    </>
+  );
+  return (
+    <View testID="pacer-bar" style={styles.place}>
+      {homeKind === "android"
+        ? <View style={[styles.container, { backgroundColor: palette.bar, paddingBottom: bottomInset + 6 }]}>{controls}</View>
+        : <Glass style={[styles.container, styles.floating]}>{controls}</Glass>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { paddingHorizontal: 8, borderTopWidth: StyleSheet.hairlineWidth, gap: 6 },
+  place: { alignSelf: "stretch", alignItems: "center" },
+  container: { alignSelf: "stretch", paddingHorizontal: 8, paddingTop: 4 },
+  floating: { alignSelf: "center", width: "92%", maxWidth: 460, paddingVertical: 4, borderRadius: 30 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-around", flexWrap: "wrap" },
   group: { flexDirection: "row", alignItems: "center" },
   button: { minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center" },

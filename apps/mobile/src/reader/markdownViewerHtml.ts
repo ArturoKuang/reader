@@ -1,7 +1,6 @@
 import { CONTINUOUS_PACER_SCRIPT } from "./playbackScript";
 import { HTML_ARTICLE_SCRIPT } from "./htmlArticle";
 import { MARKDOWN_STYLESHEET } from "../markdown/styles";
-import { ORIGINAL_ARTICLE_DARK_BACKGROUND } from "../shared/readingThemes";
 
 export function buildMarkdownViewer(SHARED_VIEWER_SCRIPT: string): string {
   return `<!DOCTYPE html>
@@ -25,7 +24,6 @@ const MERMAID_URL = "./mermaid/mermaid.min.js";
 const MERMAID_SHADOW_CSS = ":host { display: block; } svg { display: block; margin: 0 auto; height: auto; }";
 const MERMAID_SECURE = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "darkMode", "fontFamily", "htmlLabels"];
 const MERMAID_MIN_FIT = 0.75;
-const ORIGINAL_DARK = ${JSON.stringify(ORIGINAL_ARTICLE_DARK_BACKGROUND)};
 
 const sections = [];
 const highlights = new Map();
@@ -47,8 +45,8 @@ ${CONTINUOUS_PACER_SCRIPT}
 function markdownPlaybackStart() {
   const section = currentMarkdownSection();
   const box = section.element?.getBoundingClientRect();
-  if (box && box.top < 0) {
-    const caret = document.caretRangeFromPoint?.(box.left + 1, 8);
+  if (box && box.top < room.top) {
+    const caret = document.caretRangeFromPoint?.(box.left + 1, room.top + 8);
     const node = caret?.startContainer;
     if (node?.nodeType === 3 && section.element.contains(node) && !isExcludedNode(node)) {
       return { markdownSection: section.index, offset: mdPointIndex(section.element, node, caret.startOffset) };
@@ -172,8 +170,7 @@ function sectionForHint(cfi) {
   );
 }
 function darkPage() {
-  const theme = document.body.dataset.theme || "original";
-  return theme === "original" ? !!window.matchMedia?.("(prefers-color-scheme: dark)").matches : READING_THEMES[theme].isDark;
+  return READING_THEMES[document.body.dataset.theme || "original"].isDark;
 }
 function paint(highlight, ignoreHint) {
   highlights.set(highlight.id, highlight);
@@ -281,6 +278,7 @@ const help = new ReaderHelp.Help({
   closed: helpClosed,
   parent: document.body,
   scroller: document.scrollingElement || document.documentElement,
+  covered: () => room,
   flowAt(element) {
     if (isExcludedNode(element)) return null;
     const host = element.closest("section[data-section-index]");
@@ -346,7 +344,7 @@ function currentMarkdownSection() {
   let active = sections[0];
   for (const section of sections) {
     const rect = section.element.getBoundingClientRect();
-    if (rect.top <= 80) active = section;
+    if (rect.top <= room.top + 80) active = section;
     else break;
   }
   return active;
@@ -609,8 +607,7 @@ function applyMdAppearance(app) {
   if (!app) return;
   document.body.dataset.theme = app.theme || "original";
   const theme = READING_THEMES[app.theme] || READING_THEMES.original;
-  const night = darkPage() && !theme.isDark;
-  help.setColors({ background: night ? ORIGINAL_DARK : theme.background, ink: night ? "#e6e6ea" : theme.ink, dark: darkPage() });
+  help.setColors({ background: theme.background, ink: theme.ink, dark: theme.isDark });
   const root = document.documentElement.style;
   root.setProperty("--md-font", FONT_STACKS[app.font] || READING_SERIF);
   root.setProperty("--md-scale", String(app.fontScale || 1));
@@ -729,9 +726,6 @@ function openArticle(content, title, startAnchor, startProgression) {
     window.addEventListener("resize", () => requestAnimationFrame(repaintAll));
     article.addEventListener("load", () => requestAnimationFrame(repaintAll), true);
     document.addEventListener("toggle", () => requestAnimationFrame(repaintAll), true);
-    if (window.matchMedia) {
-      window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => void renderMermaid());
-    }
   }
   if (startAnchor || typeof startProgression === "number") gotoMarkdown(startAnchor, startProgression);
   else emitMarkdownLocation(true);
@@ -760,6 +754,7 @@ window.__hostMessage = async (raw) => {
         typeof message.progression === "number" ? message.progression : message.scrollFraction,
       );
     }
+    else if (message.type === "set-room") setRoom(message);
     else if (message.type === "set-appearance") applyMdAppearance(message.appearance);
     else if (message.type === "find") {
       runMdFind(message.query);

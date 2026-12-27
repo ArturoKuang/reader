@@ -26,7 +26,21 @@ tags:
       QUOTE: "money%20in%20my%20purse%2C%20and%20nothing%20particular%20to%20interest%20me%20on%20shore%2C%20I%20thought"
       NOTE: "He would rather leave than fight."
 - takeScreenshot: underlined
-- tapOn: "Some years ago.*"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Some years ago.*"
+# The WebView of an Android emulator does not always report the text of an EPUB.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow: common/show-controls.yaml
+      - tapOn:
+          id: reader-notes
+      - tapOn:
+          id: "reader-note-n_.*"
 - extendedWaitUntil:
     visible: "Connect"
     timeout: 10000
@@ -58,3 +72,8 @@ tags:
     visible: ".*Connected · Moby-Dick, opening.*"
     timeout: 30000
 - takeScreenshot: other-book
+- tapOn: "Back to Moby-Dick, opening"
+- extendedWaitUntil:
+    notVisible: ".*Connected · Moby-Dick, opening.*"
+    timeout: 10000
+- runFlow: common/close-book.yaml

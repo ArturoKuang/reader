@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Glass } from "./Glass";
-import { homeKind, TAB_BAR } from "./homeLayout";
+import { floatingBottom, homeKind, TAB_BAR } from "./homeLayout";
 import { Icon, type IconName } from "./Icon";
 import type { HomeTab } from "./navigation";
 import { useTheme } from "./ThemeContext";
@@ -80,11 +80,6 @@ export function HomeTabs({ tab, onTab }: { tab: HomeTab; onTab: (tab: HomeTab) =
       </View>
     </>
   );
-}
-
-/** How far the floating row is from the bottom of the screen. */
-export function floatingBottom(inset: number): number {
-  return Math.max(inset - 10, 14);
 }
 
 /** The page fades out behind the floating row, so its words never run into the buttons. */

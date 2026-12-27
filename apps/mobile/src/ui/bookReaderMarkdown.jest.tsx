@@ -171,7 +171,7 @@ describe("BookReader Markdown support", () => {
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     await sendViewer({ type: "ready", format: "markdown" });
     expect(screen.getByLabelText("Opening book")).toBeTruthy();
-    expect(parsedMessages().map((message) => message.type)).toEqual(["set-appearance", "open-html"]);
+    expect(parsedMessages().map((message) => message.type)).toEqual(["set-room", "set-appearance", "open-html"]);
     expect(parsedMessages()).toContainEqual({ type: "open-html", source, title: book.title });
     await sendViewer({
       type: "corpus", slices: [{ markdownSection: 0, anchorID: "reader-html-0", section: "Light", text: "Harbor" }],
@@ -213,11 +213,13 @@ describe("BookReader Markdown support", () => {
     expect(parsedMessages().at(-1)).toEqual({ type: "tts-follow", markdownSection: 1, start: 10, end: 20 });
     await fireEvent.press(screen.getByTestId("tts-close"));
     expect(parsedMessages().at(-1)).toEqual({ type: "tts-stop" });
+    await fireEvent.press(screen.getByTestId("reader-show-controls"));
     await fireEvent.press(screen.getByTestId("reader-tool-tts"));
     await sendViewer({ type: "tts-position", markdownSection: 1, offset: 14 });
     expect(speak.mock.calls[2]?.[0]).toBe("Read this.");
     await fireEvent.press(screen.getByTestId("tts-close"));
-    await fireEvent.press(screen.getByTestId("reader-tools"));
+    await fireEvent.press(screen.getByTestId("reader-show-controls"));
+    await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
     await fireEvent.press(screen.getByTestId("reader-pacer-toggle"));
     expect(parsedMessages().at(-1)).toMatchObject({ type: "pacer-start" });
     await fireEvent.press(screen.getByTestId("pacer-close"));
@@ -240,8 +242,8 @@ describe("BookReader Markdown support", () => {
     expect(mockLastWebUri).toBe("file:///mock/viewer/markdown.html");
 
     await sendViewer({ type: "ready", format: "markdown" });
-    expect(parsedMessages().map((message) => message.type)).toEqual(["set-appearance", "open-markdown"]);
-    const open = parsedMessages()[1];
+    expect(parsedMessages().map((message) => message.type)).toEqual(["set-room", "set-appearance", "open-markdown"]);
+    const open = parsedMessages()[2];
     expect(open?.type).toBe("open-markdown");
     if (open?.type === "open-markdown") {
       expect(open.title).toBe("Café Architecture");

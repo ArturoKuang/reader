@@ -45,8 +45,11 @@ export interface ThemePalette {
   statusReady: string;
   statusWarn: string;
   statusError: string;
-  backdrop: string;
-  playerSurface: string;
+  /** Dims the page behind a sheet. */
+  scrim: string;
+  /** Sheets, menus and bars, and the handle a sheet is dragged by. */
+  sheet: string;
+  grip: string;
   /** Android's navigation bar, and the pill behind its chosen tab. */
   bar: string;
   pill: string;
@@ -68,8 +71,9 @@ export const lightPalette: ThemePalette = {
   statusReady: "#206B40",
   statusWarn: "#884C15",
   statusError: "#A43C30",
-  backdrop: "rgba(20, 20, 19, 0.28)",
-  playerSurface: "#FFFFFF",
+  scrim: "rgba(0, 0, 0, 0.28)",
+  sheet: "#FFFFFF",
+  grip: "#D8D6D0",
   bar: "#F1EFE9",
   pill: "#E2DFD5",
 };
@@ -90,8 +94,9 @@ export const darkPalette: ThemePalette = {
   statusReady: "#4ADE80",
   statusWarn: "#FBBF24",
   statusError: "#FFAAA1",
-  backdrop: "rgba(0, 0, 0, 0.56)",
-  playerSurface: "#191918",
+  scrim: "rgba(0, 0, 0, 0.44)",
+  sheet: "#262625",
+  grip: "#4A4945",
   bar: "#211F1D",
   pill: "#46433B",
 };
@@ -147,6 +152,11 @@ export function highlightPaint(hex: string): string {
   const green = Number.parseInt(value.slice(2, 4), 16);
   const blue = Number.parseInt(value.slice(4, 6), 16);
   return `rgba(${red}, ${green}, ${blue}, ${tokens.highlight.opacity})`;
+}
+
+/** The colors on a sheet: it is the paper there, and what is sunk into it stays a shade apart. */
+export function sheetPalette(palette: ThemePalette): ThemePalette {
+  return { ...palette, paper: palette.sheet, ...(palette.mode === "dark" ? { subtle: "#373633" } : {}) };
 }
 
 /** Construct the two static StyleSheets once, then select with useTheme().resolved. */
