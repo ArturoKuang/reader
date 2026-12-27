@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { passageLocator } from "../shared/navigation";
-import { backFrom, libraryRoute, notebookRoute, readerRoute, searchRoute, wordsRoute } from "./navigation";
+import { backFrom, backLabel, libraryRoute, notebookRoute, readerRoute, searchRoute, settingsRoute, wordsRoute } from "./navigation";
 import type { LibraryBook } from "../library/catalog";
 
 const book: LibraryBook = {
@@ -63,5 +63,17 @@ describe("returning from a passage", () => {
 
   it("returns from a conflict review directly to its shelf", () => {
     expect(backFrom(notebookRoute(book, libraryRoute))).toEqual(libraryRoute);
+  });
+
+  it("returns to the book a related note or Settings was opened from", () => {
+    const other = { ...book, id: "sha256:bb", fingerprint: "sha256:bb", title: "Book B" };
+    const reading = readerRoute(book, undefined, searchRoute([book, other]));
+    const note = readerRoute(other, { highlightId: "n1" }, reading);
+    expect(backLabel(note.origin)).toBe("Back to Book A");
+    expect(backFrom(note)).toEqual(reading);
+    expect(backLabel(reading.origin)).toBe("Back to search");
+    expect(backLabel()).toBe("Library");
+    expect(backFrom(settingsRoute([book], reading))).toEqual(reading);
+    expect(backFrom(settingsRoute([book]))).toEqual(libraryRoute);
   });
 });

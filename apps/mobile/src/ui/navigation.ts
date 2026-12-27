@@ -23,11 +23,13 @@ type WordsRoute = { name: "words"; books: readonly LibraryBook[]; view?: WordsVi
 type NotebookRoute = {
   name: "notebook"; book: LibraryBook; view?: NotebookView;
   /** Conflict review opens directly from the library. */
-  origin?: LibraryRoute | SearchRoute | WordsRoute;
+  origin?: LibraryRoute | SearchRoute | WordsRoute | ReaderRoute;
 };
-export type PassageOrigin = NotebookRoute | SearchRoute | WordsRoute;
+/** Where a passage link was followed from. A related note can lead from one book to another. */
+export type PassageOrigin = NotebookRoute | SearchRoute | WordsRoute | ReaderRoute;
 type ReaderRoute = { name: "reader"; book: LibraryBook; jumpTo?: JumpTo; origin?: PassageOrigin };
-export type AppRoute = LibraryRoute | ReaderRoute | PassageOrigin | { name: "settings"; books: readonly LibraryBook[] };
+type SettingsRoute = { name: "settings"; books: readonly LibraryBook[]; origin?: ReaderRoute };
+export type AppRoute = LibraryRoute | PassageOrigin | SettingsRoute;
 
 export const libraryRoute: LibraryRoute = { name: "library" };
 
@@ -47,14 +49,20 @@ export function wordsRoute(books: readonly LibraryBook[]): WordsRoute {
   return { name: "words", books };
 }
 
-export function settingsRoute(books: readonly LibraryBook[]): AppRoute {
-  return { name: "settings", books };
+export function settingsRoute(books: readonly LibraryBook[], origin?: ReaderRoute): SettingsRoute {
+  return { name: "settings", books, ...(origin && { origin }) };
+}
+
+/** What the reader's back button says. */
+export function backLabel(origin?: PassageOrigin): string {
+  if (!origin) return "Library";
+  return `Back to ${origin.name === "reader" ? origin.book.title : origin.name}`;
 }
 
 export function backFrom(route: AppRoute): AppRoute {
   if (route.name === "notebook") {
     return route.origin?.name === "library" ? libraryRoute : readerRoute(route.book, undefined, route.origin);
   }
-  if (route.name === "reader" && route.origin) return route.origin;
+  if ((route.name === "reader" || route.name === "settings") && route.origin) return route.origin;
   return libraryRoute;
 }

@@ -1,10 +1,12 @@
 /** @jest-environment jsdom */
 import { describe, expect, it } from "@jest/globals";
 import { parseViewerMessage } from "./bridge";
+import { stubLayout } from "./domStubs";
 import { markdownViewerHtml } from "./viewerHtml";
 
 function openHtml(source: string) {
   const messages: ReturnType<typeof parseViewerMessage>[] = [];
+  stubLayout();
   const page = markdownViewerHtml();
   document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("<script>"));
   const script = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));

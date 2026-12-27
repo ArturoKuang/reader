@@ -4,20 +4,33 @@ Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown c
 
 ## On the page
 
-Try **A Field Guide to Gravity** in the Library. Select a sentence, choose a color, write a note and tap **Save**. The card stays open until you close it with **×**. Tap the pencil or highlight to reopen it. Markdown and HTML make room after a nearby paragraph when possible. PDF, EPUB and tight spaces use a floating card.
+Try **A Field Guide to Gravity** in the Library. Hold a word, or hold and drag to a sentence or a paragraph. Reader offers help for what you selected, and nothing happens until you take it:
+
+| You select | You are offered | You get |
+| --- | --- | --- |
+| A word | **What it means here** | The dictionary’s meaning, then what the word means in this sentence. **Keep meaning** saves it |
+| A sentence | **Say it plainly** | Short quotes from it, each with plain wording. **Another way** tries once more |
+| A longer passage | **Show the steps** | The steps of the argument, numbered in the margin beside the sentences they come from. **Fold steps** leaves only the numbers |
+
+Help opens in the line, between the last selected line and the next, and the text goes back to where it was when you close it. **Ask** answers a question of your own and shows the line it rests on, or says **Beyond this book**. **In my words** hides the explanation so you can write your own. **Compare** then lists what the passage says, and **Keep** saves your note.
+
+If you wrote about something similar before, in this book or another, your own note comes first. Tap it to read it whole and go to its place.
+
+**…** holds the highlight colors, **Select the whole paragraph**, **Write a note**, **Listen from here**, **Copy** and **Share**. A yellow line marks words you wrote about, and a dot marks a note on a whole passage. Tap either, or a highlight, to open it. Words you typed are kept however you leave the card. **Cancel** drops a change to a note you already had.
 
 Open **Notebook → Notes** for the book’s notes. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. The Library’s **Words** button searches across books.
 
 Tap the position at the bottom for Contents, bookmarks and marks. Use **…** beside Back for Find, reading appearance, bookmarks, page notes and Silent Pacer. Tap the center of the page to hide or restore the controls.
 
-To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Select a passage and tap **… → Ask** in the card, or choose **Explain in context** from a lookup. Sending a question shares the title, location, excerpt, nearby text, question and any preceding exchange with the Studio and its provider. Use **Add to note…** to review the reply before saving. **Stop** ends your wait, though the Mac may finish the request. Reading and notes work with the tutor disconnected.
+To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Taking help on a passage shares the title, location, passage, nearby text, question and any preceding exchange with the Studio and its provider. Selecting text shares nothing. Closing help ends your wait, though the Mac may finish the request. The dictionary, notes and reading work with the tutor disconnected.
 
 ## Features
 
 - **Formats:** PDF (PDF.js), EPUB (foliate-js), and Markdown (`.md`, `.markdown`, `.mdown`; offline CommonMark + GFM tables, task lists, footnotes, YAML frontmatter cards, Obsidian callouts, wikilinks, syntax highlighting, native MathML math, TOC, and bundled Mermaid diagrams with Source toggle). Zero CDN dependencies.
 - **HTML files** (`.html`, `.htm`) open from the Library **Add book** button or the system file picker. Reader shows UTF-8 text, headings, lists, tables, internal links, and embedded raster images in the reading theme. Scripts, page styles, external resources, and sibling files are excluded. HTML books and their annotations stay on this device and are labeled **On this phone only**.
-- **Highlights & Notes:** Long-press to highlight in 6 shared colors (`spec/tokens.json`), attach passage notes or standalone page notes, 8-second Undo on delete, automatic re-anchoring by quote/prefix/suffix.
-- **Word Lookup & Vocabulary:** Look Up sends the selected word to the dictionary service and saves it with the source sentence. Undo Save, mark words as learned, browse by book or across the library, and export Markdown or CSV. Saved notes and word explanations from the Mac remain available through sync.
+- **Help in the line:** Meaning, plain wording or argument steps for what you select, your own earlier notes on the subject, and notes in your own words. Works the same in PDF, EPUB, Markdown and HTML. The page of a PDF is cut between two lines and joined again.
+- **Highlights & Notes:** 6 shared colors (`spec/tokens.json`), notes on any passage with or without a highlight, standalone page notes, 8-second Undo on delete, automatic re-anchoring by quote/prefix/suffix.
+- **Words & Vocabulary:** **What it means here** sends the selected word to the dictionary service. **Keep meaning** saves it with the source sentence, with Undo. Mark words as learned, browse by book or across the library, and export Markdown or CSV. Saved notes and word explanations from the Mac remain available through sync.
 - **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
 - **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, Markdown, and HTML.
 - **Read Aloud:** Native device speech and a docked player with Play/Pause, ±15s skip, speed presets (`0.75×`–`2.0×`), progress tracking, and Follow Along.
@@ -33,6 +46,8 @@ npm test
 npm run typecheck
 npm run lint
 ```
+
+The help card is written in TypeScript under `src/viewer` and bundled into the book pages. After changing it, or anything it imports from `src/shared`, run `npm run build:viewer` and commit `src/reader/helpViewer.generated.ts`. A test fails when the bundle is out of date.
 
 Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `Scripts/check.sh mobile` runs typecheck, tests, and lint together.
 

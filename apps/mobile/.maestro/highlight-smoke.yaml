@@ -12,36 +12,36 @@ tags:
     env:
       BOOK_ID: library-pdf
 - runFlow:
+    file: common/highlight-quote.yaml
+    env:
+      QUOTE: Ishmael
+      COLOR: green
+- runFlow:
     file: common/select-quote.yaml
     env:
       QUOTE: Ishmael
-      OCCURRENCE: "1"
-- tapOn:
-    id: highlight-color-2
-- tapOn:
-    id: highlight-more
-- tapOn:
-    id: remove-highlight
-- assertNotVisible:
-    id: highlight-sheet
+- tapOn: "More"
+- tapOn: "Remove highlight"
+- assertVisible:
+    id: undo-action
 - runFlow: common/close-book.yaml
 - runFlow:
     file: common/open-book.yaml
     env:
       BOOK_ID: library-epub
 - runFlow:
+    file: common/highlight-quote.yaml
+    env:
+      QUOTE: Ishmael
+      COLOR: blue
+- runFlow:
     file: common/select-quote.yaml
     env:
       QUOTE: Ishmael
-      OCCURRENCE: "1"
-- tapOn:
-    id: highlight-color-3
-- tapOn:
-    id: highlight-more
-- tapOn:
-    id: remove-highlight
-- assertNotVisible:
-    id: highlight-sheet
+- tapOn: "More"
+- tapOn: "Remove highlight"
+- assertVisible:
+    id: undo-action
 - runFlow: common/close-book.yaml
 - assertVisible:
     id: library-pdf

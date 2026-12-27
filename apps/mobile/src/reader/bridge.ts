@@ -1,6 +1,8 @@
 import type { TocItem } from "../contract/types";
 import type { TextSlice } from "../highlight/locate";
+import type { HelpView } from "../shared/helpView";
 import type { ReadingAppearance } from "../shared/settings";
+import type { HelpPassage } from "./help";
 
 export interface ViewerHighlight {
   id: string;
@@ -14,20 +16,16 @@ export interface ViewerHighlight {
   cfi?: string;
   section?: string;
   rects: number[][];
+  /** The highlight also has a note, so it is underlined too. */
   hasNote?: boolean;
-}
-
-/** Fractions of the current WebView viewport, never persisted with document anchors. */
-export interface CardAnchor {
-  inline?: boolean;
-  top: number;
-  bottom: number;
-  x: number;
+  /** A note with no highlight. One about a whole argument is a dot in the margin. */
+  look?: "note" | "dot";
 }
 
 export type HostToViewer =
-  | { type: "card-space"; id: string; height: number; reduced: boolean }
-  | { type: "follow-card"; id: string | null; word?: boolean }
+  /** Help for the selection `view.id` names. `saved` opens it on a highlight or a note instead. */
+  | { type: "help"; view: HelpView | null; saved?: string }
+  | { type: "glow"; id: string }
   | { type: "open-pdf"; base64: string; workerSource?: string; page?: number }
   | { type: "open-epub"; base64: string; cfi?: string }
   | { type: "open-html"; source: string; title: string; anchor?: string; progression?: number }
@@ -132,21 +130,13 @@ export type ViewerPacerStateMessage = {
 
 export type ViewerToHost =
   | { type: "ready"; format: "pdf" | "epub" | "markdown" }
-  | {
-      type: "selection";
-      anchor?: CardAnchor;
-      quote: string;
-      before: string;
-      after: string;
-      page?: number;
-      cfi?: string;
-      section?: string;
-      rects: number[][];
-    }
+  | ({ type: "selection" } & HelpPassage)
+  | { type: "help-action"; id: string; act: string; value?: string }
+  | { type: "help-draft"; id: string; question: string; words: string }
   | { type: "corpus"; slices: (TextSlice & { playbackText?: string })[] }
   | ViewerLocatedMessage
-  | { type: "open-highlight"; id: string; anchor?: CardAnchor }
-  | { type: "card-position"; id: string; anchor: CardAnchor | null }
+  /** A tap on a highlight, or on a note that has none. */
+  | { type: "open-highlight"; id: string }
   | { type: "error"; message: string }
   | ViewerLocationMessage
   | ViewerPerfMessage
@@ -158,13 +148,6 @@ export type ViewerToHost =
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isAnchor(value: unknown): value is CardAnchor {
-  const fraction = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
-  return isRecord(value) && fraction(value.top) && fraction(value.bottom) &&
-    value.top <= value.bottom && fraction(value.x) &&
-    (value.inline === undefined || typeof value.inline === "boolean");
 }
 
 function isOptionalString(value: unknown): value is string | undefined {
@@ -253,18 +236,29 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
       return { type: "ready", format: value.format };
     case "selection":
       if (
-        (value.anchor !== undefined && !isAnchor(value.anchor)) ||
+        typeof value.id !== "string" ||
         typeof value.quote !== "string" ||
         typeof value.before !== "string" ||
         typeof value.after !== "string" ||
+        typeof value.sentence !== "string" ||
+        (value.whole !== undefined && typeof value.whole !== "boolean") ||
         !isOptionalNumber(value.page) ||
         !isOptionalString(value.cfi) ||
         !isOptionalString(value.section) ||
+        !isOptionalNumber(value.offset) ||
+        !isOptionalNumber(value.spineIndex) ||
+        !isOptionalNumber(value.markdownSection) ||
         !isRects(value.rects)
       ) {
         return null;
       }
       return value as ViewerToHost;
+    case "help-action":
+      if (typeof value.id !== "string" || typeof value.act !== "string" || !isOptionalString(value.value)) return null;
+      return { type: "help-action", id: value.id, act: value.act, value: value.value };
+    case "help-draft":
+      if (typeof value.id !== "string" || typeof value.question !== "string" || typeof value.words !== "string") return null;
+      return { type: "help-draft", id: value.id, question: value.question, words: value.words };
     case "corpus":
       if (!Array.isArray(value.slices)) return null;
       return value as ViewerToHost;
@@ -309,11 +303,8 @@ export function parseViewerMessage(raw: string): ViewerToHost | null {
         reason: value.reason,
       };
     case "open-highlight":
-      if (typeof value.id !== "string" || (value.anchor !== undefined && !isAnchor(value.anchor))) return null;
-      return { type: "open-highlight", id: value.id, anchor: value.anchor };
-    case "card-position":
-      if (typeof value.id !== "string" || (value.anchor !== null && !isAnchor(value.anchor))) return null;
-      return { type: "card-position", id: value.id, anchor: value.anchor };
+      if (typeof value.id !== "string") return null;
+      return { type: "open-highlight", id: value.id };
     case "error":
       if (typeof value.message !== "string") return null;
       return { type: "error", message: value.message };

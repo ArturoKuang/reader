@@ -4,11 +4,11 @@ import * as Speech from "expo-speech";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
-import type { HostToViewer } from "../reader/bridge";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import type { Locator } from "../sync/wire";
 import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
+import { sentMessages, shownHelp } from "./testing/viewer";
 
 const mockInjectedScripts: string[] = [];
 let mockLastWebUri: string | null = null;
@@ -17,16 +17,7 @@ const mockStorage = new Map<string, string>();
 const updatedPositions: Locator[] = [];
 const stagedHighlights: string[] = [];
 
-function parsedMessages(): HostToViewer[] {
-  const out: HostToViewer[] = [];
-  for (const script of mockInjectedScripts) {
-    const match = /window\.__hostMessage\((".*")\);/.exec(script);
-    if (!match) continue;
-    const innerJson = JSON.parse(match[1]) as string;
-    out.push(JSON.parse(innerJson) as HostToViewer);
-  }
-  return out;
-}
+const parsedMessages = () => sentMessages(mockInjectedScripts);
 
 jest.mock("react-native-webview", () => {
   const React = jest.requireActual<typeof import("react")>("react");
@@ -187,7 +178,9 @@ describe("BookReader Markdown support", () => {
     expect(screen.queryByLabelText("Opening book")).toBeNull();
     const anchor = "mdloc(s=0,a=reader-html-0)";
     await sendViewer({ type: "location", format: "markdown", anchor, section: "Light", progression: 0.5 });
-    await sendViewer({ type: "selection", quote: "Harbor", before: "", after: "", cfi: anchor, section: "Light", rects: [] });
+    await sendViewer({ type: "selection", id: "s1", quote: "Harbor", before: "", after: "", sentence: "Harbor", cfi: anchor, section: "Light", rects: [] });
+    expect(shownHelp(mockInjectedScripts)?.offer).toBe(true);
+    await sendViewer({ type: "help-action", id: "s1", act: "color", value: "3" });
     await waitFor(() => expect([...mockStorage.values()].some((value) => value.includes("Harbor"))).toBe(true));
     expect([...mockStorage.values()].some((value) => value.includes('"progression":0.5'))).toBe(true);
     expect(updatedPositions).toEqual([]);
@@ -278,14 +271,19 @@ describe("BookReader Markdown support", () => {
 
     await sendViewer({
       type: "selection",
+      id: "s1",
       quote: "Mermaid",
       before: "Overview Offline ",
       after: " and",
+      sentence: "Offline Mermaid and",
       cfi: "mdloc(s=0,a=overview,o=17,e=24)",
       section: "Overview",
       rects: [],
     });
 
+    // Selecting saves nothing. A color does.
+    expect(stagedHighlights).toEqual([]);
+    await sendViewer({ type: "help-action", id: "s1", act: "color", value: "2" });
     await waitFor(() => expect(stagedHighlights).toHaveLength(1));
     expect(parsedMessages().some((msg) => msg.type === "paint")).toBe(true);
   });

@@ -26,7 +26,7 @@ tags:
     timeout: 10000
 - assertVisible:
     id: notebook-tab-highlights
-- assertVisible: "Long-press text to highlight it."
+- assertVisible: "Hold some text, then choose a color under More."
 - tapOn:
     id: notebook-back
 - extendedWaitUntil:

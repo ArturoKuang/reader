@@ -94,6 +94,17 @@ export function saveNote(
   };
 }
 
+/** Remembers one record and its place in a list, so Undo can put exactly that back and touch nothing else. */
+export function recall<T extends { id: string }>(list: readonly T[], id: string): (now: readonly T[]) => T[] {
+  const index = list.findIndex((item) => item.id === id);
+  const record = list[index];
+  return (now) => {
+    const next = now.filter((item) => item.id !== id);
+    if (record) next.splice(Math.min(index, next.length), 0, record);
+    return next;
+  };
+}
+
 export function removeHighlight(
   highlights: readonly HighlightRecord[],
   notes: readonly NoteRecord[],

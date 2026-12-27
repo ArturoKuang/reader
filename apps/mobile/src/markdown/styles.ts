@@ -133,14 +133,7 @@ mark.reader-find.active { background: rgba(29, 99, 216, 0.38); outline: 2px soli
   border-radius: 2px;
 }
 
-.note-cue {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 16L17 3l4 4L8 20l-5 1ZM14 6l4 4M13 21h8' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-}
+.mark.dot { border-radius: 50%; }
 
 #reader-md-article {
   position: relative;

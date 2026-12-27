@@ -140,7 +140,7 @@ mint_pair_url() {
 import json, sys, urllib.parse, urllib.request
 port, base_url = sys.argv[1], sys.argv[2]
 req = urllib.request.Request(
-    f"http://127.0.0.1:{port}/v1/reader/pair/token",
+    f"http://127.0.0.1:{port}/v1/pairing/tokens",
     data=json.dumps({"kind": "phone"}).encode("utf-8"),
     headers={"content-type": "application/json"},
     method="POST",

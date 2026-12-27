@@ -268,7 +268,7 @@ export function WordsBrowserScreen({
               </Text>
               <Text style={[typeRamp.body, { color: palette.inkSecondary }]}>
                 {entries.length === 0
-                  ? "Select a word while reading and tap Look Up to save it here."
+                  ? "Hold a word while reading, see what it means, and tap Keep meaning."
                   : "Try a different search or change the filters."}
               </Text>
             </View>

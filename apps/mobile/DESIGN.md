@@ -2,11 +2,11 @@
 
 [Product](PRODUCT.md) · [Cross-platform spec and original mock](../../docs/tutor-design/PRODUCTION.md) · [Components](src/ui/Paper.tsx) · [Tokens](src/ui/tokens.ts)
 
-**Between the lines** is the default. Open the book at the last passage, keep the page quiet, and let a tap reveal the reader’s own writing. The book supplies the illustration and chapter structure. The app supplies consistent typography, controls, motion and a route back.
+**Between the lines** is the default. Open the book at the last passage, keep the page quiet, and open help or the reader’s own writing in the line it belongs to. The book supplies the illustration and chapter structure. The app supplies consistent typography, controls, motion and a route back.
 
 | Library · Android | Reading · Android | Night · iPhone |
 | --- | --- | --- |
-| <img src="design/library.png" width="246" alt="Illustrated Library with an unfinished book, search, filters and sync status"> | <img src="design/reading.png" width="246" alt="An open note between the highlighted sentence and the next paragraph"> | <img src="design/night.png" width="246" alt="The same passage with a dark eucalyptus note, light lettering and dark safe areas"> |
+| <img src="design/library.png" width="246" alt="Illustrated Library with an unfinished book, search, filters and sync status"> | <img src="design/reading.png" width="246" alt="The reader’s own note open between the line it is about and the next"> | <img src="design/night.png" width="246" alt="The same passage at night, with the reader’s earlier note above the offer of help"> |
 
 These captures show the running app on an emulator and simulator. **A Field Guide to Gravity** is a bundled Markdown sample. The note, marks and word in these examples were created during QA. A fresh copy opens unmarked.
 
@@ -46,7 +46,7 @@ Resolve [cardPalette](src/shared/cardPalette.ts) against the current background.
 | --- | --- | --- |
 | Library | Resume from a single **Continue reading** row or open a book | Search annotations, filter by format, add or download books, open Words and Settings. Keep connection status, conflicts and updates accessible from the shelf |
 | Header | Back returns to the place that opened this book. **Notebook** opens the current book’s annotations | **…** opens Find, Reading appearance, Bookmark page, Add page note and Silent Pacer where supported |
-| Page | Tap the center to hide or restore the bars. Select text to annotate | Open an existing highlight or pencil to see the saved note. Use **Edit**, **Save**, **…** or **×** |
+| Page | Tap the center to hide or restore the bars. Hold a word, or hold and drag, for help with it | Tap a highlight, a yellow line or a dot to see what was saved there |
 | Footer | Contents or current location opens navigation. **Listen** starts device speech | Keep page jump, history, bookmarks and local and global marks together. Hide progress ticks first when space is tight |
 | Playback | The transport replaces the footer and the position moves up | Keep playback available when the bars hide. Preserve Follow, speed, skips and voice recovery. Silent Pacer supports stepping, WPM, Ramp and Spotlight |
 | Settings | App appearance, reading defaults and listening | Pairing, storage and conflict recovery, Mac Studio setup and check. HTML stays local |
@@ -61,22 +61,23 @@ Draw [cloth covers](src/ui/BookCover.tsx) locally and keep their appearance stab
 | --- | --- |
 | <img src="design/notebook.png" width="266" alt="Notes grouped by chapter with source passages visible"> | <img src="design/words.png" width="266" alt="The expanded curve row with pronunciation, source sentence, learned action and Open in book"> |
 
-1. **Keep writing in context.** [PassageCard](src/ui/reader/PassageCard.tsx) points to the selected line. In scrollable Markdown and HTML, [reserve room](src/reader/articleCards.ts) after a nearby top-level paragraph. Keep the source text, saved offsets and speech ranges unchanged. For PDF, paginated EPUB, zoom, long paragraphs or tight edges, anchor a bounded overlay below or above the selection. Hide the pointer if the anchor is unavailable. Scroll long content inside the card.
-2. **Leave the saved card open.** Close with **×**. Keep the pencil beside the highlight so the reader can reopen it. **My note** links to Notebook. **Notes** groups writing by chapter and can show the source passages. Preserve standalone page notes, color filters, sorting, conflicts, undo and Markdown sharing.
+1. **Help opens in the line.** The [viewer](src/viewer/help.ts) moves the text below the selection down and puts the card in the space. The selection decides the help: a word gets its meaning, a sentence plain wording, a longer passage its steps. Never cover the passage being explained, and return the page to its place on closing. Selecting alone never moves the page. The [app](src/reader/help.ts) decides what the card says, so every book format behaves alike.
+2. **Three voices.** The book speaks in serif. The tutor has a red edge, and a red ribbon only while it is thinking. The reader’s own words are yellow, in the card and as a line or dot on the page. The primary button is ink. One primary button at a time.
 3. **Expand a word in place.** Share [WordBubble](src/ui/WordBubble.tsx) between the library bank and the book’s Words tab. Show the headword and a definition preview. Expand to reveal pronunciation, explanations, each source sentence, learned state and removal. Preserve per-book Markdown export and library Markdown and CSV export. Keep the same word in different books distinct.
 4. **Give Back a destination.** Only **Open in book** navigates from a word. Restore the originating list, query, filters, expansion and scroll position on return. Collapse with the row or **Close**. Back from a source in Search or Notebook also restores the originating view. Android system Back follows the visible navigation.
-5. **Wait for the reader to ask.** Keep **Ask** under the passage’s **…**, and **Explain in context** in lookup. Show what goes to Mac Studio before sending. Offer Stop, retry and an editable **Add to note**. Preserve reading, writing and saved vocabulary offline. Never send a question from a selection or opening a book.
+5. **Wait for the reader to ask.** A selection offers help and sends nothing. The reader’s own earlier note comes before the tutor. Never start with a question or a quiz, and never judge what the reader wrote: **Compare** only lists what the passage says. Say when an answer goes beyond the book. Keep unfinished words however the card is left. Keep the dictionary, notes and saved words working offline or without a tutor.
 
 ## Motion and regression checks
 
 | Transition | Enter / exit | Behavior |
 | --- | --- | --- |
-| Unfold | 310 / 210 ms | Reveal measured content from the attached edge. Fade in at full text size. Move the next paragraph with the card and its actions |
+| Opening in the line | 340 ms | Move the text below with the card. In a paginated EPUB, open at once |
+| Unfold | 310 / 210 ms | Reveal measured content from the attached edge. Fade in at full text size |
 | Slide | 250 / 210 ms | Contents enters from the left. Appearance and Notebook enter from the right. Keep the underlying page still |
 | Restore or Reduce Motion | Immediate | Use final geometry while the preference is unknown or enabled. Skip entrance motion for restored word rows |
 
 [CardMotion](src/ui/CardMotion.tsx) cancels stale completions on reversal. Hide closing controls from touch and accessibility as soon as dismissal starts. Keep Follow and Pacer tints transient. Avoid idle motion and layout changes on word ticks.
 
-- Run `Scripts/check.sh mobile` and the local two-client sync test when changing stored locations. Check [card motion](src/ui/cardMotion.jest.tsx), [article offsets](src/reader/articleCards.jest.ts) and [contrast](src/ui/tokens.jest.ts).
-- Run [reading-cards](.maestro/reading-cards.yaml) on a disposable install. It clears app data. Save and reopen the reference note, reveal the tutor without sending, visit Notebook and check Night. Also run playback, notebook, highlight and six-color reopen flows.
+- Run `Scripts/check.sh mobile` and the local two-client sync test when changing stored locations. Check [card motion](src/ui/cardMotion.jest.tsx), [the card in a real page](src/reader/helpViewer.jest.ts) and [contrast](src/ui/tokens.jest.ts).
+- Run [reading-cards](.maestro/reading-cards.yaml) on a disposable install. It clears app data. Take help without a tutor, write and reopen a note, visit Notebook and check Night. Also run playback, notebook, highlight and six-color reopen flows.
 - Compare the live chapter with the [prototype](../../docs/tutor-design/screens/reference.png). Check opening and reversing a card, keyboard clearance, long notes, narrow widths, large text, reduced motion, source jumps and Back. Verify stored annotations after reopening the book.

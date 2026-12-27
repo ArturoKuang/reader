@@ -15,9 +15,9 @@ function KeyboardDismissal() {
   return visible ? <PaperAction label="Dismiss handle" icon="down" iconOnly onPress={() => Keyboard.dismiss()} /> : null;
 }
 
-// Library dialogs stay above the keyboard and scroll independently of the shelf.
+// Sheets stay above the keyboard and scroll independently of what is behind them.
 export function PaperSheet({ name, title, visible, busy = false, onClose, children }: {
-  name: "sync" | "update";
+  name: "sync" | "update" | "page-note" | "note-peek";
   title: string;
   visible: boolean;
   busy?: boolean;

@@ -11,7 +11,8 @@ import { resetShelfWritesForTests } from "../reader/shelfWrites";
 import type { LocalShelfPatch } from "../sync/engine";
 import type { RegisterBookRequest } from "../sync/wire";
 import { AppSettingsProvider } from "./AppSettingsProvider";
-import { BookReader, UNDO_REMOVE_MS } from "./BookReader";
+import { BookReader, UNDO_MS } from "./BookReader";
+import { helpBlock, sentMessages, shownHelp } from "./testing/viewer";
 
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
@@ -254,18 +255,23 @@ async function openReader() {
 
 async function openHighlight(id: string) {
   await viewer({ type: "open-highlight", id });
-  await waitFor(() => expect(screen.getByTestId("highlight-sheet")).toBeTruthy());
+  expect(shownHelp(injectedScripts)?.id).toContain(`${id}-`);
 }
 
-async function removeHighlightFromCard() {
-  await fireEvent.press(screen.getByTestId("highlight-more"));
-  await fireEvent.press(screen.getByTestId("remove-highlight"));
+/** Presses something on the help card, as the page reports it. */
+async function press(act: string) {
+  await viewer({ type: "help-action", id: shownHelp(injectedScripts)?.id, act });
 }
 
-async function typeNote(text: string) {
-  const edit = screen.queryByLabelText("Edit note");
-  if (edit) await fireEvent.press(edit);
-  await fireEvent.changeText(screen.getByTestId("highlight-note-input"), text);
+async function typeNote(words: string) {
+  await press(helpBlock(shownHelp(injectedScripts), "yours") ? "edit" : "write");
+  const view = shownHelp(injectedScripts);
+  await viewer({ type: "help-draft", id: view?.id, question: helpBlock(view, "write")?.question, words });
+}
+
+/** The note the card shows. */
+function noteShown(): string | undefined {
+  return helpBlock(shownHelp(injectedScripts), "yours")?.body;
 }
 
 /** Releases held storage writes one at a time, newest first, until none are left. */
@@ -315,7 +321,7 @@ async function settle() {
   });
 }
 
-describe("BookReader note sheet keeps drafts and offers Undo", () => {
+describe("BookReader keeps what the reader writes and offers Undo", () => {
   afterEach(() => {
     resetShelfWritesForTests();
   });
@@ -359,16 +365,14 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     jest.restoreAllMocks();
   });
 
-  it("saves the draft when the backdrop is tapped", async () => {
+  it("saves the draft when the card is closed", async () => {
     seed({});
     const rendered = await openReader();
     await openHighlight("h_first");
     await typeNote("Narrator of the book");
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-    });
+    await press("close");
     await settle();
-    expect(screen.queryByTestId("highlight-sheet")).toBeNull();
+    expect(screen.getByText("Kept your note")).toBeTruthy();
     expect(stored().notes).toEqual([expect.objectContaining({ id: "h_first", body: "Narrator of the book" })]);
     expect(mockSyncCalls).toContainEqual({ op: "putNote", id: "h_first", body: "Narrator of the book" });
     await rendered.unmount();
@@ -379,13 +383,19 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     await typeNote("Back saves this");
-    let handled = false;
-    await act(async () => {
-      handled = backHandlers[backHandlers.length - 1]();
-    });
+    const back = async () => {
+      let handled = false;
+      await act(async () => {
+        handled = backHandlers[backHandlers.length - 1]();
+      });
+      expect(handled).toBe(true);
+    };
+    // One step at a time: from writing to the card, then out of it.
+    await back();
+    expect(shownHelp(injectedScripts)?.offer).toBe(true);
+    await back();
     await settle();
-    expect(handled).toBe(true);
-    expect(screen.queryByTestId("highlight-sheet")).toBeNull();
+    expect(shownHelp(injectedScripts)).toBeNull();
     expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Back saves this");
     await rendered.unmount();
   });
@@ -395,9 +405,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     await typeNote("   ");
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-    });
+    await press("close");
     await settle();
     expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Narrator");
     expect(mockSyncCalls.some((call) => call.op === "deleteNote")).toBe(false);
@@ -411,7 +419,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     await typeNote("First draft");
     await viewer({ type: "open-highlight", id: "h_second" });
     await settle();
-    expect(screen.getByTestId("highlight-note-input").props.value).toBe("");
+    expect(shownHelp(injectedScripts)).toMatchObject({ offer: true, size: "word" });
     expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("First draft");
     expect(stored().notes.some((note) => note.id === "h_second")).toBe(false);
     await rendered.unmount();
@@ -426,7 +434,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       for (const handler of appStateHandlers) handler("background");
     });
     await settle();
-    expect(screen.getByTestId("highlight-sheet")).toBeTruthy();
+    expect(helpBlock(shownHelp(injectedScripts), "write")?.words).toBe("Before backgrounding");
     expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Before backgrounding");
     await rendered.unmount();
   });
@@ -435,9 +443,9 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     seed({ notes: [savedNote] });
     const rendered = await openReader();
     await openHighlight("h_first");
-    await removeHighlightFromCard();
+    await press("unhighlight");
     await settle();
-    expect(screen.queryByTestId("highlight-sheet")).toBeNull();
+    expect(shownHelp(injectedScripts)).toBeNull();
     expect(stored().highlights.map((item) => item.id)).toEqual(["h_second"]);
     expect(stored().notes).toEqual([]);
     expect(mockSyncCalls).toEqual([{ op: "deleteHighlight", id: "h_first" }]);
@@ -447,10 +455,10 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     mockSyncCalls.length = 0;
     injectedScripts.length = 0;
     await act(async () => {
-      fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+      fireEvent.press(screen.getByTestId("undo-action"));
     });
     await settle();
-    expect(screen.queryByTestId("undo-remove-toast")).toBeNull();
+    expect(screen.queryByTestId("undo-toast")).toBeNull();
     expect(stored().highlights).toEqual([first, second]);
     expect(stored().notes).toEqual([savedNote]);
     expect(mockSyncCalls).toEqual([
@@ -468,14 +476,55 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     await typeNote("Typed, never saved");
-    await removeHighlightFromCard();
+    await press("back");
+    await press("unhighlight");
     await settle();
     expect(stored().notes).toEqual([]);
     await act(async () => {
-      fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+      fireEvent.press(screen.getByTestId("undo-action"));
     });
     await settle();
     expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Typed, never saved");
+    await rendered.unmount();
+  });
+
+  it("deletes a note alone, leaves its highlight, and brings it back with Undo", async () => {
+    seed({ notes: [savedNote] });
+    const rendered = await openReader();
+    await openHighlight("h_first");
+    await press("delete");
+    await settle();
+    expect(screen.getByText("Note deleted")).toBeTruthy();
+    expect(stored()).toMatchObject({ highlights: [first, second], notes: [] });
+    expect(mockSyncCalls).toEqual([{ op: "deleteNote", id: "h_first" }]);
+    await fireEvent.press(screen.getByTestId("undo-action"));
+    await settle();
+    expect(stored().notes).toEqual([savedNote]);
+    expect(mockEngineNotes.get("h_first")).toMatchObject({ deleted: false, dirty: true });
+    await rendered.unmount();
+  });
+
+  it("keeps a note on a line that is not highlighted, marks the line, and opens it from there", async () => {
+    seed({ highlights: [] });
+    const rendered = await openReader();
+    await viewer({ type: "selection", id: "s1", quote: "the white whale", before: "Call me Ishmael. ", after: "", sentence: "the white whale", page: 1, rects: [] });
+    await typeNote("Not a fish");
+    await press("keep");
+    await settle();
+    const [note] = stored().notes;
+    expect(note).toMatchObject({ quote: "the white whale", prefix: "Call me Ishmael. ", body: "Not a fish", page: 1, ai: false, scope: "passage" });
+    expect(stored().highlights).toEqual([]);
+    expect(mockSyncCalls).toEqual([{ op: "putNote", id: note!.id, body: "Not a fish" }]);
+    const sent = sentMessages(injectedScripts);
+    expect(sent).toContainEqual({ type: "paint", highlight: expect.objectContaining({ id: note!.id, look: "note" }) });
+    expect(sent.at(-1)).toEqual({ type: "glow", id: note!.id });
+    await openHighlight(note!.id);
+    expect(noteShown()).toBe("Not a fish");
+    await press("delete");
+    await settle();
+    expect(stored().notes).toEqual([]);
+    expect(mockSyncCalls.at(-1)).toEqual({ op: "deleteNote", id: note!.id });
+    expect(sentMessages(injectedScripts)).toContainEqual({ type: "remove", id: note!.id });
     await rendered.unmount();
   });
 
@@ -484,12 +533,12 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     jest.useFakeTimers({ doNotFake: ["setImmediate"] });
-    await removeHighlightFromCard();
-    expect(screen.getByTestId("undo-remove-toast")).toBeTruthy();
+    await press("unhighlight");
+    expect(screen.getByTestId("undo-toast")).toBeTruthy();
     await act(async () => {
-      jest.advanceTimersByTime(UNDO_REMOVE_MS + 1);
+      jest.advanceTimersByTime(UNDO_MS + 1);
     });
-    expect(screen.queryByTestId("undo-remove-toast")).toBeNull();
+    expect(screen.queryByTestId("undo-toast")).toBeNull();
     jest.useRealTimers();
     await settle();
     expect(stored().highlights.map((item) => item.id)).toEqual(["h_second"]);
@@ -501,12 +550,12 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     mockHoldWrites = true;
-    await removeHighlightFromCard();
+    await press("unhighlight");
     await settle();
     // Undo is enabled while the removal's write is still on its way to disk; this undo write is not held.
     mockHoldWrites = false;
     await act(async () => {
-      fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+      fireEvent.press(screen.getByTestId("undo-action"));
     });
     await settle();
     await releaseWrites();
@@ -525,15 +574,13 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     mockHoldWrites = true;
-    await removeHighlightFromCard();
+    await press("unhighlight");
     await act(async () => {
-      fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+      fireEvent.press(screen.getByTestId("undo-action"));
     });
     await openHighlight("h_first");
     await typeNote("Edited after Undo");
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-    });
+    await press("close");
     await releaseWrites();
     expect(stored().highlights).toEqual([first, second]);
     expect(stored().notes).toEqual([expect.objectContaining({ id: "h_first", body: "Edited after Undo" })]);
@@ -552,13 +599,11 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     await openHighlight("h_first");
     mockHoldWrites = true;
     await typeNote("First, dismissed");
-    await act(async () => {
-      fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-    });
+    await press("close");
     await openHighlight("h_second");
     await typeNote("Second, switched away");
     await openHighlight("h_first");
-    expect(screen.getByTestId("highlight-note-body").props.children).toBe("First, dismissed");
+    expect(noteShown()).toBe("First, dismissed");
     await releaseWrites();
     expect(stored().notes.map((note) => [note.id, note.body])).toEqual([
       ["h_first", "First, dismissed"],
@@ -576,7 +621,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
     const rendered = await openReader();
     await openHighlight("h_first");
     mockHoldWrites = true;
-    await removeHighlightFromCard();
+    await press("unhighlight");
     await openHighlight("h_second");
     await typeNote("Saved on background");
     await act(async () => {
@@ -606,13 +651,11 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       expect(stored().notes).toEqual([]);
       rendered = await openReader();
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Draft A");
+      expect(noteShown()).toBe("Draft A");
 
       // Save B while A's shelf write is still held.
       await typeNote("Draft B");
-      await act(async () => {
-        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-      });
+      await press("close");
       await settle();
 
       // Release held disk writes: A writes first, then B writes last.
@@ -626,7 +669,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
         "Draft B",
       ]);
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Draft B");
+      expect(noteShown()).toBe("Draft B");
       await rendered.unmount();
     });
 
@@ -635,10 +678,10 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       mockHoldPublish = true;
       const rendered = await openReader();
       await openHighlight("h_first");
-      await removeHighlightFromCard();
-      await waitFor(() => expect(screen.getByTestId("undo-remove-highlight")).toBeTruthy());
+      await press("unhighlight");
+      await waitFor(() => expect(screen.getByTestId("undo-action")).toBeTruthy());
       await act(async () => {
-        fireEvent.press(screen.getByTestId("undo-remove-highlight"));
+        fireEvent.press(screen.getByTestId("undo-action"));
       });
       await releasePublishes();
       await settle();
@@ -648,7 +691,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       expect(mockEngineHighlights.get("h_first")?.deleted).toBe(false);
       expect(mockEngineNotes.get("h_first")?.deleted).toBe(false);
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Narrator");
+      expect(noteShown()).toBe("Narrator");
       await rendered.unmount();
     });
 
@@ -664,7 +707,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
 
       rendered = await openReader();
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Not on disk yet");
+      expect(noteShown()).toBe("Not on disk yet");
       await releaseWrites();
       expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Not on disk yet");
       await rendered.unmount();
@@ -686,15 +729,13 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
 
       rendered = await openReader();
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Edited on the phone");
-      await act(async () => {
-        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-      });
+      expect(noteShown()).toBe("Edited on the phone");
+      await press("close");
       await releasePublishes();
       await settle();
       expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Edited on the phone");
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Edited on the phone");
+      expect(noteShown()).toBe("Edited on the phone");
       await rendered.unmount();
     });
 
@@ -721,11 +762,9 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
       mockSyncValue = null;
       rendered = await openReader();
       await openHighlight("h_first");
-      expect(screen.getByTestId("highlight-note-body").props.children).toBe("Paired draft");
+      expect(noteShown()).toBe("Paired draft");
       await typeNote("Unpaired draft");
-      await act(async () => {
-        fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-      });
+      await press("close");
       await releasePublishes();
       await settle();
       expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Unpaired draft");
@@ -757,9 +796,7 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
         let rendered = await openReader();
         await openHighlight("h_first");
         await typeNote("Saved locally offline");
-        await act(async () => {
-          fireEvent.press(screen.getByTestId("highlight-sheet-backdrop"));
-        });
+        await press("close");
         await settle();
         expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
         await rendered.unmount();
@@ -770,9 +807,9 @@ describe("BookReader note sheet keeps drafts and offers Undo", () => {
         });
         rendered = await openReader();
         await openHighlight("h_second");
-        expect(screen.getByTestId("highlight-note-body").props.children).toBe("Remote note on h_second");
+        expect(noteShown()).toBe("Remote note on h_second");
         await openHighlight("h_first");
-        expect(screen.getByTestId("highlight-note-body").props.children).toBe("Saved locally offline");
+        expect(noteShown()).toBe("Saved locally offline");
         expect(stored().notes.find((note) => note.id === "h_first")?.body).toBe("Saved locally offline");
         await rendered.unmount();
       } finally {

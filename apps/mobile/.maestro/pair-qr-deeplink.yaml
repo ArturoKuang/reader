@@ -4,7 +4,7 @@ tags:
   - full
   - sync
 env:
-  EXPECTED_BOOK_TITLE: pdf-text-10p
+  EXPECTED_BOOK_TITLE: ${EXPECTED_BOOK_TITLE || 'pdf-text-10p'}
 ---
 - runFlow: common/launch-clean.yaml
 - assertVisible:
@@ -14,6 +14,7 @@ env:
     file: common/pair-server.yaml
     env:
       PAIR_URL: ${PAIR_URL}
-- extendedWaitUntil:
-    visible: ${EXPECTED_BOOK_TITLE}
-    timeout: 20000
+- scrollUntilVisible:
+    element: "${EXPECTED_BOOK_TITLE}([, ].*)?"
+    direction: DOWN
+    timeout: 30000

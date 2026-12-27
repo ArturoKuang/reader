@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseViewerMessage } from "./bridge";
 import { epubViewerHtml, markdownViewerHtml, pdfViewerHtml } from "./viewerHtml";
+import { looseSpan } from "../viewer";
 import { locate } from "../highlight/locate";
 import { emptyShelf, parseShelf, serializeShelf } from "../shared/shelf";
 import { addHighlight, reanchorRecords } from "../highlight/store";
@@ -10,10 +11,15 @@ import type { HighlightRecord } from "../contract/types";
 
 describe("viewer bridge", () => {
   test("accepts viewer messages and rejects anything else", () => {
-    const selection = parseViewerMessage(
-      JSON.stringify({ type: "selection", quote: "Ishmael", before: "Call me ", after: ".", rects: [] }),
-    );
-    expect(selection?.type).toBe("selection");
+    const selection = { type: "selection", id: "s1", quote: "Ishmael", before: "Call me ", after: ".", sentence: "Call me Ishmael.", rects: [] };
+    expect(parseViewerMessage(JSON.stringify(selection))).toMatchObject(selection);
+    expect(parseViewerMessage(JSON.stringify({ ...selection, id: undefined }))).toBeNull();
+    const action = { type: "help-action", id: "s1", act: "send", value: "Why?" };
+    expect(parseViewerMessage(JSON.stringify(action))).toEqual(action);
+    expect(parseViewerMessage(JSON.stringify({ type: "help-action", id: "s1" }))).toBeNull();
+    const draft = { type: "help-draft", id: "s1", question: "", words: "It needs water." };
+    expect(parseViewerMessage(JSON.stringify(draft))).toEqual(draft);
+    expect(parseViewerMessage(JSON.stringify({ ...draft, words: 4 }))).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "open-pdf" }))).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf" }))).toBeNull();
     expect(parseViewerMessage(JSON.stringify({ type: "location", format: "pdf", page: 4, pageCount: 10 }))).toEqual({
@@ -185,12 +191,12 @@ describe("epub viewer HTML", () => {
   test("findQuoteSpan trims whitespace in parity with highlight/locate without overshooting", () => {
     for (const html of [pdfViewerHtml(), epubViewerHtml(), markdownViewerHtml()]) {
       const startMarker = "function findQuoteOccurrences(";
-      const endMarker = "function isWordChar(";
+      const endMarker = "const NOTE_LINE";
       const from = html.indexOf(startMarker);
       const to = html.indexOf(endMarker);
       expect(from).toBeGreaterThan(-1);
       expect(to).toBeGreaterThan(from);
-      const fn = new Function(`${html.slice(from, to)}; return { findQuote, findQuoteSpan };`) as () => {
+      const fn = new Function("ReaderHelp", `${html.slice(from, to)}; return { findQuote, findQuoteSpan };`) as (help: { looseSpan: typeof looseSpan }) => {
         findQuote: (text: string, quote: string, prefix: string, suffix: string) => number | null;
         findQuoteSpan: (
           text: string,
@@ -199,7 +205,7 @@ describe("epub viewer HTML", () => {
           suffix: string,
         ) => { start: number; end: number; needle: string } | null;
       };
-      const { findQuoteSpan } = fn();
+      const { findQuoteSpan } = fn({ looseSpan });
       const text = "Call me Ishmael.";
       const paddedQuote = "  Ishmael  ";
       const expected = locate(paddedQuote, "Call me ", ".", [{ page: 1, text }]);
@@ -209,6 +215,9 @@ describe("epub viewer HTML", () => {
       expect(actual!.end).toBeLessThanOrEqual(text.length);
       expect(text.slice(actual!.start, actual!.end)).toBe("Ishmael");
       expect(findQuoteSpan(text, "   ", "", "")).toBeNull();
+      // The Mac keeps a PDF's line breaks. This page has none.
+      expect(findQuoteSpan("a check. a strong check, a check", "a\ncheck", "strong check, ", "")).toMatchObject({ start: 25, end: 32 });
+      expect(findQuoteSpan("One\nway.” Another way.", "One way.”", "", " then")).toMatchObject({ needle: "One\nway.”" });
       expect(html).not.toContain("index + highlight.quote.length");
       expect(html).not.toContain("index + request.quote.length");
     }

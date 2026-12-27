@@ -1,10 +1,12 @@
 import { lineHeightNumber, marginPx } from "../shared/settings";
 import { readingThemes } from "../shared/readingThemes";
-import { CARD_ANCHOR_SCRIPT } from "./cardAnchorScript";
+import { HELP_VIEWER_SCRIPT } from "./helpViewer.generated";
+import { MARK_SCRIPT } from "./markScript";
 import { buildMarkdownViewer } from "./markdownViewerHtml";
 import { CONTINUOUS_PACER_SCRIPT, PLAYBACK_SCRIPT, PDF_RASTER_SCRIPT } from "./playbackScript";
 
 export const SHARED_VIEWER_SCRIPT = `
+${HELP_VIEWER_SCRIPT}
 const OPACITY = 0.38;
 function emit(message) {
   const raw = JSON.stringify(message);
@@ -72,16 +74,6 @@ function plainText(root) {
   let node;
   while ((node = walker.nextNode())) text += node.nodeValue || "";
   return text;
-}
-function pointIndex(root, target, offset) {
-  let count = 0;
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let node;
-  while ((node = walker.nextNode())) {
-    if (node === target) return count + offset;
-    count += (node.nodeValue || "").length;
-  }
-  return count;
 }
 function rangeFromIndexes(root, start, end) {
   const doc = root.ownerDocument;
@@ -160,46 +152,12 @@ function findQuoteSpan(text, quote, prefix, suffix) {
   const needle = typeof quote === "string" ? quote.trim() : "";
   if (!needle) return null;
   const start = findQuote(text, needle, prefix, suffix);
-  return start === null ? null : { start, end: start + needle.length, needle };
+  const end = start + needle.length;
+  const settled = start !== null && (!prefix || text.slice(0, start).endsWith(prefix)) && (!suffix || text.startsWith(suffix, end));
+  // The Mac keeps the line breaks of a PDF, and a phone page has none.
+  return (settled ? null : ReaderHelp.looseSpan(text, needle, prefix || "", suffix || "")) || (start === null ? null : { start, end, needle });
 }
-function isWordChar(ch) {
-  return /[0-9A-Za-z]/.test(ch) || ch === "'" || ch === "\\u2019" || ch === "-";
-}
-function wordRangeAt(doc, x, y) {
-  const caret = doc.caretRangeFromPoint ? doc.caretRangeFromPoint(x, y) : null;
-  if (!caret || !caret.startContainer || caret.startContainer.nodeType !== 3) return null;
-  const text = caret.startContainer.nodeValue || "";
-  let index = Math.min(caret.startOffset, Math.max(text.length - 1, 0));
-  if (!isWordChar(text.charAt(index))) return null;
-  let start = index;
-  let end = index + 1;
-  while (start > 0 && isWordChar(text.charAt(start - 1))) start -= 1;
-  while (end < text.length && isWordChar(text.charAt(end))) end += 1;
-  const range = doc.createRange();
-  range.setStart(caret.startContainer, start);
-  range.setEnd(caret.startContainer, end);
-  return range;
-}
-function suppressNativeSelection(doc) {
-  if (!doc || doc.__readerNoSelect) return;
-  doc.__readerNoSelect = true;
-  const style = doc.createElement("style");
-  style.textContent = "html,body,body *{-webkit-user-select:none !important;user-select:none !important;-webkit-touch-callout:none !important;}";
-  (doc.head || doc.documentElement).appendChild(style);
-  doc.addEventListener("contextmenu", (event) => event.preventDefault());
-  doc.addEventListener("selectstart", (event) => event.preventDefault());
-}
-${CARD_ANCHOR_SCRIPT}
-function highlightIdAtPoint(x, y) {
-  const marks = document.querySelectorAll(".mark[data-id]");
-  for (const mark of marks) {
-    const box = mark.getBoundingClientRect();
-    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return mark.dataset.id;
-    const cue = mark.querySelector(".note-cue")?.getBoundingClientRect();
-    if (cue && x >= cue.left - 5 && x <= cue.right + 5 && y >= box.top && y <= box.bottom) return mark.dataset.id;
-  }
-  return null;
-}
+${MARK_SCRIPT}
 function looksLikePath(value) {
   return /\/|\.(x?html?|xml)$/i.test(value);
 }
@@ -208,79 +166,6 @@ function epubSectionLabel(raw, index, doc) {
   const candidate = (heading || raw || "").trim();
   if (candidate && !looksLikePath(candidate)) return candidate;
   return "Chapter " + (index + 1);
-}
-function watchLongPress(doc, onRange, onTapHighlight) {
-  suppressNativeSelection(doc);
-  let timer = 0;
-  let x = 0;
-  let y = 0;
-  let active = false;
-  function clearTimer() {
-    if (timer) {
-      clearTimeout(timer);
-      timer = 0;
-    }
-  }
-  function cancel() {
-    active = false;
-    clearTimer();
-  }
-  function start(clientX, clientY) {
-    cancel();
-    x = clientX;
-    y = clientY;
-    active = true;
-    timer = setTimeout(() => {
-      active = false;
-      timer = 0;
-      const word = wordRangeAt(doc, x, y);
-      if (word) onRange(word, x, y);
-    }, 500);
-  }
-  function move(clientX, clientY) {
-    if (!active) return;
-    if (Math.abs(clientX - x) > 10 || Math.abs(clientY - y) > 10) cancel();
-  }
-  function end(clientX, clientY) {
-    const awaiting = active && timer;
-    const startX = x;
-    const startY = y;
-    cancel();
-    if (!awaiting) return;
-    if (Math.abs(clientX - startX) > 10 || Math.abs(clientY - startY) > 10) return;
-    if (typeof onTapHighlight === "function") onTapHighlight(startX, startY);
-  }
-  doc.addEventListener("touchstart", (event) => {
-    const touch = event.touches && event.touches[0];
-    if (!touch) return;
-    start(touch.clientX, touch.clientY);
-  }, { passive: true });
-  doc.addEventListener("touchmove", (event) => {
-    const touch = event.touches && event.touches[0];
-    if (!touch) return;
-    move(touch.clientX, touch.clientY);
-  }, { passive: true });
-  doc.addEventListener("touchend", (event) => {
-    const touch = event.changedTouches && event.changedTouches[0];
-    end(touch ? touch.clientX : x, touch ? touch.clientY : y);
-  });
-  doc.addEventListener("touchcancel", cancel);
-  doc.addEventListener("pointerdown", (event) => {
-    if (event.pointerType === "touch") return;
-    start(event.clientX, event.clientY);
-  });
-  doc.addEventListener("pointermove", (event) => {
-    if (event.pointerType === "touch") return;
-    move(event.clientX, event.clientY);
-  });
-  doc.addEventListener("pointerup", (event) => {
-    if (event.pointerType === "touch") return;
-    end(event.clientX, event.clientY);
-  });
-  doc.addEventListener("pointercancel", (event) => {
-    if (event.pointerType === "touch") return;
-    cancel();
-  });
 }
 function rgba(hex, opacity = OPACITY) {
   const value = parseInt(hex.slice(1), 16);
@@ -419,6 +304,13 @@ export function pdfViewerHtml(): string {
   .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; transform-origin: 0% 0%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
   .mark { position: absolute; border-radius: 2px; }
+  .mark.dot { border-radius: 50%; }
+  .page.cut { background: none; box-shadow: none; }
+  .page.cut > canvas { display: none; }
+  .page.cut .textLayer { overflow: visible; }
+  .slice { position: absolute; left: 0; right: 0; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .slice[hidden] { display: none; }
+  .slice canvas { position: absolute; left: 0; width: 100%; }
   .find-mark { position: absolute; border-radius: 2px; background: rgba(242, 201, 76, 0.52); }
   .find-mark.active { background: rgba(29, 99, 216, 0.42); outline: 2px solid #1D63D8; }
   body.pdf-single .page { display: none; }
@@ -474,20 +366,39 @@ ${CONTINUOUS_PACER_SCRIPT}
 function pageRecord(element) {
   return pages.find((page) => page.element === element);
 }
-// Text ranges are already zoomed and rotated. Express the rectangle in the
-// untransformed page so the mark (and the card anchored to it) moves once.
-function placePdfMark(mark, rect, box, degrees) {
+// Text ranges are already zoomed, rotated and moved by an opening on the page. This is
+// where a rectangle is on the untransformed page, in fractions of its size.
+function onPdfPage(page, rect) {
+  const box = page.element.getBoundingClientRect();
   let x = (rect.left - box.left) / box.width;
   let y = (rect.top - box.top) / box.height;
   let w = rect.width / box.width;
   let h = rect.height / box.height;
-  for (let turn = 0; turn < (degrees % 360) / 90; ++turn) {
+  for (let turn = 0; turn < ((page.rotation || 0) % 360) / 90; ++turn) {
     [x, y, w, h] = [y, 1 - x - w, h, w];
   }
+  if (page.paper) {
+    const tall = page.element.offsetHeight;
+    y = page.paper.settle((y + h / 2) * tall) / tall - h / 2;
+  }
+  return [x, y, w, h];
+}
+function placePdfMark(mark, rect, page) {
+  const [x, y, w, h] = onPdfPage(page, rect);
   mark.style.left = x * 100 + "%";
   mark.style.top = y * 100 + "%";
   mark.style.width = w * 100 + "%";
   mark.style.height = h * 100 + "%";
+  page.paper?.adopt(mark);
+}
+function pdfRects(page, lines) {
+  const { offsetWidth, offsetHeight } = page.element;
+  return lines.map((line) => {
+    const [x, y, w, h] = onPdfPage(page, { left: line.left, top: line.top, width: line.right - line.left, height: line.bottom - line.top });
+    const [x1, y1] = page.viewport.convertToPdfPoint(x * offsetWidth, y * offsetHeight);
+    const [x2, y2] = page.viewport.convertToPdfPoint((x + w) * offsetWidth, (y + h) * offsetHeight);
+    return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+  });
 }
 // Pages hidden by single-page mode have no measurable text rectangles.
 const deferredMarks = new Set();
@@ -496,7 +407,6 @@ function paintVisibleMarks(pageNumber) {
     const item = highlights.get(id);
     if (item && (!pageNumber || !item.page || item.page === pageNumber)) paint(item);
   }
-  refreshCard();
 }
 function paint(highlight, ignorePageHint) {
   deferredMarks.delete(highlight.id);
@@ -517,12 +427,12 @@ function paint(highlight, ignorePageHint) {
       deferredMarks.add(highlight.id);
       continue;
     }
-    for (const rect of range.getClientRects()) {
+    for (const rect of markRects(highlight, range.getClientRects())) {
       const mark = document.createElement("div");
       mark.className = "mark";
       mark.dataset.id = highlight.id;
-      placePdfMark(mark, rect, box, page.rotation || 0);
-      decorateMark(mark, highlight, "original"); // The PDF canvas stays white.
+      decorateMark(mark, highlight, false, true); // The page stays white.
+      placePdfMark(mark, rect, page);
       marks.append(mark);
       painted += 1;
     }
@@ -533,7 +443,7 @@ function pdfHintResolves(highlight) {
   if (!highlight.page) return false;
   const page = pages.find((item) => item.pageNumber === highlight.page);
   if (!page) return false;
-  return findQuote(page.text, highlight.quote, highlight.prefix, highlight.suffix) !== null;
+  return findQuoteSpan(page.text, highlight.quote, highlight.prefix, highlight.suffix) !== null;
 }
 function restoreHighlight(highlight) {
   if (pdfHintResolves(highlight) && paint(highlight)) return;
@@ -562,15 +472,7 @@ function locate(request) {
     const span = findQuoteSpan(page.text, request.quote, request.prefix, request.suffix);
     if (!span) continue;
     const range = rangeFromIndexes(page.textLayer, span.start, span.end);
-    const rects = [];
-    if (range) {
-      const box = page.element.getBoundingClientRect();
-      for (const rect of range.getClientRects()) {
-        const [x1, y1] = page.viewport.convertToPdfPoint(rect.left - box.left, rect.top - box.top);
-        const [x2, y2] = page.viewport.convertToPdfPoint(rect.right - box.left, rect.bottom - box.top);
-        rects.push([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
-      }
-    }
+    const rects = range ? pdfRects(page, lineBoxes(range.getClientRects())) : [];
     const before = page.text.slice(0, span.start);
     const after = page.text.slice(span.end);
     return {
@@ -587,45 +489,101 @@ function locate(request) {
   }
   return { type: "located", id: request.id, found: false, prefix: request.prefix, suffix: request.suffix, rects: [], reason: request.reason || "request" };
 }
-function selectionFrom(range) {
-  const pageElement = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement).closest(".page");
-  const page = pages.find((item) => item.element === pageElement);
-  if (!page) return;
-  const start = pointIndex(page.textLayer, range.startContainer, range.startOffset);
-  const end = pointIndex(page.textLayer, range.endContainer, range.endOffset);
-  const quote = page.text.slice(Math.min(start, end), Math.max(start, end));
-  if (!quote.trim()) return;
-  const before = page.text.slice(0, Math.min(start, end));
-  const after = page.text.slice(Math.max(start, end));
-  const box = page.element.getBoundingClientRect();
-  const rects = [];
-  for (const rect of range.getClientRects()) {
-    const [x1, y1] = page.viewport.convertToPdfPoint(rect.left - box.left, rect.top - box.top);
-    const [x2, y2] = page.viewport.convertToPdfPoint(rect.right - box.left, rect.bottom - box.top);
-    rects.push([Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)]);
-  }
-  emit({
-    type: "selection",
-    anchor: rangeAnchor(range),
-    quote,
-    before,
-    after,
-    page: page.pageNumber,
-    section: "Page " + page.pageNumber,
-    rects,
-  });
+// A page's text is measured the first time it is needed, upright and in one piece.
+function flowOf(page) {
+  if (page.flow) return page.flow;
+  const { transform } = page.element.style;
+  page.element.style.transform = "";
+  const flow = new ReaderHelp.Flow(page.textLayer, { pdf: true });
+  page.element.style.transform = transform;
+  if (page.element.offsetHeight) page.flow = flow;
+  return flow;
+}
+function pageOf(flow) {
+  return pages.find((page) => page.textLayer === flow.root);
+}
+const help = new ReaderHelp.Help({
+  parent: document.body,
+  scroller: document.scrollingElement,
+  paper: true,
+  flowAt(element) {
+    const page = pageRecord(element.closest(".page"));
+    return page ? flowOf(page) : null;
+  },
+  place({ flow, start, end }) {
+    const page = pageOf(flow);
+    return {
+      page: page.pageNumber, section: "Page " + page.pageNumber,
+      offset: pdfPlaybackIndex(page.textLayer, flow.range(start, end)),
+      rects: pdfRects(page, flow.lines(start, end)),
+    };
+  },
+  find(id) {
+    const item = highlights.get(id);
+    for (const page of item ? [pages[item.page - 1], ...pages] : []) {
+      const span = page && findQuoteSpan(page.text, item.quote, item.prefix, item.suffix);
+      const flow = span && flowOf(page);
+      if (flow) return { flow, start: flow.fromPlain(span.start), end: flow.fromPlain(span.end, true) };
+    }
+    return null;
+  },
+  search(quote) {
+    const here = currentPdfPage();
+    for (const number of [here, here - 1, here + 1]) {
+      const flow = pages[number - 1] && flowOf(pages[number - 1]);
+      const span = flow && flow.find(quote, { start: 0, end: flow.text.length });
+      if (span) return { flow, ...span };
+    }
+    return null;
+  },
+  open(flow, index, last) {
+    const page = pageOf(flow);
+    if (page.rotation) return null;
+    const line = flow.lines(Math.max(flow.paragraphAt(index - 1).start, index - 80), index).pop();
+    if (!line) return null;
+    const tall = line.bottom - line.top;
+    const middle = line.top + tall / 2;
+    const next = flow.lines(index, Math.min(flow.text.length, index + 400)).find((box) => box.top + tall / 2 > middle + tall * 0.6);
+    const from = middle + tall * 0.2;
+    page.paper ||= new ReaderHelp.Paper({ element: page.element, textLayer: page.textLayer, bottom: () => 16 });
+    return page.paper.open(from, Math.max(from, next ? next.top + (next.bottom - next.top) * 0.3 : line.bottom + tall * 0.2), last);
+  },
+  moved(openings, settled) {
+    if (settled) refreshPdfPlayback();
+  },
+  tap(x, y) {
+    const id = highlightIdAtPoint(x, y);
+    emit(id ? { type: "open-highlight", id } : { type: "tap-center" });
+  },
+  emit,
+});
+help.watch(document);
+function pdfPlaybackIndex(root, range) {
+  let count = 0;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let node;
+  while ((node = walker.nextNode()) && node !== range?.startContainer) count += node.nodeName === "BR" ? 1 : (node.nodeValue || "").length;
+  return count + (range?.startOffset || 0);
+}
+function refreshPdfPlayback() {
+  if (!passage) return;
+  const { root, item } = passage;
+  const page = pages.find((entry) => entry.textLayer === root);
+  clearPassage();
+  if (pacer.active) paintPassage(root, item, item.words[pacer.wordIndex], pacer.spotlight, page.element, null);
+  else paintPassage(root, item, null, false, page.element, null);
 }
 
 function currentPdfPage() {
   if (document.body.classList.contains("pdf-single")) return pdfCurrentPage;
-  let best = 1;
-  let bestVisible = 0;
   let low = 0, high = pages.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (pages[mid].element.getBoundingClientRect().bottom <= 0) low = mid + 1;
+    if (pages[mid].element.getBoundingClientRect().bottom + (pages[mid].paper?.grown || 0) <= 0) low = mid + 1;
     else high = mid;
   }
+  let best = pages[low]?.pageNumber || 1;
+  let bestVisible = 0;
   for (let i = low; i < pages.length; i++) {
     const page = pages[i];
     if (page.element.getBoundingClientRect().top >= window.innerHeight) break;
@@ -678,11 +636,10 @@ function selectQuotePdf(request) {
       continue;
     }
     const index = matches[target - seen - 1];
-    const range = rangeFromIndexes(page.textLayer, index, index + quote.length);
-    if (!range) break;
     page.element.scrollIntoView();
     emitPdfLocation(true);
-    selectionFrom(range);
+    const flow = flowOf(page);
+    help.select({ flow, start: flow.fromPlain(index), end: flow.fromPlain(index + quote.length, true) });
     return;
   }
   emit({ type: "error", message: "select-quote: quote not found" });
@@ -697,6 +654,7 @@ async function openPdf(base64, workerSource, startPage) {
   workerObjectUrl = URL.createObjectURL(blob);
   pdfjs.GlobalWorkerOptions.workerSrc = workerObjectUrl;
   lastEmittedPdfPage = null;
+  help.close();
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
@@ -787,14 +745,6 @@ async function openPdf(base64, workerSource, startPage) {
   emit({ type: "corpus", slices });
   if (!pdfListenersBound) {
     pdfListenersBound = true;
-    watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
-      const id = highlightIdAtPoint(clientX, clientY);
-      if (id) {
-        emit({ type: "open-highlight", id, anchor: paintedAnchor(id) });
-      } else {
-        emit({ type: "tap-center" });
-      }
-    });
     window.addEventListener("scroll", onPdfScroll, { passive: true });
   }
   if (startPage) gotoPdf(startPage);
@@ -837,7 +787,6 @@ function runPdfFind(query) {
     const hay = page.text.toLowerCase();
     let pos = 0;
     const host = page.element.querySelector(".marks");
-    const box = page.element.getBoundingClientRect();
     while (pos < hay.length) {
       const idx = hay.indexOf(lower, pos);
       if (idx < 0) break;
@@ -847,7 +796,7 @@ function runPdfFind(query) {
         const els = rects.map((r) => {
           const el = document.createElement("div");
           el.className = "find-mark";
-          placePdfMark(el, r, box, page.rotation || 0);
+          placePdfMark(el, r, page);
           host.append(el);
           return el;
         });
@@ -872,6 +821,7 @@ function applyPdfAppearance(app) {
   const theme = READING_THEMES[app.theme] || READING_THEMES.original;
   document.documentElement.style.background = theme.canvas;
   document.body.style.background = theme.canvas;
+  help.setColors({ background: theme.canvas, ink: theme.ink, dark: theme.isDark });
   const isSingle = app.pdfLayout === "single";
   document.body.classList.toggle("pdf-single", isSingle);
   const zoom = typeof app.pdfZoom === "number" ? Math.max(0.75, Math.min(2.5, app.pdfZoom)) : 1.0;
@@ -884,6 +834,7 @@ function applyPdfAppearance(app) {
   else paintVisibleMarks();
 }
 function applyPdfRotations(rotations) {
+  help.close();
   for (const page of pages) {
     const deg = rotations && typeof rotations[String(page.pageNumber)] === "number" ? rotations[String(page.pageNumber)] : 0;
     page.rotation = deg;
@@ -891,13 +842,13 @@ function applyPdfRotations(rotations) {
     page.element.style.marginTop = deg === 90 || deg === 270 ? "32px" : "";
     page.element.style.marginBottom = deg === 90 || deg === 270 ? "48px" : "16px";
   }
-  refreshCard();
 }
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
   try {
     if (message.type === "open-pdf") { stopPacer(false); await openPdf(message.base64, message.workerSource, message.page); }
-    else if (message.type === "follow-card") watchCard(message.id, () => paintedAnchor(message.id), message.word);
+    else if (message.type === "help") help.show(message.view, message.saved);
+    else if (message.type === "glow") help.glow(message.id);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight);
     else if (message.type === "remove") removeHighlight(message.id);
@@ -940,15 +891,21 @@ export function epubViewerHtml(): string {
 <style>
   html, body, foliate-view { margin: 0; height: 100%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   foliate-view { display: block; width: 100%; --overlayer-highlight-opacity: 0.38; }
+  /* A turned page does not scroll. When a card is taller than the room left on it, the whole leaf does. */
+  #stage { position: fixed; inset: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
+  #leaf { position: relative; height: 100%; }
 </style>
 </head>
 <body>
+<div id="stage"><div id="leaf"></div><div id="tail"></div></div>
 <script type="module">
 import "./foliate-js/view.js";
 import { Overlayer } from "./foliate-js/overlayer.js";
 ${SHARED_VIEWER_SCRIPT}
 const view = document.createElement("foliate-view");
-document.body.append(view);
+const stage = document.getElementById("stage");
+const leaf = document.getElementById("leaf");
+leaf.append(view);
 const highlights = new Map();
 let sections = [];
 let epubRelocateBound = false;
@@ -987,9 +944,8 @@ function applyEpubCssToDoc(doc) {
 function applyEpubAppearance(app) {
   epubAppearance = app;
   const theme = READING_THEMES[app.theme] || READING_THEMES.original;
-  const colors = passageInks[theme.id];
-  document.documentElement.style.setProperty("--reader-note", colors.noteInk);
-  document.documentElement.style.setProperty("--reader-word", colors.wordInk);
+  document.documentElement.style.setProperty("--reader-note", theme.isDark ? NOTE_LINE.dark : NOTE_LINE.light);
+  help.setColors({ background: theme.background, ink: theme.ink, dark: theme.isDark });
   document.documentElement.style.background = theme.background;
   document.body.style.background = theme.background;
   for (const doc of epubLoadedDocs) applyEpubCssToDoc(doc);
@@ -1245,20 +1201,28 @@ async function epubCfiResolves(cfi) {
     return false;
   }
 }
+// Foliate keeps one drawing per place, so a highlight and a note on the same words share it.
+const painted = new Map();
+function sharing(cfi) {
+  return Array.from(highlights.values()).filter((item) => item.cfi === cfi);
+}
 async function paint(highlight) {
   const previous = highlights.get(highlight.id);
-  if (previous && previous.cfi && previous.cfi !== highlight.cfi) {
-    view.deleteAnnotation({ value: previous.cfi }).catch(() => {});
-  }
   highlights.set(highlight.id, highlight);
+  if (previous && previous.cfi && previous.cfi !== highlight.cfi) await repaintPlace(previous.cfi);
   if (!highlight.cfi) return false;
   if (!(await epubCfiResolves(highlight.cfi))) return false;
+  return repaintPlace(highlight.cfi);
+}
+async function repaintPlace(cfi) {
   try {
-    const result = await view.addAnnotation({ value: highlight.cfi, color: highlight.hex, id: highlight.id, hasNote: highlight.hasNote });
-    return !!result;
+    if (sharing(cfi).length) return !!(await view.addAnnotation({ value: cfi }));
+    painted.delete(cfi);
+    await view.deleteAnnotation({ value: cfi });
   } catch (error) {
-    return false;
+    /* The chapter it was in may be gone. */
   }
+  return false;
 }
 async function restoreHighlight(highlight) {
   highlights.set(highlight.id, highlight);
@@ -1282,16 +1246,29 @@ async function restoreHighlight(highlight) {
   }
 }
 view.addEventListener("draw-annotation", (event) => {
-  const { annotation } = event.detail;
-  const word = watchedCard?.word && watchedCard.id === annotation.id;
-  event.detail.draw((rects, options) => {
-    const mark = Overlayer.highlight(rects, options);
-    if (word) mark.style.opacity = String(wordTintOpacity);
-    if (!word && !annotation.hasNote) return mark;
+  const { annotation, doc, range } = event.detail;
+  painted.set(annotation.value, { doc, range });
+  event.detail.draw((rects) => {
     const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    group.append(mark, Overlayer.underline(rects, { color: word ? "var(--reader-word)" : "var(--reader-note)" }));
+    let line = false;
+    for (const item of sharing(annotation.value)) {
+      if (item.look === "dot") {
+        const [dot] = markRects(item, rects);
+        if (!dot) continue;
+        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", dot.left + 3.5);
+        circle.setAttribute("cy", dot.top + 3.5);
+        circle.setAttribute("r", 3.5);
+        circle.setAttribute("fill", "var(--reader-note)");
+        group.append(circle);
+        continue;
+      }
+      if (item.look !== "note") group.append(Overlayer.highlight(rects, { color: item.hex }));
+      line ||= item.look === "note" || item.hasNote;
+    }
+    if (line) group.append(Overlayer.underline(rects, { color: "var(--reader-note)" }));
     return group;
-  }, { color: word ? "var(--reader-word)" : annotation.color });
+  });
 });
 view.addEventListener("create-overlay", () => {
   for (const highlight of highlights.values()) paint(highlight);
@@ -1330,8 +1307,105 @@ async function locate(request) {
   }
   return { type: "located", id: request.id, found: false, prefix: request.prefix, suffix: request.suffix, rects: [], reason: request.reason || "request" };
 }
+const epubFlows = new WeakMap();
+function epubFlow(doc) {
+  if (!epubFlows.has(doc)) epubFlows.set(doc, new ReaderHelp.Flow(doc.body));
+  return epubFlows.get(doc);
+}
+// The bottom of the text on this page. The rest is margin.
+function pageFloor(doc) {
+  return doc.defaultView.frameElement.getBoundingClientRect().bottom;
+}
+function frameTop(doc) {
+  return doc.defaultView.frameElement.getBoundingClientRect().top;
+}
+let leafHeight = 0;
+let leafWidth = 0;
+const help = new ReaderHelp.Help({
+  parent: leaf,
+  scroller: stage,
+  paged: true,
+  floor: () => (liveEpubDoc ? pageFloor(liveEpubDoc) : window.innerHeight),
+  flowAt(element) {
+    return element.ownerDocument === document ? null : epubFlow(element.ownerDocument);
+  },
+  place({ flow, start, end }) {
+    const index = liveEpubIndex;
+    const known = sections.find((item) => item.index === index);
+    return {
+      cfi: view.getCFI(index, flow.range(start, end)), spineIndex: index, offset: flow.toPlain(start), rects: [],
+      section: known ? known.section : epubSectionLabel("", index, flow.document),
+    };
+  },
+  find(id) {
+    const item = highlights.get(id);
+    if (!item || !liveEpubDoc) return null;
+    const flow = epubFlow(liveEpubDoc);
+    const span = findQuoteSpan(flow.plain, item.quote, item.prefix, item.suffix);
+    return span && { flow, start: flow.fromPlain(span.start), end: flow.fromPlain(span.end, true) };
+  },
+  search: () => null, // Turning to another page would leave the help behind.
+  open(flow, index, last) {
+    const line = flow.lines(Math.max(0, index - 1), index).pop();
+    if (!line) return null;
+    const frame = flow.document.defaultView.frameElement.getBoundingClientRect();
+    const from = line.bottom - frame.top;
+    indexedRoot = null;
+    // Under the last line of a page there is nothing to move.
+    if (frame.bottom - line.bottom < 48) return { top: () => from + frameTop(flow.document), set() {}, remove() {} };
+    // Parting the first line of a page from its paragraph would send it back a page.
+    if (line.top - frame.top < 12 && flow.lines(flow.paragraphAt(index - 1).start, index).length < 2) return null;
+    const gap = ReaderHelp.openProse(flow, index, last);
+    return gap && {
+      top: gap.top,
+      remove: gap.remove,
+      // An opening taller than the page would carry over to the next one.
+      set: (height) => gap.set(Math.max(0, Math.min(height, pageFloor(flow.document) - gap.top() - 1))),
+    };
+  },
+  steady({ flow, start, end }) {
+    const range = flow.range(Math.max(start, end - 1), end);
+    if (range && !flow.document.querySelector("reader-gap")) view.renderer.scrollToAnchor(range, false).catch(() => {});
+  },
+  moved() {
+    indexedRoot = null;
+    for (const content of view.renderer.getContents()) content.overlayer?.redraw();
+  },
+  closed: () => emitEpubLocation(),
+  // A keyboard makes the window shorter. The page keeps its size, so no line moves while someone writes.
+  extend(bottom) {
+    if (!bottom) leafHeight = 0;
+    else if (!leafHeight || leafWidth !== window.innerWidth) {
+      leafHeight = window.innerHeight;
+      leafWidth = window.innerWidth;
+    }
+    leaf.style.height = leafHeight ? leafHeight + "px" : "";
+    document.getElementById("tail").style.height = Math.max(0, leafHeight && bottom + 14 - leafHeight) + "px";
+  },
+  turn(direction) {
+    if (direction > 0) view.goRight();
+    else view.goLeft();
+  },
+  tap(x, y, target, doc) {
+    if (target?.closest?.("a[href], button, input, select, summary, audio, video")) return;
+    let found = null;
+    for (const [cfi, place] of painted) {
+      if (place.doc !== doc) continue;
+      for (const item of sharing(cfi)) {
+        const reach = item.look === "dot" ? 14 : 0;
+        const hit = markRects(item, place.range.getClientRects()).some((box) =>
+          x >= box.left - reach && x <= box.right + reach && y >= box.top - reach && y <= box.bottom + reach);
+        if (hit) found = item.id;
+      }
+    }
+    emit(found ? { type: "open-highlight", id: found } : { type: "tap-center" });
+  },
+  emit,
+});
+help.watch(document);
 view.addEventListener("load", (event) => {
   const { doc, index } = event.detail;
+  help.close();
   epubLoadedDocs.add(doc);
   applyEpubCssToDoc(doc);
   liveEpubDoc = doc;
@@ -1342,39 +1416,13 @@ view.addEventListener("load", (event) => {
     scheduleEpubPacerTick();
     emitEpubPacerState();
   }
-  const known = sections.find((item) => item.index === index);
-  const text = known ? known.text : plainText(doc.body);
-  watchLongPress(doc, (range) => {
-    const start = pointIndex(doc.body, range.startContainer, range.startOffset);
-    const end = pointIndex(doc.body, range.endContainer, range.endOffset);
-    const quote = text.slice(Math.min(start, end), Math.max(start, end));
-    if (!quote.trim()) return;
-    emit({
-      type: "selection",
-      anchor: rangeAnchor(range),
-      quote,
-      before: text.slice(0, Math.min(start, end)),
-      after: text.slice(Math.max(start, end)),
-      cfi: view.getCFI(index, range),
-      section: known ? known.section : epubSectionLabel("", index, doc),
-      rects: [],
-    });
-  }, () => {
-    emit({ type: "tap-center" });
-  });
-});
-view.addEventListener("show-annotation", (event) => {
-  const cfi = event.detail && event.detail.value;
-  if (!cfi) return;
-  for (const highlight of highlights.values()) {
-    if (highlight.cfi === cfi) {
-      emit({ type: "open-highlight", id: highlight.id, anchor: rangeAnchor(event.detail.range) });
-      return;
-    }
-  }
+  help.watch(doc);
 });
 function emitEpubLocation(detail) {
-  refreshCard();
+  if (help.active) {
+    help.refresh();
+    return; // The page is open, so its places are not the book's.
+  }
   const location = detail || view.lastLocation || {};
   const fraction = typeof location.fraction === "number"
     ? location.fraction
@@ -1389,6 +1437,8 @@ function emitEpubLocation(detail) {
     progression: fraction,
   });
 }
+// Help on a saved note waits until the page it is on has opened.
+let arriving = Promise.resolve();
 async function gotoEpub(cfi) {
   if (!cfi || typeof view.goTo !== "function") return;
   await view.goTo(cfi);
@@ -1410,23 +1460,13 @@ async function selectQuoteEpub(request) {
     const index = matches[target - seen - 1];
     const range = rangeFromIndexes(item.doc.body, index, index + quote.length);
     const cfi = range ? view.getCFI(item.index, range) : undefined;
-    if (cfi && typeof view.goTo === "function") {
-      try {
-        await view.goTo(cfi);
-      } catch (error) {
-        /* Keep emitting selection even if goTo rejects on a fixed/detached view. */
-      }
+    if (cfi) await view.goTo(cfi).catch(() => {}); // A fixed page may refuse.
+    if (liveEpubDoc && liveEpubIndex === item.index) {
+      const flow = epubFlow(liveEpubDoc);
+      help.select({ flow, start: flow.fromPlain(index), end: flow.fromPlain(index + quote.length, true) });
+      return;
     }
-    emit({
-      type: "selection",
-      quote,
-      before: item.text.slice(0, index),
-      after: item.text.slice(index + quote.length),
-      cfi,
-      section: item.section,
-      rects: [],
-    });
-    return;
+    break;
   }
   emit({ type: "error", message: "select-quote: quote not found" });
 }
@@ -1479,14 +1519,16 @@ async function openEpub(base64, startCfi) {
 window.__hostMessage = async (raw) => {
   const message = JSON.parse(raw);
   try {
+    // These move the page or lay it out again.
+    if (/^(goto|select-quote|find|find-step|set-appearance)$/.test(message.type)) help.dismiss();
     if (message.type === "open-epub") { stopEpubPacer(false); await openEpub(message.base64, message.cfi); }
-    else if (message.type === "follow-card") {
-      const cfi = highlights.get(message.id)?.cfi;
-      const target = cfi ? view.resolveNavigation(cfi) : null;
-      watchCard(message.id, () => {
-        const doc = view.renderer?.getContents()?.find(item => item.index === target?.index)?.doc;
-        if (doc && typeof target?.anchor === "function") return rangeAnchor(target.anchor(doc));
-      }, message.word);
+    else if (message.type === "help") {
+      await arriving.catch(() => {});
+      help.show(message.view, message.saved);
+    }
+    else if (message.type === "glow") {
+      await arriving.catch(() => {});
+      help.glow(message.id);
     }
     else if (message.type === "restore") {
       for (const highlight of message.highlights) await restoreHighlight(highlight);
@@ -1495,11 +1537,11 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "remove") {
       const current = highlights.get(message.id);
       highlights.delete(message.id);
-      if (current && current.cfi) view.deleteAnnotation({ value: current.cfi }).catch(() => {});
+      if (current && current.cfi) await repaintPlace(current.cfi);
     }
     else if (message.type === "locate") emit(await locate(Object.assign({ reason: "request" }, message)));
     else if (message.type === "select-quote") await selectQuoteEpub(message);
-    else if (message.type === "goto" && message.cfi) await gotoEpub(message.cfi);
+    else if (message.type === "goto" && message.cfi) await (arriving = gotoEpub(message.cfi));
     else if (message.type === "goto" && message.href) await gotoEpub(message.href);
     else if (message.type === "set-appearance") applyEpubAppearance(message.appearance);
     else if (message.type === "find") await runEpubFind(message.query);

@@ -11,5 +11,5 @@ appId: ${APP_ID}
       id: sync-status-chip
     timeout: 15000
 - extendedWaitUntil:
-    visible: "Synced"
+    visible: "Synced|sync synced"
     timeout: 20000

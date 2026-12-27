@@ -6,8 +6,8 @@ tags:
   - full
   - corpus
 env:
-  BOOK_TITLE: pdf-text-10p
-  EXPECTED_POSITION: "p. 1 of 10"
+  BOOK_TITLE: ${BOOK_TITLE || 'pdf-text-10p'}
+  EXPECTED_POSITION: ${EXPECTED_POSITION || 'p. 1 of 10'}
 ---
 - launchApp
 - extendedWaitUntil:

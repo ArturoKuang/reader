@@ -127,7 +127,7 @@ describe("Maestro phone E2E flows (spec §7.7 & C9.4)", () => {
   test("common/select-quote.yaml uses the debug readersync://test/select deep link", () => {
     const content = readFileSync(join(MAESTRO_DIR, "common/select-quote.yaml"), "utf8");
     expect(content).toContain("readersync://test/select?quote=");
-    expect(content).toContain("highlight-sheet");
+    expect(content).toContain('visible: "More"');
   });
 
   test("soak-open-close.yaml runs a 30x repeat open/close memory loop", () => {

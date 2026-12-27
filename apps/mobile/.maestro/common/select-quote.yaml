@@ -11,6 +11,6 @@ env:
     env:
       LINK: "readersync://test/select?quote=${QUOTE}&occurrence=${OCCURRENCE}"
 - extendedWaitUntil:
-    visible:
-      id: highlight-sheet
+    # The help card is part of the book page, so its controls are found by name.
+    visible: "More"
     timeout: 10000

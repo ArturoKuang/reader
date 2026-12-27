@@ -1,7 +1,7 @@
-import { ARTICLE_CARDS } from "./articleCards";
 import { CONTINUOUS_PACER_SCRIPT } from "./playbackScript";
 import { HTML_ARTICLE_SCRIPT } from "./htmlArticle";
 import { MARKDOWN_STYLESHEET } from "../markdown/styles";
+import { ORIGINAL_ARTICLE_DARK_BACKGROUND } from "../shared/readingThemes";
 
 export function buildMarkdownViewer(SHARED_VIEWER_SCRIPT: string): string {
   return `<!DOCTYPE html>
@@ -25,6 +25,7 @@ const MERMAID_URL = "./mermaid/mermaid.min.js";
 const MERMAID_SHADOW_CSS = ":host { display: block; } svg { display: block; margin: 0 auto; height: auto; }";
 const MERMAID_SECURE = ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "theme", "themeVariables", "themeCSS", "darkMode", "fontFamily", "htmlLabels"];
 const MERMAID_MIN_FIT = 0.75;
+const ORIGINAL_DARK = ${JSON.stringify(ORIGINAL_ARTICLE_DARK_BACKGROUND)};
 
 const sections = [];
 const highlights = new Map();
@@ -170,9 +171,11 @@ function sectionForHint(cfi) {
     null
   );
 }
-${ARTICLE_CARDS}
+function darkPage() {
+  const theme = document.body.dataset.theme || "original";
+  return theme === "original" ? !!window.matchMedia?.("(prefers-color-scheme: dark)").matches : READING_THEMES[theme].isDark;
+}
 function paint(highlight, ignoreHint) {
-  paragraphById.delete(highlight.id);
   highlights.set(highlight.id, highlight);
   const marks = document.getElementById("marks");
   const wrap = document.getElementById("article-wrap");
@@ -187,9 +190,7 @@ function paint(highlight, ignoreHint) {
     if (!span) continue;
     const range = mdRangeFromIndexes(section.element, span.start, span.end);
     if (!range) continue;
-    rememberParagraph(highlight.id, range);
-    for (const rect of range.getClientRects()) {
-      if (rect.width <= 0 || rect.height <= 0) continue;
+    for (const rect of markRects(highlight, range.getClientRects())) {
       const mark = document.createElement("div");
       mark.className = "mark";
       mark.dataset.id = highlight.id;
@@ -197,30 +198,15 @@ function paint(highlight, ignoreHint) {
       mark.style.top = (rect.top - box.top) + "px";
       mark.style.width = rect.width + "px";
       mark.style.height = rect.height + "px";
-      const theme = document.body.dataset.theme || "original";
-      const darkArticle = theme === "original" && window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-      const mode = darkArticle ? "articleDark" : theme;
-      decorateMark(mark, highlight, mode);
-      mark.style.color = (passageInks[mode] || passageInks.original).noteInk;
+      decorateMark(mark, highlight, darkPage());
       marks.append(mark);
       painted += 1;
     }
-    if (painted > 0) {
-      const last = marks.lastElementChild;
-      if (highlight.hasNote && last && parseFloat(last.style.left) >= 22) {
-        const cue = document.createElement("span");
-        cue.className = "note-cue";
-        cue.style.left = (5 - parseFloat(last.style.left)) + "px";
-        cue.style.backgroundColor = last.style.color;
-        last.append(cue);
-      }
-      break;
-    }
+    if (painted > 0) break;
   }
   return painted > 0;
 }
 function repaintAll() {
-  refreshCard();
   refreshPlayback();
   for (const highlight of highlights.values()) paint(highlight, false);
 }
@@ -277,35 +263,79 @@ function restoreHighlight(highlight) {
 }
 function removeHighlight(id) {
   highlights.delete(id);
-  paragraphById.delete(id);
   document.querySelectorAll('#marks [data-id="' + escapeAttrValue(id) + '"]').forEach((node) => node.remove());
 }
-function selectionFrom(range) {
-  if (!range || isExcludedNode(range.startContainer)) return;
-  const host = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
-  const sectionEl = host && host.closest("section[data-section-index]");
-  const section = sections.find((item) => item.element === sectionEl);
-  if (!section) return;
-  const start = mdPointIndex(section.element, range.startContainer, range.startOffset);
-  const end = mdPointIndex(section.element, range.endContainer, range.endOffset);
-  const lo = Math.min(start, end);
-  const hi = Math.max(start, end);
-  const quote = section.text.slice(lo, hi);
-  if (!quote.trim()) return;
-  const before = section.text.slice(0, lo);
-  const after = section.text.slice(hi);
-  const gStart = graphemeParts(before).length;
-  const gEnd = gStart + graphemeParts(quote).length;
-  emit({
-    type: "selection",
-    anchor: rangeAnchor(range),
-    quote,
-    before,
-    after,
-    cfi: makeMdLoc(section.index, section.anchorID, gStart, gEnd),
-    section: section.title || docTitle,
-    rects: [],
-  });
+const flows = new Map();
+function flowOf(section) {
+  if (!flows.has(section)) flows.set(section, new ReaderHelp.Flow(section.element, { skip: isExcludedNode }));
+  return flows.get(section);
+}
+// Find wraps the words it matches, and a diagram can replace its source.
+function textMoved() {
+  indexedRoot = null;
+  for (const flow of flows.values()) flow.read();
+}
+let openings = [];
+const movingMarks = new ReaderHelp.MovingMarks(document.getElementById("marks"));
+const help = new ReaderHelp.Help({
+  parent: document.body,
+  scroller: document.scrollingElement || document.documentElement,
+  flowAt(element) {
+    if (isExcludedNode(element)) return null;
+    const host = element.closest("section[data-section-index]");
+    const section = sections.find((item) => item.element === host);
+    return section ? flowOf(section) : null;
+  },
+  place({ flow, start, end }) {
+    const section = sections.find((item) => item.element === flow.root);
+    const from = flow.toPlain(start);
+    const first = graphemeParts(flow.plain.slice(0, from)).length;
+    const last = first + graphemeParts(flow.plain.slice(from, flow.toPlain(end))).length;
+    return {
+      cfi: makeMdLoc(section.index, section.anchorID, first, last), section: section.title || docTitle,
+      markdownSection: section.index, offset: from, rects: [],
+    };
+  },
+  find(id) {
+    const item = highlights.get(id);
+    for (const section of item ? [sectionForHint(item.cfi), ...sections] : []) {
+      const span = section && findQuoteSpan(section.text, item.quote, item.prefix, item.suffix);
+      const flow = span && flowOf(section);
+      if (flow) return { flow, start: flow.fromPlain(span.start), end: flow.fromPlain(span.end, true) };
+    }
+    return null;
+  },
+  search(quote) {
+    const here = currentMarkdownSection().index;
+    for (const section of sections) {
+      if (Math.abs(section.index - here) > 1) continue;
+      const flow = flowOf(section);
+      const span = flow.find(quote, { start: 0, end: flow.text.length });
+      if (span) return { flow, ...span };
+    }
+    return null;
+  },
+  open(flow, index, last) {
+    indexedRoot = null;
+    return ReaderHelp.openProse(flow, index, last);
+  },
+  moved(now, settled) {
+    indexedRoot = null;
+    openings = now;
+    movingMarks.move(now, settled);
+    if (settled) repaintAll();
+  },
+  tap(x, y, target) {
+    const id = highlightIdAtPoint(x, y);
+    if (id) emit({ type: "open-highlight", id });
+    else if (!target?.closest("a, button, summary, input")) emit({ type: "tap-center" });
+  },
+  emit,
+});
+help.watch(document);
+// Where the page would be scrolled to if no help were open on it.
+function readingOffset(value) {
+  return openings.reduce((sum, opening) => sum - Math.min(opening.height, Math.max(0, value - opening.top)), value);
 }
 function currentMarkdownSection() {
   if (sections.length === 0) return { index: 0, anchorID: "md-preamble", title: docTitle };
@@ -321,7 +351,7 @@ function currentMarkdownSection() {
   return active;
 }
 function scrollProgression() {
-  const max = Math.max(0, document.documentElement.scrollHeight - (cardGap?.height || 0) - window.innerHeight);
+  const max = Math.max(0, document.documentElement.scrollHeight - openings.reduce((sum, opening) => sum + opening.height, 0) - window.innerHeight);
   if (max <= 0) return 0;
   return Math.min(1, Math.max(0, readingOffset(window.scrollY) / max));
 }
@@ -380,11 +410,10 @@ function selectQuoteMarkdown(request) {
       continue;
     }
     const index = matches[target - seen - 1];
-    const range = mdRangeFromIndexes(section.element, index, index + quote.length);
-    if (!range) break;
     section.element.scrollIntoView();
     emitMarkdownLocation(true);
-    selectionFrom(range);
+    const flow = flowOf(section);
+    help.select({ flow, start: flow.fromPlain(index), end: flow.fromPlain(index + quote.length, true) });
     return;
   }
   emit({ type: "error", message: "select-quote: quote not found" });
@@ -554,6 +583,7 @@ async function renderMermaidPass() {
     }
     figure.__readerMermaidKey = key;
   }
+  textMoved();
   repaintAll();
 }
 function renderMermaid() {
@@ -575,13 +605,19 @@ function renderMermaid() {
 function applyMdAppearance(app) {
   if (!app) return;
   document.body.dataset.theme = app.theme || "original";
+  const theme = READING_THEMES[app.theme] || READING_THEMES.original;
+  const night = darkPage() && !theme.isDark;
+  help.setColors({ background: night ? ORIGINAL_DARK : theme.background, ink: night ? "#e6e6ea" : theme.ink, dark: darkPage() });
   const root = document.documentElement.style;
   root.setProperty("--md-font", FONT_STACKS[app.font] || READING_SERIF);
   root.setProperty("--md-scale", String(app.fontScale || 1));
   root.setProperty("--md-lh", String(LINE_HEIGHTS[app.lineSpacing] || 1.6));
   root.setProperty("--md-margin", (MARGINS_PX[app.margins] || 18) + "px");
   root.setProperty("--md-align", app.justify ? "justify" : "left");
-  requestAnimationFrame(repaintAll);
+  requestAnimationFrame(() => {
+    repaintAll();
+    help.refresh();
+  });
   void renderMermaid();
 }
 function clearMdFind() {
@@ -595,6 +631,7 @@ function clearMdFind() {
   });
   findMarks = [];
   findIndex = -1;
+  textMoved();
 }
 function focusMdFind(nextIdx, query) {
   if (!findMarks.length) return;
@@ -635,6 +672,7 @@ function runMdFind(query) {
       idx = val.toLowerCase().indexOf(lower);
     }
   }
+  textMoved();
   if (findMarks.length > 0) focusMdFind(0, lastFindQuery);
   else emit({ type: "find-result", query: lastFindQuery, total: 0, active: 0 });
 }
@@ -644,6 +682,7 @@ ${HTML_ARTICLE_SCRIPT}
 function openArticle(content, title, startAnchor, startProgression) {
   const openStartedAt = perfNow();
   stopPacer(false);
+  help.close();
   clearMdFind();
   docTitle = title || "Markdown";
   document.title = docTitle;
@@ -662,8 +701,7 @@ function openArticle(content, title, startAnchor, startProgression) {
       heading.parentElement.classList.add("chapter-opening");
     }
   }
-  paragraphById.clear();
-  cardGap = null;
+  flows.clear();
   sections.length = 0;
   const slices = [];
   for (const element of article.querySelectorAll(":scope > section[data-section-index]")) {
@@ -684,17 +722,6 @@ function openArticle(content, title, startAnchor, startProgression) {
   emit({ type: "corpus", slices });
   if (!listenersBound) {
     listenersBound = true;
-    watchLongPress(document, (range) => selectionFrom(range), (clientX, clientY) => {
-      const id = highlightIdAtPoint(clientX, clientY);
-      if (id) {
-        emit({ type: "open-highlight", id, anchor: paintedAnchor(id) });
-        return;
-      }
-      const target = document.elementFromPoint(clientX, clientY);
-      if (!target || !target.closest || !target.closest("a, button, summary, input")) {
-        emit({ type: "tap-center" });
-      }
-    });
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", () => requestAnimationFrame(repaintAll));
     article.addEventListener("load", () => requestAnimationFrame(repaintAll), true);
@@ -716,8 +743,8 @@ window.__hostMessage = async (raw) => {
       openArticle(article, title, message.anchor, message.progression);
     }
     else if (message.type === "open-markdown") openArticle(message.html, message.title, message.anchor, message.progression);
-    else if (message.type === "follow-card") followArticleCard(message.id, message.word);
-    else if (message.type === "card-space") setCardSpace(message.id, message.height, message.reduced);
+    else if (message.type === "help") help.show(message.view, message.saved);
+    else if (message.type === "glow") help.glow(message.id);
     else if (message.type === "restore") message.highlights.forEach(restoreHighlight);
     else if (message.type === "paint") paint(message.highlight, false);
     else if (message.type === "remove") removeHighlight(message.id);
