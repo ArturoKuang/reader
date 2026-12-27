@@ -11,6 +11,8 @@ export function buildMarkdownViewer(SHARED_VIEWER_SCRIPT: string): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
 ${MARKDOWN_STYLESHEET}
+/* Leaves room for help beside the text. */
+@media (min-width: 1000px) { #article-wrap { max-width: min(720px, 100vw - 380px); } }
 </style>
 </head>
 <body>
@@ -279,6 +281,13 @@ const help = new ReaderHelp.Help({
   parent: document.body,
   scroller: document.scrollingElement || document.documentElement,
   covered: () => room,
+  column(flow) {
+    const { left, right } = flow.root.getBoundingClientRect();
+    return { left, right };
+  },
+  aside(distance) {
+    document.getElementById("article-wrap").style.left = distance ? -distance + "px" : "";
+  },
   flowAt(element) {
     if (isExcludedNode(element)) return null;
     const host = element.closest("section[data-section-index]");
