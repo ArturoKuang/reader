@@ -395,6 +395,8 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
     func consumePendingJump()
     func publishCurrentPosition()
     func capturePositionForSave()
+    /// The sentence at the top of the page.
+    func lineInView() -> String?
     func currentPosition() -> ReadingPosition
     func showInPane(_ position: ReadingPosition)
     func reveal(_ position: ReadingPosition)
@@ -434,6 +436,7 @@ protocol ReadingPaneContent: NSViewController, TTSDocumentBridge {
 
 extension ReadingPaneContent {
     func capturePositionForSave() {}
+    func lineInView() -> String? { session.lastLine }
     func tearDown() {}
     func freezeLayout() {}
     func refreshAnnotations() {}

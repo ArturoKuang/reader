@@ -22,6 +22,24 @@ final class TTSSpeakablePositionTests: XCTestCase {
         return TTSChapterPlan(chapterIndex: index, title: "Chapter \(index + 1)", totalChapters: total, segments: segments)
     }
 
+    func testASentenceReadInClausesIsWholeAgain() {
+        func part(_ sentence: Int, page: Int, _ start: Int, _ length: Int) -> TTSDocumentSegment {
+            TTSDocumentSegment(
+                sentenceIndex: sentence, text: String(repeating: "a", count: length), wordRanges: [],
+                locator: .pdf(pageIndex: page, utf16Range: TTSUTF16Range(location: start, length: length))
+            )
+        }
+        let plan = TTSChapterPlan(chapterIndex: 0, title: "", totalChapters: 1, segments: [
+            part(0, page: 2, 0, 10), part(1, page: 2, 11, 20), part(1, page: 2, 32, 8), part(1, page: 3, 0, 5), part(2, page: 3, 6, 4),
+        ])
+        let whole = TTSSegmentLocator.pdf(pageIndex: 2, utf16Range: TTSUTF16Range(location: 11, length: 29))
+        XCTAssertEqual(plan.sentence(at: 1), whole)
+        XCTAssertEqual(plan.sentence(at: 2), whole)
+        XCTAssertEqual(plan.sentence(at: 3), .pdf(pageIndex: 3, utf16Range: TTSUTF16Range(location: 0, length: 5)), "Only the part on this page can be selected")
+        XCTAssertNil(plan.sentence(at: 5))
+        XCTAssertEqual(makePlan(index: 1, texts: ["One."]).sentence(at: 0), .web(sectionIndex: 1, textOffset: 0, textLength: 4))
+    }
+
     func testNextSpeakablePositionSkipsPunctuationAndEmptyChapters() {
         let chapters = [
             makePlan(index: 0, texts: ["...", "   ", "Hello world."]),

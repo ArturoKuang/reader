@@ -117,7 +117,7 @@ final class MarkdownScrollAndHighlightTests: XCTestCase {
                 return result;
             })()
             """)
-        XCTAssertEqual(selection, [quote, paragraph, "rgb(245, 166, 141)", "Imagine"])
+        XCTAssertEqual(selection, [quote, paragraph, "rgb(152, 152, 157)", "Imagine"])
         let values: [String]? = eval(web, """
             (() => {
                 const p = document.querySelector('h1.reader-opening + p');

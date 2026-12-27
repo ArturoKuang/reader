@@ -38,5 +38,5 @@ Preconditions:
 - The `Tools` menu item for `⌘D` dynamically changes title between `"Add Bookmark"` and `"Remove Bookmark"` depending on whether the current page is already bookmarked; prefer `$RV key d command` so recipes stay invariant to current bookmark state.
 - Toggling a bookmark marks the document dirty rather than writing `state.json` immediately on non-vault books; press `$RV key s command` before checking `state.json` on disk.
 - For Obsidian vault books, local marks are stored under `<support>/book-marks/sha256-<hex>.md` (fingerprint with `:` and `/` replaced by `-`) rather than inside the vault's notes folder.
-- `View` → `Bookmarks` (`⌥⌘5`) is not a segment in the 3-tab `sidebar-picker` (`Pages`, `Contents`, `Marks`); open it through the `View` menu or toolbar sidebar dropdown.
+- `View` → `Bookmarks` (`⌥⌘5`) is not a segment in the 3-tab `sidebar-picker` (`Pages`, `Contents`, `Marks`); open it through the `View` menu.
 - Vim mark keys (`m`, `'`, `` ` ``) require an active key window; in headless/unfocused SSH sessions where no window is key, verify mark persistence through `MarksTests` (`Scripts/check.sh core`) or bring the isolated Reader window forward before sending bare vim keys.

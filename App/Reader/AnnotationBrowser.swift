@@ -26,7 +26,7 @@ struct AnnotationBrowser: View {
                     }
                 }
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Paper.accent)
+                .foregroundStyle(Paper.ink)
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
@@ -40,9 +40,9 @@ struct AnnotationBrowser: View {
                         VStack(spacing: 8) {
                             Image(systemName: "pencil.line")
                                 .font(.system(size: 22))
-                                .foregroundStyle(Paper.rust)
+                                .foregroundStyle(Paper.secondary)
                             Text("No highlights or notes yet")
-                                .font(Paper.serif(19))
+                                .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(Paper.ink)
                                 .multilineTextAlignment(.center)
                             Text("Select text, then press \(AppShortcuts.display(.highlight1))–6 to highlight or \(AppShortcuts.display(.addNote)) to add a note.")

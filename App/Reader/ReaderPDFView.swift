@@ -30,6 +30,9 @@ final class ReaderPDFView: PDFView {
     private static let ttsClickSlop: CGFloat = 6
     /// Recorded on mouse down, because following a link changes what is under the pointer.
     private var pressedOnLink = false
+    /// Before and after PDFKit follows a link, so Back can return to where the reader was.
+    var onLinkPressed: (() -> Void)?
+    var onLinkFollowed: (() -> Void)?
     private var forwardingMagnify = false
     /// Recorded on mouse down so clicking to clear an existing selection does not enlarge an image.
     private var hadSelectionAtMouseDown = false
@@ -70,6 +73,7 @@ final class ReaderPDFView: PDFView {
             let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
             if event.clickCount == 1, modifiers.isEmpty || modifiers == .shift { clearSelection() }
         }
+        if pressedOnLink { onLinkPressed?() }
         super.mouseDown(with: event)
         // PDFKit on macOS 15+ tracks drags/clicks modally inside super.mouseDown and consumes
         // leftMouseUp without calling mouseUp(with:). Finish the gesture here when that happened.
@@ -99,6 +103,7 @@ final class ReaderPDFView: PDFView {
             onTTSClickSeek?(point)
             return
         }
+        if !dragged, pressedOnLink { onLinkFollowed?() }
         let selecting = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         if !dragged, !selecting, onClickWordAt?(point) == true { return }
         if !dragged, !selecting, let id = highlightIDAt?(point) {

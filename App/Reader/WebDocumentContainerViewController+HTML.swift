@@ -102,6 +102,9 @@ extension ReaderSession {
     func applyHTMLIndex(_ index: HTMLDocument) {
         let text = index.bookText(fallbackTitle: bookURL.deletingPathExtension().lastPathComponent)
         bookText = text
+        let env = AppEnvironment.current
+        // Only WebKit can read this format, so the shelf's search uses what it found here.
+        try? BookTextCache.save(text, caches: env.ensureDirectory(env.paths.caches), fingerprint: fingerprint, fs: env.fs)
         pageCount = text.pages.count
         page = min(page, pageCount)
         sectionTitle = text.pages[page - 1].section ?? text.title

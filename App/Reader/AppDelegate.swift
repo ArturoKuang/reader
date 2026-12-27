@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var welcome: NSWindow?
+    private var home: HomeWindowController?
     private var settingsWindow: NSWindow?
     private var wordsWindow: NSWindow?
     private var shortcutsWindow: NSWindow?
@@ -115,22 +115,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
-    @objc func showWelcome(_ sender: Any?) {
-        if welcome == nil {
-            let host = NSHostingController(rootView: WelcomeView())
-            let window = NSWindow(contentViewController: host)
-            window.title = "Reader"
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            window.backgroundColor = ReaderCardPalette.paper
-            window.contentMinSize = NSSize(width: 460, height: 390)
-            window.setContentSize(NSSize(width: 590, height: 530))
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            welcome = window
-        }
-        welcome?.center()
-        welcome?.makeKeyAndOrderFront(nil)
+    @MainActor @objc func showWelcome(_ sender: Any?) { showHome(.library) }
+    @MainActor @objc func showAllNotes(_ sender: Any?) { showHome(.notes) }
+
+    @MainActor private func showHome(_ place: HomeModel.Place) {
+        let controller = home ?? HomeWindowController()
+        home = controller
+        controller.model.query = ""
+        controller.model.place = place
+        controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// Clicking the Dock icon with no book open goes home.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { showWelcome(nil) }
+        return !hasVisibleWindows
     }
 
     @objc func openDocument(_ sender: Any?) {
@@ -434,6 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
             separator(),
             shortcut(.showWelcome, #selector(showWelcome(_:))),
+            shortcut(.showAllNotes, #selector(showAllNotes(_:))),
         ]))
         main.addItem(menu("Help", items: [
             shortcut(.showShortcuts, #selector(showShortcuts(_:))),

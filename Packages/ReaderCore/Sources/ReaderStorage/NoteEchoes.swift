@@ -60,7 +60,9 @@ public enum NoteEchoes {
             joined += line
             guard index + 1 < lines.count else { break }
             let next = lines[index + 1]
-            if line.isEmpty || next.isEmpty || (line.count < full && next.first?.isLowercase != true) {
+            // The title at the top of a page is in capitals, and the text under it goes on from the page before.
+            let title = !line.contains(where: \.isLowercase)
+            if line.isEmpty || next.isEmpty || (line.count < full && (title || next.first?.isLowercase != true)) {
                 joined += "\n"
             } else if line.hasSuffix("-"), next.first?.isLowercase == true {
                 joined.removeLast()

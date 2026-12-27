@@ -23,6 +23,10 @@ enum E2EInputActions {
             }
         }
 
+        if let item = target.object as? NSToolbarItem, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) {
+            return E2EPressResult(performed: "sendAction")
+        }
+
         if let control = target.object as? NSControl {
             guard control.isEnabled else {
                 throw E2EDriverCommandError(code: "disabled", message: "Control '\(ref)' is disabled")
@@ -130,8 +134,12 @@ enum E2EInputActions {
             ) else {
                 throw E2EDriverCommandError(code: "event_failed", message: "Failed to construct synthetic mouse event")
             }
+            // Tables and segmented controls wait for the button to come up before mouseDown returns.
+            // They take it from the queue, so it has to be there first.
+            NSApp.postEvent(up, atStart: true)
             targetWindow.sendEvent(down)
-            targetWindow.sendEvent(up)
+            let left = NSApp.nextEvent(matching: isRight ? .rightMouseUp : .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+            if let left { targetWindow.sendEvent(left) }
         }
 
         return E2EClickResult(clicked: true)

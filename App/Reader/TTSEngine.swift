@@ -47,7 +47,7 @@ struct TTSEngineState: Equatable {
 /// and latency-compensated, sample-accurate word highlighting.
 @MainActor
 final class TTSEngine {
-    static let bottomInset: CGFloat = 136
+    static let bottomInset: CGFloat = 110
 
     weak var bridge: TTSDocumentBridge?
     var documentPath: String?
@@ -466,6 +466,12 @@ final class TTSEngine {
         speakFrom(chapterIndex: chapterIndex, segmentIndex: segmentIndex, utf16Offset: utf16Offset, cause: .advance)
     }
 
+    /// Where the sentence being read is in the document. A long sentence is read in clauses, so they are put together again.
+    var spokenSentence: TTSSegmentLocator? {
+        guard state.isPresented, chapters.indices.contains(chapterIndex) else { return nil }
+        return chapters[chapterIndex].sentence(at: segmentIndex)
+    }
+
     /// Jumps backward (`-1`) or forward (`+1`) by one sentence cleanly.
     func stepSentence(delta: Int) {
         guard state.isPresented, !chapters.isEmpty, delta != 0 else { return }
@@ -793,7 +799,7 @@ final class TTSEngine {
     func userDidManuallyScroll() {
         guard state.isPresented, state.autoScrollEnabled else { return }
         state.autoScrollEnabled = false
-        onToast?("Follow-text paused · Click ≡ to re-center")
+        onToast?("The page stays where you put it. “Back to the voice” in the player follows along again.")
         publish()
     }
 

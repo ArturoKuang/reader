@@ -396,7 +396,7 @@ final class WebDocumentContainerViewController: NSViewController {
     }
 
     private func pageBackgroundColor() -> NSColor {
-        guard let hex = appearance.backgroundHex else { return session.isArticle ? ReaderCardPalette.paper : .textBackgroundColor }
+        guard let hex = appearance.backgroundHex else { return ReaderCardPalette.paper }
         return NSColor(
             srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
             green: CGFloat(hex >> 8 & 0xFF) / 255,

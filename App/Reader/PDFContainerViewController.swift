@@ -33,6 +33,8 @@ final class PDFContainerViewController: NSViewController {
     /// The player is open, so scrolls the user makes detach follow-text.
     var ttsSessionActive = false
     var ttsProgrammaticUntil = Date.distantPast
+    var ttsRelayoutUntil = Date.distantPast
+    var ttsLaidOutSize = CGSize.zero
     /// True only while the bridge is inside its own synchronous scroll call.
     var isProgrammaticScrolling = false
     /// Kept so a rebuilt scroll view gets the player's padding back.
@@ -199,6 +201,17 @@ final class PDFContainerViewController: NSViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: pdfView)
         pdfView.onMouseUp = { [weak self] in self?.captureSelection() }
         pdfView.highlightIDAt = { [weak self] point in self?.highlightID(atViewPoint: point) }
+        var origin: ReadingPosition?
+        pdfView.onLinkPressed = { [weak self] in origin = self?.currentPosition() }
+        pdfView.onLinkFollowed = { [weak self] in
+            // PDFKit moves on the next turn of the run loop.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let from = origin else { return }
+                origin = nil
+                let now = self.currentPosition()
+                if now.page != from.page || abs((now.scrollY ?? 0) - (from.scrollY ?? 0)) > 0.01 { self.session.recordJump(from: from, to: now) }
+            }
+        }
         pdfView.onClickWordAt = { [weak self] point in
             guard let self, let hit = self.keptWord(atViewPoint: point),
                   let window = self.view.window?.windowController as? ReaderWindowController else { return false }
@@ -253,7 +266,7 @@ final class PDFContainerViewController: NSViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         // A resize re-flows the clip view; that is not the user scrolling.
-        if ttsSessionActive { beginTTSProgrammaticScroll(0.3) }
+        if ttsSessionActive { noteTTSRelayout() }
         placePDFBelowToolbar()
         updateMarginGutter()
         applyFittingScale()

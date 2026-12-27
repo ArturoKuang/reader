@@ -7,7 +7,7 @@ final class NoteShelf {
     private let queue = DispatchQueue(label: "com.reader.note-shelf", qos: .userInitiated)
     private var entries: [LibraryEntry] = []
     private var stored: [EarlierNote] = []
-    /// `stored`, with the open book's newest edits in place of what was saved.
+    /// `stored`, with the newest edits of open books in place of what was saved.
     private var latest: [EarlierNote] = []
     private var loadedAt = Date.distantPast
 
@@ -21,17 +21,19 @@ final class NoteShelf {
     }
 
     /// Every note and kept word, on the shelf's own queue.
-    private func read(with session: ReaderSession, then use: @escaping ([EarlierNote]) -> Void) {
-        let here = session.fingerprint
-        let own = session.earlierNotes
+    private func read(with session: ReaderSession?, then use: @escaping ([EarlierNote]) -> Void) {
+        let open = NSDocumentController.shared.documents.compactMap { ($0 as? ReaderDocument)?.session }.filter { $0 !== session }
+        let books = ([session].compactMap(\.self) + open).filter { !$0.isClosed }
+        let own = books.flatMap(\.earlierNotes)
+        let here = Set(books.map(\.fingerprint))
         queue.async { [self] in
             refresh()
-            latest = own + stored.filter { $0.fingerprint != here }
+            latest = own + stored.filter { !here.contains($0.fingerprint) }
             use(latest)
         }
     }
 
-    func all(with session: ReaderSession, done: @escaping ([EarlierNote]) -> Void) {
+    func all(with session: ReaderSession? = nil, done: @escaping ([EarlierNote]) -> Void) {
         read(with: session) { notes in DispatchQueue.main.async { done(notes) } }
     }
 
@@ -65,6 +67,12 @@ final class NoteShelf {
 
 extension ReaderSession {
     var bookTitle: String { bookURL.deletingPathExtension().lastPathComponent }
+
+    /// Where the reader is, in words: "Struggle for existence", or "Page 62" in a book without chapters.
+    var placeName: String {
+        let page = isPDF ? "Page \(page)" : nil
+        return [sectionTitle == bookTitle ? nil : sectionTitle, page].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     /// This book's notes and words as the other books see them.
     var earlierNotes: [EarlierNote] {

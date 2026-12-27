@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 protocol ReaderSessionPresenting: AnyObject {
     func isActivePresenter(for session: ReaderSession) -> Bool
     func presenterDidChangePage(for session: ReaderSession)
+    /// Back or Forward has somewhere new to go, or nowhere left.
+    func presenterDidChangeHistory(for session: ReaderSession)
     func presenterPresentToast(_ text: String?, for session: ReaderSession)
     func presenterPresentNote(_ id: String, for session: ReaderSession)
     func presenterLookUp(for session: ReaderSession)
@@ -135,6 +137,8 @@ final class ReaderSession: ObservableObject {
     var pendingAnchor: String?
     var bookText: BookText? { didSet { refreshEchoes() } }
     var bookTextTask: Task<BookText?, Never>?
+    /// The sentence at the top of the page, for the shelf.
+    var lastLine: String?
     var pdfPassword: String?
     var onDirty: (() -> Void)?
     var onPageChange: (() -> Void)?
@@ -153,7 +157,9 @@ final class ReaderSession: ObservableObject {
     var openingPosition: ReadingPosition?
     /// Stays true until the saved page and window frame have been applied, so layout cannot overwrite them.
     var viewRestorePending: Bool
-    var navigation = NavigationHistory()
+    var navigation = NavigationHistory() {
+        didSet { allPresenters().forEach { $0.presenterDidChangeHistory(for: self) } }
+    }
     var markChord = MarkChord.idle
     var runner: CommandRunning = AppEnvironment.current.makeCommandRunner()
     var noteSuggestRunner: CommandRunning = AppEnvironment.current.makeCommandRunner()

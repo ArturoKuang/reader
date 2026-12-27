@@ -15,12 +15,12 @@ Reader lets a user switch sidebar modes, page layouts, zoom levels, PDF page rot
 
 ## How to get to it (user POV)
 
-- On a fresh book check `folio-contents`, `folio-bookmark`, `folio-position` and `folio-notebook` at the foot of the page. Toggle the bookmark, save and inspect `bookmarks` in `state.json`. Start the Silent Visual Pacer and verify the player replaces the strip. Dismiss the player and check the strip returns.
-- Choose sidebar modes from `View` (`Hide Sidebar` `⌥⌘1`, `Thumbnails` `⌥⌘2`, `Table of Contents` `⌥⌘3`, `Highlights and Notes` `⌥⌘4`, `Bookmarks` `⌥⌘5`, `Contact Sheet` `⌥⌘6`, `Marks` `⌥⌘7`), the toolbar sidebar button/dropdown, or the sidebar tabs (`Pages`, `Contents`, `Marks`).
-- Choose page layouts from `View` (`Continuous Scroll` `⌘1`, `Single Page` `⌘2`, `Two Pages` `⌘3`) and zoom/rotation from `View` (`Actual Size` `⌘0`, `Zoom to Fit` `⌘9`, `Fit Width` `⌘8`, `Zoom In` `⌘+`/`⌘=`, `Zoom Out` `⌥⌘-`, `Zoom to Selection` `⌘*`, `Rotate Left` `⌘L`, `Rotate Right` `⌘R`) or the toolbar zoom buttons.
-- Navigate using `Go` (`Back` `⌘[`, `Forward` `⌘]`, `Go to Page…` `⌥⌘G`, `Next Page` `⌥⌘↓`, `Previous Page` `⌥⌘↑`, `Next Chapter` `⌥⌘→`, `Previous Chapter` `⌥⌘←`) or the toolbar Back/Forward control.
+- On a fresh book check `folio-contents`, `folio-bookmark` and `folio-position` at the foot of the page. Toggle the bookmark, save and inspect `bookmarks` in `state.json`. Start the Silent Visual Pacer and verify the player replaces the strip. Dismiss the player and check the strip returns.
+- Choose sidebar modes from `View` (`Hide Sidebar` `⌥⌘1`, `Thumbnails` `⌥⌘2`, `Table of Contents` `⌥⌘3`, `Highlights and Notes` `⌥⌘4`, `Bookmarks` `⌥⌘5`, `Contact Sheet` `⌥⌘6`, `Marks` `⌥⌘7`), the toolbar sidebar button (`toolbar-sidebar`), or the sidebar tabs (`Pages`, `Contents`, `Marks`).
+- Choose page layouts from `View` (`Continuous Scroll` `⌘1`, `Single Page` `⌘2`, `Two Pages` `⌘3`) and zoom/rotation from `View` (`Actual Size` `⌘0`, `Zoom to Fit` `⌘9`, `Fit Width` `⌘8`, `Zoom In` `⌘+`/`⌘=`, `Zoom Out` `⌥⌘-`, `Zoom to Selection` `⌘*`, `Rotate Left` `⌘L`, `Rotate Right` `⌘R`) or `toolbar-appearance` on a PDF, which has zoom and the page layouts.
+- Navigate using `Go` (`Back` `⌘[`, `Forward` `⌘]`, `Go to Page…` `⌥⌘G`, `Next Page` `⌥⌘↓`, `Previous Page` `⌥⌘↑`, `Next Chapter` `⌥⌘→`, `Previous Chapter` `⌥⌘←`) or the toolbar Back/Forward control (`toolbar-back-forward`), which stays hidden until a jump or a followed link gives it somewhere to go.
 - Search with `Edit` → `Find…` (`⌘F`), `Find Next` (`⌘G`), `Find Previous` (`⇧⌘G`), or the Find bar controls.
-- Adjust EPUB/Markdown/HTML typography from `View` → `Appearance` or the toolbar Appearance menu (themes: `Original`, `Paper`, `Quiet`, `Night`; fonts: `Original`, `New York`, `San Francisco`, `Georgia`, `Charter`, `Iowan`; line spacing: `Tight`, `Comfortable`, `Loose`; margins: `Narrow Margins`, `Normal Margins`, `Wide Margins`; `Justify`).
+- Adjust EPUB/Markdown/HTML typography from `View` → `Appearance` or the `toolbar-appearance` menu (themes: `Original`, `Paper`, `Quiet`, `Night`; fonts: `Original`, `New York`, `San Francisco`, `Georgia`, `Charter`, `Iowan`; line spacing: `Tight`, `Comfortable`, `Loose`; margins: `Narrow Margins`, `Normal Margins`, `Wide Margins`; `Justify`).
 - Manage split panes from `View` (`Split Side by Side` `⌘\`, `Split Horizontally` `⌘-`, `Focus Next Pane` `⌃⇥`, `Focus Previous Pane` `⌃⇧⇥`), `File` → `Open in Other Pane…`, `File` → `Close` (`⌘W`), or `⌃W` chords (`v`, `s`, `w`, `W`, `q`).
 
 ## Driving it with reader-verify
@@ -39,7 +39,7 @@ Preconditions:
 
 ## Gotchas
 
-- `View` → `Appearance` and `toolbar-appearance` are only available for EPUB, Markdown, and HTML documents; on PDFs they are disabled/hidden. Both the Theme and Font sections contain an item titled `"Original"`, so prefer explicit theme/font names (`Paper`, `Night`, `Charter`) when invoking `$RV menu View Appearance <item>`.
+- `View` → `Appearance` is only available for EPUB, Markdown, and HTML documents. On PDFs `toolbar-appearance` offers zoom and page layouts instead. The `Original` theme follows light and dark mode. PDF pages stay white. Both the Theme and Font sections contain an item titled `"Original"`, so prefer explicit theme/font names (`Paper`, `Night`, `Charter`) when invoking `$RV menu View Appearance <item>`.
 - On EPUB, Markdown, and HTML, the Find bar does not populate `find-count-label` or a sidebar search-results list (only PDF populates both); verify Web Find matches via `$RV web "findMatchCount:<query>"`.
 - `Split Side by Side` requires a window width of at least 900 pt; narrower windows automatically fall back to a stacked split. Split-pane layout is intentionally session-only and is not persisted in `state.json`.
 - View-state writes (zoom, scroll, appearance, window frame) are debounced (~0.4 s) and PDF rotation marks the document dirty rather than writing `state.json` immediately; press `$RV key s command` (or wait for `reader.sidecar.saved`) before asserting `state.json` on disk instead of relying on `$RV wait-settled`.

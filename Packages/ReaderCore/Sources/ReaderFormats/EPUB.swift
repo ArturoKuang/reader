@@ -145,6 +145,10 @@ public struct EPUBBook: Equatable, Sendable {
     public var spine: [EPUBSpineItem]
     public var toc: [EPUBTOCItem]
     public var files: [String: Data]
+    /// The picture the publisher marked as the cover.
+    public var coverHref: String?
+
+    public var cover: Data? { coverHref.flatMap(data(for:)) }
 
     public init(data: Data) throws {
         let entries = try ZipArchive.read(data)
@@ -196,6 +200,17 @@ public struct EPUBBook: Equatable, Sendable {
         self.spine = spine
         self.toc = toc
         self.files = files
+        self.coverHref = Self.coverHref(metadata: metadata, manifest: manifest)
+    }
+
+    /// EPUB 3 marks the cover in the manifest. EPUB 2 points at it from the metadata. Many books
+    /// only name the file.
+    private static func coverHref(metadata: String, manifest: [String: (href: String, type: String, properties: String)]) -> String? {
+        let images = manifest.filter { $0.value.type.hasPrefix("image/") }.sorted { $0.key < $1.key }
+        if let marked = images.first(where: { $0.value.properties.split(separator: " ").contains("cover-image") }) { return marked.value.href }
+        let named = XML.elements(named: "meta", in: metadata).first { $0.attributes["name"] == "cover" }?.attributes["content"]
+        if let named, let item = images.first(where: { $0.key == named || $0.value.href == named }) { return item.value.href }
+        return images.first { $0.key.lowercased().contains("cover") || Paths.stem($0.value.href).lowercased().contains("cover") }?.value.href
     }
 
     public func data(for href: String) -> Data? {

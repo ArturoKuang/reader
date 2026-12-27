@@ -19,6 +19,8 @@ protocol TTSDocumentBridge: AnyObject {
     func clearTTSHighlight()
     /// Removes the document's own text selection, so only the spoken highlight shows.
     func clearTTSSelection()
+    /// Selects the words at `locator` as if the reader had, and leaves them in the session's selection.
+    func selectText(at locator: TTSSegmentLocator, completion: @escaping (Bool) -> Void)
     /// Centers the painted position because the reader asked to see it.
     func scrollToActiveTTSHighlight(animated: Bool)
     /// Extra bottom scroll padding while the player covers the pane; 0 restores it.

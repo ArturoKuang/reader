@@ -1,35 +1,24 @@
 import Foundation
 import ReaderModels
 
-/// What the Welcome screen shows about a recent book besides its name and cover.
-public struct LibraryShelfSummary: Equatable, Sendable {
-    public var vaultBacked: Bool
-    /// The saved page, when the reader is past the first one.
-    public var page: Int?
-
-    public init(vaultBacked: Bool, page: Int?) {
-        self.vaultBacked = vaultBacked
-        self.page = page
-    }
-
-    /// Summaries for `bookPaths`, keyed by path. Books the library does not know are omitted.
-    public static func summaries(for bookPaths: [String], index: LibraryIndex, fs: FileSystem) -> [String: LibraryShelfSummary] {
-        var result: [String: LibraryShelfSummary] = [:]
-        for path in bookPaths {
-            let entries = index.documents.filter { $0.bookPath == path }
-            guard let entry = entries.first else { continue }
-            let statePath = Paths.join(entry.sidecarPath, "state.json")
-            let state = (try? fs.read(statePath)).flatMap { try? JSONDecoder().decode(ViewState.self, from: $0) }
-            let vaultBacked = entries.contains { $0.vaultBookFolder != nil }
-                || fs.exists(Paths.join(entry.sidecarPath, ".reader-state.json"))
-            var page = state.flatMap { $0.page > 1 ? $0.page : nil }
-            if page == nil, vaultBacked {
-                let folder = entry.vaultBookFolder ?? entry.sidecarPath
-                let saved = VaultBookSettings.load(bookFolder: folder, fs: fs).view.page
-                if saved > 1 { page = saved }
-            }
-            result[path] = LibraryShelfSummary(vaultBacked: vaultBacked, page: page)
+public extension LibraryIndex {
+    /// The books to show, the last one read first. A book that has moved away is left out until
+    /// it is found again.
+    func shelf(fs: FileSystem) -> [LibraryEntry] {
+        var seen = Set<String>()
+        // The index grows at its end, so of two books read in the same second the later one wins.
+        return documents.reversed().sorted { $0.lastRead > $1.lastRead }.filter { entry in
+            guard entry.hidden != true, seen.insert(entry.bookPath).inserted, seen.insert(entry.fingerprint).inserted else { return false }
+            return fs.exists(entry.bookPath)
         }
-        return result
     }
+
+    mutating func hide(fingerprint: String) {
+        for at in documents.indices where documents[at].fingerprint == fingerprint { documents[at].hidden = true }
+    }
+}
+
+public extension LibraryEntry {
+    /// Opening a book counts as reading it.
+    var lastRead: String { max(read ?? "", updated) }
 }

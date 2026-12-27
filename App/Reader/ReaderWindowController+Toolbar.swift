@@ -9,37 +9,25 @@ extension ReaderWindowController {
         toolbar.allowsUserCustomization = false
         toolbar.displayMode = .iconOnly
         window?.toolbar = toolbar
-        for item in toolbar.items where item.itemIdentifier == .toggleInspector {
-            item.toolTip = AppShortcuts.tooltip("Toggle Inspector", for: .toggleInspector)
-        }
-    }
-
-    func toolbarWillAddItem(_ notification: Notification) {
-        guard let item = notification.userInfo?["item"] as? NSToolbarItem else { return }
-        if item.itemIdentifier == .toggleInspector {
-            item.toolTip = AppShortcuts.tooltip("Toggle Inspector", for: .toggleInspector)
-        }
+        syncTrouble = SyncController.shared.$status.map(\.state.needsAttention).removeDuplicates()
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshToolbar() }
+        refreshToolbar()
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.sidebarModes, .sidebarTrackingSeparator, .backForward, .highlight, .zoomOut, .zoomIn, .appearance, .listen, .flexibleSpace, .syncStatus, .vault, .inspectorTrackingSeparator, .toggleInspector]
+        [.sidebarModes, .sidebarTrackingSeparator, .library, .backForward, .flexibleSpace, .syncStatus, .vault, .listen, .appearance, .inspectorTrackingSeparator, .inspector]
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        var items: [NSToolbarItem.Identifier] = [.sidebarModes, .sidebarTrackingSeparator, .backForward,
-            .flexibleSpace, .highlight, .zoomOut, .zoomIn, .appearance, .listen]
-        if session?.supportsSync == true { items.append(.syncStatus) }
-        if session?.usesVault == true { items.append(.vault) }
-        return items + [.inspectorTrackingSeparator, .toggleInspector]
-    }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarAllowedItemIdentifiers(toolbar) }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch itemIdentifier {
         case .sidebarModes:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.view = sidebarModeControl()
-            item.label = "Sidebar"
-            item.toolTip = "Toggle Sidebar & Layout Options"
+            return button(itemIdentifier, "Sidebar", symbol: "sidebar.left", help: "Show or hide pages, contents and marks", #selector(toggleSidebar(_:)))
+        case .library:
+            let item = button(itemIdentifier, "Library", symbol: "books.vertical", help: AppShortcuts.tooltip("Your books and notes", for: .showWelcome), #selector(AppDelegate.showWelcome(_:)))
+            item.target = NSApp.delegate
+            item.isNavigational = true
             return item
         case .backForward:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
@@ -48,47 +36,18 @@ extension ReaderWindowController {
             item.toolTip = "Navigate Reading History"
             item.isNavigational = true
             return item
-        case .sidebarTrackingSeparator:
-            return nil
+        case .listen:
+            return button(itemIdentifier, "Listen", symbol: "waveform", help: AppShortcuts.tooltip("Read Aloud", for: .readAloud), #selector(toggleReadAloud(_:)))
         case .appearance:
-            guard let session, !session.isPDF else { return nil }
             let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
-            item.image = NSImage(systemSymbolName: "textformat.size", accessibilityDescription: "Appearance")
-            item.label = "Appearance"
-            item.toolTip = "Reading Appearance (Theme, Font, Spacing)"
+            item.image = NSImage(systemSymbolName: "textformat.size", accessibilityDescription: "Text size and theme")
+            item.label = "Text Size and Theme"
+            item.toolTip = "Text size, theme and page layout"
+            item.showsIndicator = false
             item.menu = appearanceMenu()
             return item
-        case .listen:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.image = readAloudImage()
-            item.title = "Listen"
-            item.action = #selector(toggleReadAloud(_:))
-            item.target = self
-            item.label = "Read Aloud"
-            item.toolTip = AppShortcuts.tooltip("Read Aloud", for: .readAloud)
-            return item
-        case .zoomIn:
-            let zoom = NSToolbarItem(itemIdentifier: itemIdentifier)
-            zoom.image = NSImage(systemSymbolName: "plus.magnifyingglass", accessibilityDescription: "Zoom In")
-            zoom.action = #selector(zoomIn(_:))
-            zoom.target = self
-            zoom.label = "Zoom In"
-            zoom.toolTip = AppShortcuts.tooltip("Zoom In", for: .zoomIn)
-            return zoom
-        case .zoomOut:
-            let zoom = NSToolbarItem(itemIdentifier: itemIdentifier)
-            zoom.image = NSImage(systemSymbolName: "minus.magnifyingglass", accessibilityDescription: "Zoom Out")
-            zoom.action = #selector(zoomOut(_:))
-            zoom.target = self
-            zoom.label = "Zoom Out"
-            zoom.toolTip = AppShortcuts.tooltip("Zoom Out", for: .zoomOut)
-            return zoom
-        case .highlight:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.view = highlightControl()
-            item.label = "Highlight"
-            item.toolTip = AppShortcuts.tooltip("Highlight Selected Text", for: .highlightLast)
-            return item
+        case .inspector:
+            return button(itemIdentifier, "Notes", symbol: "note.text", help: AppShortcuts.tooltip("Notes, words and questions in this book", for: .toggleInspector), #selector(togglePanel(_:)))
         case .syncStatus:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             let hosting = NSHostingView(rootView: SyncStatusChipView())
@@ -102,95 +61,53 @@ extension ReaderWindowController {
             item.toolTip = "TailDrive Sync Status"
             return item
         case .vault:
-            guard let session else { return nil }
             let item = NSMenuToolbarItem(itemIdentifier: itemIdentifier)
-            let writing = session.usesVault && session.vaultEnabled
-            let symbol = NSImage(systemSymbolName: "link", accessibilityDescription: "Vault")
-            if writing, let symbol {
-                item.image = symbol.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.controlAccentColor]))
-            } else {
-                item.image = symbol
-            }
-            item.title = session.vaultName ?? "Vault"
+            item.image = NSImage(systemSymbolName: "pause.circle", accessibilityDescription: "Saving to the vault is paused")
             item.label = "Vault"
-            item.toolTip = session.usesVault
-                ? "Obsidian Vault (\(session.vaultName ?? "Vault")) — Reveal notes or configure vault"
-                : "Not linked to an Obsidian vault"
+            item.toolTip = "Saving to the Obsidian vault is paused"
+            item.showsIndicator = false
             item.menu = vaultMenu()
-            item.isEnabled = session.usesVault
             return item
-        case .toggleInspector, .inspectorTrackingSeparator:
-            return nil
         default:
             return nil
         }
     }
 
-    private func sidebarModeControl() -> NSSegmentedControl {
-        let control = NSSegmentedControl()
-        control.segmentCount = 2
-        control.trackingMode = .momentary
-        control.segmentStyle = .separated
-        control.setImage(NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle sidebar"), forSegment: 0)
-        let chevron = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Sidebar options")?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
-        control.setImage(chevron, forSegment: 1)
-        control.setWidth(32, forSegment: 0)
-        control.setWidth(22, forSegment: 1)
-        control.setToolTip("Toggle Sidebar (\(AppShortcuts.display(.hideSidebar)) hides)", forSegment: 0)
-        control.setToolTip("Sidebar & Page Layout Options", forSegment: 1)
-        control.setAccessibilityIdentifier(AccessibilityID.toolbarSidebar)
-        control.setAccessibilityLabel("Sidebar")
-        control.target = self
-        control.action = #selector(sidebarSegmentClicked(_:))
-        return control
+    private func button(_ id: NSToolbarItem.Identifier, _ label: String, symbol: String, help: String, _ action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        item.label = label
+        item.toolTip = help
+        item.target = self
+        item.action = action
+        return item
     }
 
-    private func highlightControl() -> NSSegmentedControl {
-        let control = NSSegmentedControl()
-        control.segmentCount = 2
-        control.trackingMode = .momentary
-        control.segmentStyle = .separated
-        control.setImage(NSImage(systemSymbolName: "highlighter", accessibilityDescription: "Highlight"), forSegment: 0)
-        control.setImage(NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Highlight color"), forSegment: 1)
-        control.setWidth(32, forSegment: 0)
-        control.setWidth(18, forSegment: 1)
-        control.setToolTip(AppShortcuts.tooltip("Highlight Selection with Last Color", for: .highlightLast), forSegment: 0)
-        control.setToolTip("Choose Highlight Color or Remove Highlight", forSegment: 1)
-        control.setAccessibilityIdentifier(AccessibilityID.toolbarHighlight)
-        control.setAccessibilityLabel("Highlight")
-        control.target = self
-        control.action = #selector(highlightSegment(_:))
-        return control
+    /// Reading needs few buttons. Sync and the vault show up only when they want attention.
+    func refreshToolbar() {
+        guard let toolbar = window?.toolbar, let session else { return }
+        for item in toolbar.items {
+            switch item.itemIdentifier {
+            case .syncStatus: item.isHidden = !(session.supportsSync && SyncController.shared.status.state.needsAttention)
+            case .vault:
+                item.isHidden = !session.usesVault || session.vaultEnabled
+                if !item.isHidden { (item as? NSMenuToolbarItem)?.menu = vaultMenu() }
+            case .appearance:
+                // Panes can hold different kinds of book.
+                (item as? NSMenuToolbarItem)?.menu = appearanceMenu()
+            default: break
+            }
+        }
+        refreshHistoryButtons()
     }
 
-    @objc private func highlightSegment(_ sender: NSSegmentedControl) {
-        if sender.selectedSegment == 0 {
-            highlightLast(sender)
-            return
-        }
-        let menu = NSMenu()
-        for index in 1...6 {
-            let item = NSMenuItem(title: HighlightCallout.name(for: index).capitalized, action: #selector(highlightFromMenu(_:)), keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: item.title)?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [ReaderColor.nsColor(index)]))
-            item.target = self
-            item.tag = index
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        let remove = NSMenuItem(title: "Remove Highlight", action: #selector(removeHighlightUnderSelection(_:)), keyEquivalent: "")
-        remove.target = self
-        menu.addItem(remove)
-        let origin = NSPoint(x: sender.width(forSegment: 0), y: sender.bounds.minY)
-        menu.popUp(positioning: nil, at: origin, in: sender)
-    }
-
-    @objc private func highlightFromMenu(_ sender: NSMenuItem) { highlight(sender.tag) }
-
-    @objc private func removeHighlightUnderSelection(_ sender: Any?) {
-        if let session, let id = session.lastAnnotationHit {
-            session.removeAnnotationCompletely(id: id)
-        }
+    /// Back and Forward are there once a jump gave them somewhere to go.
+    func refreshHistoryButtons() {
+        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .backForward }), let session else { return }
+        item.isHidden = !session.navigation.canGoBack && !session.navigation.canGoForward
+        guard let control = item.view as? NSSegmentedControl else { return }
+        control.setEnabled(session.navigation.canGoBack, forSegment: 0)
+        control.setEnabled(session.navigation.canGoForward, forSegment: 1)
     }
 
     private func backForwardControl() -> NSSegmentedControl {
@@ -200,8 +117,8 @@ extension ReaderWindowController {
         control.segmentStyle = .separated
         control.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back"), forSegment: 0)
         control.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward"), forSegment: 1)
-        control.setWidth(36, forSegment: 0)
-        control.setWidth(36, forSegment: 1)
+        control.setWidth(30, forSegment: 0)
+        control.setWidth(30, forSegment: 1)
         control.setToolTip(AppShortcuts.tooltip("Go Back", for: .goBack), forSegment: 0)
         control.setToolTip(AppShortcuts.tooltip("Go Forward", for: .goForward), forSegment: 1)
         control.setAccessibilityIdentifier(AccessibilityID.toolbarBackForward)
@@ -209,16 +126,6 @@ extension ReaderWindowController {
         control.target = self
         control.action = #selector(backForwardClicked(_:))
         return control
-    }
-
-    @objc private func sidebarSegmentClicked(_ sender: NSSegmentedControl) {
-        if sender.selectedSegment == 0 {
-            toggleSidebar(sender)
-            return
-        }
-        let menu = sidebarMenu()
-        let origin = NSPoint(x: sender.width(forSegment: 0), y: sender.isFlipped ? sender.bounds.maxY : sender.bounds.minY)
-        menu.popUp(positioning: nil, at: origin, in: sender)
     }
 
     @objc private func backForwardClicked(_ sender: NSSegmentedControl) {
@@ -229,38 +136,19 @@ extension ReaderWindowController {
         }
     }
 
-    private func sidebarMenu() -> NSMenu {
-        let menu = NSMenu()
-        guard let session else { return menu }
-        let entries: [(String, Selector, SidebarMode?)] = [
-            ("Hide Sidebar", #selector(hideSidebar(_:)), .hidden),
-            ("Thumbnails", #selector(showThumbnails(_:)), .thumbnails),
-            ("Table of Contents", #selector(showContents(_:)), .tableOfContents),
-            ("Highlights and Notes", #selector(showHighlightsAndNotes(_:)), .highlightsAndNotes),
-            ("Bookmarks", #selector(showBookmarks(_:)), .bookmarks),
-            ("Marks", #selector(showMarks(_:)), .marks),
-        ]
-        for entry in entries {
-            let item = NSMenuItem(title: entry.0, action: entry.1, keyEquivalent: "")
-            item.target = self
-            item.state = session.sidebar == entry.2 ? .on : .off
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        for mode in ReadingLayout.allCases {
-            let item = NSMenuItem(title: mode.title, action: mode.action, keyEquivalent: "")
-            item.target = self
-            item.state = readingLayout == mode ? .on : .off
-            menu.addItem(item)
-        }
-        return menu
-    }
-
     func appearanceMenu() -> NSMenu {
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = true
         guard let session else { return menu }
+        let sizes: [(String, Selector)] = session.isPDF
+            ? [("Zoom In", #selector(zoomIn(_:))), ("Zoom Out", #selector(zoomOut(_:))), ("Zoom to Fit", #selector(zoomToFit(_:))), ("Fit Width", #selector(fitWidth(_:)))]
+            : [("Bigger Text", #selector(zoomIn(_:))), ("Smaller Text", #selector(zoomOut(_:)))]
+        for (title, action) in sizes { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
+        menu.addItem(.separator())
+        for layout in ReadingLayout.allCases { menu.addItem(withTitle: layout.title, action: layout.action, keyEquivalent: "").target = self }
+        if session.isPDF { return menu }
+        menu.addItem(.separator())
         for theme in ["original", "paper", "quiet", "night"] {
             let item = NSMenuItem(title: theme.capitalized, action: #selector(chooseTheme(_:)), keyEquivalent: "")
             item.target = self
@@ -378,10 +266,7 @@ extension ReaderWindowController {
 extension NSToolbarItem.Identifier {
     static let sidebarModes = NSToolbarItem.Identifier(AccessibilityID.toolbarSidebar)
     static let backForward = NSToolbarItem.Identifier(AccessibilityID.toolbarBackForward)
-    static let highlight = NSToolbarItem.Identifier(AccessibilityID.toolbarHighlight)
-    static let addNote = NSToolbarItem.Identifier("addNote")
-    static let zoomIn = NSToolbarItem.Identifier(AccessibilityID.toolbarZoomIn)
-    static let zoomOut = NSToolbarItem.Identifier(AccessibilityID.toolbarZoomOut)
+    static let library = NSToolbarItem.Identifier(AccessibilityID.toolbarLibrary)
     static let appearance = NSToolbarItem.Identifier(AccessibilityID.toolbarAppearance)
     static let inspector = NSToolbarItem.Identifier(AccessibilityID.toolbarInspector)
     static let syncStatus = NSToolbarItem.Identifier(AccessibilityID.syncStatusChip)

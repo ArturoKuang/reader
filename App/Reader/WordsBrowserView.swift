@@ -29,8 +29,8 @@ struct WordsBrowser: View {
         let rows = filteredRows
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Word Bank").font(Paper.serif(29)).foregroundStyle(Paper.ink)
-                Text("\(rows.count)").font(Paper.serif(19, italic: true)).foregroundStyle(Paper.rust)
+                Text("Word Bank").font(.title2.weight(.semibold)).foregroundStyle(Paper.ink)
+                Text("\(rows.count)").font(.title3.monospacedDigit()).foregroundStyle(Paper.secondary)
                 Spacer()
                 Button {
                     (NSApp.delegate as? AppDelegate)?.exportAllWords(nil)
@@ -65,7 +65,6 @@ struct WordsBrowser: View {
         }
         .padding(.horizontal, 20)
         .frame(minWidth: 460, minHeight: 280)
-        .tint(Paper.accent)
         .background(Paper.sheet)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.wordsBrowser)
@@ -101,8 +100,8 @@ struct WordsBrowser: View {
             .frame(minWidth: 90, maxWidth: 200)
             .layoutPriority(-1)
             HStack(spacing: 12) {
-                NotebookTabButton(title: "Page", selected: sort == "page", size: 16) { sort = "page" }
-                NotebookTabButton(title: "A–Z", selected: sort == "az", size: 16) { sort = "az" }
+                NotebookTabButton(title: "Page", selected: sort == "page") { sort = "page" }
+                NotebookTabButton(title: "A–Z", selected: sort == "az") { sort = "az" }
             }
             .fixedSize()
             .accessibilityElement(children: .contain)
@@ -120,10 +119,10 @@ struct WordsBrowser: View {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         Text(row.entry.word).font(Paper.serif(22)).layoutPriority(1)
                         if let pos = row.entry.partOfSpeech {
-                            Text(pos).font(Paper.serif(14, italic: true)).foregroundStyle(Paper.secondary)
+                            Text(pos).font(.system(size: 12)).foregroundStyle(Paper.secondary)
                         }
                         if row.entry.learned {
-                            Image(systemName: "checkmark").foregroundStyle(Paper.accent).accessibilityLabel("Learned")
+                            Image(systemName: "checkmark").foregroundStyle(Paper.secondary).accessibilityLabel("Learned")
                         }
                         Spacer(minLength: 4)
                         Text(row.source)
@@ -132,7 +131,7 @@ struct WordsBrowser: View {
                             .lineLimit(2)
                         Image(systemName: open ? "chevron.up" : "chevron.down")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Paper.accent)
+                            .foregroundStyle(Paper.secondary)
                     }
                     if !open { Text(row.definition).lineLimit(2) }
                 }

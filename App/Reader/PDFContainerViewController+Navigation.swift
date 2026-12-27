@@ -211,6 +211,17 @@ extension PDFContainerViewController {
         session.rememberScroll(currentPosition())
     }
 
+    func lineInView() -> String? {
+        let top = NSPoint(x: pdfView.bounds.midX, y: pdfView.bounds.maxY - 24)
+        guard let page = pdfView.page(for: top, nearest: true), let text = page.string else { return nil }
+        let sheet = page.bounds(for: pdfView.displayBox)
+        let visible = pdfView.convert(pdfView.bounds, to: page).intersection(sheet)
+        // The whole width of the page, so a zoomed-in margin does not cut lines short.
+        let strip = NSRect(x: sheet.minX, y: visible.minY, width: sheet.width, height: visible.height)
+        guard !visible.isEmpty, let shown = page.selection(for: strip), shown.numberOfTextRanges(on: page) > 0 else { return nil }
+        return ReadingLine.at(shown.range(at: 0, on: page).location, onPrintedPage: text)
+    }
+
     func publishCurrentPosition() {
         guard let page = pdfView.currentPage, let document = pdfView.document else { return }
         let index = document.index(for: page)

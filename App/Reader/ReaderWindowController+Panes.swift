@@ -282,6 +282,11 @@ extension ReaderWindowController: ReaderSessionPresenting {
         activePaneController?.consumePendingJump()
     }
 
+    func presenterDidChangeHistory(for target: ReaderSession) {
+        guard session === target else { return }
+        refreshHistoryButtons()
+    }
+
     func presenterPresentToast(_ text: String?, for target: ReaderSession) {
         guard session === target else { return }
         presentToast(text)

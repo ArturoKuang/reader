@@ -5,18 +5,17 @@ import Foundation
 enum WebReadingSurface {
     static let style = #"""
     body:has(> :is(#reader-md-article, #reader-html-article)) {
-      --reader-chapter: #a33f26;
+      --reader-chapter: var(--fg-muted);
       font-size: calc(18px * var(--font-scale, 1));
       padding-top: 28px;
     }
     body[data-theme="original"]:has(> :is(#reader-md-article, #reader-html-article)) {
-      --bg: #fcfbf8; --fg: #252b29; --fg-muted: #555f59; --accent: #235e59;
+      --bg: #ffffff; --fg: #23221f; --fg-muted: #6b6a66; --accent: #1f6fd0;
     }
-    body[data-theme="night"]:has(> :is(#reader-md-article, #reader-html-article)) { --reader-chapter: #f5a68d; --accent: #93d4c6; }
     @media (prefers-color-scheme: dark) {
       body[data-theme="original"]:has(> :is(#reader-md-article, #reader-html-article)) {
-        --bg: #1b2026; --fg: #eef2ef; --fg-muted: #aebbb9; --accent: #93d4c6;
-        --reader-chapter: #f5a68d;
+        --bg: #191918; --fg: #e9e7e2; --fg-muted: #a6a39d; --accent: #5b9ff0;
+        --surface: #232322; --surface-elev: #2c2c2a; --code-bg: #232322;
       }
     }
     :is(#reader-md-article, #reader-html-article) > section > p { margin-block: .82em; }

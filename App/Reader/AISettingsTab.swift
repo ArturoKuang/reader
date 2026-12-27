@@ -142,7 +142,7 @@ struct AISettingsTab: View {
                 statusDot(for: state)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(provider.label)
-                        .font(Paper.serif(16))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Paper.ink)
                     Text(statusSubtitle(for: state))
                         .font(AITheme.metaFont)
@@ -173,7 +173,7 @@ struct AISettingsTab: View {
                         }
                         .font(AITheme.metaFont)
                         .buttonStyle(.borderless)
-                        .foregroundStyle(Paper.accent)
+                        .foregroundStyle(Paper.ink)
                     }
                 }
                 .padding(.leading, 16)

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ReaderCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -97,6 +98,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     /// Where playback last started, so selecting somewhere else jumps instead of closing.
     var ttsStartKey: TTSStartKey?
     var appearanceObservation: NSKeyValueObservation?
+    var syncTrouble: AnyCancellable?
     /// This book's vault settings, shown as a sheet from Tools and the toolbar's vault menu.
     var vaultSettingsSheet: NSWindow?
 
@@ -448,6 +450,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        rememberPlaces()
         guard let session, otherWindowShows(session) else { return }
         for pane in readingPanes {
             pane.controller.publishesPosition = false
@@ -509,7 +512,19 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     }
 
     /// Saves the open note, view state, and anything still scheduled, before returning.
+    /// Tells the shelf where each book is, as the reader turns to something else.
+    func rememberPlaces() {
+        for pane in readingPanes where pane.controller.publishesPosition {
+            let book = pane.session
+            book.lastLine = pane.controller.lineInView() ?? book.lastLine
+            LibraryIndexRepository.shared.mutate { index, _ in
+                index.remember(fingerprint: book.fingerprint, line: book.lastLine, section: book.placeName, now: ISO8601Clock.string())
+            }
+        }
+    }
+
     func flushPendingEdits() {
+        rememberPlaces()
         for pane in readingPanes {
             pane.controller.capturePositionForSave()
         }
@@ -533,26 +548,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         let animate = window?.isVisible == true && window?.inLiveResize == false
         ReaderMotion.slide(sidebarItem, collapsed: session.sidebar == .hidden || contact, visible: animate)
         ReaderMotion.slide(panelItem, collapsed: !session.panelVisible, visible: animate)
-        if let toolbar = window?.toolbar {
-            let sync = toolbar.items.firstIndex { $0.itemIdentifier == .syncStatus }
-            if let sync, !session.supportsSync { toolbar.removeItem(at: sync) }
-            if session.supportsSync, sync == nil {
-                let divider = toolbar.items.firstIndex { $0.itemIdentifier == .vault || $0.itemIdentifier == .inspectorTrackingSeparator }
-                toolbar.insertItem(withItemIdentifier: .syncStatus, at: divider ?? toolbar.items.count)
-            }
-            let vault = toolbar.items.firstIndex { $0.itemIdentifier == .vault }
-            if let vault, !session.usesVault { toolbar.removeItem(at: vault) }
-            if session.usesVault, vault == nil {
-                let divider = toolbar.items.firstIndex { $0.itemIdentifier == .inspectorTrackingSeparator }
-                toolbar.insertItem(withItemIdentifier: .vault, at: divider ?? toolbar.items.count)
-            }
-            if session.isPDF, let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .appearance }) {
-                toolbar.removeItem(at: index)
-            } else if !session.isPDF, !toolbar.items.contains(where: { $0.itemIdentifier == .appearance }) {
-                let zoom = toolbar.items.firstIndex(where: { $0.itemIdentifier == .zoomIn }) ?? toolbar.items.count - 1
-                toolbar.insertItem(withItemIdentifier: .appearance, at: min(zoom + 1, toolbar.items.count))
-            }
-        }
+        refreshToolbar()
         paneHost.showFolio(!contact && !isTTSPresented)
         activePaneController?.setContactSheet(contact)
         ttsPlayer.bringToFront()

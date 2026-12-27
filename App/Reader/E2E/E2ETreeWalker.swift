@@ -145,6 +145,10 @@ final class E2ETreeWalker {
             || className == "WKWebView"
             || className == "WKContentView"
         if !isOpaqueDocumentContent, depth < 48, visited.insert(objID).inserted {
+            if element === window {
+                // Plain toolbar buttons have no view of their own to walk.
+                childrenNodes += (window.toolbar?.visibleItems ?? []).filter { $0.view == nil && !$0.isHidden && !$0.label.isEmpty }.map(toolbarNode)
+            }
             let childObjects = collectChildren(of: element, in: window)
             for child in childObjects {
                 if let view = child as? NSView, view.isHiddenOrHasHiddenAncestor {
@@ -230,6 +234,13 @@ final class E2ETreeWalker {
         }
 
         return result
+    }
+
+    private func toolbarNode(_ item: NSToolbarItem) -> E2EElementNode {
+        E2EElementNode(
+            ref: nextRef(for: item, in: nil, frame: .zero, role: "AXButton"), role: "AXButton", title: item.label, label: item.label, value: nil,
+            identifier: item.itemIdentifier.rawValue, frame: E2EElementRect(rect: .zero), enabled: item.isEnabled, focused: false, children: []
+        )
     }
 
     private func buildMenuNode(menu: NSMenu, frame: NSRect) -> E2EElementNode {

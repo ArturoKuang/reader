@@ -44,36 +44,4 @@ final class MemoryPolicyTests: XCTestCase {
         XCTAssertEqual(Set(keys).count, keys.count)
         XCTAssertEqual(spec().byteCost, 224 * 288 * 4)
     }
-
-    func testShelfSummariesReportVaultLinkAndSavedPage() throws {
-        let fs = MemoryFileSystem()
-        func entry(_ name: String, vault: String? = nil) -> LibraryEntry {
-            LibraryEntry(fingerprint: name, pdfID: nil, epubID: nil, title: name, bookPath: "/b/\(name).pdf", sidecarPath: "/b/\(name).reader", placement: .sibling, updated: "", vaultBookFolder: vault)
-        }
-        var state = ViewState.fresh
-        state.page = 7
-        try fs.createDirectory("/b/read.reader")
-        try fs.write("/b/read.reader/state.json", JSONEncoder().encode(state))
-        let index = LibraryIndex(documents: [entry("read"), entry("linked", vault: "/vault/linked")])
-
-        let summaries = LibraryShelfSummary.summaries(for: ["/b/read.pdf", "/b/linked.pdf", "/b/unknown.pdf"], index: index, fs: fs)
-
-        XCTAssertEqual(summaries, [
-            "/b/read.pdf": LibraryShelfSummary(vaultBacked: false, page: 7),
-            "/b/linked.pdf": LibraryShelfSummary(vaultBacked: true, page: nil),
-        ])
-    }
-
-    func testShelfSummariesFallBackToTheVaultStateFile() throws {
-        let fs = MemoryFileSystem()
-        var view = ViewState.fresh
-        view.page = 4
-        try fs.createDirectory("/b/moved.reader")
-        try fs.write("/b/moved.reader/.reader-state.json", JSONEncoder().encode(VaultBookSettings(view: view)))
-        let entry = LibraryEntry(fingerprint: "moved", pdfID: nil, epubID: nil, title: "moved", bookPath: "/b/moved.pdf", sidecarPath: "/b/moved.reader", placement: .sibling, updated: "")
-
-        let summaries = LibraryShelfSummary.summaries(for: ["/b/moved.pdf"], index: LibraryIndex(documents: [entry]), fs: fs)
-
-        XCTAssertEqual(summaries, ["/b/moved.pdf": LibraryShelfSummary(vaultBacked: true, page: 4)])
-    }
 }

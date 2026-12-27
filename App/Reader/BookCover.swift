@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The mobile Library's cloth bindings in the same 76 × 106 coordinate space.
-/// Actual PDF cover art takes precedence in the Library.
+/// The mobile Library's cloth bindings in the same coordinate space, 76 wide and as tall as
+/// the book. A book with a cover of its own shows that instead.
 struct BookCover: View {
     let seed: Int
     let gravity: Bool
@@ -14,9 +14,11 @@ struct BookCover: View {
         let rgb = Self.cloth[gravity ? 2 : seed % Self.cloth.count]
         let plate = gravity ? 3 : (seed / Self.cloth.count) % 4
         Canvas { context, size in
-            context.scaleBy(x: size.width / 76, y: size.height / 106)
+            let scale = max(size.width, 1) / 76
+            let height = size.height / scale
+            context.scaleBy(x: scale, y: scale)
             let fabric = Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
-            context.fill(Path(CGRect(x: 0, y: 0, width: 76, height: 106)), with: .color(fabric))
+            context.fill(Path(CGRect(x: 0, y: 0, width: 76, height: height)), with: .color(fabric))
             func line(_ points: [(CGFloat, CGFloat)], color: Color? = nil, width: CGFloat = 1) {
                 var path = Path()
                 path.addLines(points.map { CGPoint(x: $0.0, y: $0.1) })
@@ -26,15 +28,16 @@ struct BookCover: View {
                 context.fill(Path(ellipseIn: CGRect(x: x-radius, y: y-radius, width: radius*2, height: radius*2)), with: .color(color))
             }
             for x: CGFloat in [1, 5] {
-                line([(x, 0), (x, 106)], color: .black.opacity(0.32), width: 2)
-                line([(x+2, 0), (x+2, 106)], color: stock.opacity(0.28))
+                line([(x, 0), (x, height)], color: .black.opacity(0.32), width: 2)
+                line([(x+2, 0), (x+2, height)], color: stock.opacity(0.28))
             }
             let edge = foil.opacity(0.8)
-            context.stroke(Path(CGRect(x: 11, y: 6, width: 59, height: 94)), with: .color(edge), lineWidth: 0.8)
-            for y: CGFloat in [11, 95] { line([(13, y), (68, y)], color: edge, width: 0.8) }
+            context.stroke(Path(CGRect(x: 11, y: 6, width: 59, height: height - 12)), with: .color(edge), lineWidth: 0.8)
+            for y in [11, height - 11] { line([(13, y), (68, y)], color: edge, width: 0.8) }
             line([(41, 15), (41, 23)], color: stock, width: 1.8)
             line([(37, 19), (45, 19)], color: stock, width: 1.8)
             for x: CGFloat in [21, 61] { dot(x, 19, 1, stock) }
+            context.translateBy(x: 0, y: (height - 106) / 2)
 
             switch plate {
             case 3:
@@ -93,8 +96,6 @@ struct BookCover: View {
                 }
             }
         }
-        .aspectRatio(76.0/106, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 3))
         .accessibilityHidden(true)
     }
 }

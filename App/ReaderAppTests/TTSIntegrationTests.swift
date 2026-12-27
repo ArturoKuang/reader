@@ -466,6 +466,7 @@ private final class StubBridge: TTSDocumentBridge {
     func applyTTSHighlight(chapter: TTSChapterPlan, segment: TTSDocumentSegment, wordRangeInSegment: NSRange?, intent: TTSScrollIntent) {}
     func clearTTSHighlight() {}
     func clearTTSSelection() {}
+    func selectText(at locator: TTSSegmentLocator, completion: @escaping (Bool) -> Void) { completion(false) }
     func scrollToActiveTTSHighlight(animated: Bool) {}
     func setTTSBottomInset(_ inset: CGFloat) {}
 }

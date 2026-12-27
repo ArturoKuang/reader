@@ -75,7 +75,7 @@ struct WordList: View {
                         Button(option.label) { filter = option }
                             .buttonStyle(.plain)
                             .font(.system(size: 12, weight: filter == option ? .semibold : .regular))
-                            .foregroundStyle(filter == option ? Paper.accent : Paper.secondary)
+                            .foregroundStyle(filter == option ? Paper.ink : Paper.secondary)
                             .accessibilityAddTraits(filter == option ? .isSelected : [])
                     }
                     Spacer(minLength: 0)
@@ -188,7 +188,7 @@ struct WordList: View {
                     .lineLimit(isExpanded ? nil : 1)
                     .layoutPriority(1)
                 if let pos = word.partOfSpeech, !pos.isEmpty {
-                    Text(pos).font(Paper.serif(13, italic: true)).lineLimit(1).foregroundStyle(Paper.secondary)
+                    Text(pos).font(.system(size: 12)).lineLimit(1).foregroundStyle(Paper.secondary)
                 }
                 if word.learned {
                     Image(systemName: "checkmark.circle.fill").accessibilityLabel("Learned")
@@ -415,7 +415,7 @@ struct SavedWordDetails: View {
                             Label(lookup.page == nil ? "Open in book" : "Go to Page", systemImage: "arrow.right")
                                 .labelStyle(.titleAndIcon)
                         }
-                        .foregroundStyle(Paper.accent)
+                        .foregroundStyle(Paper.ink)
                         .buttonStyle(.plain)
                         .fixedSize()
                         .font(.caption.weight(.medium))
@@ -429,7 +429,7 @@ struct SavedWordDetails: View {
             if let explanation = word.explanation?.trimmingCharacters(in: .whitespacesAndNewlines),
                !explanation.isEmpty,
                explanation.caseInsensitiveCompare(WordStore.effectiveDefinition(for: word)) != .orderedSame {
-                Text("In this passage").font(.caption.weight(.semibold)).foregroundStyle(Paper.accent)
+                Text("In this passage").font(.caption.weight(.semibold)).foregroundStyle(Paper.ink)
                 Text(explanation).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 if let provider = word.explanationProvider, !provider.isEmpty {
                     Text(provider).font(.caption).foregroundStyle(Paper.secondary)
@@ -460,6 +460,6 @@ struct WordSentence: View {
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .padding(.leading, 10)
-            .overlay(alignment: .leading) { Paper.rust.frame(width: 1.5) }
+            .overlay(alignment: .leading) { Color(nsColor: HelpInk.ownLine).frame(width: 1.5) }
     }
 }
