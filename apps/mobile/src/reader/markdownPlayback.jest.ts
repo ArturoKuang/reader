@@ -45,9 +45,13 @@ test("Markdown Listen and Pace follow the selected section across formatting, Fi
   if (corpus?.type !== "corpus") throw new Error("Missing corpus");
   const chunks = buildTtsPlan(corpus.slices);
   expect(chunks.map((c) => c.text)).toEqual(["Earlier", "Skip me.", "Later", "First.", "Green bird.", "End", "Goodbye."]);
+  // Once the page rests, the library learns where the reader is.
+  jest.advanceTimersByTime(250);
+  expect(messages.at(-1)).toEqual({ type: "place", markdownSection: 0, offset: 0 });
   await send({ type: "goto", anchorId: "later" });
   await send({ type: "tts-position" });
   expect(messages.at(-1)).toEqual({ type: "tts-position", markdownSection: 1, offset: 0 });
+  jest.advanceTimersByTime(250);
   const { markdownSection, start, end } = chunks[4];
   await send({ type: "tts-follow", markdownSection, start, end });
   expect(painted.at(-1)).toBe("Green bird.");

@@ -7,9 +7,10 @@ env:
   EXPECTED_BOOK_TITLE: ${EXPECTED_BOOK_TITLE || 'pdf-text-10p'}
 ---
 - runFlow: common/launch-clean.yaml
-- assertVisible:
-    id: sync-status-chip
-- assertVisible: "Not paired|sync unpaired"
+- runFlow:
+    file: common/sync-chip.yaml
+    env:
+      SYNC_STATE: "Not paired|sync unpaired"
 - runFlow:
     file: common/pair-server.yaml
     env:

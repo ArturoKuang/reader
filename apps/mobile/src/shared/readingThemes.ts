@@ -1,7 +1,7 @@
 import type { ReadingThemeOption } from "./settings";
 
-// The original article stylesheet follows the system color scheme.
-export const ORIGINAL_ARTICLE_DARK_BACKGROUND = "#1E1E1E";
+// The original article stylesheet follows the system color scheme. In the dark it is the night page.
+export const ORIGINAL_ARTICLE_DARK_BACKGROUND = "#191918";
 
 export interface ReadingThemeSpec {
   id: ReadingThemeOption;
@@ -20,13 +20,13 @@ export const readingThemes: Record<ReadingThemeOption, ReadingThemeSpec> = {
   original: {
     id: "original",
     label: "Original",
-    background: "#FCFBF8",
-    canvas: "#F6F5F3",
-    ink: "#252B29",
-    secondary: "#525258",
-    line: "#E5E3DF",
-    codeBg: "#F4F3EF",
-    link: "#235E59",
+    background: "#FFFFFF",
+    canvas: "#EDEDEA",
+    ink: "#23221F",
+    secondary: "#6B6A66",
+    line: "#E4E3DF",
+    codeBg: "#F6F6F4",
+    link: "#1F6FD0",
     isDark: false,
   },
   paper: {
@@ -44,25 +44,25 @@ export const readingThemes: Record<ReadingThemeOption, ReadingThemeSpec> = {
   quiet: {
     id: "quiet",
     label: "Quiet",
-    background: "#1F2329",
-    canvas: "#181B20",
-    ink: "#D5DAE0",
-    secondary: "#8E97A4",
-    line: "#323842",
-    codeBg: "#282D35",
-    link: "#60A5FA",
+    background: "#262625",
+    canvas: "#1F1F1E",
+    ink: "#DCD9D3",
+    secondary: "#A6A39D",
+    line: "#3F3E3A",
+    codeBg: "#30302E",
+    link: "#7DB2F5",
     isDark: true,
   },
   night: {
     id: "night",
     label: "Night",
-    background: "#121214",
-    canvas: "#0C0C0E",
-    ink: "#E6E6EA",
-    secondary: "#9898A2",
-    line: "#2C2C32",
-    codeBg: "#1E1E24",
-    link: "#60A5FA",
+    background: "#191918",
+    canvas: "#0F0F0E",
+    ink: "#E9E7E2",
+    secondary: "#A6A39D",
+    line: "#343330",
+    codeBg: "#232322",
+    link: "#5B9FF0",
     isDark: true,
   },
 };

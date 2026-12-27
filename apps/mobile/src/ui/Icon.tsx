@@ -29,6 +29,7 @@ const paths = {
   pause: "M7 5h3v14H7ZM14 5h3v14h-3Z",
   note: "M4 16L17 3l4 4L8 20l-5 1ZM14 6l4 4M13 21h8",
   settings: "M3 7h4m6 0h8M7 7a3 3 0 1 1 6 0 3 3 0 1 1-6 0ZM3 17h8m6 0h4M11 17a3 3 0 1 1 6 0 3 3 0 1 1-6 0Z",
+  library: "M4 4h4v16H4ZM10 4h4v16h-4ZM16.5 5.2l3.7-1 3.6 14.6-3.7 1Z",
   words: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   sentenceBack: "M19 5v14L9 12ZM5 5v14",
   sentenceNext: "M5 5v14l10-7ZM19 5v14",

@@ -34,6 +34,11 @@ export interface LibraryBook {
   page?: number;
   pageCount?: number;
   lastReadAt: number;
+  /** The sentence and the chapter the reader left off at. */
+  line?: string;
+  section?: string;
+  /** A picture of the cover, once the book has been opened here. */
+  cover?: string;
   /** Added on this phone and not on the Mac mini yet. */
   upload?: BookUploadState | null;
   /** Listed by the Mac mini, but its file has not finished uploading from another device (spec §5.7). */
@@ -54,6 +59,7 @@ export interface BuildLibraryInput {
   progress: Readonly<Record<string, BookProgress | null | undefined>>;
   cachedSha: ReadonlySet<string>;
   uploads?: Readonly<Record<string, BookUploadState>>;
+  coverOf?: (sha256: string) => string | undefined;
 }
 
 /** Parses formats this phone can render; returns null for unknown future formats instead of misclassifying as PDF. */
@@ -114,6 +120,9 @@ function fromSample(
     page: progress?.page,
     pageCount: progress?.pageCount,
     lastReadAt: progress?.updatedAt ?? 0,
+    line: progress?.line,
+    section: progress?.section,
+    cover: input.coverOf?.(sample.sha256),
     upload: null,
     testID: sample.testID,
   };
@@ -145,8 +154,12 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook |
     page: progress?.page,
     pageCount: progress?.pageCount,
     lastReadAt: progress?.updatedAt ?? 0,
+    line: progress?.line,
+    section: progress?.section,
+    cover: input.coverOf?.(sha),
     upload: input.uploads?.[id] ?? null,
-    notReady: format !== "html" && !item.hasBlob && !item.files.some((file) => file.hasBlob),
+    // The list this phone kept from last time does not say which files the Mac has.
+    notReady: format !== "html" && item.version > 0 && !item.hasBlob && !item.files.some((file) => file.hasBlob),
   };
 }
 
@@ -208,6 +221,29 @@ export function librarySubtitle(book: LibraryBook): string {
     return `On Mac mini · ${format}${size} · Tap to download`;
   }
   return counts.join(" · ");
+}
+
+/** The few words under a cover. */
+export function shelfCaption(book: LibraryBook): string {
+  if (book.upload === "paused" || book.waitingForSpace) return "Waiting for space";
+  if (book.upload === "queued") return "Only on this phone";
+  if (book.upload === "uploading") return "Adding to your Mac…";
+  if (book.upload === "failed") return "Upload failed";
+  if (book.source === "local" && !book.cached) return "Add it again to read";
+  if (!book.cached) return book.notReady ? "Not ready yet" : "On your Mac";
+  if (book.progress) return book.progress === 1 ? "Finished" : percentRead(book.progress);
+  return { pdf: "PDF", epub: "EPUB", markdown: "Markdown", html: "Web page" }[book.format];
+}
+
+/** Never 0% once begun, nor 100% before the end. */
+export function percentRead(progress: number): string {
+  return `${Math.min(99, Math.max(1, Math.round(progress * 100)))}%`;
+}
+
+/** The remembered line, cut at a word when it is long. */
+export function lastLine({ line }: LibraryBook, limit = 110): string | undefined {
+  if (!line || line.length <= limit) return line;
+  return `${line.slice(0, limit).replace(/\s+\S*$/, "")}…`;
 }
 
 export function formatSize(bytes: number): string {

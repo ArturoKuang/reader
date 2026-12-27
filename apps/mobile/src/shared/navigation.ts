@@ -1,10 +1,12 @@
 import type { BookFileFormat } from "../contract/bookIdentity";
 import type { Locator } from "../contract/types";
+import type { TextPlace } from "./bookText";
 
-/** Non-empty reader jump destination: either a highlight id, a locator, or both. */
+/** Where to open a book: at a saved passage, a place, or a line of its text. */
 export type JumpTo =
-  | { highlightId: string; locator?: Locator }
-  | { highlightId?: undefined; locator: Locator };
+  | { highlightId: string; locator?: Locator; line?: undefined }
+  | { highlightId?: undefined; locator: Locator; line?: undefined }
+  | { highlightId?: undefined; locator?: undefined; line: TextPlace };
 
 /** Both kinds of article use the section viewer's mdloc anchors on this device. */
 export function passageLocator(format: BookFileFormat, page?: number, cfi?: string): Locator | undefined {

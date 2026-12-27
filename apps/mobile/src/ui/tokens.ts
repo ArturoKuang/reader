@@ -15,7 +15,6 @@ import {
 } from "../contract/tokens.generated";
 
 import { readingThemes } from "../shared/readingThemes";
-export { cardPalette } from "../shared/cardPalette";
 export { readingThemes, type ReadingThemeSpec } from "../shared/readingThemes";
 export type { ReadingThemeOption as ReadingThemeId } from "../shared/settings";
 
@@ -24,6 +23,10 @@ const HIGHLIGHT_NAMES = ["Yellow", "Green", "Blue", "Pink", "Purple", "Orange"] 
 export type ThemeMode = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
+/**
+ * Plain ink on plain paper, so nothing around a book looks like one of its three voices: serif
+ * for the book, red for the tutor, yellow for the reader's own words. The Mac's `HelpInk` agrees.
+ */
 export interface ThemePalette {
   mode: ResolvedTheme;
   canvas: string;
@@ -33,67 +36,64 @@ export interface ThemePalette {
   inkSecondary: string;
   muted: string;
   line: string;
+  /** Buttons and links. They are ink too. */
   accent: string;
-  rust: string;
   accentInk: string;
+  /** The ribbon: where the reader is. */
+  rust: string;
   selection: string;
   statusReady: string;
   statusWarn: string;
   statusError: string;
-  ruleAccent: string;
-  ruleUser: string;
-  codeBg: string;
   backdrop: string;
   playerSurface: string;
-  playerBorder: string;
+  /** Android's navigation bar, and the pill behind its chosen tab. */
+  bar: string;
+  pill: string;
 }
 
 export const lightPalette: ThemePalette = {
   mode: "light",
-  canvas: "#F5F3ED",
-  paper: "#FCFBF8",
-  subtle: "#EEEFEA",
-  ink: "#252B29",
-  inkSecondary: "#434D47",
-  muted: "#555F59",
-  line: "#D6D7D0",
-  accent: "#235E59",
-  rust: "#A33F26",
-  accentInk: "#FCFBF8",
-  selection: "rgba(70, 153, 129, 0.20)",
+  canvas: "#F6F6F4",
+  paper: "#FFFFFF",
+  subtle: "#F5F5F3",
+  ink: "#23221F",
+  inkSecondary: "#494844",
+  muted: "#6B6A66",
+  line: "#E4E3DF",
+  accent: "#23221F",
+  accentInk: "#FFFFFF",
+  rust: "#C5391F",
+  selection: "rgba(35, 120, 226, 0.20)",
   statusReady: "#206B40",
   statusWarn: "#884C15",
   statusError: "#A43C30",
-  ruleAccent: "#235E59",
-  ruleUser: "#6A736E",
-  codeBg: "#EFECE6",
-  backdrop: "rgba(20, 20, 22, 0.34)",
-  playerSurface: "#FCFBF8",
-  playerBorder: "#C3D1CB",
+  backdrop: "rgba(20, 20, 19, 0.28)",
+  playerSurface: "#FFFFFF",
+  bar: "#F1EFE9",
+  pill: "#E2DFD5",
 };
 
 export const darkPalette: ThemePalette = {
   mode: "dark",
-  canvas: "#11161C",
-  paper: "#1B2026",
-  subtle: "#293239",
-  ink: "#EEF2EF",
-  inkSecondary: "#C8D3D0",
-  muted: "#AEBBB9",
-  line: "#3D4A50",
-  accent: "#93D4C6",
-  rust: "#F5A68D",
-  accentInk: "#111719",
-  selection: "rgba(70, 153, 129, 0.32)",
+  canvas: "#0F0F0E",
+  paper: "#191918",
+  subtle: "#262625",
+  ink: "#E9E7E2",
+  inkSecondary: "#CBC8C1",
+  muted: "#A6A39D",
+  line: "#343330",
+  accent: "#E9E7E2",
+  accentInk: "#191918",
+  rust: "#FF7C65",
+  selection: "rgba(75, 150, 245, 0.32)",
   statusReady: "#4ADE80",
   statusWarn: "#FBBF24",
   statusError: "#FFAAA1",
-  ruleAccent: "#93D4C6",
-  ruleUser: "#98ABA7",
-  codeBg: "#26262D",
   backdrop: "rgba(0, 0, 0, 0.56)",
-  playerSurface: "#1B2026",
-  playerBorder: "#3D4A50",
+  playerSurface: "#191918",
+  bar: "#211F1D",
+  pill: "#46433B",
 };
 
 export const tokens = {
@@ -125,13 +125,6 @@ export const tokens = {
   radius: SHARED_RADIUS,
   type: SHARED_TYPE,
   touchTarget: SHARED_TOUCH_TARGET_MIN,
-  muted: lightPalette.muted,
-  accent: lightPalette.accent,
-  ink: lightPalette.ink,
-  paper: lightPalette.paper,
-  canvas: lightPalette.canvas,
-  line: lightPalette.line,
-  selection: lightPalette.selection,
   themes: {
     light: lightPalette,
     dark: darkPalette,

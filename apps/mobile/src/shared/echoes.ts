@@ -3,7 +3,8 @@
  * most once, where it fits best, so the page stays quiet. It compares words on this device.
  * Mirrors `NoteEchoes.swift`; keep the two alike.
  */
-import { lettersOf, readable, sentenceRanges, type TextRange, type TextSlice } from "./passageText";
+import { sentencesOf } from "./bookText";
+import { lettersOf, type TextRange, type TextSlice } from "./passageText";
 import { stems, type EarlierNote } from "./relatedNotes";
 
 export interface EchoSentence extends TextRange {
@@ -29,49 +30,14 @@ type Pause = () => Promise<void>;
 const breathe: Pause = () => new Promise((resolve) => setTimeout(resolve, 0));
 const STEP = 250;
 
-/**
- * The paragraphs of a page. A printed page breaks its text at every line, so a line well short of
- * the others, such as a heading or the last of a paragraph, ends one. An article has a paragraph on
- * every line, and a chapter says where its paragraphs start.
- */
-function blocksOf(slice: TextSlice): TextRange[] {
-  const text = slice.lines ?? slice.text;
-  if (slice.blocks) return slice.blocks.map((start, index) => ({ start, end: slice.blocks![index + 1] ?? text.length }));
-  const lines: TextRange[] = [];
-  for (let start = 0; start <= text.length; ) {
-    const end = text.indexOf("\n", start);
-    lines.push({ start, end: end < 0 ? text.length : end });
-    start = (end < 0 ? text.length : end) + 1;
-  }
-  if (slice.page === undefined) return lines;
-  const said = lines.map((line) => text.slice(line.start, line.end).trim());
-  const full = Math.floor((Math.max(0, ...said.map((line) => line.length)) * 3) / 5);
-  const blocks: TextRange[] = [];
-  let start = 0;
-  said.forEach((line, index) => {
-    const next = said[index + 1];
-    // The title at the top of a page is in capitals, and the text under it goes on from the page before.
-    const title = !/\p{Ll}/u.test(line);
-    if (next !== undefined && line && next && !(line.length < full && (title || !/^\p{Ll}/u.test(next)))) return;
-    blocks.push({ start, end: lines[index]!.end });
-    start = lines[index]!.end + 1;
-  });
-  return blocks;
-}
-
 /** The sentences long enough to be about something. */
 export async function echoSentences(slices: readonly TextSlice[], pause: Pause = breathe): Promise<EchoSentence[]> {
   const found: EchoSentence[] = [];
   let done = 0;
   for (const [index, slice] of slices.entries()) {
     const place = slice.page ?? (slice.spineIndex ?? slice.markdownSection ?? index) + 1;
-    const whole = slice.lines ?? slice.text;
-    for (const block of blocksOf(slice)) {
-      for (const range of sentenceRanges(whole.slice(block.start, block.end))) {
-        const [start, end] = [block.start + range.start, block.start + range.end];
-        const text = readable(whole.slice(start, end));
-        if (text.split(" ").length >= 5) found.push({ slice, start, end, text, place });
-      }
+    for (const sentence of sentencesOf(slice)) {
+      if (sentence.text.split(" ").length >= 5) found.push({ slice, ...sentence, place });
     }
     if (found.length - done > STEP * 4) {
       done = found.length;

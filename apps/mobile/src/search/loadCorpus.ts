@@ -1,9 +1,10 @@
 import type { LibraryBook } from "../library/catalog";
 import { earlierNotes, type EarlierNote } from "../shared/relatedNotes";
+import { passageLocator } from "../shared/navigation";
 import type { BookShelf } from "../shared/shelf";
 import { resolveBookAnnotations } from "../sync/bookAnnotations";
 import type { LocalRecord } from "../sync/storage";
-import { searchEntries, type SearchEntry } from "./corpus";
+import type { MarkedLine } from "./librarySearch";
 
 export interface CorpusSource {
   readShelf(bookId: string): Promise<BookShelf>;
@@ -27,19 +28,11 @@ export async function loadEarlierNotes(books: readonly LibraryBook[], source: Co
   return found.flat();
 }
 
-/** Every book's merged shelf plus synced records, as search entries. */
-export async function loadSearchCorpus(books: readonly LibraryBook[], source: CorpusSource): Promise<SearchEntry[]> {
-  const entries: SearchEntry[] = [];
-  for (const book of books) {
-    const resolved = await annotationsOf(book, source);
-    entries.push(
-      ...searchEntries({
-        book,
-        highlights: resolved.highlights,
-        notes: resolved.notes,
-        words: resolved.words,
-      }),
-    );
-  }
-  return entries;
+/** The passages marked in a book. Search reads these when the book's own text is not on this phone. */
+export async function loadMarkedLines(book: LibraryBook, source: CorpusSource): Promise<MarkedLine[]> {
+  const { highlights } = await annotationsOf(book, source);
+  return highlights.filter(({ quote }) => quote.trim()).map(({ id, quote, page, cfi }) => {
+    const locator = passageLocator(book.format, page, cfi);
+    return { book, quote, jumpTo: { highlightId: id, ...(locator ? { locator } : {}) } };
+  });
 }

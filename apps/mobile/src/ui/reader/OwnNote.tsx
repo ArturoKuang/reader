@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { ownWords } from "../../shared/cardPalette";
+import { ownWords } from "../../shared/ownWords";
 import type { EarlierNote } from "../../shared/relatedNotes";
 import { Icon } from "../Icon";
 import { layout, typeRamp } from "../Paper";

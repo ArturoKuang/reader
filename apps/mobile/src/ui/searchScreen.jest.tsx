@@ -3,7 +3,9 @@ import type { ReactElement } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
-import type { SearchEntry } from "../search/corpus";
+import type { JumpTo } from "../shared/navigation";
+import type { TextSlice } from "../shared/passageText";
+import type { EarlierNote } from "../shared/relatedNotes";
 import { SearchScreen } from "./SearchScreen";
 
 const mockStore = new Map<string, string>();
@@ -15,6 +17,12 @@ jest.mock("@react-native-async-storage/async-storage", () => ({
       mockStore.set(key, value);
     }),
   },
+}));
+
+const mockTexts = new Map<string, TextSlice[]>();
+jest.mock("../reader/bookText", () => ({
+  coverUri: () => undefined,
+  readBookText: async (sha256: string) => mockTexts.get(sha256) ?? null,
 }));
 
 const mockAnchor = { prefix: "", suffix: "" };
@@ -59,7 +67,7 @@ function book(id: string, title: string, lastReadAt: number): LibraryBook {
     title,
     format: "pdf",
     fingerprint: `fp-${id}`,
-    sha256: "ab".repeat(32),
+    sha256: `sha-${id}`,
     size: 1,
     filename: `${id}.pdf`,
     source: "synced",
@@ -84,83 +92,76 @@ function wrap(node: ReactElement) {
   );
 }
 
+const onCancel = jest.fn();
+const onOpen = jest.fn<(book: LibraryBook, jumpTo?: JumpTo) => void>();
+const onOpenNote = jest.fn<(note: EarlierNote) => void>();
+
+function show() {
+  return render(wrap(<SearchScreen books={books} active onCancel={onCancel} onOpen={onOpen} onOpenNote={onOpenNote} />));
+}
+
 async function type(text: string) {
   await fireEvent.changeText(screen.getByTestId("search-input"), text);
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 160));
+    await new Promise((resolve) => setTimeout(resolve, 200));
   });
 }
 
 describe("SearchScreen", () => {
   beforeEach(() => {
     mockStore.clear();
+    mockTexts.clear();
+    jest.clearAllMocks();
   });
 
-  it("groups matches by most recently read book and shows kind and page", async () => {
-    await render(wrap(<SearchScreen books={books} onCancel={() => undefined} onOpen={() => undefined} />));
-    expect(screen.getByTestId("search-input").props.autoFocus).toBe(true);
-    expect(screen.getByTestId("search-input").props.placeholder).toBe("Search highlights, notes and words");
+  it("finds the reader's notes and kept words, and what they marked in books not opened here", async () => {
+    await show();
     await type("ATTENTION");
-    const headers = screen.getAllByRole("header").map((node) => node.props.children);
-    expect(headers).toEqual(["Search", "Newer Book", "Older Book"]);
-    expect(screen.getByText("Highlight · p. 42")).toBeTruthy();
-    expect(screen.getByText("Note · p. 42")).toBeTruthy();
-    expect(screen.getByText("Word")).toBeTruthy();
-    expect(screen.getByTestId("search-filter-all")).toHaveTextContent("All 4");
-    expect(screen.getByTestId("search-filter-word")).toHaveTextContent("Words 1");
-    expect(screen.getByTestId("search-result-highlight-h_a").props.accessibilityLabel).toBe(
-      "Highlight, Where your attention goes, your reading follows., Newer Book, page 42",
-    );
+    expect(screen.getAllByRole("header").map((node) => node.props.children)).toEqual(["Search", "Your notes", "In your books"]);
+    expect(screen.getByTestId("search-note-h_a")).toHaveTextContent(/Attention as a budget/);
+    expect(screen.getByText("Where your attention goes, your reading follows.")).toBeTruthy();
+    expect(screen.getByText("Attention is rare.")).toBeTruthy();
+    expect(screen.getByTestId("search-scope")).toHaveTextContent(/2 books have not been opened here/);
+    await fireEvent.press(screen.getByTestId("search-note-h_a"));
+    expect(onOpenNote.mock.calls[0]![0]).toMatchObject({ book: "fp-new", mark: "h_a" });
   });
 
-  it("filters by kind and keeps empty chips tappable", async () => {
-    await render(wrap(<SearchScreen books={books} onCancel={() => undefined} onOpen={() => undefined} />));
-    await type("cafe");
-    expect(screen.getByTestId("search-filter-note")).toHaveTextContent("Notes 0");
-    await fireEvent.press(screen.getByTestId("search-filter-note"));
-    expect(screen.getByTestId("search-empty")).toHaveTextContent("No notes match “cafe”.");
-    await fireEvent.press(screen.getByTestId("search-filter-highlight"));
-    expect(screen.getByTestId("search-result-highlight-h_b")).toBeTruthy();
+  it("finds a line in the text of a book, opens it there, and remembers the search", async () => {
+    const text = "The stone falls. Every orbit is a fall that misses the ground.";
+    mockTexts.set("sha-old", [{ page: 4, text }]);
+    await show();
+    await type("orbit");
+    expect(screen.getByTestId("search-line-0")).toHaveTextContent(/Every orbit is a fall that misses the ground\.Older Book/);
+    expect(screen.getByTestId("search-scope")).toHaveTextContent(/One book has not been opened/);
+    await fireEvent.press(screen.getByTestId("search-line-0"));
+    const [opened, jumpTo] = onOpen.mock.calls[0]!;
+    expect(opened.id).toBe("old");
+    expect(jumpTo!.line).toMatchObject({ page: 4 });
+    expect(text.slice(jumpTo!.line!.start, jumpTo!.line!.end)).toContain("orbit");
+    expect(JSON.parse(mockStore.get("reader.search.recent")!)).toEqual(["orbit"]);
   });
 
-  it("explains what search covers when nothing matches", async () => {
-    await render(wrap(<SearchScreen books={books} onCancel={() => undefined} onOpen={() => undefined} />));
+  it("finds a book by its title", async () => {
+    await show();
+    await type("newer");
+    await fireEvent.press(screen.getByTestId("search-book-new"));
+    expect(onOpen.mock.calls[0]![0].id).toBe("new");
+    expect(onOpen.mock.calls[0]![1]).toBeUndefined();
+  });
+
+  it("says when nothing matches", async () => {
+    await show();
     await type("zebra");
-    expect(screen.getByTestId("search-empty")).toHaveTextContent(
-      "Nothing matches “zebra”. Search looks in your highlights, notes and saved words, not the full text of books.",
-    );
-  });
-
-  it("opens a result at its passage and remembers the search", async () => {
-    const onOpen = jest.fn<(book: LibraryBook, entry: SearchEntry) => void>();
-    await render(wrap(<SearchScreen books={books} onCancel={() => undefined} onOpen={onOpen} />));
-    await type("rare");
-    await fireEvent.press(screen.getByTestId("search-result-highlight-h_old"));
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen.mock.calls[0]![0].id).toBe("old");
-    expect(onOpen.mock.calls[0]![1].jumpTo).toEqual({ highlightId: "h_old", locator: { format: "pdf", page: 3 } });
-    await type("attentive");
-    await fireEvent.press(screen.getByTestId("search-result-word-w_attentive"));
-    expect(onOpen.mock.calls[1]![1].jumpTo).toEqual({ locator: { format: "pdf", page: 9 } });
-    expect(JSON.parse(mockStore.get("reader.search.recent")!)).toEqual(["attentive", "rare"]);
-  });
-
-  it("uses a saved word as a search term without navigating away", async () => {
-    const onOpen = jest.fn();
-    await render(wrap(<SearchScreen books={books} onCancel={() => undefined} onOpen={onOpen} />));
-    await fireEvent.press(await screen.findByLabelText("Search for attentive"));
-    expect(screen.getByTestId("search-input").props.value).toBe("attentive");
-    expect(screen.getByTestId("search-result-word-w_attentive")).toBeTruthy();
-    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByTestId("search-empty")).toHaveTextContent("Nothing matches “zebra.”");
   });
 
   it("shows recent searches before typing and cancels", async () => {
     mockStore.set("reader.search.recent", JSON.stringify(["rare"]));
-    const onCancel = jest.fn();
-    await render(wrap(<SearchScreen books={books} onCancel={onCancel} onOpen={() => undefined} />));
+    await show();
     await fireEvent.press(await screen.findByText("rare"));
-    expect(screen.getByTestId("search-result-highlight-h_old")).toBeTruthy();
+    expect(screen.getByTestId("search-input").props.value).toBe("rare");
     await fireEvent.press(screen.getByTestId("search-cancel"));
     expect(onCancel).toHaveBeenCalled();
+    expect(screen.getByTestId("search-input").props.value).toBe("");
   });
 });

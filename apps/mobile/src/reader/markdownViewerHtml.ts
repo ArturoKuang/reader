@@ -278,6 +278,7 @@ function textMoved() {
 let openings = [];
 const movingMarks = new ReaderHelp.MovingMarks(document.getElementById("marks"));
 const help = new ReaderHelp.Help({
+  closed: helpClosed,
   parent: document.body,
   scroller: document.scrollingElement || document.documentElement,
   flowAt(element) {
@@ -369,8 +370,10 @@ function emitMarkdownLocation(force) {
     section: section.title || docTitle,
     progression,
   });
+  restAt(markdownPlaybackStart);
 }
 function onScroll() {
+  restAt(markdownPlaybackStart);
   if (scrollRaf) return;
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
@@ -776,6 +779,13 @@ window.__hostMessage = async (raw) => {
       if (!range) return;
       revealPassage(range.getBoundingClientRect());
       help.explain(flowOf(section), range);
+    }
+    else if (message.type === "reveal") {
+      const section = sections.find((s) => s.index === message.markdownSection);
+      const range = section && playbackRange(section.element, message.start, message.end, isExcludedNode);
+      if (!range) return;
+      revealPassage(range.getBoundingClientRect());
+      help.point(flowOf(section), range);
     }
     else if (message.type === "tts-stop") clearPassage();
     else handlePacerMessage(message);

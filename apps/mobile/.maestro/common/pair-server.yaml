@@ -6,10 +6,8 @@ appId: ${APP_ID}
     file: open-deep-link.yaml
     env:
       LINK: ${PAIR_URL}
-- extendedWaitUntil:
-    visible:
-      id: sync-status-chip
-    timeout: 15000
-- extendedWaitUntil:
-    visible: "Synced|sync synced"
-    timeout: 20000
+- runFlow:
+    file: sync-chip.yaml
+    env:
+      SYNC_STATE: "Synced|sync synced"
+- runFlow: library-top.yaml

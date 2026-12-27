@@ -30,22 +30,20 @@ export function SyncStatusChip({ status, onPress }: { status: SyncStatus; onPres
     >
       <View style={styles.row}>
         <View style={[styles.dot, { backgroundColor: tone.dot }]} />
-        <Text style={[styles.chipLabel, { color: palette.accent }]}>{statusLabel(status)}</Text>
+        <Text style={[styles.chipLabel, { color: palette.muted }]}>{statusLabel(status)}</Text>
       </View>
     </Pressable>
   );
 }
 
-/**
- * Chip plus the pairing / sync sheet, the storage-full actions, and
- * the read-only conflict cards. Opening the modal leaves the shelf in place.
- */
-export function SyncChrome({
+/** Pairing, sync, the storage-full actions, and the read-only conflict cards. */
+export function SyncSheet({
+  visible,
+  onClose,
   status,
   conflicts,
   pairingError,
   onCheckAgain,
-  onRetry,
   onSyncNow,
   onPair,
   onUnpair,
@@ -54,11 +52,12 @@ export function SyncChrome({
   updateAvailable,
   onOpenUpdates,
 }: {
+  visible: boolean;
+  onClose: () => void;
   status: SyncStatus;
   conflicts: readonly OpenConflict[];
   pairingError?: string | null;
   onCheckAgain?: () => void;
-  onRetry?: () => void;
   onSyncNow?: () => void;
   onPair?: (url: string) => void;
   onUnpair?: () => void;
@@ -69,19 +68,13 @@ export function SyncChrome({
 }) {
   const { palette, resolved } = useTheme();
   const styles = sheets[resolved];
-  const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [scanning, setScanning] = useState(false);
   const unpaired = status.state === "unpaired";
 
   function closeSheet() {
     setScanning(false);
-    setOpen(false);
-  }
-
-  function toggleSheet() {
-    if (status.state === "error") onRetry?.();
-    setOpen((value) => !value);
+    onClose();
   }
 
   function reviewInNotebook() {
@@ -92,101 +85,98 @@ export function SyncChrome({
   }
 
   return (
-    <View>
-      <SyncStatusChip status={status} onPress={toggleSheet} />
-      <PaperSheet name="sync" title={unpaired ? "Connect to your Mac" : "Sync"} visible={open} onClose={closeSheet}>
-        {unpaired ? (
-          <View style={styles.block}>
-            <Text style={styles.copy}>
-              In Reader on your Mac, open Settings, then Phone, and scan the code shown there.
-            </Text>
-            {scanning ? (
-              <PairingScan
-                onCode={(value) => {
-                  setScanning(false);
-                  setUrl(value);
-                  onPair?.(value);
-                }}
-                onCancel={() => setScanning(false)}
-              />
-            ) : (
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="Scan code" testID="pair-scan"
-                onPress={() => setScanning(true)} style={styles.button}
-              >
-                <Text style={styles.buttonLabel}>Scan code</Text>
-              </Pressable>
-            )}
-            <Text style={styles.hint}>Your phone needs Tailscale turned on.</Text>
-            <Text style={styles.copy}>Or paste a readersync://pair?v=2 link to connect this phone.</Text>
-            <View style={styles.pairRow}>
-              <TextInput
-                testID="pair-url-input"
-                accessibilityLabel="Pairing URL"
-                autoCapitalize="none" autoCorrect={false}
-                onChangeText={setUrl} placeholderTextColor={palette.muted}
-                placeholder="readersync://pair?v=2&..." style={styles.input} value={url}
-              />
-              <Pressable
-                accessibilityRole="button" accessibilityLabel="Pair" testID="pair-submit"
-                onPress={() => onPair?.(url.trim())} style={styles.buttonSecondary}
-              >
-                <Text style={styles.buttonLabelDark}>Pair</Text>
-              </Pressable>
-            </View>
-            {pairingError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{pairingError}</Text> : null}
+    <PaperSheet name="sync" title={unpaired ? "Connect to your Mac" : "Sync"} visible={visible} onClose={closeSheet}>
+      {unpaired ? (
+        <View style={styles.block}>
+          <Text style={styles.copy}>
+            In Reader on your Mac, open Settings, then Phone, and scan the code shown there.
+          </Text>
+          {scanning ? (
+            <PairingScan
+              onCode={(value) => {
+                setScanning(false);
+                setUrl(value);
+                onPair?.(value);
+              }}
+              onCancel={() => setScanning(false)}
+            />
+          ) : (
+            <Pressable
+              accessibilityRole="button" accessibilityLabel="Scan code" testID="pair-scan"
+              onPress={() => setScanning(true)} style={styles.button}
+            >
+              <Text style={styles.buttonLabel}>Scan code</Text>
+            </Pressable>
+          )}
+          <Text style={styles.hint}>Your phone needs Tailscale turned on.</Text>
+          <Text style={styles.copy}>Or paste a readersync://pair?v=2 link to connect this phone.</Text>
+          <View style={styles.pairRow}>
+            <TextInput
+              testID="pair-url-input"
+              accessibilityLabel="Pairing URL"
+              autoCapitalize="none" autoCorrect={false}
+              onChangeText={setUrl} placeholderTextColor={palette.muted}
+              placeholder="readersync://pair?v=2&..." style={styles.input} value={url}
+            />
+            <Pressable
+              accessibilityRole="button" accessibilityLabel="Pair" testID="pair-submit"
+              onPress={() => onPair?.(url.trim())} style={styles.buttonSecondary}
+            >
+              <Text style={styles.buttonLabelDark}>Pair</Text>
+            </Pressable>
           </View>
-        ) : (
-          <View style={styles.block}>
-            {status.lastSyncedAt ? <Text style={styles.copy}>Last synced {status.lastSyncedAt}</Text> : null}
-            <View style={styles.actions}>
-              <PaperAction label="Sync now" testID="sync-now" onPress={() => onSyncNow?.()} />
-              <PaperAction label="Unpair" testID="unpair" color={palette.statusError} onPress={() => onUnpair?.()} />
-            </View>
+          {pairingError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{pairingError}</Text> : null}
+        </View>
+      ) : (
+        <View style={styles.block}>
+          {status.lastSyncedAt ? <Text style={styles.copy}>Last synced {new Date(status.lastSyncedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</Text> : null}
+          <View style={styles.actions}>
+            <PaperAction label="Sync now" testID="sync-now" onPress={() => onSyncNow?.()} />
+            <PaperAction label="Unpair" testID="unpair" color={palette.statusError} onPress={() => onUnpair?.()} />
           </View>
-        )}
+        </View>
+      )}
 
-        {status.state === "storageFull" ? (
-          <View accessibilityLabel="storage full sheet" style={styles.block}>
-            <Text style={styles.copy}>{chip.storageFull.detail}</Text>
-            <SectionLabel>{status.pausedBookIds.length} books waiting</SectionLabel>
-            {status.pausedBookIds.map((bookId) => (
-              <Text style={styles.hint} key={bookId}>{bookId} · {chip.storageFull.badge}</Text>
-            ))}
-            <PaperAction label={chip.storageFull.action} testID="sync-storage-check-again" onPress={() => onCheckAgain?.()} />
-          </View>
-        ) : null}
+      {status.state === "storageFull" ? (
+        <View accessibilityLabel="storage full sheet" style={styles.block}>
+          <Text style={styles.copy}>{chip.storageFull.detail}</Text>
+          <SectionLabel>{status.pausedBookIds.length} books waiting</SectionLabel>
+          {status.pausedBookIds.map((bookId) => (
+            <Text style={styles.hint} key={bookId}>{bookId} · {chip.storageFull.badge}</Text>
+          ))}
+          <PaperAction label={chip.storageFull.action} testID="sync-storage-check-again" onPress={() => onCheckAgain?.()} />
+        </View>
+      ) : null}
 
-        {conflicts.length > 0 ? (
-          <View>
-            {conflicts.map((conflict) => <ConflictCard key={conflict.conflictId} conflict={conflict} />)}
-            {onOpenConflict ? (
-              <PaperAction label="Review in Notebook" icon="notebook" testID="review-in-notebook" onPress={reviewInNotebook} />
-            ) : null}
-          </View>
-        ) : null}
+      {conflicts.length > 0 ? (
+        <View>
+          {conflicts.map((conflict) => <ConflictCard key={conflict.conflictId} conflict={conflict} />)}
+          {onOpenConflict ? (
+            <PaperAction label="Review in Notebook" icon="notebook" testID="review-in-notebook" onPress={reviewInNotebook} />
+          ) : null}
+        </View>
+      ) : null}
 
-        {onOpenUpdates ? (
-          <Pressable
-            accessibilityRole="button" accessibilityLabel="App Updates" testID="sync-sheet-updates"
-            onPress={() => {
-              closeSheet();
-              onOpenUpdates();
-            }}
-            style={styles.updateRow}
-          >
-            <View style={styles.updateMeta}>
-              <View style={styles.row}>
-                {updateAvailable ? <View style={styles.updateDot} /> : null}
-                <Text style={styles.updateTitle}>{updateAvailable ? "Update available" : "App Updates"}</Text>
-              </View>
-              {updateSummary ? <Text style={styles.hint}>{updateSummary}</Text> : null}
+      {onOpenUpdates ? (
+        <Pressable
+          accessibilityRole="button" accessibilityLabel="App Updates" testID="sync-sheet-updates"
+          onPress={() => {
+            closeSheet();
+            onOpenUpdates();
+          }}
+          style={styles.updateRow}
+        >
+          <View style={styles.updateMeta}>
+            <View style={styles.row}>
+              {updateAvailable ? <View style={styles.updateDot} /> : null}
+              <Text style={styles.updateTitle}>{updateAvailable ? "Update available" : "App Updates"}</Text>
             </View>
-            <Text style={styles.updateAction}>Check</Text>
-          </Pressable>
-        ) : null}
-      </PaperSheet>
-    </View>
+            {updateSummary ? <Text style={styles.hint}>{updateSummary}</Text> : null}
+          </View>
+          <Text style={styles.updateAction}>Check</Text>
+        </Pressable>
+      ) : null}
+    </PaperSheet>
   );
 }
 

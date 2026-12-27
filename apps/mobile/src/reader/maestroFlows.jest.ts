@@ -9,6 +9,7 @@ const REQUIRED_FLOWS = [
   "highlight-smoke.yaml",
   "reading-cards.yaml",
   "playback.yaml",
+  "home.yaml",
   "notes-connect.yaml",
   "common/check-pace.yaml",
   "notebook-smoke.yaml",

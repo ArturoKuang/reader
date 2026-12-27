@@ -27,12 +27,13 @@ tags:
 ---
 - launchApp
 - assertVisible:
-    id: sync-status-chip
-- assertVisible: "Not paired|sync unpaired"
-- assertVisible:
     id: library-pdf
 - assertVisible:
     id: library-epub
+- runFlow:
+    file: common/sync-chip.yaml
+    env:
+      SYNC_STATE: "Not paired|sync unpaired"
 - tapOn:
     id: sync-status-chip
 - assertVisible:

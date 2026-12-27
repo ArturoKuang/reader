@@ -12,6 +12,7 @@ import { helpBlock, helpLabels, shownHelp } from "./testing/viewer";
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
 
+jest.mock("../reader/bookText");
 jest.mock("react-native-webview", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { View } = jest.requireActual<typeof import("react-native")>("react-native");

@@ -14,7 +14,8 @@ import { resolveBookAnnotations } from "../sync/bookAnnotations";
 import { ConflictCard } from "./sync/ConflictCard";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeProvider";
-import { cardPalette, tokens } from "./tokens";
+import { ownWords } from "../shared/ownWords";
+import { tokens } from "./tokens";
 import { WordBubble, WordFilters, useExpandedWords } from "./WordBubble";
 import { layout, PaperAction, PaperField, PaperHeader, SectionLabel, typeRamp } from "./Paper";
 import type { NotebookView } from "./navigation";
@@ -40,9 +41,8 @@ export function NotebookScreen({
   view?: NotebookView;
 }) {
   const sync = useSync();
-  const { palette } = useTheme();
+  const { palette, isDark } = useTheme();
   const insets = useSafeAreaInsets();
-  const colors = useMemo(() => cardPalette(palette.paper), [palette.paper]);
   const { expanded, toggle } = useExpandedWords(view?.expanded);
   const [items, setItems] = useState<NotebookItem[]>([]);
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
@@ -323,7 +323,7 @@ export function NotebookScreen({
                     <View style={styles.writing}>
                       <Text style={[typeRamp.passage, { color: palette.ink }]}>{writing}</Text>
                       {excerpt ? (
-                        <Text style={[styles.excerpt, { color: notesTab ? palette.inkSecondary : colors.noteInk }]}>
+                        <Text style={[styles.excerpt, { color: notesTab ? palette.inkSecondary : ownWords(isDark).muted }]}>
                           {excerpt}
                         </Text>
                       ) : null}
@@ -350,7 +350,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: layout.gutter, paddingBottom: layout.gap,
   },
   tab: { minWidth: layout.target, minHeight: 46, justifyContent: "center", borderBottomWidth: 1.5 },
-  tabLabel: { ...typeRamp.heading, fontSize: 23 },
+  tabLabel: typeRamp.title,
   tools: { marginHorizontal: layout.gutter, marginBottom: 4, borderBottomWidth: layout.hairline },
   searchRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 12 },
   search: { flex: 1, minWidth: 152 },
@@ -368,5 +368,5 @@ const styles = StyleSheet.create({
   swatch: { width: 10, height: 10, borderRadius: 5, borderWidth: layout.hairline, marginTop: 8 },
   writing: { flex: 1, gap: 6 },
   page: { ...typeRamp.meta, textAlign: "right", maxWidth: "28%", marginTop: 4, fontVariant: ["tabular-nums"] },
-  excerpt: { ...typeRamp.note, fontSize: 17, lineHeight: 23 },
+  excerpt: typeRamp.body,
 });

@@ -21,6 +21,7 @@ const mockStorage = new Map<string, string | Promise<string>>();
 const injectedScripts: string[] = [];
 let webOnMessage: ((event: { nativeEvent: { data: string } }) => void) | null = null;
 
+jest.mock("../reader/bookText");
 jest.mock("@react-native-async-storage/async-storage", () => ({
   __esModule: true,
   default: {
@@ -140,7 +141,7 @@ describe("Mobile reading features", () => {
     await act(async () => finishSettings(JSON.stringify({ appearance: { theme: "quiet" } })));
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     expect(screen.getByTestId("reader-canvas")).toHaveStyle({ backgroundColor: readingThemes.quiet.canvas });
-    expect(screen.getByTestId("reader-title")).toHaveStyle({ color: paletteFor("dark").ink, fontStyle: "italic" });
+    expect(screen.getByTestId("reader-title")).toHaveStyle({ color: paletteFor("dark").ink });
     expect(screen.getByTestId("reader-position")).toHaveStyle({ color: paletteFor("dark").inkSecondary });
     await sendViewer({ type: "ready", format: "pdf" });
     expect(injectedScripts[0]).toContain("set-appearance");

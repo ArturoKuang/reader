@@ -1,10 +1,13 @@
-import { describe, expect, it, jest } from "@jest/globals";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { tokens } from "../tokens";
-import { SyncChrome } from "./SyncStatusChip";
+import { lightPalette } from "../tokens";
+import { SyncSheet } from "./SyncStatusChip";
 import type { OpenConflict } from "../../sync/wire";
+
+const onClose = jest.fn();
+beforeEach(() => { onClose.mockClear(); });
 
 const conflict: OpenConflict = {
   conflictId: "c_1",
@@ -36,8 +39,8 @@ const conflict: OpenConflict = {
 
 const pausedBook = "sha256:" + "cd".repeat(32);
 
-describe("sync chrome mounted in the library", () => {
-  it("opens the storage sheet without a retry spinner", async () => {
+describe("sync sheet", () => {
+  it("explains a full Mac without a retry spinner", async () => {
     const onCheckAgain = jest.fn();
     await render(
       <SafeAreaProvider
@@ -46,7 +49,9 @@ describe("sync chrome mounted in the library", () => {
           insets: { top: 0, left: 0, right: 0, bottom: 0 },
         }}
       >
-        <SyncChrome
+        <SyncSheet
+          visible
+          onClose={onClose}
           status={{
             state: "storageFull",
             pendingCount: 1,
@@ -59,8 +64,6 @@ describe("sync chrome mounted in the library", () => {
         />
       </SafeAreaProvider>,
     );
-    await fireEvent.press(screen.getByLabelText("sync storageFull"));
-    expect(screen.getByText("Mac mini is full")).toBeTruthy();
     expect(screen.getByText("Books paused. Highlights and notes still sync.")).toBeTruthy();
     expect(screen.getByText("1 books waiting")).toBeTruthy();
     expect(screen.getByText(`${pausedBook} · Waiting for space`)).toBeTruthy();
@@ -68,10 +71,10 @@ describe("sync chrome mounted in the library", () => {
     expect(onCheckAgain).toHaveBeenCalledTimes(1);
     expect(screen.queryByLabelText("retry spinner")).toBeNull();
     await fireEvent.press(screen.getByLabelText("Dismiss sync sheet"));
-    expect(screen.queryByLabelText("sync sheet")).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the read-only conflict card from the chip", async () => {
+  it("shows the read-only conflict card", async () => {
     await render(
       <SafeAreaProvider
         initialMetrics={{
@@ -79,7 +82,9 @@ describe("sync chrome mounted in the library", () => {
           insets: { top: 0, left: 0, right: 0, bottom: 0 },
         }}
       >
-        <SyncChrome
+        <SyncSheet
+          visible
+          onClose={onClose}
           status={{
             state: "conflict",
             pendingCount: 0,
@@ -91,13 +96,12 @@ describe("sync chrome mounted in the library", () => {
         />
       </SafeAreaProvider>,
     );
-    await fireEvent.press(screen.getByLabelText("sync conflict"));
     expect(screen.getByText("Both versions are kept. Pick one in Reader on your Mac.")).toBeTruthy();
     expect(screen.getByText("Resolve on Mac")).toBeTruthy();
     expect(screen.queryByLabelText("Resolve")).toBeNull();
   });
 
-  it("opens the Sync sheet with Sync now, Unpair, and Review in Notebook when conflicts exist", async () => {
+  it("offers Sync now, Unpair, and Review in Notebook when conflicts exist", async () => {
     const onOpenConflict = jest.fn();
     const onSyncNow = jest.fn();
     const onUnpair = jest.fn();
@@ -108,7 +112,9 @@ describe("sync chrome mounted in the library", () => {
           insets: { top: 0, left: 0, right: 0, bottom: 0 },
         }}
       >
-        <SyncChrome
+        <SyncSheet
+          visible
+          onClose={onClose}
           status={{
             state: "conflict",
             pendingCount: 0,
@@ -123,8 +129,6 @@ describe("sync chrome mounted in the library", () => {
         />
       </SafeAreaProvider>,
     );
-    expect(screen.getByText("2 versions to review")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("sync conflict"));
     expect(onOpenConflict).not.toHaveBeenCalled();
     expect(screen.getByLabelText("sync sheet")).toBeTruthy();
     expect(screen.getByLabelText("Sync now")).toBeTruthy();
@@ -137,7 +141,7 @@ describe("sync chrome mounted in the library", () => {
     await fireEvent.press(screen.getByLabelText("Review in Notebook"));
     expect(onOpenConflict).toHaveBeenCalledTimes(1);
     expect(onOpenConflict).toHaveBeenCalledWith(conflict);
-    expect(screen.queryByLabelText("sync sheet")).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -158,10 +162,9 @@ describe("pairing sheet polish", () => {
           insets: { top: 0, left: 0, right: 0, bottom: 0 },
         }}
       >
-        <SyncChrome status={unpaired} conflicts={[]} />
+        <SyncSheet visible onClose={onClose} status={unpaired} conflicts={[]} />
       </SafeAreaProvider>,
     );
-    await fireEvent.press(screen.getByLabelText("sync unpaired"));
   }
 
   it("drops the redundant Pair heading and keeps Connect to your Mac", async () => {
@@ -171,20 +174,19 @@ describe("pairing sheet polish", () => {
     expect(screen.getByLabelText("Pair")).toBeTruthy();
   });
 
-  it("keeps pairing optional and leaves the shelf accessible after closing", async () => {
+  it("keeps pairing optional", async () => {
     await openSheet();
     expect(screen.getByLabelText("Pairing URL")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Close sync sheet"));
-    expect(screen.queryByTestId("sync-sheet")).toBeNull();
-    expect(screen.getByLabelText("sync unpaired")).toBeTruthy();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps Scan code as the only primary button and styles Pair as secondary", async () => {
     await openSheet();
     const scan = StyleSheet.flatten(screen.getByTestId("pair-scan").props.style);
     const pair = StyleSheet.flatten(screen.getByTestId("pair-submit").props.style);
-    expect(scan.backgroundColor).toBe(tokens.ink);
-    expect(pair.backgroundColor).toBe(tokens.paper);
+    expect(scan.backgroundColor).toBe(lightPalette.ink);
+    expect(pair.backgroundColor).toBe(lightPalette.paper);
     expect(pair.borderWidth).toBe(1);
     expect(screen.getByLabelText("Scan code")).toBeTruthy();
   });

@@ -1,0 +1,76 @@
+# The three places of the app: the book being read, notes from every book, and one search over all of it.
+appId: ${APP_ID}
+tags:
+  - smoke
+  - full
+---
+- runFlow: common/launch-clean.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-gravity
+- runFlow:
+    file: common/write-note.yaml
+    env:
+      QUOTE: "With%20each%20throw%20it%20lands%20a%20little%20farther%20away."
+      NOTE: "An orbit is a long throw."
+- runFlow: common/close-book.yaml
+# The library remembers the line at the top of the page.
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-pdf
+- waitForAnimationToEnd
+- runFlow: common/close-book.yaml
+- extendedWaitUntil:
+    visible: "Some years ago, never mind.*|Continue Moby-Dick.*"
+    timeout: 10000
+- takeScreenshot: library
+- tapOn:
+    id: tab-notes
+- extendedWaitUntil:
+    visible: "An orbit is a long throw.*"
+    timeout: 10000
+- tapOn: "By book"
+- assertVisible: "A Field Guide to Gravity"
+- takeScreenshot: notes
+- tapOn:
+    id: tab-search
+- tapOn:
+    id: search-input
+- inputText: "watery"
+- extendedWaitUntil:
+    visible:
+      id: search-line-0
+    timeout: 10000
+- takeScreenshot: search
+- tapOn:
+    id: search-line-0
+- extendedWaitUntil:
+    visible:
+      id: reader-surface
+    timeout: 20000
+- tapOn:
+    id: reader-library
+# The search is still there.
+- extendedWaitUntil:
+    visible:
+      id: search-line-0
+    timeout: 10000
+# An iPad keeps its tabs in view, so it has nothing to close.
+- runFlow:
+    when:
+      visible:
+        id: search-cancel
+    commands:
+      - tapOn:
+          id: search-cancel
+- runFlow:
+    when:
+      visible:
+        id: search-screen
+    commands:
+      - tapOn:
+          id: tab-library
+- assertVisible:
+    id: library-screen

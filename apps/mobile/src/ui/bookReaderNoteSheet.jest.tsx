@@ -119,6 +119,7 @@ const mockSync = {
   },
 };
 
+jest.mock("../reader/bookText");
 jest.mock("react-native-webview", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { View } = jest.requireActual<typeof import("react-native")>("react-native");
