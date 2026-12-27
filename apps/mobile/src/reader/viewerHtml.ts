@@ -29,6 +29,23 @@ function restAt(place) {
 function helpClosed() {
   if (restingPlace) restAt(restingPlace);
 }
+// What the phone lays over the page: the clock at the top, the home bar at the bottom, and at the
+// start of a scrolling page the room its controls take.
+let room = { top: 0, bottom: 0, start: 0 };
+function setRoom({ top, bottom, start }) {
+  room = { top, bottom, start };
+  for (const [side, size] of Object.entries(room)) document.documentElement.style.setProperty("--room-" + side, size + "px");
+}
+// The controls step aside once the reader moves on. A page that follows a voice moves by itself.
+let draggedFrom = null, movedOn = false;
+document.addEventListener("touchstart", () => { draggedFrom = null; movedOn = false; }, { capture: true, passive: true });
+document.addEventListener("touchmove", () => { if (!movedOn) draggedFrom ??= window.scrollY; }, { capture: true, passive: true });
+window.addEventListener("scroll", () => {
+  if (draggedFrom === null || Math.abs(window.scrollY - draggedFrom) <= 24) return;
+  draggedFrom = null;
+  movedOn = true;
+  emit({ type: "moved" });
+}, { passive: true });
 const COVER_WIDTH = 360;
 function emitCover(canvas) {
   emit({ type: "cover", jpeg: canvas.toDataURL("image/jpeg", 0.82).split(",")[1] });
@@ -317,7 +334,8 @@ export function pdfViewerHtml(): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
   html, body { margin: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  #pages { padding: 12px 0 120px; }
+  html { scroll-padding-top: calc(var(--room-top, 0px) + 8px); }
+  #pages { padding: calc(var(--room-top, 0px) + var(--room-start, 0px) + 12px) 0 calc(var(--room-bottom, 0px) + 120px); }
   .page { position: relative; margin: 0 auto 16px; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
   .page > canvas { display: block; width: 100%; height: 100%; }
   /* pdf.js 4.10 sizes spans as calc(var(--scale-factor) * Npx) and then scale(1/minFontSize). --scale-factor is the viewport scale, set on each page. */
@@ -527,6 +545,7 @@ const help = new ReaderHelp.Help({
   closed: helpClosed,
   parent: document.body,
   scroller: document.scrollingElement,
+  covered: () => room,
   paper: true,
   flowAt(element) {
     const page = pageRecord(element.closest(".page"));
@@ -601,7 +620,7 @@ function currentPdfPage() {
   let low = 0, high = pages.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (pages[mid].element.getBoundingClientRect().bottom + (pages[mid].paper?.grown || 0) <= 0) low = mid + 1;
+    if (pages[mid].element.getBoundingClientRect().bottom + (pages[mid].paper?.grown || 0) <= room.top) low = mid + 1;
     else high = mid;
   }
   let best = pages[low]?.pageNumber || 1;
@@ -610,7 +629,7 @@ function currentPdfPage() {
     const page = pages[i];
     if (page.element.getBoundingClientRect().top >= window.innerHeight) break;
     const rect = page.element.getBoundingClientRect();
-    const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
+    const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, room.top);
     if (visible > bestVisible) {
       bestVisible = visible;
       best = page.pageNumber;
@@ -625,15 +644,15 @@ function emitPdfLocation(force) {
   emit({ type: "location", format: "pdf", page, pageCount: pages.length });
   restAt(pdfPlace);
 }
-// The first text below the top of the window.
+// The first text below the clock.
 function pdfPlace() {
   const page = pages[currentPdfPage() - 1];
   if (!page) return null;
   let offset = 0;
-  if (!page.rotation && page.element.getBoundingClientRect().top < 0) {
+  if (!page.rotation && page.element.getBoundingClientRect().top < room.top) {
     const walker = document.createTreeWalker(page.textLayer, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.nodeType === 3 && node.data.trim() && node.parentElement.getBoundingClientRect().bottom > 8) break;
+      if (node.nodeType === 3 && node.data.trim() && node.parentElement.getBoundingClientRect().bottom > room.top + 8) break;
       offset += node.nodeName === "BR" ? 1 : (node.nodeValue || "").length;
     }
   }
@@ -907,6 +926,7 @@ window.__hostMessage = async (raw) => {
       showPdfSinglePage(message.page);
       gotoPdf(message.page);
     }
+    else if (message.type === "set-room") setRoom(message);
     else if (message.type === "set-appearance") applyPdfAppearance(message.appearance);
     else if (message.type === "set-rotations") applyPdfRotations(message.rotations || {});
     else if (message.type === "find") runPdfFind(message.query);
@@ -957,7 +977,8 @@ export function epubViewerHtml(): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
   html, body, foliate-view { margin: 0; height: 100%; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  foliate-view { display: block; width: 100%; --overlayer-highlight-opacity: 0.38; }
+  /* The page number has the line under the text. */
+  foliate-view { display: block; position: absolute; top: calc(var(--room-top, 0px) + var(--room-start, 0px)); bottom: calc(var(--room-bottom, 0px) + 42px); height: auto; width: 100%; --overlayer-highlight-opacity: 0.38; }
   /* A turned page does not scroll. When a card is taller than the room left on it, the whole leaf does. */
   #stage { position: fixed; inset: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
   #leaf { position: relative; height: 100%; }
@@ -1408,6 +1429,7 @@ let leafWidth = 0;
 const help = new ReaderHelp.Help({
   parent: leaf,
   scroller: stage,
+  covered: () => room,
   paged: true,
   floor: () => (liveEpubDoc ? pageFloor(liveEpubDoc) : window.innerHeight),
   flowAt(element) {
@@ -1469,6 +1491,7 @@ const help = new ReaderHelp.Help({
     document.getElementById("tail").style.height = Math.max(0, leafHeight && bottom + 14 - leafHeight) + covered + "px";
   },
   turn(direction) {
+    emit({ type: "moved" });
     if (direction > 0) view.goRight();
     else view.goLeft();
   },
@@ -1586,6 +1609,7 @@ async function openEpub(base64, startCfi) {
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   const file = new File([bytes], "book.epub", { type: "application/epub+zip" });
   await view.open(file);
+  view.renderer.setAttribute("margin", "16px");
   if (!epubRelocateBound) {
     epubRelocateBound = true;
     view.addEventListener("relocate", (event) => emitEpubLocation(event.detail));
@@ -1653,6 +1677,7 @@ window.__hostMessage = async (raw) => {
     else if (message.type === "select-quote") await selectQuoteEpub(message);
     else if (message.type === "goto" && message.cfi) await (arriving = gotoEpub(message.cfi));
     else if (message.type === "goto" && message.href) await gotoEpub(message.href);
+    else if (message.type === "set-room") setRoom(message);
     else if (message.type === "set-appearance") applyEpubAppearance(message.appearance);
     else if (message.type === "find") await runEpubFind(message.query);
     else if (message.type === "find-step") await stepEpubFind(epubFindIndex + (message.direction === "prev" ? -1 : 1));

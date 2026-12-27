@@ -2,7 +2,8 @@ import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-na
 import type { ReadingThemeOption } from "../shared/settings";
 import { Icon } from "./Icon";
 import { layout, typeRamp } from "./Paper";
-import { useTheme } from "./ThemeContext";
+import { pageTheme } from "../shared/readingThemes";
+import { useAppDark, useTheme } from "./ThemeContext";
 import { readingThemes } from "./tokens";
 
 const themes: ReadingThemeOption[] = ["original", "paper", "quiet", "night"];
@@ -13,19 +14,21 @@ export function ThemeChoices({ value, onChange, testPrefix }: {
   testPrefix: "appearance-theme" | "settings-reading-theme";
 }) {
   const { palette } = useTheme();
+  const dark = useAppDark();
   const { width, fontScale } = useWindowDimensions();
   const twoColumns = width / fontScale < 350 || fontScale > 1.25;
   return (
     <View style={styles.choices}>
       {themes.map((id) => {
-        const spec = readingThemes[id];
+        const { label } = readingThemes[id];
+        const spec = pageTheme(id, dark);
         const active = id === value;
         return (
           <Pressable
             key={id}
             testID={`${testPrefix}-${id}`}
             accessibilityRole="button"
-            accessibilityLabel={testPrefix === "appearance-theme" ? `${spec.label} theme` : spec.label}
+            accessibilityLabel={testPrefix === "appearance-theme" ? `${label} theme` : label}
             accessibilityState={{ selected: active }}
             onPress={() => onChange(id)}
             style={({ pressed }) => [
@@ -42,7 +45,7 @@ export function ThemeChoices({ value, onChange, testPrefix }: {
                 <Icon name="check" color={palette.accentInk} size={14} />
               </View> : null}
             </View>
-            <Text style={[styles.optionText, { color: active ? palette.accent : palette.inkSecondary }]}>{spec.label}</Text>
+            <Text style={[styles.optionText, { color: active ? palette.accent : palette.inkSecondary }]}>{label}</Text>
           </Pressable>
         );
       })}
@@ -50,7 +53,7 @@ export function ThemeChoices({ value, onChange, testPrefix }: {
   );
 }
 
-// The same underlined choices work in both the reader and the app's defaults.
+// The same choices work in both the reader and the app's defaults.
 export function ChoiceRow<T extends string | number>({ options, value, testPrefix, onChange }: {
   options: readonly { id: T; label: string }[];
   value: T;
@@ -69,8 +72,8 @@ export function ChoiceRow<T extends string | number>({ options, value, testPrefi
             accessibilityRole="button" accessibilityState={{ selected: active }}
             onPress={() => onChange(id)}
             style={({ pressed }) => [
-              styles.option, threeColumns && styles.wideOption, { borderBottomColor: active ? palette.rust : "transparent" },
-              pressed && { backgroundColor: palette.subtle },
+              styles.option, threeColumns && styles.wideOption, { backgroundColor: active ? palette.pill : palette.subtle },
+              pressed && styles.pressed,
             ]}
           >
             <Text style={[styles.optionText, { color: active ? palette.ink : palette.muted }]}>{label}</Text>
@@ -82,7 +85,7 @@ export function ChoiceRow<T extends string | number>({ options, value, testPrefi
 }
 
 const styles = StyleSheet.create({
-  choices: { flexDirection: "row", flexWrap: "wrap", columnGap: 4, rowGap: 6 },
+  choices: { flexDirection: "row", flexWrap: "wrap", columnGap: 6, rowGap: 6 },
   swatch: { flexGrow: 1, flexBasis: "22%", minWidth: 54, alignItems: "center", paddingVertical: 4, gap: 7 },
   wideSwatch: { flexBasis: "46%" },
   sample: {
@@ -95,9 +98,10 @@ const styles = StyleSheet.create({
     alignItems: "center", justifyContent: "center", borderRadius: 9,
   },
   option: {
-    flexGrow: 1, maxWidth: "100%", minWidth: layout.target, minHeight: layout.target, paddingHorizontal: 4,
-    alignItems: "center", justifyContent: "center", borderBottomWidth: 2,
+    flexGrow: 1, maxWidth: "100%", minWidth: layout.target, minHeight: layout.target, paddingHorizontal: 9,
+    alignItems: "center", justifyContent: "center", borderRadius: 11,
   },
+  pressed: { opacity: 0.6 },
   wideOption: { flexBasis: "30%" },
   optionText: { ...typeRamp.label, textAlign: "center", fontVariant: ["tabular-nums"] },
 });

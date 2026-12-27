@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { useColorScheme } from "react-native";
 import { paletteFor, type ResolvedTheme, type ThemeMode, type ThemePalette } from "./tokens";
 
 export interface ThemeContextValue {
@@ -23,4 +24,11 @@ export const ThemeContext = createContext<ThemeContextValue>(defaultTheme);
 
 export function useTheme(): ThemeContextValue {
   return useContext(ThemeContext);
+}
+
+/** Whether the app is dark, whatever the open book's page looks like. */
+export function useAppDark(): boolean {
+  const { mode } = useTheme();
+  const system = useColorScheme();
+  return (mode === "system" ? system : mode) === "dark";
 }

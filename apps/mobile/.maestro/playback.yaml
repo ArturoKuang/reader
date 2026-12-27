@@ -14,7 +14,9 @@ tags:
     timeout: 30000
 - tapOn:
     id: reader-tool-tts
-# This ID appears only after the native synthesizer reports onStart.
+# The place shows with the controls. Its ID changes only after the native synthesizer reports onStart.
+- tapOn:
+    id: reader-surface
 - extendedWaitUntil:
     visible:
       id: tts-speaking
@@ -39,6 +41,8 @@ tags:
 - assertVisible: "Playback speed 1.25x"
 - tapOn:
     id: tts-play-pause
+- tapOn:
+    id: reader-surface
 - extendedWaitUntil:
     visible: "p. 2 of 2"
     timeout: 45000

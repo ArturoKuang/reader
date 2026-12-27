@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
-import { AppState, BackHandler } from "react-native";
+import { AccessibilityInfo, AppState, BackHandler } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
@@ -343,6 +343,7 @@ describe("BookReader keeps what the reader writes and offers Undo", () => {
     webOnMessage = null;
     backHandlers = [];
     appStateHandlers = [];
+    jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(true); // The controls stay.
     jest.spyOn(BackHandler, "addEventListener").mockImplementation((_event, handler) => {
       backHandlers.push(handler as () => boolean);
       return {

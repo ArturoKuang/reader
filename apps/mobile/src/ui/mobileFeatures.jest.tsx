@@ -12,9 +12,11 @@ import { paletteFor, readingThemes } from "./tokens";
 import { parseShelf, shelfKey } from "../shared/shelf";
 import { AppSettingsProvider } from "./AppSettingsProvider";
 import { BookReader } from "./BookReader";
+import { ReadingPaper } from "./ReadingPaper";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { ThemeProvider } from "./ThemeProvider";
+import { INTRODUCTION_MS } from "./reader/useChrome";
 import { helpBlock, helpLabels, sentMessages, shownHelp } from "./testing/viewer";
 
 const mockStorage = new Map<string, string | Promise<string>>();
@@ -98,7 +100,7 @@ function wrap(node: ReactElement) {
       }}
     >
       <ThemeProvider>
-        <AppSettingsProvider>{node}</AppSettingsProvider>
+        <AppSettingsProvider><ReadingPaper open>{node}</ReadingPaper></AppSettingsProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
@@ -121,6 +123,7 @@ describe("Mobile reading features", () => {
     // Assert synchronous controls with Reduce Motion on. cardMotion.jest.tsx
     // exercises the timings and interrupted transitions with motion enabled.
     jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+    jest.spyOn(AccessibilityInfo, "isScreenReaderEnabled").mockResolvedValue(true); // The controls stay.
     jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
   });
 
@@ -141,14 +144,12 @@ describe("Mobile reading features", () => {
     await act(async () => finishSettings(JSON.stringify({ appearance: { theme: "quiet" } })));
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     expect(screen.getByTestId("reader-canvas")).toHaveStyle({ backgroundColor: readingThemes.quiet.canvas });
-    expect(screen.getByTestId("reader-title")).toHaveStyle({ color: paletteFor("dark").ink });
     expect(screen.getByTestId("reader-position")).toHaveStyle({ color: paletteFor("dark").inkSecondary });
     await sendViewer({ type: "ready", format: "pdf" });
-    expect(injectedScripts[0]).toContain("set-appearance");
-    expect(injectedScripts[0]).toContain("quiet");
-    expect(injectedScripts[1]).toContain("open-pdf");
+    expect(sentMessages(injectedScripts).slice(0, 3)).toMatchObject([
+      { type: "set-room", top: 47, bottom: 34, start: 44 }, { type: "set-appearance", appearance: { theme: "quiet" } }, { type: "open-pdf" },
+    ]);
 
-    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
     await fireEvent.press(screen.getByTestId("appearance-theme-night"));
     injectedScripts.length = 0;
@@ -164,9 +165,9 @@ describe("Mobile reading features", () => {
     await act(async () => finishLoad("ZXB1Yg=="));
     await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
     await sendViewer({ type: "ready", format: "epub" });
-    expect(injectedScripts[0]).toContain("set-appearance");
-    expect(injectedScripts[0]).toContain("night");
-    expect(injectedScripts[1]).toContain("open-epub");
+    expect(sentMessages(injectedScripts).slice(0, 3)).toMatchObject([
+      { type: "set-room", start: 0 }, { type: "set-appearance", appearance: { theme: "night" } }, { type: "open-epub" },
+    ]);
   });
 
   it("supports Find, Appearance & PDF rotation, Navigation (TOC/Bookmarks/Marks), Page Notes, and Read Aloud in BookReader", async () => {
@@ -197,8 +198,8 @@ describe("Mobile reading features", () => {
     expect(sentMessages(injectedScripts).some((message) => message.type === "help")).toBe(false);
 
     // 1. Find bar
-    await fireEvent.press(screen.getByTestId("reader-tools"));
-    await fireEvent.press(screen.getByTestId("reader-tool-find"));
+    await fireEvent.press(screen.getByTestId("reader-tool-contents"));
+    await fireEvent.press(screen.getByTestId("nav-find"));
     expect(screen.getByTestId("reader-find-bar")).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId("reader-find-input"), "Ishmael");
     await sendViewer({ type: "find-result", query: "Ishmael", total: 3, active: 1 });
@@ -207,7 +208,6 @@ describe("Mobile reading features", () => {
     expect(screen.queryByTestId("reader-find-bar")).toBeNull();
 
     // 2. Appearance & PDF rotation
-    await fireEvent.press(screen.getByTestId("reader-tools"));
     await fireEvent.press(screen.getByTestId("reader-tool-appearance"));
     expect(screen.getByTestId("appearance-sheet")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("appearance-theme-paper"));
@@ -216,9 +216,8 @@ describe("Mobile reading features", () => {
     await fireEvent.press(screen.getByTestId("appearance-sheet-backdrop"));
 
     // 3. Bookmark toggle + Navigation Sheet (TOC / Bookmarks / Marks)
-    await fireEvent.press(screen.getByTestId("reader-tools"));
-    await fireEvent.press(screen.getByTestId("reader-tool-bookmark"));
     await fireEvent.press(screen.getByTestId("reader-tool-contents"));
+    await fireEvent.press(screen.getByTestId("nav-toggle-bookmark"));
     expect(screen.getByTestId("nav-sheet")).toBeTruthy();
     expect(screen.getByText("Chapter 1: Loomings")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("nav-tab-marks"));
@@ -227,8 +226,8 @@ describe("Mobile reading features", () => {
     await fireEvent.press(screen.getByTestId("nav-sheet-backdrop"));
 
     // 4. Standalone Page Note
-    await fireEvent.press(screen.getByTestId("reader-tools"));
-    await fireEvent.press(screen.getByTestId("reader-tool-page-note"));
+    await fireEvent.press(screen.getByTestId("reader-notes"));
+    await fireEvent.press(screen.getByTestId("reader-page-note"));
     await fireEvent.changeText(screen.getByTestId("page-note-input"), "Key thesis introduced on page 1.");
     await sendViewer({ type: "location", format: "pdf", page: 2, pageCount: 10 });
     await fireEvent.press(screen.getByTestId("page-note-save"));
@@ -244,6 +243,77 @@ describe("Mobile reading features", () => {
     expect(screen.getByText("1.25×")).toBeTruthy();
     await fireEvent.press(screen.getByTestId("tts-close"));
     expect(screen.queryByTestId("tts-player-bar")).toBeNull();
+  });
+
+  it("gives the page the screen, and brings the controls back when they are asked for", async () => {
+    jest.mocked(AccessibilityInfo.isScreenReaderEnabled).mockResolvedValue(false);
+    jest.useFakeTimers();
+    try {
+      await openBook();
+      await sendViewer({ type: "toc", items: [{ id: "c1", label: "Loomings", level: 1, page: 1 }, { id: "c2", label: "The Carpet-Bag", level: 1, page: 7 }] });
+      await sendViewer({ type: "location", format: "pdf", page: 1, pageCount: 10 });
+      const away = () => screen.queryByTestId("reader-library") === null;
+      expect(away()).toBe(false);
+      await act(async () => jest.advanceTimersByTime(INTRODUCTION_MS));
+      expect(away()).toBe(true);
+      await fireEvent.press(screen.getByTestId("reader-show-controls"));
+      expect(away()).toBe(false);
+      await act(async () => jest.advanceTimersByTime(INTRODUCTION_MS * 2));
+      expect(away()).toBe(false); // Only the first time do they leave by themselves.
+      await sendViewer({ type: "moved" });
+      expect(away()).toBe(true);
+      await sendViewer({ type: "tap-center" });
+      expect(away()).toBe(false);
+
+      // A jump leaves a way back.
+      await fireEvent.press(screen.getByTestId("reader-tool-contents"));
+      await fireEvent.press(screen.getByText("The Carpet-Bag"));
+      expect(sentMessages(injectedScripts).at(-1)).toEqual({ type: "goto", page: 7 });
+      expect(away()).toBe(true);
+      await sendViewer({ type: "location", format: "pdf", page: 7, pageCount: 10 });
+      await fireEvent.press(screen.getByTestId("reader-way-back"));
+      expect(sentMessages(injectedScripts).at(-1)).toMatchObject({ type: "goto", page: 1 });
+      expect(screen.queryByTestId("reader-way-back")).toBeNull();
+      await sendViewer({ type: "location", format: "pdf", page: 1, pageCount: 10 });
+
+      // The history in the contents knows both places, and stepping through it needs no second way back.
+      await sendViewer({ type: "tap-center" });
+      await fireEvent.press(screen.getByTestId("reader-tool-contents"));
+      await fireEvent.press(screen.getByTestId("reader-history-forward"));
+      expect(sentMessages(injectedScripts).at(-1)).toMatchObject({ type: "goto", page: 7 });
+      expect(screen.queryByTestId("reader-way-back")).toBeNull();
+
+      await sendViewer({ type: "tap-center" });
+      await select("Driving off the spleen.");
+      expect(away()).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("offers the way back to the book a note led here from", async () => {
+    const onBack = jest.fn();
+    await render(wrap(
+      <BookReader book={pdfBook} loadBase64={async () => "JVBERi0xLjQ="} cameFrom="Anatomy" onBack={onBack} onOpenNotebook={() => undefined} />,
+    ));
+    await screen.findByTestId("reader-surface");
+    await sendViewer({ type: "corpus", slices: [{ page: 1, text: "Driving off the spleen." }] });
+    await fireEvent.press(screen.getByText("Back to Anatomy"));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists this book's notes and opens one on its line", async () => {
+    mockStorage.set(shelfKey(pdfBook.fingerprint), JSON.stringify({ highlights: [], notes: [
+      { id: "n_1", page: 4, quote: "driving off", prefix: "", suffix: "", ai: false, scope: "passage", body: "**Why?**\n\nHe goes to sea.", extras: {} },
+    ] }));
+    await openBook();
+    await sendViewer({ type: "location", format: "pdf", page: 1, pageCount: 10 });
+    await fireEvent.press(screen.getByTestId("reader-notes"));
+    await fireEvent.press(await screen.findByTestId("reader-note-n_1"));
+    expect(screen.queryByTestId("notes-sheet")).toBeNull();
+    expect(sentMessages(injectedScripts)).toContainEqual(expect.objectContaining({ type: "goto", page: 4 }));
+    expect(helpBlock(card(), "yours")).toEqual({ kind: "yours", question: "Why?", body: "He goes to sea." });
+    expect(screen.getByTestId("reader-way-back")).toBeTruthy();
   });
 
   async function openBook(book = pdfBook) {

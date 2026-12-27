@@ -75,7 +75,7 @@ button:disabled{opacity:.45;cursor:default}
 :host([data-dark]) .num{color:#191918}.num::after{content:"";position:absolute;inset:-13px}.num[aria-expanded=false]{background:var(--panel);color:var(--tutor);box-shadow:inset 0 0 0 1.5px var(--tutor)}
 @keyframes pop{from{opacity:0;transform:scale(.3)}}
 .tick{position:absolute;width:2px;border-radius:1px;background:var(--tutor)}
-.fin{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:46px;padding:0 20px 0 14px;border-radius:99px;font-weight:600;background:var(--panel);box-shadow:var(--lift);animation:fade .2s}
+.fin{position:fixed;left:50%;bottom:calc(var(--room-bottom, 0px) + 18px);transform:translateX(-50%);display:flex;align-items:center;gap:7px;height:46px;padding:0 20px 0 14px;border-radius:99px;font-weight:600;background:var(--panel);box-shadow:var(--lift);animation:fade .2s}
 @keyframes fade{from{opacity:0}}[hidden]{display:none!important}
 
 .clip{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0}

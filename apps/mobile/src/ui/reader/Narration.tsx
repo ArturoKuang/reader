@@ -13,13 +13,16 @@ export type NarrationPosition =
   /** An exact place: a page, an EPUB chapter or an article section, and how far into its text. */
   | { page?: number; spineIndex?: number; markdownSection?: number; offset: number };
 
-export function Narration({ slices, position, held = false, rate, follow, onRate, onClose, send }: {
+export function Narration({ slices, position, held = false, rate, follow, place, bookmarked, onRate, onClose, send }: {
   slices: readonly TextSlice[];
   position: NarrationPosition;
   /** Something else has the reader's attention, such as help with a word. */
   held?: boolean;
   rate: number;
   follow: boolean;
+  /** Where the reader is, while the controls are showing. */
+  place?: string;
+  bookmarked?: boolean;
   onRate: (rate: number) => void;
   onClose: () => void;
   send: (message: HostToViewer) => void;
@@ -141,14 +144,15 @@ export function Narration({ slices, position, held = false, rate, follow, onRate
   }
   return (
     <TTSPlayerBar
+      place={place}
+      bookmarked={bookmarked}
       state={{
-        visible: true,
         speaking: started && playing,
         playing: playing && !empty,
         elapsedSeconds: elapsedPlanSeconds(plan.chunks, index, rate),
         totalSeconds: totalPlanSeconds(plan.chunks, rate),
         rate,
-        previewText: !slices.length ? "Preparing text…" : chunk?.text ?? "Finished",
+        caption: !slices.length ? "Preparing text…" : !chunk ? "Finished" : follow ? undefined : chunk.text,
         error: empty ? "No readable text in this book." : error,
       }}
       onPlayPause={() => {

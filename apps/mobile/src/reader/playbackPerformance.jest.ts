@@ -46,6 +46,17 @@ describe("playback work budgets", () => {
       .toEqual(["Loomings", "Call me Ishmael.", "Some years ago"]);
   });
 
+  test("shades each line once when the browser also gives the box around it", () => {
+    const rangeLines = new Function(PLAYBACK_SCRIPT + "; return rangeLines;")();
+    const box = (top: number, height: number, left = 0, width = 200) => ({ top, height, left, width });
+    const [paragraph, first, last] = [box(0, 60), box(2, 16), box(42, 16, 0, 90)];
+    const [span, text] = [box(100, 14), box(99, 17)];
+    const lines = (...rects: object[]) => rangeLines({ getClientRects: () => rects });
+    expect(lines(paragraph, first, last)).toEqual([first, last]);
+    expect(lines(span, text)).toEqual([text]);
+    expect(lines(box(0, 16, 0, 50), box(0, 16, 50, 50))).toHaveLength(2);
+  });
+
   test("1,000 words on the last PDF page reuse one index, layer, sentence and word box", () => {
     const html = pdfViewerHtml();
     const paint = html.slice(html.indexOf("function paintPacer("), html.indexOf("const pacer = {"));
@@ -55,6 +66,7 @@ describe("playback work budgets", () => {
       const NodeFilter = { SHOW_TEXT: 4, SHOW_ELEMENT: 1 };
       const rect = { top: 10, left: 0, width: 50, height: 10, bottom: 20 };
       const window = { innerHeight: 700 };
+      const room = { top: 0, bottom: 0, start: 0 };
       const doc = {
         createTreeWalker() {
           walks++;

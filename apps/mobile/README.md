@@ -30,9 +30,16 @@ If you wrote about something similar before, in this book or another, your own n
 
 A hollow yellow square in the margin means the page has come back to something you wrote elsewhere. Tap it to read that note. Reader compares words on the phone and sends nothing. The squares are hidden while help is open or the book is being read aloud.
 
-Open **Notebook → Notes** for the book’s notes. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. **Words** at the top of Notes holds the words from every book.
+Open **Notes in this book → Highlights and notebook** for the full notebook. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. **Words** at the top of Notes holds the words from every book.
 
-Tap the position at the bottom for Contents, bookmarks and marks. Use **…** beside Back for Find, reading appearance, bookmarks, page notes and Silent Pacer. Tap the center of the page to hide or restore the controls.
+A book has the whole screen. Its controls show for a moment when it opens and leave when you read on. Tap the center of the page to bring them back. With a screen reader on they stay.
+
+- **Contents** lists the chapters, bookmarks and marks. Find, the bookmark for this page, page jump and Back and Forward are here too. On an iPad, tap the title.
+- **Listen** reads aloud from the page you are on.
+- **Text size and theme** changes the page while you look at it. Silent Pacer is at the end.
+- **Notes in this book** lists what you wrote. Tap a note to go to its line. Add a note on the page, or open the full notebook with highlights and words.
+
+Pull a sheet down to close it. After a jump, **Back to where you were** stays for 12 seconds.
 
 To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Taking help on a passage shares the title, location, passage, nearby text, question and any preceding exchange with the Studio and its provider. Selecting text shares nothing. Closing help ends your wait, though the Mac may finish the request. The dictionary, notes and reading work with the tutor disconnected.
 
@@ -45,7 +52,7 @@ To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studi
 - **Words & Vocabulary:** **What it means here** sends the selected word to the dictionary service. **Keep meaning** saves it with the source sentence, with Undo. Mark words as learned, browse by book or across the library, and export Markdown or CSV. Saved notes and word explanations from the Mac remain available through sync.
 - **Navigation, Bookmarks & Marks:** Hierarchical Table of Contents, Go to Page, Back/Forward reading history, bookmarks, local marks (`a–z`/`0–9`), and global cross-book marks (`A–Z`).
 - **In-Document Find:** Compact Find bar with match counts and Previous/Next stepping across PDF, EPUB, Markdown, and HTML.
-- **Read Aloud:** Native device speech and a docked player with Play/Pause, steps of one sentence, **Explain this**, speed presets (`0.75×`–`2.0×`), time left, and Follow Along (**Settings → Read Aloud**).
+- **Read Aloud:** Native device speech and a floating player with Play/Pause, steps of one sentence, **Explain this**, speed presets (`0.75×`–`2.0×`), time left, and Follow Along (**Settings → Read Aloud**).
 - **Reading Appearance & Themes:** App-wide System/Light/Dark themes plus reading themes (`Original`, `Paper`, `Quiet`, `Night`), font families, font scale, line spacing, margins, justification, PDF Continuous/Single Page layout, zoom, and non-destructive per-page PDF rotation.
 - **Notebook & Sync:** Filter by color/search/learned, sort by page/recent, export annotations as Markdown, and sync PDF, EPUB, and Markdown books, highlights, notes, words, lookups, and reading positions with Mac via TailDrive.
 
@@ -67,7 +74,7 @@ Supported platforms are iOS (iPhone and iPad) and Android. From the repo root, `
 
 Tap **Listen** for the device’s speech engine. Step back or forward a sentence. When a sentence loses you, tap **Explain this**: listening pauses and help opens for that sentence. The page highlights the sentence and moves with it, unless you turn that off in **Settings → Read Aloud**. Pausing and resuming start at the beginning of a sentence. The time left is an estimate. If the voice is unavailable, check the phone’s text-to-speech settings and install a voice.
 
-Tap **… → Silent Pacer** in a PDF, EPUB or Markdown file to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players replace the toolbar and pause when Reader leaves the foreground. Close the dock to return to the reading tools. In Markdown, both players start at the heading you chose or near the top of the visible text. They skip front matter and Mermaid diagrams.
+Tap **Text size and theme → Silent Pacer** in a PDF, EPUB or Markdown file to follow the words silently. Pause, step by sentence, set words per minute or toggle Spotlight and Ramp. Both players take the place of the dock and pause when Reader leaves the foreground. Close the player to return to the reading tools. In Markdown, both players start at the heading you chose or near the top of the visible text. They skip front matter and Mermaid diagrams.
 
 Native speech and SVG controls require a fresh native build after upgrading dependencies. Restarting Metro alone cannot add these modules.
 

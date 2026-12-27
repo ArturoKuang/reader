@@ -9,7 +9,8 @@ const liquid = isLiquidGlassAvailable();
 export function Glass({ style, children }: { style?: StyleProp<ViewStyle>; children: ReactNode }) {
   const { palette, resolved } = useTheme();
   if (liquid) {
-    return <GlassView isInteractive colorScheme={resolved} style={style}>{children}</GlassView>;
+    // Clear glass takes the color of what is under it, and a white page under a dark app would hide the icons.
+    return <GlassView isInteractive colorScheme={resolved} tintColor={`${palette.sheet}CC`} style={style}>{children}</GlassView>;
   }
   return <View style={[styles.paper, { backgroundColor: palette.paper, borderColor: palette.line }, style]}>{children}</View>;
 }

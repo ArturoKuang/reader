@@ -24,9 +24,14 @@ env:
     file: common/open-book.yaml
     env:
       BOOK_TITLE: ${BOOK_TITLE}
-- assertVisible:
-    id: reader-title
-    text: ${BOOK_TITLE}
+# An iPhone keeps the title out of the way of the page.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          id: reader-title
+          text: ${BOOK_TITLE}
 - extendedWaitUntil:
     visible:
       id: reader-position

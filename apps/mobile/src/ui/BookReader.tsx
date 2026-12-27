@@ -10,7 +10,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useColorScheme,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,17 +41,17 @@ import { useSync } from "./sync/SyncProvider";
 import { SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
 import type { Locator, RegisterBookRequest } from "../sync/wire";
-import { useTheme } from "./ThemeProvider";
+import { useAppDark, useTheme } from "./ThemeContext";
 import { useAppSettings } from "./AppSettingsProvider";
-import { tokens } from "./tokens";
-import { readingPaper } from "./ReadingPaper";
-import { serif } from "./typography";
-import { ORIGINAL_ARTICLE_DARK_BACKGROUND, readingThemes } from "../shared/readingThemes";
+import { floatingBottom, homeKind } from "./homeLayout";
+import { typeRamp } from "./Paper";
+import { SheetStage } from "./PaperSheet";
+import { pageTheme } from "../shared/readingThemes";
 import { readingLine } from "../shared/bookText";
+import { headingAt } from "../shared/toc";
 import { passageLocator, type JumpTo } from "../shared/navigation";
 import { reconnected } from "../shared/noteText";
 import { earlierNotes, type EarlierNote } from "../shared/relatedNotes";
-import { PositionToast } from "./ResumeToast";
 import { applyResume as planResume, priorLocator, type PositionToastView } from "./resumeOffer";
 import type { ReadingAppearance } from "../shared/settings";
 import {
@@ -73,12 +72,13 @@ import {
   type NavigationHistory,
 } from "../shared/marks";
 import type { TextSlice } from "../highlight/locate";
-import { ReaderHeader, ReaderFolio, ReaderTools } from "./reader/ReaderChrome";
-import { Slide } from "./CardMotion";
+import { Floating, Pill, PlaceLabel, ReaderBar, ReaderDock, TopFade, type ReaderActions } from "./reader/ReaderChrome";
+import { useChrome } from "./reader/useChrome";
+import { BookNotesSheet } from "./reader/BookNotesSheet";
 import { ConnectSheet } from "./reader/ConnectSheet";
+import { ContentsSheet } from "./reader/ContentsSheet";
 import { FindBar } from "./reader/FindBar";
 import { AppearanceSheet } from "./reader/AppearanceSheet";
-import { NavigationSheet, type NavigationTab } from "./reader/NavigationSheet";
 import { Narration, type NarrationPosition } from "./reader/Narration";
 import { NotePeek } from "./reader/NotePeek";
 import { PageNoteSheet } from "./reader/PageNoteSheet";
@@ -110,15 +110,28 @@ function decodeUtf8Base64(base64: string): string {
 
 /** How long an Undo stays up. */
 export const UNDO_MS = 8000;
+/** How long the way back stays up after a jump. */
+const WAY_BACK_MS = 12_000;
+
+/** What the controls take of the page before its first line. A turned page has room for them only on an iPad. */
+const CONTROLS = homeKind === "ipad" ? 62 : homeKind === "android" ? 54 : 44;
 
 type ActiveModal =
   | { kind: "none" }
-  | { kind: "tools" }
-  | { kind: "navigation"; tab: NavigationTab }
+  | { kind: "contents" }
   | { kind: "appearance" }
+  | { kind: "notes" }
   | { kind: "peek"; note: EarlierNote }
   | { kind: "connect"; id: string }
   | { kind: "page-note"; label: string; page?: number; cfi?: string; section?: string };
+
+/** One thing to do about what just happened. */
+interface Offer {
+  kind: "undo" | "resume" | "back";
+  says?: string;
+  action: string;
+  run: () => void;
+}
 
 function nowMs(): number {
   return Date.now();
@@ -134,8 +147,11 @@ export function BookReader({
   loadBase64,
   onBack,
   onOpenNotebook,
+  onAllNotes,
   onJumpGlobalMark,
   onOpenNote,
+  cameFrom,
+  problem,
   onOpenSettings,
   loadNotes,
   jumpTo,
@@ -145,6 +161,12 @@ export function BookReader({
   loadBase64: () => Promise<string>;
   onBack: () => void;
   onOpenNotebook: () => void;
+  /** The notes of every book. */
+  onAllNotes?: () => void;
+  /** The other book a note led here from. */
+  cameFrom?: string;
+  /** Why another book did not open. */
+  problem?: string | null;
   onJumpGlobalMark?: (mark: MarkRecord) => void;
   /** Follows a related note into another book. */
   onOpenNote?: (fingerprint: string, jumpTo: JumpTo) => void;
@@ -156,7 +178,8 @@ export function BookReader({
   const controller = useSync();
   const sync = book.format === "html" ? null : controller;
   const isArticle = book.format === "markdown" || book.format === "html";
-  const { palette: appPalette } = useTheme();
+  const { palette } = useTheme();
+  const appDark = useAppDark();
   const syncRef = useRef(sync);
   const insets = useSafeAreaInsets();
   const webRef = useRef<ReaderWebHandle>(null);
@@ -171,8 +194,8 @@ export function BookReader({
   const corpusReadyRef = useRef(false);
   const pendingTestSelectRef = useRef<TestSelectRequest | null>(null);
   const loadBase64Ref = useRef(loadBase64);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const offerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewerReady = useRef(false);
   const loadedRef = useRef(false);
   const backLocatorRef = useRef<Locator | null>(null);
   const lastLocationRef = useRef<{
@@ -190,11 +213,10 @@ export function BookReader({
   const [uri, setUri] = useState<string | null>(null);
   const [base64, setBase64] = useState<string | null>(null);
   const [workerSource, setWorkerSource] = useState<string | null>(null);
-  const [undo, setUndo] = useState<{ text: string; run: () => void } | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [renderedBook, setRenderedBook] = useState<string | null>(null);
-  const [toast, setToast] = useState<PositionToastView | null>(null);
   const [location, setLocation] = useState<{
     page?: number;
     pageCount?: number;
@@ -203,21 +225,13 @@ export function BookReader({
     anchor?: string;
     scrollFraction?: number;
   }>({});
-  const [chromeVisible, setChromeVisible] = useState(true);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [globalMarks, setGlobalMarks] = useState<MarkRecord[]>([]);
   const [history, setHistory] = useState<NavigationHistory>(emptyHistory);
   const { settings, ready: settingsReady, updateSettings } = useAppSettings();
-  const theme = readingThemes[settings.appearance.theme];
-  const systemScheme = useColorScheme();
-  const palette = readingPaper(settingsReady ? book.format : undefined, theme.id, appPalette, systemScheme);
-  const chromePaper = palette.paper;
-  let backgroundColor = theme.background;
-  if (!settingsReady) backgroundColor = palette.canvas;
-  else if (book.format === "pdf") backgroundColor = theme.canvas;
-  else if (isArticle && theme.id === "original" && systemScheme === "dark") {
-    backgroundColor = ORIGINAL_ARTICLE_DARK_BACKGROUND;
-  }
+  const theme = pageTheme(settings.appearance.theme, appDark);
+  const backgroundColor = !settingsReady ? palette.canvas : book.format === "pdf" ? theme.canvas : theme.background;
+  const appearance = useMemo<ReadingAppearance>(() => ({ ...settings.appearance, theme: theme.id }), [settings.appearance, theme.id]);
   const [modal, setModal] = useState<ActiveModal>({ kind: "none" });
   const [pacerOpen, setPacerOpen] = useState(false);
   const [pacerPrefs, setPacerPrefs] = useState<PacerPreferences>(defaultPacerPreferences);
@@ -281,6 +295,7 @@ export function BookReader({
       return;
     }
     openExclusiveModal({ kind: "none" });
+    showChrome(false);
     waitingForPosition.current = false;
     setTtsPosition(null);
     setPacerOpen(true);
@@ -316,6 +331,9 @@ export function BookReader({
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [findMatches, setFindMatches] = useState({ total: 0, active: 0 });
+  const { shown: chromeShown, show: showChrome } = useChrome({
+    ready: renderedBook === book.fingerprint, busy: modal.kind !== "none" || findOpen,
+  });
 
   // Read Aloud (TTS) state
   const [slices, setSlices] = useState<TextSlice[]>([]);
@@ -358,12 +376,26 @@ export function BookReader({
   }
 
   function gotoReadingLocator(target: ReadingLocator, pushHistory = false) {
-    if (pushHistory) {
-      setHistory((prev) => recordJump(prev, currentReadingLocator()));
-    }
+    if (pushHistory) leavePlace();
     if (target.format === "pdf") send({ type: "goto", page: target.page });
     else if (target.format === "epub") send({ type: "goto", cfi: target.cfi });
     else send({ type: "goto", anchor: target.anchor, progression: target.progression });
+  }
+
+  /** Remembers this place before going to another one in the book, and offers the way back to it. */
+  function leavePlace() {
+    const from = currentReadingLocator();
+    if (!from) return;
+    setHistory((prev) => recordJump(prev, from));
+    showChrome(false);
+    makeOffer({
+      kind: "back", action: "Back to where you were",
+      run: () => {
+        const here = currentReadingLocator();
+        gotoReadingLocator(from);
+        setHistory((prev) => stepBack(prev, here).history);
+      },
+    }, WAY_BACK_MS);
   }
 
   function gotoLocator(locator: Locator) {
@@ -530,10 +562,12 @@ export function BookReader({
     onOpen: () => {
       setModal({ kind: "none" });
       setNotice(null);
+      showChrome(false);
       if (pacerRuntime.playing) send({ type: "pacer-pause" });
     },
     onListen: ({ page, spineIndex, markdownSection, offset = 0 }) => {
       setModal({ kind: "none" });
+      showChrome(false);
       setTtsPosition({ page, spineIndex, markdownSection, offset });
     },
     onPeek: (note) => setModal({ kind: "peek", note }),
@@ -553,10 +587,19 @@ export function BookReader({
 
   useEffect(() => {
     return () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-      if (undoTimer.current) clearTimeout(undoTimer.current);
+      if (offerTimer.current) clearTimeout(offerTimer.current);
     };
   }, []);
+
+  // The viewer gets both when it is ready, and again when they change.
+  const { top, bottom } = insets;
+  const start = book.format === "epub" && homeKind !== "ipad" ? 0 : CONTROLS;
+  useEffect(() => {
+    if (viewerReady.current) send({ type: "set-appearance", appearance });
+  }, [appearance, send]);
+  useEffect(() => {
+    if (viewerReady.current) send({ type: "set-room", top, bottom, start });
+  }, [bottom, send, start, top]);
 
   useEffect(() => {
     if (!isTestSelectEnabled()) return;
@@ -597,11 +640,21 @@ export function BookReader({
     go();
   }
 
-  function offerUndo(text: string, run: () => void) {
+  function dropOffer() {
+    if (offerTimer.current) clearTimeout(offerTimer.current);
+    setOffer(null);
+  }
+
+  function makeOffer(next: Offer, stays: number) {
+    if (next.kind === "back" && offer?.kind === "undo") return; // The history has the way back too.
+    if (offerTimer.current) clearTimeout(offerTimer.current);
+    setOffer(next);
+    offerTimer.current = setTimeout(() => setOffer(null), stays);
+  }
+
+  function offerUndo(says: string, run: () => void) {
     setNotice(null);
-    setUndo({ text, run });
-    if (undoTimer.current) clearTimeout(undoTimer.current);
-    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+    makeOffer({ kind: "undo", says, action: "Undo", run }, UNDO_MS);
   }
 
   /** Goes to an earlier note's own line, in this book or another. */
@@ -615,6 +668,14 @@ export function BookReader({
     send({ type: "glow", id: note.mark });
   }
 
+  /** Opens what the reader wrote in this book, on its own line. */
+  function openOwnNote(note: EarlierNote) {
+    closeModal();
+    const locator = passageLocator(book.format, note.page, note.cfi);
+    if (locator) gotoReadingLocator(locator, true);
+    if (note.quote) openSaved(note.mark);
+  }
+
   function toggleConnection(id: string, other: EarlierNote): boolean {
     const notes = reconnected(shelfRef.current.notes, { id, book: book.fingerprint }, other, new Date().toISOString());
     if (!notes) return false;
@@ -626,14 +687,31 @@ export function BookReader({
   function openMark(id: string) {
     const note = echoed(id);
     if (!note) openSaved(id);
-    else if (ttsPosition) setChromeVisible((shown) => !shown); // The mark is hidden while listening.
+    else if (ttsPosition) showChrome((shown) => !shown); // The mark is hidden while listening.
     else openExclusiveModal({ kind: "peek", note });
   }
 
-  function showToast(view: PositionToastView) {
-    setToast(view);
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), view.durationMs);
+  /** The page opened where another device left off. */
+  function offerPrior({ lead, action, locator: prior, durationMs }: PositionToastView) {
+    makeOffer({
+      kind: "resume", says: lead, action,
+      run: () => {
+        if (!prior) return;
+        backLocatorRef.current = prior;
+        gotoLocator(prior);
+        if (prior.format === "pdf") {
+          setLocation((current) => ({ ...current, page: prior.page }));
+          void persistProgress({ page: prior.page }, prior);
+        } else if (prior.format === "epub") {
+          setLocation((current) => ({ ...current, cfi: prior.cfi }));
+          void persistProgress({ chapterKey: epubChapterKey(prior.cfi), cfi: prior.cfi, progression: prior.progression }, prior);
+        } else {
+          const anchor = markdownSectionKey(prior.anchor);
+          setLocation((current) => ({ ...current, anchor }));
+          void persistProgress({ anchor, progression: prior.progression }, { format: "markdown", anchor, progression: prior.progression });
+        }
+      },
+    }, durationMs);
   }
 
   function flashNotice(text: string) {
@@ -705,12 +783,11 @@ export function BookReader({
     // Discard it on a remote jump so it never overwrites the remote position.
     if (waiting && !planned.jump) receivePosition(waiting);
     if (place && !planned.jump) receivePlace(place);
-    if (planned.toast) showToast(planned.toast);
+    if (planned.toast) offerPrior(planned.toast);
   }
 
   function updateAppearance(next: ReadingAppearance) {
     updateSettings({ ...settings, appearance: next });
-    send({ type: "set-appearance", appearance: next });
   }
 
   function rotateCurrentPdfPage(delta: 90 | -90) {
@@ -727,6 +804,7 @@ export function BookReader({
   // --- Read Aloud controls ---
   function startNarration() {
     openExclusiveModal({ kind: "none" });
+    showChrome(false);
     if (!isArticle) {
       setTtsPosition(location);
       return;
@@ -817,7 +895,7 @@ export function BookReader({
       onJumpGlobalMark?.(mark);
       return;
     }
-    setHistory((prev) => recordJump(prev, currentReadingLocator()));
+    leavePlace();
     if (typeof mark.page === "number") send({ type: "goto", page: mark.page });
     else if (mark.cfi) send({ type: "goto", cfi: mark.cfi });
     else if (mark.anchor) send({ type: "goto", anchor: mark.anchor, progression: mark.scrollFraction });
@@ -839,6 +917,7 @@ export function BookReader({
   function handleStepBack() {
     const stepped = stepBack(history, currentReadingLocator());
     if (!stepped.target) return;
+    if (offer?.kind === "back") dropOffer();
     setHistory(stepped.history);
     gotoReadingLocator(stepped.target, false);
   }
@@ -949,8 +1028,7 @@ export function BookReader({
       item.page === page && item.spineIndex === spineIndex && item.markdownSection === markdownSection);
     const line = slice && readingLine(slice, offset);
     if (!line) return;
-    const section = page === undefined ? lastLocationRef.current.section
-      : toc.filter((item) => item.page !== undefined && item.page <= page).at(-1)?.label;
+    const section = page === undefined ? lastLocationRef.current.section : headingAt(toc, { page })?.label;
     void persistProgress({ line, section });
   }
 
@@ -959,7 +1037,9 @@ export function BookReader({
     if (!message) return;
     if (message.type === "ready") {
       if (!base64) return;
-      send({ type: "set-appearance", appearance: settings.appearance });
+      viewerReady.current = true;
+      send({ type: "set-room", top, bottom, start });
+      send({ type: "set-appearance", appearance });
       if (book.format === "pdf") {
         if (!workerSource) return;
         send({ type: "open-pdf", base64, workerSource });
@@ -1006,9 +1086,11 @@ export function BookReader({
       return;
     }
     if (message.type === "tap-center") {
-      if (modal.kind === "none" && !findOpen) {
-        setChromeVisible((prev) => !prev);
-      }
+      if (modal.kind === "none" && !findOpen) showChrome((shown) => !shown);
+      return;
+    }
+    if (message.type === "moved") {
+      showChrome(false);
       return;
     }
     if (message.type === "perf") {
@@ -1026,6 +1108,9 @@ export function BookReader({
     }
     if (message.type === "corpus") {
       setRenderedBook(book.fingerprint);
+      if (cameFrom && !corpusReadyRef.current) {
+        makeOffer({ kind: "back", action: `Back to ${cameFrom}`, run: () => leaveReader(onBack) }, WAY_BACK_MS);
+      }
       corpusReadyRef.current = true;
       const text = message.slices.map(({ playbackText: lines, ...slice }) => (
         lines ? { ...slice, text: lines.replace(/\n/g, " "), lines } : slice
@@ -1136,319 +1221,227 @@ export function BookReader({
     }
   }
 
+  const progress = location.scrollFraction === undefined ? "" : `${Math.round(location.scrollFraction * 100)}%`;
   const pageLabel =
     book.format === "pdf" && location.page
       ? location.pageCount
         ? `p. ${location.page} of ${location.pageCount}`
         : `p. ${location.page}`
-      : location.section ||
-        (book.format === "epub" ? "EPUB" : book.format === "markdown" ? "Markdown" : book.format.toUpperCase());
-
-  const fraction = location.page && location.pageCount && location.pageCount > 1
-    ? (location.page - 1) / (location.pageCount - 1) : location.scrollFraction;
+      : location.section || progress || "Start";
 
   const currentRotation = location.page ? shelf.rotations?.[String(location.page)] ?? 0 : 0;
 
+  function sheet() {
+    if (modal.kind === "contents") {
+      return (
+        <ContentsSheet
+          format={book.format}
+          page={location.page}
+          pageCount={location.pageCount}
+          toc={toc}
+          here={headingAt(toc, location)?.id}
+          bookmarks={currentBookmarks}
+          localMarks={currentLocalMarks}
+          globalMarks={globalMarks}
+          bookmarked={isBookmarked}
+          onFind={() => {
+            closeModal();
+            showChrome(false);
+            setFindOpen(true);
+          }}
+          onJumpToc={(item) => {
+            leavePlace();
+            if (typeof item.page === "number") send({ type: "goto", page: item.page });
+            else if (item.cfi) send({ type: "goto", cfi: item.cfi });
+            else if (item.href) send({ type: "goto", href: item.href });
+            else if (item.anchorId) send({ type: "goto", anchorId: item.anchorId });
+          }}
+          onJumpPage={(pageNum) => {
+            leavePlace();
+            send({ type: "goto", page: pageNum });
+          }}
+          onToggleBookmark={handleToggleBookmark}
+          onJumpBookmark={(bm) => {
+            leavePlace();
+            if (typeof bm.page === "number") send({ type: "goto", page: bm.page });
+            else if (bm.cfi) send({ type: "goto", cfi: bm.cfi });
+            else if (bm.anchor) send({ type: "goto", anchor: bm.anchor, progression: bm.scrollFraction });
+            else if (typeof bm.scrollFraction === "number") send({ type: "goto", scrollFraction: bm.scrollFraction });
+          }}
+          onDeleteBookmark={handleDeleteBookmark}
+          onSetMark={handleSetMark}
+          onJumpMark={handleJumpMark}
+          onDeleteMark={handleDeleteMark}
+          onStepBack={history.back.length ? handleStepBack : undefined}
+          onStepForward={history.forward.length ? handleStepForward : undefined}
+          onClose={closeModal}
+        />
+      );
+    }
+    if (modal.kind === "appearance") {
+      return (
+        <AppearanceSheet
+          format={book.format}
+          appearance={settings.appearance}
+          currentRotation={currentRotation}
+          onChange={updateAppearance}
+          onRotatePdf={book.format === "pdf" ? rotateCurrentPdfPage : undefined}
+          onPace={canPace && !pacerOpen && book.format !== "html" ? togglePacer : undefined}
+          onClose={closeModal}
+        />
+      );
+    }
+    if (modal.kind === "notes") {
+      return (
+        <BookNotesSheet
+          notes={earlierNotes(shelf, book)}
+          onOpen={openOwnNote}
+          onWrite={() => openExclusiveModal({
+            kind: "page-note", label: pageLabel, page: location.page, cfi: location.cfi ?? location.anchor, section: location.section,
+          })}
+          onNotebook={() => leaveReader(onOpenNotebook)}
+          onAllNotes={onAllNotes && (() => leaveReader(onAllNotes))}
+          onClose={closeModal}
+        />
+      );
+    }
+    if (modal.kind === "page-note") return <PageNoteSheet locationLabel={modal.label} onSave={saveStandalonePageNote} onClose={closeModal} />;
+    if (modal.kind === "peek") return <NotePeek note={modal.note} book={book.fingerprint} everyNote={everyNote} onOpen={followNote} onClose={closeModal} />;
+    if (modal.kind === "connect") {
+      return <ConnectSheet id={modal.id} book={book.fingerprint} everyNote={everyNote} onToggle={(other) => toggleConnection(modal.id, other)} onClose={closeModal} />;
+    }
+    return null;
+  }
+
+  const listening = ttsPosition !== null;
+  const place = chromeShown ? pageLabel : undefined;
+  const actions: ReaderActions = {
+    onContents: () => openExclusiveModal({ kind: "contents" }),
+    onListen: articleUnavailable ? undefined : startNarration,
+    onAppearance: () => openExclusiveModal({ kind: "appearance" }),
+    onNotes: () => openExclusiveModal({ kind: "notes" }),
+  };
+
   return (
     <View style={[styles.reader, { backgroundColor: palette.canvas }]}>
-      {chromeVisible ? (
-        <ReaderHeader palette={palette} paper={chromePaper} title={book.title} backLabel={backLabel}
-          onBack={() => leaveReader(onBack)} onNotebook={() => leaveReader(onOpenNotebook)}
-          position={ttsPosition || pacerOpen ? pageLabel : undefined}
-          bookmarked={isBookmarked} toolsOpen={modal.kind === "tools"}
-          onTools={() => modal.kind === "tools" ? closeModal() : openExclusiveModal({ kind: "tools" })} />
-      ) : null}
+      {/* A sheet has the screen to itself for someone who listens to it. */}
+      <View style={styles.reader} accessibilityElementsHidden={modal.kind !== "none"}
+        importantForAccessibility={modal.kind === "none" ? "auto" : "no-hide-descendants"}>
+        {/* Android draws the keyboard over the book, so what is being written needs the page to end above it. */}
+        <KeyboardAvoidingView testID="reader-canvas" behavior="padding"
+          enabled={Platform.OS === "android" && modal.kind === "none" && !findOpen}
+          style={[styles.surface, { backgroundColor }]}>
+          {settingsReady && uri && base64 && (book.format !== "pdf" || workerSource) ? (
+            <ReaderWeb
+              testID="reader-surface"
+              style={styles.web}
+              originWhitelist={["*"]}
+              source={{ uri }}
+              allowFileAccess
+              allowFileAccessFromFileURLs
+              allowUniversalAccessFromFileURLs
+              keyboardDisplayRequiresUserAction={false}
+              hideKeyboardAccessoryView
+              allowingReadAccessToURL={uri.slice(0, uri.lastIndexOf("/") + 1)}
+              onError={(event) => setError(event.nativeEvent.description || "Unable to open this book.")}
+              onMessage={(event: WebViewMessageEvent) => onViewerMessage(event.nativeEvent.data)}
+              ref={webRef}
+            />
+          ) : null}
+          {!error && renderedBook !== book.fingerprint ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.opening]}>
+              <ActivityIndicator accessibilityLabel="Opening book" color={palette.muted} />
+            </View>
+          ) : null}
+        </KeyboardAvoidingView>
 
-      {findOpen ? (
-        <FindBar
-          query={findQuery}
-          total={findMatches.total}
-          active={findMatches.active}
-          onChangeQuery={(value) => {
-            setFindQuery(value);
-            send({ type: "find", query: value });
-          }}
-          onPrev={() => send({ type: "find-step", direction: "prev" })}
-          onNext={() => send({ type: "find-step", direction: "next" })}
-          onClose={() => {
-            setFindOpen(false);
-            setFindQuery("");
-            setFindMatches({ total: 0, active: 0 });
-            send({ type: "find-clear" });
-          }}
-        />
-      ) : null}
-
-      {error ? (
-        <Text testID="reader-error" style={[styles.error, { color: palette.statusError }]}>
-          {error}
-        </Text>
-      ) : null}
-
-      {/* Android draws the keyboard over the book, so what is being written needs the page to end above it. */}
-      <KeyboardAvoidingView testID="reader-canvas" behavior="padding" keyboardVerticalOffset={insets.top}
-        enabled={Platform.OS === "android" && modal.kind === "none" && !findOpen}
-        style={[styles.surface, { backgroundColor }]}>
-        {settingsReady && uri && base64 && (book.format !== "pdf" || workerSource) ? (
-          <ReaderWeb
-            testID="reader-surface"
-            style={styles.web}
-            originWhitelist={["*"]}
-            source={{ uri }}
-            allowFileAccess
-            allowFileAccessFromFileURLs
-            allowUniversalAccessFromFileURLs
-            keyboardDisplayRequiresUserAction={false}
-            hideKeyboardAccessoryView
-            allowingReadAccessToURL={uri.slice(0, uri.lastIndexOf("/") + 1)}
-            onError={(event) => setError(event.nativeEvent.description || "Unable to open this book.")}
-            onMessage={(event: WebViewMessageEvent) => onViewerMessage(event.nativeEvent.data)}
-            ref={webRef}
+        {/* Only the text of an article runs on under the way back. */}
+        <TopFade shown={chromeShown && !findOpen && isArticle} color={backgroundColor} />
+        <ReaderBar shown={chromeShown && !findOpen} title={book.title} backLabel={backLabel} onBack={() => leaveReader(onBack)} actions={actions} />
+        {findOpen ? (
+          <FindBar
+            query={findQuery}
+            total={findMatches.total}
+            active={findMatches.active}
+            onChangeQuery={(value) => {
+              setFindQuery(value);
+              send({ type: "find", query: value });
+            }}
+            onPrev={() => send({ type: "find-step", direction: "prev" })}
+            onNext={() => send({ type: "find-step", direction: "next" })}
+            onClose={() => {
+              setFindOpen(false);
+              setFindQuery("");
+              setFindMatches({ total: 0, active: 0 });
+              send({ type: "find-clear" });
+            }}
           />
         ) : null}
-        {!error && renderedBook !== book.fingerprint ? (
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            <ActivityIndicator accessibilityLabel="Opening book" style={styles.spinner} color={palette.accent} />
-          </View>
-        ) : null}
 
+        {error || problem ? (
+          <Text testID="reader-error" accessibilityLiveRegion="polite"
+            style={[styles.error, { top: insets.top + 68, color: palette.statusError, backgroundColor: palette.sheet }]}>
+            {error || problem}
+          </Text>
+        ) : null}
         {notice ? (
-          <Text
-            testID="reader-notice"
-            style={[styles.notice, { backgroundColor: palette.ink, color: palette.paper }]}
-          >
+          <Text testID="reader-notice" accessibilityLiveRegion="polite"
+            style={[styles.notice, { top: insets.top + (chromeShown && homeKind !== "iphone" ? 72 : 12), backgroundColor: palette.accent, color: palette.accentInk }]}>
             {notice}
           </Text>
         ) : null}
 
-        {!chromeVisible ? (
-          <Text
-            style={[styles.pageLabel, { bottom: insets.bottom + 8, color: palette.muted }]}
-            testID="reader-position"
-          >
-            {pageLabel}
-          </Text>
+        {!chromeShown && !listening && !pacerOpen && !helpOpen && !findOpen ? (
+          <Pressable testID="reader-show-controls" accessibilityRole="button" accessibilityLabel="Show the controls" onPress={() => showChrome(true)}
+            style={[styles.margin, book.format === "epub" ? { height: insets.bottom + 42, paddingBottom: insets.bottom } : { height: Math.max(insets.bottom, 14) }]}>
+            {book.format === "epub" ? <Text testID="reader-folio" numberOfLines={1} style={[typeRamp.meta, styles.numbers, { color: palette.muted }]}>{[location.section, progress].filter(Boolean).join(" · ")}</Text> : null}
+          </Pressable>
         ) : null}
 
-        {toast ? (
-          <PositionToast
-            toast={toast}
-            onAction={() => {
-              if (toastTimer.current) clearTimeout(toastTimer.current);
-              const prior = toast.locator;
-              setToast(null);
-              if (!prior) return;
-              backLocatorRef.current = prior;
-              gotoLocator(prior);
-              if (prior.format === "pdf") {
-                setLocation((current) => ({ ...current, page: prior.page }));
-                void persistProgress({ page: prior.page }, prior);
-              } else if (prior.format === "epub") {
-                setLocation((current) => ({ ...current, cfi: prior.cfi }));
-                void persistProgress(
-                  { chapterKey: epubChapterKey(prior.cfi), cfi: prior.cfi, progression: prior.progression },
-                  prior,
-                );
-              } else {
-                const normalized = markdownSectionKey(prior.anchor);
-                setLocation((current) => ({ ...current, anchor: normalized }));
-                void persistProgress(
-                  { anchor: normalized, progression: prior.progression },
-                  { format: "markdown", anchor: normalized, progression: prior.progression },
-                );
-              }
-            }}
-            onDismiss={() => setToast(null)}
-          />
-        ) : null}
-
-        {undo ? (
-          <View
-            testID="undo-toast"
-            style={[styles.undoToast, { bottom: insets.bottom + 72, backgroundColor: palette.ink }]}
-          >
-            <Text accessibilityLiveRegion="polite" style={[styles.undoLead, { color: palette.paper }]}>{undo.text}</Text>
-            <Pressable
-              testID="undo-action"
-              accessibilityRole="button"
-              accessibilityLabel="Undo"
-              onPress={() => {
-                if (undoTimer.current) clearTimeout(undoTimer.current);
-                setUndo(null);
-                undo.run();
-              }}
-              style={styles.undoButton}
-            >
-              <Text style={[styles.undoAction, { color: palette.paper }]}>Undo</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        <ReaderTools palette={palette} paper={chromePaper} open={modal.kind === "tools"} onClose={closeModal}
-          tools={[
-            { id: "tool-find", name: "search", label: "Find in book", onPress: () => { closeModal(); setFindOpen(true); } },
-            { id: "tool-appearance", name: "settings", label: "Reading appearance", onPress: () => openExclusiveModal({ kind: "appearance" }) },
-            { id: "tool-bookmark", name: "bookmark", label: isBookmarked ? "Remove bookmark" : "Bookmark page",
-              selected: isBookmarked, onPress: () => { closeModal(); handleToggleBookmark(); } },
-            { id: "tool-page-note", name: "note", label: "Add page note", onPress: () => openExclusiveModal({
-              kind: "page-note", label: pageLabel, page: location.page,
-              cfi: location.cfi ?? location.anchor, section: location.section,
-            }) },
-            ...book.format !== "html" && !pacerOpen ? [{ id: "pacer-toggle", name: "pace" as const,
-              label: "Silent Pacer", disabled: !canPace, onPress: togglePacer }] : [],
-          ]}
-        />
-
-        {modal.kind === "page-note" ? (
-          <PageNoteSheet locationLabel={modal.label} onSave={saveStandalonePageNote} onClose={closeModal} />
-        ) : null}
-        {modal.kind === "peek" ? (
-          <NotePeek note={modal.note} book={book.fingerprint} everyNote={everyNote} onOpen={followNote} onClose={closeModal} />
-        ) : null}
-        {modal.kind === "connect" ? (
-          <ConnectSheet id={modal.id} book={book.fingerprint} everyNote={everyNote} onToggle={(other) => toggleConnection(modal.id, other)} onClose={closeModal} />
-        ) : null}
-
-        {modal.kind === "navigation" || modal.kind === "appearance" ? (
-          <Pressable
-            testID={modal.kind === "navigation" ? "nav-sheet-backdrop" : "appearance-sheet-backdrop"}
-            accessibilityRole="button"
-            accessibilityLabel={modal.kind === "navigation" ? "Dismiss navigation" : "Dismiss appearance settings"}
-            style={[StyleSheet.absoluteFill, { zIndex: 24, backgroundColor: palette.backdrop }]}
-            onPress={closeModal}
-          />
-        ) : null}
-        <Slide open={modal.kind === "navigation"} edge="left" style={[styles.drawer, { left: 0 }]}>
-          {modal.kind === "navigation" ? (
-            <NavigationSheet
-              initialTab={modal.tab}
-              format={book.format}
-              page={location.page}
-              pageCount={location.pageCount}
-              toc={toc}
-              bookmarks={currentBookmarks}
-              localMarks={currentLocalMarks}
-              globalMarks={globalMarks}
-              isCurrentBookmarked={isBookmarked}
-              onJumpToc={(item) => {
-                setHistory((prev) => recordJump(prev, currentReadingLocator()));
-                if (typeof item.page === "number") send({ type: "goto", page: item.page });
-                else if (item.cfi) send({ type: "goto", cfi: item.cfi });
-                else if (item.href) send({ type: "goto", href: item.href });
-                else if (item.anchorId) send({ type: "goto", anchorId: item.anchorId });
-              }}
-              onJumpPage={(pageNum) => {
-                setHistory((prev) => recordJump(prev, currentReadingLocator()));
-                send({ type: "goto", page: pageNum });
-              }}
-              onToggleBookmark={handleToggleBookmark}
-              onJumpBookmark={(bm) => {
-                setHistory((prev) => recordJump(prev, currentReadingLocator()));
-                if (typeof bm.page === "number") send({ type: "goto", page: bm.page });
-                else if (bm.cfi) send({ type: "goto", cfi: bm.cfi });
-                else if (bm.anchor) send({ type: "goto", anchor: bm.anchor, progression: bm.scrollFraction });
-                else if (typeof bm.scrollFraction === "number") send({ type: "goto", scrollFraction: bm.scrollFraction });
-              }}
-              onDeleteBookmark={handleDeleteBookmark}
-              onSetMark={handleSetMark}
-              onJumpMark={handleJumpMark}
-              onDeleteMark={handleDeleteMark}
-              onClose={closeModal}
+        <View pointerEvents="box-none" style={[styles.foot, homeKind === "android" ? null : { paddingBottom: floatingBottom(insets.bottom) }]}>
+          {offer ? (
+            <Pill testID={{ undo: "undo-toast", resume: "position-toast", back: "reader-way-back" }[offer.kind]} actionID={`${offer.kind}-action`}
+              says={offer.says} action={offer.action} onPress={() => { dropOffer(); offer.run(); }} />
+          ) : null}
+          {listening ? (
+            <Narration
+              key={JSON.stringify(ttsPosition)}
+              slices={slices}
+              position={ttsPosition}
+              held={helpOpen}
+              rate={settings.ttsRate}
+              follow={settings.ttsFollowAlong}
+              place={place}
+              bookmarked={isBookmarked}
+              onRate={(ttsRate) => updateSettings({ ...settings, ttsRate })}
+              onClose={() => setTtsPosition(null)}
+              send={send}
             />
-          ) : null}
-        </Slide>
-
-        <Slide open={modal.kind === "appearance"} edge="right" style={[styles.drawer, { right: 0 }]}>
-          {modal.kind === "appearance" ? (
-            <AppearanceSheet
-              format={book.format}
-              appearance={settings.appearance}
-              currentRotation={currentRotation}
-              onChange={updateAppearance}
-              onRotatePdf={book.format === "pdf" ? rotateCurrentPdfPage : undefined}
-              onClose={closeModal}
-            />
-          ) : null}
-        </Slide>
-      </KeyboardAvoidingView>
-
-      {pacerOpen ? (
-        <PacerBar
-          prefs={pacerPrefs}
-          runtime={pacerRuntime}
-          bottomInset={insets.bottom}
-          onTogglePlay={togglePacerPlay}
-          onStepSentence={(delta) => send({ type: "pacer-step", delta })}
-          onChangeWpm={(wpm) => updatePacerPrefs({ ...pacerPrefs, wpm })}
-          onToggleSpotlight={() => updatePacerPrefs({ ...pacerPrefs, spotlight: !pacerPrefs.spotlight })}
-          onToggleRamp={() => updatePacerPrefs({ ...pacerPrefs, rampEnabled: !pacerPrefs.rampEnabled })}
-          onClose={togglePacer}
-        />
-      ) : null}
-      {ttsPosition ? (
-        <View style={{ paddingBottom: Math.max(insets.bottom, 6), backgroundColor: palette.playerSurface }}>
-          <Narration
-            key={JSON.stringify(ttsPosition)}
-            slices={slices}
-            position={ttsPosition}
-            held={helpOpen}
-            rate={settings.ttsRate}
-            follow={settings.ttsFollowAlong}
-            onRate={(ttsRate) => updateSettings({ ...settings, ttsRate })}
-            onClose={() => setTtsPosition(null)}
-            send={send}
-          />
+          ) : (
+            <>
+              <Floating shown={chromeShown && !findOpen} from={16} style={styles.status}>
+                {showSyncWarning ? <SyncStatusChip status={status} /> : null}
+                <PlaceLabel text={pageLabel} bookmarked={isBookmarked} />
+              </Floating>
+              {pacerOpen ? (
+                <PacerBar
+                  prefs={pacerPrefs}
+                  runtime={pacerRuntime}
+                  bottomInset={insets.bottom}
+                  onTogglePlay={togglePacerPlay}
+                  onStepSentence={(delta) => send({ type: "pacer-step", delta })}
+                  onChangeWpm={(wpm) => updatePacerPrefs({ ...pacerPrefs, wpm })}
+                  onToggleSpotlight={() => updatePacerPrefs({ ...pacerPrefs, spotlight: !pacerPrefs.spotlight })}
+                  onToggleRamp={() => updatePacerPrefs({ ...pacerPrefs, rampEnabled: !pacerPrefs.rampEnabled })}
+                  onClose={togglePacer}
+                />
+              ) : <ReaderDock shown={chromeShown && !findOpen} actions={actions} />}
+            </>
+          )}
         </View>
-      ) : null}
-      {chromeVisible && !pacerOpen && !ttsPosition ? (
-        <View
-          testID="reader-bottom-bar"
-          style={[
-            styles.bottomBar,
-            {
-              backgroundColor: chromePaper,
-              paddingBottom: Math.max(insets.bottom, 6),
-            },
-          ]}
-        >
-          {history.back.length || history.forward.length || showSyncWarning ? (
-            <View style={styles.bottomStatusRow}>
-              {history.back.length > 0 || history.forward.length > 0 ? (
-                <View style={styles.historyRow}>
-                  <Pressable
-                    testID="reader-history-back"
-                    accessibilityRole="button"
-                    accessibilityLabel="Jump back"
-                    disabled={history.back.length === 0}
-                    onPress={handleStepBack}
-                    style={[styles.historyBtn, history.back.length === 0 && styles.dimmed]}
-                  >
-                    <Text style={[styles.historyLabel, { color: palette.accent }]}>← Back</Text>
-                  </Pressable>
-                  {history.forward.length > 0 ? (
-                    <Pressable
-                      testID="reader-history-forward"
-                      accessibilityRole="button"
-                      accessibilityLabel="Jump forward"
-                      onPress={handleStepForward}
-                      style={styles.historyBtn}
-                    >
-                      <Text style={[styles.historyLabel, { color: palette.accent }]}>Forward →</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : (
-                <View />
-              )}
-              {showSyncWarning ? <SyncStatusChip status={status} /> : null}
-            </View>
-          ) : null}
+      </View>
 
-          <ReaderFolio palette={palette} position={pageLabel} progress={fraction}
-            onContents={() => openExclusiveModal({ kind: "navigation", tab: "contents" })}
-            onListen={startNarration} disabled={articleUnavailable} />
-        </View>
-      ) : null}
+      <SheetStage>{sheet()}</SheetStage>
     </View>
   );
 }
@@ -1459,66 +1452,16 @@ const ReaderWeb = WebView as unknown as ComponentType<WebViewProps & { ref?: Ref
 
 const styles = StyleSheet.create({
   reader: { flex: 1 },
-  surface: { flex: 1, position: "relative" },
+  surface: { flex: 1 },
   web: { flex: 1, backgroundColor: "transparent" },
-  spinner: { marginTop: 48 },
-  error: { paddingHorizontal: 14, paddingVertical: 8, fontSize: 14 },
+  opening: { alignItems: "center", justifyContent: "center" },
+  error: { position: "absolute", alignSelf: "center", maxWidth: "88%", zIndex: 15, borderRadius: 14, overflow: "hidden", paddingHorizontal: 16, paddingVertical: 10, fontSize: 14 },
   notice: {
-    position: "absolute",
-    top: 12,
-    alignSelf: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    fontSize: 13,
-    fontWeight: "500",
-    overflow: "hidden",
-    zIndex: 15,
+    position: "absolute", alignSelf: "center", zIndex: 15, borderRadius: 18, overflow: "hidden",
+    paddingHorizontal: 16, paddingVertical: 8, fontSize: 14, fontWeight: "500",
   },
-  pageLabel: {
-    fontFamily: serif,
-    fontStyle: "italic",
-    position: "absolute",
-    alignSelf: "center",
-    fontSize: 12,
-    fontVariant: ["tabular-nums"],
-  },
-  undoToast: {
-    position: "absolute",
-    left: 14,
-    right: 14,
-    borderRadius: 12,
-    paddingLeft: 14,
-    paddingRight: 6,
-    paddingVertical: 4,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    zIndex: 16,
-  },
-  undoLead: { fontSize: 14, flexShrink: 1 },
-  undoButton: {
-    minWidth: tokens.touchTarget,
-    minHeight: tokens.touchTarget,
-    paddingHorizontal: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  undoAction: { fontSize: 14, fontWeight: "700" },
-  drawer: { position: "absolute", zIndex: 25, top: 0, bottom: 0, width: "92%", maxWidth: 460 },
-  bottomBar: {
-    paddingTop: 1,
-  },
-  bottomStatusRow: {
-    flexWrap: "wrap",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 8,
-    paddingBottom: 2,
-  },
-  historyRow: { flexDirection: "row", gap: 10 },
-  historyBtn: { minHeight: 44, justifyContent: "center" },
-  historyLabel: { fontSize: 12, fontWeight: "600" },
-  dimmed: { opacity: 0.4 },
+  margin: { position: "absolute", bottom: 0, alignSelf: "center", width: "70%", alignItems: "center", justifyContent: "center", zIndex: 9 },
+  numbers: { fontVariant: ["tabular-nums"] },
+  foot: { position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 11, alignItems: "center", gap: 10 },
+  status: { alignSelf: "stretch", alignItems: "center", gap: 6 },
 });

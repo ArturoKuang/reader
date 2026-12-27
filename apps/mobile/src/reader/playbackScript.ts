@@ -56,10 +56,19 @@ function clearPassage() {
   indexedRoot = null;
   spans = [];
 }
+// How much of the page the player covers.
+const PLAYER = 96;
 function revealPassage(rect) {
-  if (rect && (rect.top < 0 || rect.bottom > window.innerHeight * 0.92)) {
+  if (rect && (rect.top < room.top || rect.bottom > window.innerHeight - room.bottom - PLAYER)) {
     window.scrollBy({ top: rect.top - window.innerHeight * 0.3, behavior: "instant" });
   }
+}
+/** The lines of a range. WebKit also gives the box around a line, which would shade it twice. */
+function rangeLines(range) {
+  const all = Array.from(range.getClientRects());
+  const within = (a, b) => a.left >= b.left - 1 && a.left + a.width <= b.left + b.width + 1
+    && Math.abs(a.top + a.height / 2 - b.top - b.height / 2) < b.height / 2;
+  return all.filter((box, i) => !all.some((other, j) => i !== j && within(other, box) && (j > i || !within(box, other))));
 }
 function paintPassage(root, item, word, spotlight, container, reveal, exclude) {
   const doc = root.ownerDocument;
@@ -69,8 +78,8 @@ function paintPassage(root, item, word, spotlight, container, reveal, exclude) {
   const current = word && playbackRange(root, word.start, word.end, exclude);
   // Read geometry before writing any styles. Keep the sentence in place between ticks.
   const refreshSpotlight = fresh || passage.spotlight !== spotlight;
-  const rects = refreshSpotlight ? Array.from(sentence.getClientRects()) : [];
-  const words = current ? Array.from(current.getClientRects()) : [];
+  const rects = refreshSpotlight ? rangeLines(sentence) : [];
+  const words = current ? rangeLines(current) : [];
   const origin = container ? container.getBoundingClientRect() : { top: 0, left: 0 };
   // In a scrolling document, keep the last line of the utterance above the dock too.
   const anchor = !word && container && rects.length > 1

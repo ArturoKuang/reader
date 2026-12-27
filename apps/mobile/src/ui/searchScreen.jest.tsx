@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { ReactElement } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import type { JumpTo } from "../shared/navigation";
@@ -102,9 +102,7 @@ function show() {
 
 async function type(text: string) {
   await fireEvent.changeText(screen.getByTestId("search-input"), text);
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  });
+  await waitFor(() => expect(screen.queryByTestId("search-spinner")).toBeNull(), { timeout: 4000 });
 }
 
 describe("SearchScreen", () => {

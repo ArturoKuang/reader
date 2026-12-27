@@ -5,7 +5,7 @@ import {
 } from "react-native";
 import { Icon, type IconName } from "./Icon";
 import { useTheme } from "./ThemeContext";
-import { tokens, type ThemePalette } from "./tokens";
+import { tokens } from "./tokens";
 import { serif, serifStrong } from "./typography";
 
 // Mobile roles compose the shared scale. Never bake colors into typography.
@@ -29,8 +29,8 @@ export const layout = {
   target: tokens.touchTarget, hairline: StyleSheet.hairlineWidth, maxWidth: 720,
 };
 
-export function PaperAction({ label, accessibilityLabel, icon, iconOnly, onPress, disabled, selected, color, testID }: {
-  label: string; accessibilityLabel?: string; icon?: IconName; iconOnly?: boolean; onPress: () => void;
+export function PaperAction({ label, accessibilityLabel, icon, iconOnly, filled, onPress, disabled, selected, color, testID }: {
+  label: string; accessibilityLabel?: string; icon?: IconName; iconOnly?: boolean; filled?: boolean; onPress: () => void;
   disabled?: boolean; selected?: boolean; color?: string; testID?: string;
 }) {
   const { palette } = useTheme();
@@ -39,7 +39,7 @@ export function PaperAction({ label, accessibilityLabel, icon, iconOnly, onPress
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.action, { opacity: disabled ? 0.48 : pressed ? 0.62 : 1 }]}>
-      {icon && <Icon name={icon} color={tint} size={iconOnly ? 21 : 17} />}
+      {icon && <Icon name={icon} color={tint} size={iconOnly ? 21 : 17} filled={filled} />}
       {(!iconOnly || !icon) && <Text style={[typeRamp.label, styles.wrap, { color: tint }]}>{label}</Text>}
     </Pressable>
   );
@@ -94,23 +94,20 @@ export const PaperField = forwardRef<ComponentRef<typeof TextInput>, TextInputPr
   );
 });
 
-export function FolioTicks({ progress, palette: custom }: { progress: number; palette?: ThemePalette }) {
-  const theme = useTheme();
-  const palette = custom ?? theme.palette;
-  const active = Math.round(Math.min(1, Math.max(0, progress)) * 8);
+/** The one thing to do at the end of a sheet. */
+export function PaperButton({ label, testID, onPress }: { label: string; testID: string; onPress: () => void }) {
+  const { palette } = useTheme();
   return (
-    <View style={styles.ticks} accessible={false} importantForAccessibility="no-hide-descendants">
-      {Array.from({ length: 9 }, (_, index) => (
-        <View key={index} style={{
-          width: 2, height: index === active ? 13 : 6, borderRadius: 1,
-          backgroundColor: index === active ? palette.rust : index < active ? palette.muted : palette.line,
-        }} />
-      ))}
-    </View>
+    <Pressable testID={testID} accessibilityRole="button" onPress={onPress}
+      style={({ pressed }) => [styles.button, { backgroundColor: palette.accent }, pressed && styles.pressed]}>
+      <Text style={[typeRamp.label, { color: palette.accentInk }]}>{label}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  pressed: { opacity: 0.75 },
+  button: { minHeight: 48, borderRadius: 24, paddingHorizontal: 18, alignItems: "center", justifyContent: "center" },
   pageTitle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48, marginBottom: 14 },
   pageActions: { flexDirection: "row", alignItems: "center", marginRight: -8 },
   header: { paddingHorizontal: 10, paddingBottom: 4 },
@@ -122,5 +119,4 @@ const styles = StyleSheet.create({
   wrap: { flexShrink: 1 },
   field: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 8, borderRadius: 10 },
   input: { flex: 1, minHeight: layout.target, fontSize: typeRamp.body.fontSize, paddingVertical: 6, paddingHorizontal: 0 },
-  ticks: { flexDirection: "row", width: 56, height: 14, justifyContent: "space-between", alignItems: "center" },
 });

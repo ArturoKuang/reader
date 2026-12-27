@@ -1,0 +1,12 @@
+# Shared subflow: open the notebook of the open book.
+appId: ${APP_ID}
+---
+- runFlow: show-controls.yaml
+- tapOn:
+    id: reader-notes
+- tapOn:
+    id: reader-notebook
+- extendedWaitUntil:
+    visible:
+      id: notebook-screen
+    timeout: 10000

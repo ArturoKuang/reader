@@ -1,7 +1,19 @@
 appId: ${APP_ID}
 ---
+- runFlow: show-controls.yaml
 - tapOn:
-    id: reader-tools
+    id: reader-tool-appearance
+- waitForAnimationToEnd
+# Under the settings of the text, for a book that has them.
+- runFlow:
+    when:
+      visible:
+        id: appearance-spacing-comfortable
+    commands:
+      - swipe:
+          from:
+            id: appearance-spacing-comfortable
+          direction: UP
 - extendedWaitUntil:
     visible:
       id: reader-pacer-toggle

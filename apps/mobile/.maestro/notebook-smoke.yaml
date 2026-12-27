@@ -1,8 +1,8 @@
 # Notebook smoke for Reader QA.
 # App id comes from the runner: -e APP_ID=com.reader (Android) or com.reader.Reader (iOS).
 #
-# Opens the per-book notebook from the Reader top bar.
-# Selectors: library-pdf, reader-surface, reader-notebook, notebook-screen,
+# Opens the notebook of a book from its notes.
+# Selectors: library-pdf, reader-surface, reader-notes, reader-notebook, notebook-screen,
 # notebook-tab-highlights, notebook-back, reader-library.
 appId: ${APP_ID}
 tags:
@@ -18,12 +18,7 @@ tags:
     visible:
       id: reader-surface
     timeout: 30000
-- tapOn:
-    id: reader-notebook
-- extendedWaitUntil:
-    visible:
-      id: notebook-screen
-    timeout: 10000
+- runFlow: common/open-notebook.yaml
 - assertVisible:
     id: notebook-tab-highlights
 - assertVisible: "Hold some text, then choose a color under More."
@@ -33,6 +28,7 @@ tags:
     visible:
       id: reader-surface
     timeout: 10000
+- runFlow: common/show-controls.yaml
 - tapOn:
     id: reader-library
 - assertVisible:

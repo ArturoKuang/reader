@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, SectionList, StyleSheet, Text, View } from "react-native";
+import { SectionList, StyleSheet, Text, View } from "react-native";
 import type { LibraryBook } from "../library/catalog";
 import { readShelf } from "../reader/shelfWrites";
 import { loadEarlierNotes } from "../search/loadCorpus";
 import { booksIn, groupIdeas, inReadingOrder, REST_OF_IDEAS } from "../shared/noteIdeas";
 import { sameNote } from "../shared/noteText";
 import type { EarlierNote } from "../shared/relatedNotes";
-import { homeKind, useHomeLayout } from "./homeLayout";
+import { useHomeLayout } from "./homeLayout";
 import { PageTitle, PaperAction, typeRamp } from "./Paper";
 import { NotePeek } from "./reader/NotePeek";
 import { OwnNote } from "./reader/OwnNote";
+import { Segments } from "./Segments";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeContext";
 
 type Arrangement = "idea" | "book";
+const ARRANGEMENTS = [{ id: "idea", label: "By idea" }, { id: "book", label: "By book" }] as const;
 interface Group {
   title: string;
   detail?: string;
@@ -75,7 +77,7 @@ export function NotesScreen({ books, active, error, onOpen, onOpenWords }: {
             <PageTitle title="Notes">
               {notes?.some((note) => note.word) ? <PaperAction testID="notes-words" label="Words" accessibilityLabel="All kept words" onPress={onOpenWords} /> : null}
             </PageTitle>
-            {notes?.length ? <Segments value={by} onChange={setBy} /> : null}
+            {notes?.length ? <Segments options={ARRANGEMENTS} value={by} testPrefix="notes-by" onChange={setBy} /> : null}
             {error ? <Text accessibilityLiveRegion="polite" style={[typeRamp.body, { color: palette.statusError }]}>{error}</Text> : null}
           </>
         }
@@ -109,34 +111,8 @@ function passage({ quote }: EarlierNote): string | undefined {
   return quote.length <= 48 ? quote : `${quote.slice(0, 48).replace(/\s+\S*$/, "")}…`;
 }
 
-function Segments({ value, onChange }: { value: Arrangement; onChange: (value: Arrangement) => void }) {
-  const { palette, isDark } = useTheme();
-  const android = homeKind === "android";
-  return (
-    <View accessibilityRole="tablist" style={[styles.segments, android ? styles.chips : { backgroundColor: palette.subtle }]}>
-      {(["idea", "book"] as const).map((id) => {
-        const on = value === id;
-        return (
-          <Pressable key={id} testID={`notes-by-${id}`} accessibilityRole="tab" accessibilityState={{ selected: on }} hitSlop={4}
-            onPress={() => onChange(id)}
-            style={[styles.segment, android
-              ? [styles.chip, on ? { backgroundColor: palette.pill, borderColor: palette.pill } : { borderColor: palette.line }]
-              : on && [styles.raised, { backgroundColor: isDark ? palette.pill : palette.paper }]]}>
-            <Text style={[typeRamp.label, { color: on ? palette.ink : palette.muted, fontWeight: on ? "600" : "500" }]}>{id === "idea" ? "By idea" : "By book"}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { flex: 1, alignItems: "center" },
-  segments: { alignSelf: "flex-start", flexDirection: "row", borderRadius: 99, padding: 3 },
-  segment: { paddingHorizontal: 16, minHeight: 38, justifyContent: "center", borderRadius: 99 },
-  raised: { elevation: 1, shadowColor: "#000000", shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } },
-  chips: { gap: 8, padding: 0 },
-  chip: { borderRadius: 8, borderWidth: 1 },
   group: { flexDirection: "row", alignItems: "baseline", gap: 10, marginTop: 26, marginBottom: 11 },
   untitled: { height: 20 },
   name: { flexShrink: 1 },
