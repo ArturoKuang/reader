@@ -29,7 +29,7 @@ import { emptyShelf, serializeShelf } from "../shared/shelf";
 import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import type { BookShelf } from "../shared/shelf";
 import { makeId } from "../reader/ids";
-import { parseProgress, progressKey, serializeProgress, type BookProgress } from "../library/progress";
+import { parseProgress, progressKey, progressRatio, serializeProgress, type BookProgress } from "../library/progress";
 import type { LibraryBook } from "../library/catalog";
 import { strFromU8 } from "fflate";
 import { parseMarkdown, renderMarkdownArticle } from "../markdown";
@@ -47,7 +47,7 @@ import { floatingBottom, homeKind } from "./homeLayout";
 import { typeRamp } from "./Paper";
 import { SheetStage } from "./PaperSheet";
 import { pageTheme } from "../shared/readingThemes";
-import { readingLine } from "../shared/bookText";
+import { findLine, leadOf, readingLine, type TextPlace } from "../shared/bookText";
 import { headingAt } from "../shared/toc";
 import { passageLocator, type JumpTo } from "../shared/navigation";
 import { reconnected } from "../shared/noteText";
@@ -71,7 +71,7 @@ import {
   upsertMark,
   type NavigationHistory,
 } from "../shared/marks";
-import type { TextSlice } from "../highlight/locate";
+import { epubChapterIndex, type TextSlice } from "../highlight/locate";
 import { Floating, Pill, PlaceLabel, ReaderBar, ReaderDock, TopFade, type ReaderActions } from "./reader/ReaderChrome";
 import { useChrome } from "./reader/useChrome";
 import { BookNotesSheet } from "./reader/BookNotesSheet";
@@ -187,6 +187,11 @@ export function BookReader({
   const bookBytesRef = useRef(book.size);
   const jumpRef = useRef(jumpTo);
   const progressRef = useRef<BookProgress | null>(null);
+  /** The place other devices were last told about. Its line is known a moment later. */
+  const syncedLocatorRef = useRef<Locator | null>(null);
+  const lineBeforeRef = useRef<string | undefined>(undefined);
+  /** The top of the page that another device's place opened at, until the reader moves on from there. */
+  const landingRef = useRef<{ line?: string } | null>(null);
   const openedRef = useRef(false);
   const resumeSettledRef = useRef(false);
   const pendingLocation = useRef<ViewerLocationMessage | null>(null);
@@ -468,8 +473,20 @@ export function BookReader({
     // The remembered line belongs to the place it was read at.
     const next = { ...progressRef.current, line: undefined, section: undefined, ...update, updatedAt: nowMs() };
     progressRef.current = next;
+    if (locator) syncedLocatorRef.current = locator;
+    if (!next.line) lineBeforeRef.current = undefined;
+    const at = syncedLocatorRef.current;
+    const landing = landingRef.current;
+    if (landing) {
+      // That device knows its line. This page only starts somewhere before it.
+      landing.line ??= next.line;
+      if (next.line && next.line !== landing.line) landingRef.current = null;
+    }
+    const moved = !landingRef.current;
     await AsyncStorage.setItem(progressKey(book.fingerprint), serializeProgress(next));
-    if (locator) syncRef.current?.updatePosition(book.fingerprint, locator);
+    if (at && moved) syncRef.current?.updatePosition(book.fingerprint, at, {
+        line: next.line, before: lineBeforeRef.current, section: next.section, fraction: progressRatio(next) ?? undefined,
+      });
   }
 
   useEffect(() => {
@@ -512,6 +529,8 @@ export function BookReader({
         shelfRef.current = saved;
         loadedRef.current = true;
         progressRef.current = progress;
+        syncedLocatorRef.current = null;
+        landingRef.current = null;
         openedRef.current = false;
         resumeSettledRef.current = false;
         pendingLocation.current = null;
@@ -697,6 +716,7 @@ export function BookReader({
       kind: "resume", says: lead, action,
       run: () => {
         if (!prior) return;
+        landingRef.current = null;
         backLocatorRef.current = prior;
         gotoLocator(prior);
         if (prior.format === "pdf") {
@@ -729,6 +749,16 @@ export function BookReader({
     if (saved) openSaved(saved.id);
   }
 
+  /** The line another device stopped at, in the text of the page or chapter it named. */
+  function placeOfLine(near: Locator, line: string, before?: string): TextPlace | null {
+    for (const { page, spineIndex, markdownSection, text } of slicesRef.current) {
+      if (near.format === "pdf" ? page !== near.page : near.format === "epub" && spineIndex !== epubChapterIndex(near.cfi)) continue;
+      const found = findLine(text, line, before);
+      if (found) return { page, spineIndex, markdownSection, ...found };
+    }
+    return null;
+  }
+
   async function applyResume() {
     if (openedRef.current) return;
     openedRef.current = true;
@@ -738,19 +768,15 @@ export function BookReader({
       applyJump(target);
       return;
     }
-    if (isArticle) {
+    // A web page stays on this phone, and its viewer opened it at its place.
+    if (book.format === "html") {
       resumeSettledRef.current = true;
       return;
     }
     const controller = syncRef.current;
     const saved = progressRef.current;
-    const prior = priorLocator(book.format === "pdf" ? "pdf" : "epub", saved);
-    const here =
-      book.format === "pdf"
-        ? { page: saved?.page }
-        : book.format === "epub"
-          ? { chapterKey: saved?.chapterKey }
-          : { anchor: saved?.anchor };
+    const prior = priorLocator(book.format, saved);
+    const here = { page: saved?.page, chapterKey: saved?.chapterKey, anchor: saved?.anchor, line: saved?.line, readAt: saved?.updatedAt };
     const offer = controller ? await controller.openBook(book.fingerprint, here) : null;
     if (!loadedRef.current) return;
     const planned = planResume(offer, prior);
@@ -761,7 +787,10 @@ export function BookReader({
     resumeSettledRef.current = true;
     if (planned.jump) {
       backLocatorRef.current = planned.jump;
-      gotoLocator(planned.jump);
+      if (offer?.line) landingRef.current = {};
+      const line = offer?.line ? placeOfLine(planned.jump, offer.line, offer.before) : null;
+      if (line) send({ type: "reveal", ...line });
+      else gotoLocator(planned.jump);
       if (offer) {
         if (planned.jump.format === "pdf") {
           void persistProgress({ page: planned.jump.page });
@@ -1029,7 +1058,8 @@ export function BookReader({
     const line = slice && readingLine(slice, offset);
     if (!line) return;
     const section = page === undefined ? lastLocationRef.current.section : headingAt(toc, { page })?.label;
-    void persistProgress({ line, section });
+    lineBeforeRef.current = leadOf(slice, line);
+    void persistProgress({ line: line.text, section });
   }
 
   function onViewerMessage(raw: string) {

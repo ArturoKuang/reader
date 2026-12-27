@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
 import type { LibraryBook } from "../library/catalog";
 import { useTheme } from "./ThemeContext";
 import { mono, serif, serifStrong } from "./typography";
@@ -9,7 +9,7 @@ const foil = "#F0D49D";
 const stock = "#FFF2CB";
 
 /** A book as it looks on the shelf: its own cover once it has been opened here, or its title until then. */
-export const BookCover = memo(function BookCover({ book, width }: { book: LibraryBook; width: number }) {
+export const BookCover = memo(function BookCover({ book, width, busy }: { book: LibraryBook; width: number; busy?: boolean }) {
   const { isDark } = useTheme();
   const article = book.format === "markdown" || book.format === "html";
   const binding = cloth[(Number.parseInt(book.sha256.slice(0, 4), 16) || 0) % cloth.length];
@@ -34,6 +34,7 @@ export const BookCover = memo(function BookCover({ book, width }: { book: Librar
         )}
         {!article && !book.cover ? <><View style={styles.spine} /><View style={styles.hinge} /></> : null}
         {isDark ? <View style={styles.dim} /> : null}
+        {busy ? <View style={styles.busy}><ActivityIndicator color="#FFFFFF" /></View> : null}
       </View>
     </View>
   );
@@ -51,6 +52,7 @@ const styles = StyleSheet.create({
   title: { fontFamily: serif, fontWeight: serifStrong, color: stock },
   spine: { position: "absolute", left: 0, top: 0, bottom: 0, width: "2.5%", backgroundColor: "rgba(0,0,0,0.16)" },
   hinge: { position: "absolute", left: "2.5%", top: 0, bottom: 0, width: "2%", backgroundColor: "rgba(255,255,255,0.14)" },
+  busy: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
   // White paper glares on a dark page.
   dim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.12)" },
 });

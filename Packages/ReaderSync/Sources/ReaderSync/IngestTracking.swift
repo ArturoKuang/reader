@@ -15,6 +15,9 @@ public struct BookIngestSignature: Equatable, Sendable {
     private let notes: [NoteEntry]
     private let words: [WordEntry]
     private let locator: SyncLocator
+    /// Not when it was read, which is always later.
+    private let line: String?
+    private let section: String?
 
     /// Never reads the book's bytes.
     public init(file: BookFileStamp, snapshot: BookSyncSnapshot) {
@@ -29,6 +32,8 @@ public struct BookIngestSignature: Equatable, Sendable {
         notes = snapshot.notes
         words = snapshot.words
         locator = snapshot.locator
+        line = snapshot.place?.line
+        section = snapshot.place?.section
     }
 }
 

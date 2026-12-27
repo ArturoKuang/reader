@@ -207,7 +207,7 @@ struct ReaderSyncDriver {
         } else {
             locator = .pdf(page: 1, point: nil)
         }
-        return BookSyncSnapshot(
+        var snapshot = BookSyncSnapshot(
             fileURL: fileURL,
             fileData: fileData,
             format: format,
@@ -218,6 +218,10 @@ struct ReaderSyncDriver {
             words: words,
             locator: locator
         )
+        if let place = obj.object("place"), let read = place.string("read") {
+            snapshot.place = PlaceRead(read: read, line: place.string("line"), section: place.string("section"), fraction: place.double("fraction"))
+        }
+        return snapshot
     }
 
     private static func encodeStatus(_ engine: SyncEngine) -> JSONObject {

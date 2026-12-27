@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { buildLibrary, formatSize, librarySubtitle, parseBookFormat } from "./catalog";
+import { buildLibrary, formatSize, lastPlace, librarySubtitle, parseBookFormat } from "./catalog";
 import type { BookListItem } from "../sync/wire";
 
 const PDF = "f4e07738d0e88e10d71d2ea7cadf2ffdca9165c02b117a35fc60bcd4b76ec055";
@@ -60,6 +60,21 @@ describe("buildLibrary", () => {
     expect(librarySubtitle({ ...books[0]!, progress: 0.997 })).toMatch(/^99%/);
     expect(librarySubtitle({ ...books[0]!, progress: 1 })).toMatch(/^100%/);
     expect(librarySubtitle(books[0]!)).toBe("50% · 2 highlights · 1 note · PDF");
+  });
+
+  it("shows the place on the device read last", () => {
+    const place = (at: number) => ({ device: "your Mac", at, locator: { format: "pdf" as const, page: 40 }, line: "Two canine animals.", section: "Chapter 3", fraction: 0.4 });
+    const shelf = (at: number) => buildLibrary({
+      samples, remote: [], pausedBookIds: [], counts: {}, cachedSha: new Set(),
+      progress: { [`sha256:${PDF}`]: { page: 1, pageCount: 2, line: "Call me Ishmael.", updatedAt: 50 } },
+      elsewhere: { [`sha256:${PDF}`]: place(at), [samples[1]!.fingerprint]: null },
+    })[0]!;
+    expect(shelf(60)).toMatchObject({ testID: "library-pdf", readOn: "your Mac", line: "Two canine animals.", section: "Chapter 3", progress: 0.4, page: 40, lastReadAt: 60 });
+    expect(lastPlace(shelf(60))).toBe("Chapter 3 · 40% · last read on your Mac");
+    expect(lastPlace({ ...shelf(60), section: undefined, page: undefined, progress: null })).toBe("Last read on your Mac");
+    expect(shelf(40)).toMatchObject({ line: "Call me Ishmael.", progress: 0.5, lastReadAt: 50 });
+    expect(shelf(40).readOn).toBeUndefined();
+    expect(lastPlace(shelf(40))).toBe("Page 1 · 50%");
   });
 
   it("sorts by most recently read and badges storage-full plus on-demand download", () => {

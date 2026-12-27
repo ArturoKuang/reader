@@ -65,6 +65,7 @@ struct HomeView: View {
         .foregroundStyle(Color(nsColor: HelpInk.text))
         .task(id: refreshes) { await model.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refreshes &+= 1 }
+        .onReceive(SyncController.shared.$passes.dropFirst()) { _ in Task { await model.refreshShelf() } }
         .onChange(of: model.searchFocus) { searchFocused = true }
         .overlay {
             if dropping {

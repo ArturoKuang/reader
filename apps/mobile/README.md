@@ -4,7 +4,7 @@ Read PDF, EPUB, Markdown and HTML on a phone or tablet. PDF, EPUB and Markdown c
 
 ## Library, Notes and Search
 
-**Library** opens on the book you are reading, with the last line you saw. The rest of your books follow as covers. A book shows its title on cloth until you open it on this phone, then its own cover or first page. Sync state and updates are at the end of the page, and move to the top only when they need you.
+**Library** opens on the book you are reading, with the last line you saw. If that was on your Mac, it says so, and the book opens at that line. A book that is not on this phone yet downloads when you tap it. The rest of your books follow as covers. A book shows its title on cloth until you open it on this phone, then its own cover or first page. Sync state and updates are at the end of the page, and move to the top only when they need you.
 
 **Notes** has everything you wrote and every word you kept, from all your books. **By idea** puts notes that share a subject together. The phone sorts them itself and sends nothing. **By book** follows each book’s own order. Tap a note to read it whole, then **Open the book here**.
 

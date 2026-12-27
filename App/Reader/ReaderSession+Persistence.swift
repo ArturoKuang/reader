@@ -1,6 +1,7 @@
 import AppKit
 import PDFKit
 import ReaderCore
+import ReaderSync
 
 extension ReaderSession {
     func dismissNotice() {
@@ -190,7 +191,11 @@ extension ReaderSession {
     func finishViewRestore() {
         guard viewRestorePending else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.viewRestorePending = false
+            guard let self else { return }
+            self.viewRestorePending = false
+            // Only now is there a window to say it in.
+            if let device = self.openedFrom { self.showToast("Opened where you left off on \(device)", seconds: 3) }
+            self.openedFrom = nil
         }
     }
 
@@ -326,6 +331,17 @@ extension ReaderSession {
         }
     }
 
+    /// Where the reader is, for their other devices. How far that is through an EPUB or an article is not known
+    /// until its text has been read.
+    var placeRead: PlaceRead {
+        let line = lineInView(), scroll = package.state.scrollY ?? 0
+        return PlaceRead(
+            read: readAt, line: line, section: placeName,
+            before: isPDF ? nil : line.flatMap { bookText?.lead(of: $0, page: page, scroll: scroll) },
+            fraction: isPDF ? Double(page) / Double(max(pageCount, 1)) : bookText?.fraction(page: page, scroll: scroll)
+        )
+    }
+
     func rememberZoom(_ scale: Double, fit: FitMode) {
         guard !viewRestorePending else { return }
         guard scale.isFinite, scale > 0.05 else { return }
@@ -338,6 +354,8 @@ extension ReaderSession {
 
     func rememberScroll(_ position: ReadingPosition) {
         guard !viewRestorePending else { return }
+        let last = package.state
+        if position.page ?? last.page != last.page || abs((position.scrollY ?? 0) - (last.scrollY ?? 0)) > 0.001 { readAt = ISO8601Clock.string() }
         package.state.scrollY = position.scrollY
         if let page = position.page {
             package.state.page = page
@@ -418,12 +436,12 @@ extension ReaderSession {
         }
     }
 
-    func showToast(_ text: String) {
+    func showToast(_ text: String, seconds: TimeInterval = 1.2) {
         let present = {
             self.toast = text
             self.presentToast(text)
             self.toastTimer?.invalidate()
-            let timer = Timer(timeInterval: 1.2, repeats: false) { [weak self] _ in
+            let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
                 self?.toast = nil
                 self?.presentToast(nil)
             }

@@ -84,7 +84,7 @@ const mockSync = {
   applyLocalShelf: async (_bookId: string, _book: unknown, patch: { putHighlights?: { id: string }[] }) => {
     for (const h of patch.putHighlights ?? []) stagedHighlights.push(h.id);
   },
-  openBook: jest.fn(async () => null),
+  openBook: jest.fn(async (): Promise<object | null> => null),
   updatePosition: (_bookId: string, locator: Locator) => {
     updatedPositions.push(locator);
   },
@@ -186,6 +186,46 @@ describe("BookReader Markdown support", () => {
     expect([...mockStorage.values()].some((value) => value.includes('"progression":0.5'))).toBe(true);
     expect(updatedPositions).toEqual([]);
     expect(stagedHighlights).toEqual([]);
+  });
+
+  it.each([
+    ["this phone left off", null, { type: "goto", anchor: "mdloc(s=1,a=light)", progression: 0.6 }],
+    ["another device left off", "Light falls evenly.", { type: "reveal", markdownSection: 1, start: 6, end: 25 }],
+  ])("opens a Markdown book where %s", async (_where, line, message) => {
+    mockStorage.set(`reader.progress.${markdownBook.fingerprint}`, JSON.stringify({ anchor: "mdloc(s=1,a=light)", progression: 0.6, updatedAt: 5 }));
+    if (line) mockSync.openBook.mockResolvedValue({ locator: { format: "markdown", anchor: "mdloc(s=1,a=light)" }, line });
+    await render(wrap(
+      <BookReader book={markdownBook} loadBase64={async () => SAMPLE_MD_BASE64} onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await sendViewer({ type: "ready", format: "markdown" });
+    await sendViewer({ type: "corpus", slices: [
+      { markdownSection: 0, anchorID: "overview", section: "Overview", text: "Overview" },
+      { markdownSection: 1, anchorID: "light", section: "Light", text: "Light Light falls evenly." },
+    ] });
+    await waitFor(() => expect(parsedMessages()).toContainEqual(message));
+    expect(mockSync.openBook).toHaveBeenCalledWith(markdownBook.fingerprint, expect.objectContaining({ anchor: "mdloc(s=1,a=light)", readAt: 5 }));
+  });
+
+  it("leaves another device's place alone until the reader moves on", async () => {
+    mockSync.openBook.mockResolvedValue({ locator: { format: "markdown", anchor: "mdloc(s=0,a=light)" }, line: "It fades at dusk." });
+    await render(wrap(
+      <BookReader book={markdownBook} loadBase64={async () => SAMPLE_MD_BASE64} onBack={() => undefined} onOpenNotebook={() => undefined} />,
+    ));
+    await waitFor(() => expect(screen.getByTestId("reader-surface")).toBeTruthy());
+    await sendViewer({ type: "ready", format: "markdown" });
+    const text = "Light falls evenly here. It fades at dusk. Then the lamps are lit.";
+    await sendViewer({ type: "corpus", slices: [{ markdownSection: 0, anchorID: "light", section: "Light", text }] });
+    await waitFor(() => expect(parsedMessages()).toContainEqual(expect.objectContaining({ type: "reveal" })));
+    const see = async (progression: number, offset: number) => {
+      await sendViewer({ type: "location", format: "markdown", anchor: "mdloc(s=0,a=light)", section: "Light", progression });
+      await sendViewer({ type: "place", markdownSection: 0, offset });
+    };
+    // The page that has the line starts with an earlier one.
+    await see(0, 0);
+    expect(updatedPositions).toEqual([]);
+    await see(0.6, text.indexOf("Then"));
+    expect(updatedPositions).toEqual([{ format: "markdown", anchor: "mdloc(s=0,a=light)", progression: 0.6 }]);
   });
 
   it("starts Listen and Follow at the visible Markdown section and switches to Pace", async () => {

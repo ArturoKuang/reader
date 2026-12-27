@@ -113,6 +113,45 @@ public enum SyncLocator: Equatable, Sendable {
     }
 }
 
+/// What a position says besides its locator, for the library of another device. Kept in `extras`.
+public struct PlaceRead: Equatable, Sendable {
+    /// When the reader was here.
+    public var read: String
+    /// The sentence at the top of the page, and the chapter it is in.
+    public var line: String?
+    public var section: String?
+    /// What comes just before the line, when its chapter has the same line more than once.
+    public var before: String?
+    /// How far through the book, from 0 to 1.
+    public var fraction: Double?
+
+    public init(read: String, line: String?, section: String?, before: String? = nil, fraction: Double? = nil) {
+        self.read = read
+        self.line = line
+        self.section = section
+        self.before = before
+        self.fraction = fraction
+    }
+
+    /// Nil for a position from a version of Reader that did not say when it was read.
+    init?(extras: JSONObject?) {
+        guard let extras, let read = extras.string("read"), let date = parseDate(read) else { return nil }
+        self.init(read: ISO8601Clock.string(from: date), line: extras.string("line"), section: extras.string("section"),
+                  before: extras.string("before"), fraction: extras.double("fraction"))
+    }
+
+    var extras: JSONObject {
+        var object: JSONObject = ["read": .string(read)]
+        if let line, !line.isEmpty { object["line"] = .string(String(line.prefix(300))) }
+        if let section, !section.isEmpty { object["section"] = .string(section) }
+        if let before, !before.isEmpty { object["before"] = .string(before) }
+        if let fraction { object["fraction"] = .number((min(max(fraction, 0), 1) * 10_000).rounded() / 10_000) }
+        return object
+    }
+
+    func isSamePlace(as other: PlaceRead) -> Bool { extras["line"] == other.extras["line"] && section == other.section }
+}
+
 public struct HealthResponse: Equatable, Sendable {
     public var ok: Bool
     public var serverId: String
@@ -536,6 +575,33 @@ public struct RecordEnvelope: Equatable, Sendable {
     public var positionLocator: SyncLocator? {
         guard kind == .position, !deleted, let payload else { return nil }
         return SyncLocator.parse(fromPositionPayload: payload)
+    }
+
+    /// When and where in the text this position was read, if its device said.
+    public var placeRead: PlaceRead? {
+        guard kind == .position, !deleted else { return nil }
+        return PlaceRead(extras: payload?.object("extras"))
+    }
+
+    /// The place this position names, as the reading views take it.
+    public var readingPosition: ReadingPosition? {
+        let place = placeRead
+        switch positionLocator {
+        case .pdf(let page, _): return ReadingPosition(page: page, quote: place?.line, readsOn: true)
+        case .epub(let cfi, _):
+            return EPUBCFI(value: cfi)?.spineIndex.map { ReadingPosition(page: $0 + 1, cfi: cfi, quote: place?.line, prefix: place?.before, readsOn: true) }
+        case .markdown(let anchor, _):
+            return MarkdownAnchor(value: anchor).map { ReadingPosition(page: $0.sectionIndex + 1, cfi: anchor, quote: place?.line, prefix: place?.before, readsOn: true) }
+        case .other, nil: return nil
+        }
+    }
+
+    /// The position to go on from. The server's order decides, but a device that was offline sends its
+    /// place late, so the time it was read decides once it is known.
+    public static func newestPosition(_ positions: [RecordEnvelope]) -> RecordEnvelope? {
+        guard let last = positions.max(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) else { return nil }
+        guard last.placeRead != nil else { return last }
+        return positions.filter { $0.placeRead != nil }.max { ($0.placeRead?.read ?? "", $0.seq ?? 0) < ($1.placeRead?.read ?? "", $1.seq ?? 0) }
     }
 
     public static func parse(_ object: JSONObject) -> RecordEnvelope? {

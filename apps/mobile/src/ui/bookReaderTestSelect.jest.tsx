@@ -138,7 +138,7 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
     }
     const page = remote ?? 1;
     expect(screen.getByText("p. " + page + " of 2")).toBeTruthy();
-    expect(updatePosition).toHaveBeenCalledWith(sampleBook.fingerprint, { format: "pdf", page });
+    expect(updatePosition).toHaveBeenCalledWith(sampleBook.fingerprint, { format: "pdf", page }, { fraction: page / 2 });
     await rendered.unmount();
   });
 

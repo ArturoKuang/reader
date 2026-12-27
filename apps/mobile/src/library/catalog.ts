@@ -1,6 +1,6 @@
 import type { BookFileFormat } from "../contract/bookIdentity";
 import { progressRatio, type BookProgress } from "./progress";
-import type { BookUploadState } from "../sync/engine";
+import type { BookUploadState, ReadElsewhere } from "../sync/engine";
 import type { BookListItem, KnownBookFormat } from "../sync/wire";
 
 export type LibrarySource = "sample" | "local" | "synced" | "both";
@@ -37,6 +37,8 @@ export interface LibraryBook {
   /** The sentence and the chapter the reader left off at. */
   line?: string;
   section?: string;
+  /** The device it was last read on, when that was not this one: "your Mac". */
+  readOn?: string;
   /** A picture of the cover, once the book has been opened here. */
   cover?: string;
   /** Added on this phone and not on the Mac mini yet. */
@@ -57,6 +59,7 @@ export interface BuildLibraryInput {
   pausedBookIds: readonly string[];
   counts: Readonly<Record<string, LibraryCounts>>;
   progress: Readonly<Record<string, BookProgress | null | undefined>>;
+  elsewhere?: Readonly<Record<string, ReadElsewhere | null>>;
   cachedSha: ReadonlySet<string>;
   uploads?: Readonly<Record<string, BookUploadState>>;
   coverOf?: (sha256: string) => string | undefined;
@@ -89,8 +92,20 @@ function countsFor(map: BuildLibraryInput["counts"], bookId: string): LibraryCou
   return map[bookId] ?? map[shaOf(bookId)] ?? { highlights: 0, notes: 0 };
 }
 
-function progressFor(map: BuildLibraryInput["progress"], bookId: string): BookProgress | null {
-  return map[bookId] ?? map[shaOf(bookId)] ?? null;
+/** Where the reader left off, on whichever device they read last. */
+function placeIn(input: BuildLibraryInput, bookId: string) {
+  const here = input.progress[bookId] ?? input.progress[shaOf(bookId)] ?? null;
+  const there = input.elsewhere?.[bookId];
+  if (there && there.at > (here?.updatedAt ?? 0)) {
+    return {
+      progress: there.fraction ?? null, page: there.locator.format === "pdf" ? there.locator.page : undefined, pageCount: undefined,
+      lastReadAt: there.at, line: there.line, section: there.section, readOn: there.device,
+    };
+  }
+  return {
+    progress: progressRatio(here), page: here?.page, pageCount: here?.pageCount,
+    lastReadAt: here?.updatedAt ?? 0, line: here?.line, section: here?.section,
+  };
 }
 
 function fromSample(
@@ -100,7 +115,6 @@ function fromSample(
 ): LibraryBook {
   const id = sample.fingerprint;
   const counts = countsFor(input.counts, id);
-  const progress = progressFor(input.progress, id);
   const paused = input.pausedBookIds.includes(id) || input.pausedBookIds.includes(sample.sha256);
   return {
     id,
@@ -116,12 +130,7 @@ function fromSample(
     waitingForSpace: paused,
     highlightCount: counts.highlights,
     noteCount: counts.notes,
-    progress: progressRatio(progress),
-    page: progress?.page,
-    pageCount: progress?.pageCount,
-    lastReadAt: progress?.updatedAt ?? 0,
-    line: progress?.line,
-    section: progress?.section,
+    ...placeIn(input, id),
     cover: input.coverOf?.(sample.sha256),
     upload: null,
     testID: sample.testID,
@@ -134,7 +143,6 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook |
   const id = item.bookId;
   const sha = shaOf(item.sha256 || id);
   const counts = countsFor(input.counts, id);
-  const progress = progressFor(input.progress, id);
   const paused = input.pausedBookIds.includes(id) || input.pausedBookIds.includes(bookIdOf(sha));
   return {
     id,
@@ -150,12 +158,7 @@ function fromRemote(item: BookListItem, input: BuildLibraryInput): LibraryBook |
     waitingForSpace: paused,
     highlightCount: counts.highlights,
     noteCount: counts.notes,
-    progress: progressRatio(progress),
-    page: progress?.page,
-    pageCount: progress?.pageCount,
-    lastReadAt: progress?.updatedAt ?? 0,
-    line: progress?.line,
-    section: progress?.section,
+    ...placeIn(input, id),
     cover: input.coverOf?.(sha),
     upload: input.uploads?.[id] ?? null,
     // The list this phone kept from last time does not say which files the Mac has.
@@ -238,6 +241,13 @@ export function shelfCaption(book: LibraryBook): string {
 /** Never 0% once begun, nor 100% before the end. */
 export function percentRead(progress: number): string {
   return `${Math.min(99, Math.max(1, Math.round(progress * 100)))}%`;
+}
+
+/** "Struggle for existence · 14% · last read on your Mac". */
+export function lastPlace({ section, page, progress, readOn }: LibraryBook): string {
+  const place = [section ?? (page ? `Page ${page}` : undefined), progress ? percentRead(progress) : undefined].filter(Boolean).join(" · ");
+  if (!readOn) return place;
+  return place ? `${place} · last read on ${readOn}` : `Last read on ${readOn}`;
 }
 
 /** The remembered line, cut at a word when it is long. */

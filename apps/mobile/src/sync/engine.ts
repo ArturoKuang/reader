@@ -5,7 +5,7 @@ import { CREDENTIAL_KEY, type CredentialStore } from "./credentials";
 import { bookIdForSha, positionId } from "./ids";
 import { chooseBlobFile, downloadBookBlob } from "./blobs";
 import { parsePairingUrl } from "./pairing";
-import { highlightToPayload, lookupToPayload, noteToPayload, positionToPayload, wordToPayload } from "./payload";
+import { highlightToPayload, lookupToPayload, noteToPayload, placeFromPayload, positionToPayload, wordToPayload, type PlaceRead } from "./payload";
 import {
   emptyPersisted,
   type LocalBook,
@@ -96,11 +96,26 @@ export interface ReadingPlace {
   chapterKey?: string;
   /** Markdown section key, `markdownSectionKey(anchor)`. */
   anchor?: string;
+  /** The sentence this device remembers, and when it was read (epoch ms). */
+  line?: string;
+  readAt?: number;
+}
+
+/** Where another device left off. */
+export interface ReadElsewhere extends Omit<PlaceRead, "read"> {
+  /** "your Mac", as it goes after "last read on". */
+  device: string;
+  /** Epoch ms. */
+  at: number;
+  locator: Locator;
 }
 
 export interface ResumeOffer {
   bookId: string;
   locator: Locator;
+  /** The sentence the other device was at. Its locator is often no closer than the chapter. */
+  line?: string;
+  before?: string;
   deviceId: string;
   deviceName: string;
   seq: number;
@@ -139,6 +154,11 @@ export function markdownSectionKey(anchor: string): string {
     return `mdloc(s=${fields.s},a=${fields.a})`;
   }
   return anchor;
+}
+
+function readAt(position: StoredPosition): number {
+  const place = placeFromPayload(position.payload);
+  return place ? Date.parse(place.read) : -Infinity;
 }
 
 function isRetryable(error: unknown): boolean {
@@ -189,7 +209,9 @@ export class SyncEngine {
   private active = false;
   private attempts = 0;
   private flushing: Promise<void> | null = null;
-  private positionWait: { bookId: string; locator: Locator } | null = null;
+  private positionWait: { bookId: string; locator: Locator; place: PlaceRead } | null = null;
+  /** Devices already asked about, so one the server no longer lists is not asked for on every pull. */
+  private readonly askedDevices = new Set<string>();
   private readonly opened = new Map<string, ResumeOffer>();
   private listed: BookListItem[] = [];
   private readonly listeners = new Set<(status: SyncStatus) => void>();
@@ -608,9 +630,9 @@ export class SyncEngine {
   }
 
   /** Push after the page has settled for 2s. Background flushes immediately. */
-  updatePosition(bookId: string, locator: Locator): void {
+  updatePosition(bookId: string, locator: Locator, place?: Omit<PlaceRead, "read">): void {
     if (isLocalHtml(bookId)) return;
-    this.positionWait = { bookId, locator };
+    this.positionWait = { bookId, locator, place: { ...place, read: this.deps.clock.iso() } };
     this.positionTimer?.cancel();
     this.positionTimer = this.deps.clock.setTimeout(() => {
       this.positionTimer = null;
@@ -621,7 +643,9 @@ export class SyncEngine {
 
   async openBook(bookId: string, here?: ReadingPlace): Promise<ResumeOffer | null> {
     const best = this.latestPosition(bookId);
-    if (!best) {
+    const place = best && placeFromPayload(best.payload);
+    // The reader may have gone on here since, without a connection to say so.
+    if (!best || (place && here?.readAt !== undefined && Date.parse(place.read) < here.readAt)) {
       this.opened.delete(bookId);
       return null;
     }
@@ -629,7 +653,7 @@ export class SyncEngine {
     const deviceName = await this.deviceName(deviceId);
     const locator = locatorOf(best.payload);
     if (!locator) return null;
-    const offer = this.resumeOffer(bookId, locator, deviceId, deviceName, best.seq, here);
+    const offer = this.resumeOffer(bookId, locator, deviceId, deviceName, best.seq, place, here);
     this.opened.set(bookId, offer);
     return offer;
   }
@@ -652,12 +676,26 @@ export class SyncEngine {
   }
 
   latestPosition(bookId: string): StoredPosition | null {
+    const all = this.state.positions.filter((position) => position.bookId === bookId && !position.deleted);
+    let best: StoredPosition | null = null;
+    for (const position of all) if (!best || position.seq > best.seq) best = position;
+    // A device that was offline sends its place late, so the time it was read decides once it is known.
+    if (best && readAt(best) > -Infinity) for (const position of all) if (readAt(position) > readAt(best)) best = position;
+    return best;
+  }
+
+  /** The last place another device was at in this book, if it said when. */
+  readElsewhere(bookId: string): ReadElsewhere | null {
     let best: StoredPosition | null = null;
     for (const position of this.state.positions) {
-      if (position.bookId !== bookId || position.deleted) continue;
-      if (!best || position.seq > best.seq) best = position;
+      if (position.bookId !== bookId || position.deleted || position.deviceId === this.deps.device.deviceId) continue;
+      if (readAt(position) > (best ? readAt(best) : -Infinity)) best = position;
     }
-    return best;
+    const place = best && placeFromPayload(best.payload);
+    const locator = best && locatorOf(best.payload);
+    if (!best || !place || !locator) return null;
+    const { read, ...rest } = place;
+    return { ...rest, device: this.knownDevice(best.deviceId) ?? "another device", at: Date.parse(read), locator };
   }
 
   async refreshLibrary(): Promise<BookListItem[]> {
@@ -770,6 +808,7 @@ export class SyncEngine {
       // clearFailure cancels the backoff retry; queued uploads go out now that the server answers.
       if (this.uploads.some((bookId) => !this.uploadErrors.has(bookId))) this.armFlushSoon();
       await this.refreshLibraryQuiet();
+      await this.meetDevices();
     } catch (error) {
       this.noteFailure(error);
     } finally {
@@ -1209,7 +1248,7 @@ export class SyncEngine {
     this.positionTimer = null;
     if (!waiting) return;
     const id = positionId(waiting.bookId, this.deps.device.deviceId);
-    const payload = positionToPayload(waiting.bookId, this.deps.device.deviceId, waiting.locator);
+    const payload = positionToPayload(waiting.bookId, this.deps.device.deviceId, waiting.locator, waiting.place);
     await this.put(waiting.bookId, "position", id, payload as unknown as JsonObject, false);
     await this.flush();
   }
@@ -1220,9 +1259,12 @@ export class SyncEngine {
     deviceId: string,
     deviceName: string,
     seq: number,
+    place: PlaceRead | null,
     here?: ReadingPlace,
   ): ResumeOffer {
     const own = deviceId === this.deps.device.deviceId;
+    // A chapter is long, so two places in it are the same only when they are at the same line.
+    const sameLine = !place?.line || place.line === here?.line;
     let near = false;
     let action = "Back";
     if (locator.format === "pdf") {
@@ -1231,17 +1273,19 @@ export class SyncEngine {
     } else if (locator.format === "epub") {
       const chapter = epubChapterKey(locator.cfi);
       action = `Back to ${chapter}`;
-      if (here?.chapterKey !== undefined && here.chapterKey === chapter) near = true;
+      if (here?.chapterKey !== undefined && here.chapterKey === chapter) near = sameLine;
     } else {
       const section = markdownSectionKey(locator.anchor);
       action = "Back";
-      if (here?.anchor !== undefined && markdownSectionKey(here.anchor) === section) near = true;
+      if (here?.anchor !== undefined && markdownSectionKey(here.anchor) === section) near = sameLine;
     }
     const lead = `Opened where you left off on ${deviceName}`;
     const show = !own && !near;
     return {
       bookId,
       locator,
+      line: own ? undefined : place?.line,
+      before: own ? undefined : place?.before,
       deviceId,
       deviceName,
       seq,
@@ -1252,17 +1296,38 @@ export class SyncEngine {
     };
   }
 
+  /** What to call a device that is not this one. Every phone and tablet has the same name. */
+  private knownDevice(deviceId: string): string | undefined {
+    const device = this.state.devices.find((item) => item.deviceId === deviceId);
+    return device && (device.kind === "mac" ? "your Mac" : "your other device");
+  }
+
   private async deviceName(deviceId: string): Promise<string> {
-    const cached = this.state.devices.find((device) => device.deviceId === deviceId);
-    if (cached) return cached.name;
+    const known = this.knownDevice(deviceId);
+    if (known) return known;
     if (!this.isPaired()) return "another device";
     try {
       const list = await this.deps.transport.devices();
       this.state.devices = list.devices;
       await this.persist();
-      return this.state.devices.find((device) => device.deviceId === deviceId)?.name ?? "another device";
+      return this.knownDevice(deviceId) ?? "another device";
     } catch {
       return "another device";
+    }
+  }
+
+  /** Learns the kind of a device whose place has just arrived, so the library can say "your Mac". */
+  private async meetDevices(): Promise<void> {
+    const strangers = this.state.positions.map((position) => position.deviceId).filter((id) =>
+      id !== this.deps.device.deviceId && !this.askedDevices.has(id) && !this.state.devices.some((device) => device.deviceId === id));
+    if (strangers.length === 0) return;
+    try {
+      const { devices } = await this.deps.transport.devices();
+      for (const id of strangers) this.askedDevices.add(id);
+      this.state.devices = devices;
+      await this.persist();
+    } catch {
+      // Asked again after the next pull.
     }
   }
 

@@ -280,6 +280,8 @@ public struct ReadingPosition: Equatable, Sendable {
     public var prefix: String?
     public var suffix: String?
     public var annotationID: String?
+    /// The quote is where to read on from, so it goes to the top of the view and is not marked.
+    public var readsOn = false
 
     public init(
         page: Int? = nil,
@@ -292,7 +294,8 @@ public struct ReadingPosition: Equatable, Sendable {
         quote: String? = nil,
         prefix: String? = nil,
         suffix: String? = nil,
-        annotationID: String? = nil
+        annotationID: String? = nil,
+        readsOn: Bool = false
     ) {
         self.page = page
         self.scrollY = scrollY
@@ -305,6 +308,7 @@ public struct ReadingPosition: Equatable, Sendable {
         self.prefix = prefix
         self.suffix = suffix
         self.annotationID = annotationID
+        self.readsOn = readsOn
     }
 }
 

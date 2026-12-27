@@ -1,4 +1,4 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { librarySubtitle, shelfCaption, type LibraryBook } from "../library/catalog";
 import { BookCover } from "./BookCover";
 import { typeRamp } from "./Paper";
@@ -14,8 +14,7 @@ export function ShelfBook({ book, width, busy, testID, onPress }: {
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={`${book.title}, ${librarySubtitle(book)}`} onPress={onPress}
       style={({ pressed }) => [{ width }, pressed && styles.pressed]}>
       <View style={styles.cover}>
-        <BookCover book={book} width={width} />
-        {busy || book.upload === "uploading" ? <View style={styles.busy}><ActivityIndicator color="#FFFFFF" /></View> : null}
+        <BookCover book={book} width={width} busy={busy || book.upload === "uploading"} />
       </View>
       <Text numberOfLines={2} ellipsizeMode="tail" style={[styles.title, { color: palette.ink }]}>{book.title}</Text>
       <Text numberOfLines={2} style={[styles.caption, { color: trouble ? palette.statusError : palette.muted }]}>{shelfCaption(book)}</Text>
@@ -26,7 +25,6 @@ export function ShelfBook({ book, width, busy, testID, onPress }: {
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7, transform: [{ scale: 0.98 }] },
   cover: { marginBottom: 9 },
-  busy: { ...StyleSheet.absoluteFill, borderRadius: 4, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
   title: { fontSize: 13, lineHeight: 17, fontWeight: "600" },
   caption: { ...typeRamp.meta, fontVariant: ["tabular-nums"], marginTop: 1 },
 });

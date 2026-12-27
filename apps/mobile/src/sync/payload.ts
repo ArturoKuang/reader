@@ -100,12 +100,41 @@ export function lookupToPayload(wordIdValue: string, lookup: LookupRecord): Json
   return asJsonObject(payload);
 }
 
-export function positionToPayload(bookId: string, deviceId: string, locator: Locator): PositionPayload {
+/** What a position says besides its locator, for the library of another device. Kept in `extras`. */
+export interface PlaceRead {
+  /** When the reader was here. */
+  read: string;
+  /** The sentence at the top of the page, and the chapter it is in. */
+  line?: string;
+  section?: string;
+  /** What comes just before the line, when its chapter has the same line more than once. */
+  before?: string;
+  /** How far through the book, from 0 to 1. */
+  fraction?: number;
+}
+
+const MAX_LINE = 300;
+
+export function positionToPayload(bookId: string, deviceId: string, locator: Locator, place?: PlaceRead): PositionPayload {
+  const extras: { [key: string]: JsonValue } = {};
+  if (place) {
+    extras.read = place.read;
+    if (place.line) extras.line = place.line.length > MAX_LINE ? place.line.slice(0, MAX_LINE).replace(/\s+\S*$/, "") : place.line;
+    if (place.section) extras.section = place.section;
+    if (place.line && place.before) extras.before = place.before;
+    if (place.fraction !== undefined) extras.fraction = Math.round(place.fraction * 10_000) / 10_000;
+  }
+  return { bookId, deviceId, locator, extras };
+}
+
+/** Null for a position from a version of Reader that did not say when it was read. */
+export function placeFromPayload(payload: JsonObject): PlaceRead | null {
+  const extras = payload.extras as { [key: string]: JsonValue } | undefined;
+  const read = asString(extras?.read);
+  if (!extras || !read || Number.isNaN(Date.parse(read))) return null;
   return {
-    bookId,
-    deviceId,
-    locator,
-    extras: {},
+    read, line: asString(extras.line) || undefined, section: asString(extras.section) || undefined,
+    before: asString(extras.before) || undefined, fraction: asNumber(extras.fraction),
   };
 }
 

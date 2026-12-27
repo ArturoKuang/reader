@@ -318,6 +318,7 @@ async function main(): Promise<void> {
       },
     ];
     const initialLocator = { format: "pdf", page: 3, point: { x: 72, y: 640 } };
+    const macPlace = { read: "2026-11-28T11:00:00Z", line: "Problems are inevitable and soluble.", section: "Optimism", fraction: 0.3 };
 
     const sync1 = await mac.call("sync", {
       snapshot: {
@@ -329,6 +330,7 @@ async function main(): Promise<void> {
         notes: initialNotes,
         words: initialWords,
         locator: initialLocator,
+        place: macPlace,
       },
     });
     const book1Id = sync1.bookId as string;
@@ -412,6 +414,18 @@ async function main(): Promise<void> {
     const pPos = phone.latestPosition(book1Id);
     assert.ok(pPos, "Phone should have pulled Mac reading position");
     assert.deepEqual(pPos.payload.locator, { format: "pdf", page: 3, point: { x: 72, y: 640 } });
+    const { read, ...macLine } = macPlace;
+    assert.deepEqual(phone.readElsewhere(book1Id), { device: "your Mac", at: Date.parse(read), locator: initialLocator, before: undefined, ...macLine });
+
+    // The phone goes on in the book, and the Mac hears where.
+    phone.updatePosition(book1Id, { format: "pdf", page: 5 }, { line: "Optimism follows.", section: "Optimism", fraction: 0.5 });
+    await phone.onBackground();
+    await mac.call("sync", {});
+    const macRows = (await mac.call("records", { bookId: book1Id })).records as { kind: string; id: string; payload: { locator: unknown; extras: { line?: string; read?: string } } }[];
+    const heard = macRows.find((row) => row.kind === "position" && row.payload.extras.line === "Optimism follows.");
+    assert.ok(heard, "Mac should have pulled the phone's place");
+    assert.deepEqual(heard.payload.locator, { format: "pdf", page: 5 });
+    assert.ok(Math.abs(Date.parse(heard.payload.extras.read ?? "") - phoneClock.now()) < 1_000, "The phone says when it was read");
 
     // 4. Phone edits a highlight while Mac edits the same one -> conflict reported on both sides.
     logStep("4/7 Concurrent highlight edit by Mac and Phone -> conflict reported on both sides");

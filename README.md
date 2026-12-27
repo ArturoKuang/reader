@@ -119,7 +119,7 @@ A word is saved when you choose **Keep meaning** (word, definition, what it mean
 
 ## Reading
 
-Open the Library with **Window → Library** (⇧⌘1) or the books button in a reading window. The book you read last comes first, with the line you stopped at. Below it are the books you have opened, with their own covers where they have one. **Remove from Library** hides a book and leaves its file and notes alone. The book comes back when you open it again.
+Open the Library with **Window → Library** (⇧⌘1) or the books button in a reading window. The book you read last comes first, with the line you stopped at. If you read on somewhere else, it shows that line and says **last read on your phone**, and the book opens there. Back returns to where this Mac was. Below it are the books you have opened, with their own covers where they have one. **Remove from Library** hides a book and leaves its file and notes alone. The book comes back when you open it again.
 
 **Notes from Every Book** (⇧⌘2) shows your notes **By idea** or **By book**. An idea is a group of notes that share words. Reader finds these on your Mac without AI. Click a note to read it with its passage, then choose **Open the book here**. The search field looks through your notes, your books' titles and the text inside them, and opens a book at the line it found.
 

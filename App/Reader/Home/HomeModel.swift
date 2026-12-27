@@ -36,18 +36,24 @@ final class HomeModel: ObservableObject {
     func refresh() async {
         // The book behind this window is still open, so its place has not been written down yet.
         NSApp.orderedWindows.lazy.compactMap { $0.windowController as? ReaderWindowController }.first?.rememberPlaces()
-        let shelf = await Task.detached(priority: .userInitiated) {
-            LibraryIndexRepository.shared.load().shelf(fs: AppEnvironment.current.fs)
-        }.value
+        await refreshShelf()
         guard !Task.isCancelled else { return }
-        if shelf != books { books = shelf }
-        loaded = true
         let all = await withCheckedContinuation { reply in NoteShelf.shared.all { reply.resume(returning: $0) } }
         guard !Task.isCancelled, all != notes else { return }
         let grouped = await Task.detached(priority: .userInitiated) { NoteIdeas.group(all) }.value
         notes = all
         ideas = grouped
         if isSearching { search() }
+    }
+
+    /// Another device may have gone on in a book since.
+    func refreshShelf() async {
+        let index = await Task.detached(priority: .userInitiated) { LibraryIndexRepository.shared.load() }.value
+        let elsewhere = SyncController.shared.placesElsewhere(in: index.documents.map(\.fingerprint))
+        let shelf = await Task.detached(priority: .userInitiated) { index.shelf(fs: AppEnvironment.current.fs, elsewhere: elsewhere) }.value
+        guard !Task.isCancelled else { return }
+        if shelf != books { books = shelf }
+        loaded = true
     }
 
     /// Notes in the order of the book, one group a book, the last one read first.
@@ -148,7 +154,15 @@ enum LibraryOpener {
             let windows = NSApp.windows.compactMap { $0.windowController as? ReaderWindowController }
             guard let owner = windows.first(where: { $0.readingPanes.contains { $0.session === session } }) else { return document.showWindows() }
             owner.window?.makeKeyAndOrderFront(nil)
-            if let position { owner.readingPanes.first { $0.session === session }?.controller.reveal(position) }
+            guard let pane = owner.readingPanes.first(where: { $0.session === session }) else { return }
+            if let position {
+                pane.controller.reveal(position)
+            } else if let place = SyncController.shared.placeSince(session) {
+                // The library shows where another device went on, and this window is still at the place before.
+                session.recordJump(from: pane.controller.currentPosition(), to: place.position)
+                pane.controller.reveal(place.position)
+                session.showToast("Where you left off on \(place.device)", seconds: 3)
+            }
             return
         }
         if let position { MarkOpenQueue.store(path: url.path, position: position) }

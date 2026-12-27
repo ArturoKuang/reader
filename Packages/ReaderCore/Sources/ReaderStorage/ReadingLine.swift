@@ -38,4 +38,32 @@ public enum ReadingLine {
     }
 
     private static func letters(_ text: String) -> String { text.filter { !$0.isWhitespace && $0 != "-" } }
+
+    /// Where a line that another device remembers is in this text. Two devices agree on the letters of a page
+    /// but not on its spaces, hyphens and ligatures. The start of a long line is enough.
+    public static func find(_ line: String, in text: String) -> NSRange? {
+        let (letters, at) = spelled(text)
+        // The large first letter of a chapter can be somewhere else in the text of one of them.
+        for words in [line, String(line.drop { $0.isWhitespace }.drop { !$0.isWhitespace })] {
+            let wanted = spelled(words).letters.prefix(80)
+            guard let first = wanted.first, letters.count >= wanted.count else { continue }
+            for start in 0...(letters.count - wanted.count) where letters[start] == first && letters[start..<(start + wanted.count)] == wanted {
+                return NSRange(location: at[start], length: at[start + wanted.count - 1] + 1 - at[start])
+            }
+        }
+        return nil
+    }
+
+    /// The UTF-16 letters of a text and where each one is, without what breaks its lines.
+    private static func spelled(_ text: String) -> (letters: [UInt16], at: [Int]) {
+        var letters: [UInt16] = [], at: [Int] = []
+        for (index, unit) in text.utf16.enumerated() {
+            if unit == 0x2D || unit == 0xAD || Unicode.Scalar(unit)?.properties.isWhitespace == true { continue }
+            // Only the Latin ligatures, such as the single letter "ﬁ", come apart.
+            let plain = (0xFB00...0xFB06).contains(unit) ? Array(String(decoding: [unit], as: UTF16.self).precomposedStringWithCompatibilityMapping.utf16) : [unit]
+            letters += plain
+            at += plain.map { _ in index }
+        }
+        return (letters, at)
+    }
 }

@@ -72,8 +72,8 @@ private struct ContinueBook: View {
                             .padding(.leading, 17)
                             .overlay(alignment: .leading) { Rectangle().fill(Color(nsColor: HelpInk.ownLine)).frame(width: 3) }
                     }
-                    if let place = book.section, !place.isEmpty, place != book.line {
-                        Text(place).font(.system(size: 13)).foregroundStyle(Color(nsColor: HelpInk.muted)).lineLimit(1)
+                    if let place = book.lastPlace {
+                        Text(place).font(.system(size: 13)).foregroundStyle(Color(nsColor: HelpInk.muted)).lineLimit(2)
                     }
                 }
                 .multilineTextAlignment(.leading)
@@ -85,7 +85,7 @@ private struct ContinueBook: View {
         .onHover { inside = $0 }
         .help("Continue reading")
         .accessibilityIdentifier(AccessibilityID.homeContinue)
-        .accessibilityLabel(["Continue \(book.title)", book.section, book.line].compactMap(\.self).joined(separator: ". "))
+        .accessibilityLabel(["Continue \(book.title)", book.lastPlace, book.line].compactMap(\.self).joined(separator: ". "))
         .contextMenu { BookMenu(book: book, hide: nil) }
     }
 }

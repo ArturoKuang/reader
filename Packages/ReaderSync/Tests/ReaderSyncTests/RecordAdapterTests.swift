@@ -52,6 +52,41 @@ final class RecordAdapterTests: XCTestCase {
         XCTAssertEqual(SyncLocator.parse(fromPositionPayload: payload), .pdf(page: 12, point: PDFPoint(x: 10, y: 20)))
     }
 
+    func testPositionSaysWhenAndWhereInTheTextItWasRead() {
+        let place = PlaceRead(read: "2026-01-02T10:00:00Z", line: String(repeating: "a", count: 400), section: "Chapter 3", before: "Just before. ", fraction: 1 / 3)
+        let payload = RecordAdapter.positionPayload(bookId: "b", deviceId: "dev1", locator: .epub(cfi: "epubcfi(/6/6!)", progression: nil), place: place)
+        XCTAssertEqual(payload.object("extras"), [
+            "read": .string("2026-01-02T10:00:00Z"), "line": .string(String(repeating: "a", count: 300)), "section": .string("Chapter 3"),
+            "before": .string("Just before. "), "fraction": .number(0.3333),
+        ])
+        let position = envelope(payload)
+        XCTAssertEqual(position.placeRead?.section, "Chapter 3")
+        XCTAssertEqual(position.readingPosition, ReadingPosition(page: 3, cfi: "epubcfi(/6/6!)", quote: String(repeating: "a", count: 300), prefix: "Just before. ", readsOn: true))
+
+        let older = envelope(RecordAdapter.positionPayload(bookId: "b", deviceId: "dev1", locator: .pdf(page: 4)))
+        XCTAssertNil(older.placeRead, "An earlier version of Reader did not say")
+        XCTAssertEqual(older.readingPosition, ReadingPosition(page: 4, readsOn: true))
+    }
+
+    func testThePlaceReadLastIsNewerThanTheOneThatArrivedLast() {
+        func position(_ page: Int, seq: Int, read: String?) -> RecordEnvelope {
+            var made = envelope(RecordAdapter.positionPayload(bookId: "b", deviceId: "dev\(page)", locator: .pdf(page: page),
+                                                              place: read.map { PlaceRead(read: $0, line: nil, section: nil) }))
+            made.seq = seq
+            return made
+        }
+        // The phone writes milliseconds and the Mac does not.
+        let late = position(1, seq: 9, read: "2026-01-02T10:00:00Z"), last = position(2, seq: 8, read: "2026-01-02T10:00:01.500Z"), silent = position(3, seq: 10, read: nil)
+        XCTAssertEqual(RecordEnvelope.newestPosition([late, last])?.seq, 8)
+        XCTAssertEqual(RecordEnvelope.newestPosition([late, last, silent])?.seq, 10, "Without a time, the server's order decides")
+        XCTAssertNil(RecordEnvelope.newestPosition([]))
+    }
+
+    private func envelope(_ payload: JSONObject) -> RecordEnvelope {
+        RecordEnvelope(bookId: "b", kind: .position, recordId: "p", version: 1, baseVersion: 0, deleted: false, deviceId: "dev1",
+                       changeId: nil, clientTime: nil, seq: 1, payload: payload, conflict: nil)
+    }
+
     func testMarkdownPositionNormalizesAnchorAndClampsProgression() {
         let anchor = MarkdownAnchor.make(sectionIndex: 2, anchorID: "architecture", start: 14, end: 52).rawValue
         let payload = RecordAdapter.positionPayload(
