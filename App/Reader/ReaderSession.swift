@@ -101,8 +101,11 @@ final class ReaderSession: ObservableObject {
     var deletedWordIDs = Set<String>()
     var deletedWordNames: [String: String] = [:]
     var deletingAnnotations = false
-    @Published var annotationRevision = 0
-    @Published var showMarginNotes = false
+    @Published var annotationRevision = 0 { didSet { refreshEchoes() } }
+    /// Lines of this book that touch what the reader wrote somewhere else.
+    var echoes: [NoteEcho] = []
+    var echoRefresh: DispatchWorkItem?
+    @Published var showMarginNotes = true
     var noteSaveTimer: Timer?
     var noteEdits = NoteEditBuffer()
     /// Bumps when an editor loses its note, so views drop it.
@@ -130,7 +133,7 @@ final class ReaderSession: ObservableObject {
     }
     /// A heading to scroll to once the document is on screen.
     var pendingAnchor: String?
-    var bookText: BookText?
+    var bookText: BookText? { didSet { refreshEchoes() } }
     var bookTextTask: Task<BookText?, Never>?
     var pdfPassword: String?
     var onDirty: (() -> Void)?
@@ -275,6 +278,7 @@ final class ReaderSession: ObservableObject {
     deinit {
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
         globalHub.unobserve(globalObserver)
+        echoRefresh?.cancel()
         toastTimer?.invalidate()
         viewStateTimer?.invalidate()
         noteSaveTimer?.invalidate()

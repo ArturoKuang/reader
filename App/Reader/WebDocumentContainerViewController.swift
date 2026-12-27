@@ -161,7 +161,13 @@ final class WebDocumentContainerViewController: NSViewController {
         installWebView()
         session.watchAnnotations(self) { [weak self] in
             guard let self else { return }
-            self.webView?.evaluateJavaScript("window.readerPaint && window.readerPaint(\(self.highlightScript())); window.readerMarginNotes && window.readerMarginNotes(\(self.marginNoteScript()), \(self.session.showMarginNotes ? "true" : "false"));") { [weak self] _, _ in
+            self.webView?.evaluateJavaScript("""
+            if (window.readerPaint) {
+              window.readerPaint(\(self.highlightScript()));
+              window.readerMarginNotes(\(self.marginNoteScript()), \(self.session.showMarginNotes ? "true" : "false"));
+              window.readerEchoes(\(self.echoScript()));
+            }
+            """) { [weak self] _, _ in
                 guard let self else { return }
                 ReaderSignals.emit(
                     ReaderSignals.annotationsPainted,

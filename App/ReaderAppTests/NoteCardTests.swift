@@ -110,6 +110,9 @@ final class NoteCardTests: XCTestCase {
             section: session.sectionTitle, prefix: quote.prefix, suffix: quote.suffix,
             sentence: quote.sentence, rects: [], ttsStart: nil
         )
+        // A note on a highlight can change its color. A note on plain words has none.
+        let colored = format == .pdf
+        if colored { session.highlight(color: 2) }
         session.addNote(body: "First thought")
         let id = try XCTUnwrap(session.lastAnnotationHit)
         func surface() -> NoteCardSurface? { wc.paneHost.view.subviews.compactMap { $0 as? NoteCardSurface }.first }
@@ -133,7 +136,7 @@ final class NoteCardTests: XCTestCase {
         let window = try XCTUnwrap(host.window)
         edit.performClick(nil)
         XCTAssertEqual(edit.title, "Save")
-        XCTAssertFalse(colors.isHidden)
+        XCTAssertEqual(colors.isHidden, !colored)
         XCTAssertGreaterThan(card.frame.height, compactHeight)
         let sample = "Would a faster throw keep the stone up longer?"
         editor.insertText(sample, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
@@ -153,7 +156,7 @@ final class NoteCardTests: XCTestCase {
         let revision = "The beacon gives the crew a warning even when the sound of a bell cannot reach them."
         editor.insertText(revision, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
         XCTAssertEqual(edit.title, "Save")
-        XCTAssertFalse(colors.isHidden)
+        XCTAssertEqual(colors.isHidden, !colored)
         card.layoutSubtreeIfNeeded()
         XCTAssertEqual(editor.frame.width, scroll.contentSize.width, accuracy: 1)
         XCTAssertEqual(scroll.contentView.bounds.minX, 0, accuracy: 1)

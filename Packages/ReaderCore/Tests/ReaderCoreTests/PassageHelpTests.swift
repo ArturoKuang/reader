@@ -225,6 +225,111 @@ final class PassageHelpTests: XCTestCase {
         XCTAssertLessThanOrEqual(short.count, 42)
     }
 
+    // MARK: - Connected notes
+
+    private func note(_ id: String, _ quote: String, _ body: String, book: String = "sha256:b", page: Int? = nil) -> EarlierNote {
+        EarlierNote(id: id, bookTitle: "Growth", bookPath: "/Books/Growth (2).pdf", fingerprint: book, quote: quote, body: body, position: ReadingPosition(page: page))
+    }
+
+    func testAConnectionIsALinkAtTheEndOfTheNote() throws {
+        let other = NoteConnection(to: note("n_2", "a quantity that doubles", "Doubling hides itself [at first],\nso nobody worries until the very last moment, when it is late."))
+        XCTAssertEqual(other.label, "Doubling hides itself at first, so nobody worries until…")
+        let body = NoteText(question: "Why so slow?", words: "It is not slow.\n\nIt only looks slow.").toggling(other).markdown
+        XCTAssertTrue(body.hasPrefix("**Why so slow?**\n\nIt is not slow.\n\nIt only looks slow.\n\n↔ [Doubling hides"), body)
+        let read = NoteText(body)
+        XCTAssertEqual(read, NoteText(question: "Why so slow?", words: "It is not slow.\n\nIt only looks slow.", connections: [other]))
+        XCTAssertEqual(read.connections.first?.path, "/Books/Growth (2).pdf")
+        XCTAssertEqual(read.toggling(other).markdown, "**Why so slow?**\n\nIt is not slow.\n\nIt only looks slow.")
+        XCTAssertEqual(NoteText("Plain.\n\n").markdown, "Plain.")
+        XCTAssertEqual(NoteText("↔ [not a note](https://example.com)").connections, [])
+    }
+
+    func testAConnectionSurvivesTheVault() throws {
+        let other = NoteConnection(to: note("n_2", "", "Doubling"))
+        let body = NoteText(words: "Mine.").toggling(other).markdown
+        let block = VaultNoteBlock(id: "n_1", quote: "a line", body: body, link: ReaderLink(path: "/Books/A.pdf", location: "page=3", id: "n_1"))
+        let read = try XCTUnwrap(VaultNoteFile.blocks(VaultNoteFile.upsert("", block: block)).first)
+        XCTAssertEqual(read.link.location, "page=3")
+        XCTAssertEqual(NoteText(read.body), NoteText(words: "Mine.", connections: [other]))
+    }
+
+    func testAConnectionCountsForBothNotes() {
+        var mine = note("n_1", "Every step works on what came before.", "Growth feeds growth.", book: "sha256:a")
+        let other = note("n_2", "a quantity that doubles", "Doubling hides itself.")
+        let stranger = note("n_3", "A cat sat.", "Cats.")
+        mine.connections = [NoteConnection(to: other)]
+        XCTAssertEqual([mine, other, stranger].connected(to: mine), [other])
+        XCTAssertEqual([mine, other, stranger].connected(to: other), [mine])
+        let found = RelatedNotes.find(for: "Every step works on what came before.", in: [stranger, other, mine], here: "sha256:a")
+        XCTAssertEqual(found.map(\.reason), ["You wrote this here", "You connected these"])
+    }
+
+    func testANoteComesBackWhereItsSubjectReturns() {
+        let filler = (0..<40).map { EchoSentence(text: "Sentence number \($0) speaks of harbours, weather and bread.", place: $0 / 10 + 1) }
+        var book = filler
+        book[12].text = "The population doubles every generation, and each doubling is larger than the last."
+        book[30].text = "Bread doubles in the oven."
+        let doubling = note("n_2", "a quantity that doubles looks calm", "Doubling hides itself.")
+        let here = note("n_4", "Sentence number 5 speaks of harbours, weather and bread.", "Harbours and bread.", book: "sha256:a", page: 1)
+        let found = NoteEchoes.find(in: book, notes: [doubling, here, note("n_3", "A cat sat.", "Cats.")], here: "sha256:a")
+        XCTAssertEqual(found.map(\.note.id), ["n_2"])
+        XCTAssertEqual(found.first?.quote, book[12].text)
+        XCTAssertEqual(found.first?.place, 2)
+        XCTAssertEqual(NoteEchoes.find(in: book, notes: [], here: "sha256:a"), [])
+    }
+
+    func testPrintedLinesAreJoinedIntoSentencesBeforeTheyAreCompared() {
+        let page = """
+        ON THE ORIGIN OF SPECIES
+        A struggle for existence inevitably follows from the high rate at which organic be-
+        ings tend to increase. Every being must suffer destruction during some period of
+        its life.
+        There is no exception to the rule that every organic being increases.
+        """
+        let printed = NoteEchoes.sentences(in: BookText(title: "Origin", pages: [BookPage(marker: "", text: page, page: 3)]))
+        XCTAssertEqual(printed.map(\.text), [
+            "ON THE ORIGIN OF SPECIES",
+            "A struggle for existence inevitably follows from the high rate at which organic beings tend to increase.",
+            "Every being must suffer destruction during some period of its life.",
+            "There is no exception to the rule that every organic being increases.",
+        ])
+        XCTAssertEqual(printed.map(\.place), [3, 3, 3, 3])
+        let written = NoteEchoes.sentences(in: BookText(title: "Web", pages: [BookPage(marker: "", text: "One line is a paragraph here\nand so is the next line", spineIndex: 0)]))
+        XCTAssertEqual(written.count, 2)
+    }
+
+    func testANoteFromThisBookWaitsUntilItIsNoLongerFresh() {
+        var book = (0..<120).map { EchoSentence(text: "Sentence number \($0) speaks of harbours, weather and bread.", place: 1) }
+        book[4].text = "The population doubles every generation without any check."
+        book[20].text = "Nobody watched the population as it doubles once more."
+        let doubling = note("n_1", book[4].text, "Doubling hides itself in a population.", book: "sha256:a")
+        XCTAssertEqual(NoteEchoes.find(in: book, notes: [doubling], here: "sha256:a"), [], "The note is still on the reader's mind")
+        book[90].text = book[20].text
+        XCTAssertEqual(NoteEchoes.find(in: book, notes: [doubling], here: "sha256:a").map(\.quote), [book[90].text])
+    }
+
+    /// A long book with many notes, some of them in this book and without page numbers.
+    func testNotesComeBackQuicklyInALongBook() {
+        let subjects = (0..<400).map { "subject\(["ab", "cd", "ef", "gh", "ik"][$0 % 5])\(["la", "mo", "ni", "pu"][$0 / 5 % 4])\(["ra", "sto", "ten", "vil", "wex"][$0 / 20 % 5])\(["ba", "de", "fi", "go"][$0 / 100])" }
+        let pages = (0..<300).map { page in
+            BookPage(marker: "", text: (0..<30).map { "Sentence number \($0) speaks about \(subjects[(page * 30 + $0) % 400]) and the ordinary weather of page \(page)." }.joined(separator: " "), spineIndex: page)
+        }
+        let sentences = NoteEchoes.sentences(in: BookText(title: "Long", pages: pages))
+        XCTAssertEqual(sentences.count, 9000)
+        let notes = (0..<200).map { note("n\($0)", book: $0 < 100 ? "here" : "there", quote: "What the writer said about \(subjects[$0 * 2]).", body: "This is \(subjects[$0 * 2]) again.") }
+        let started = Date()
+        XCTAssertFalse(NoteEchoes.find(in: sentences, notes: notes, here: "here").isEmpty)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    func testARepeatedPhraseIsFoundByTheWordsAroundIt() throws {
+        let text = "The check is weak. Later the check\nis strong, and the check is gone."
+        let found = try XCTUnwrap(LooseText.range(of: "the check is", in: text, before: "Later ", after: " strong"))
+        XCTAssertEqual((text as NSString).substring(with: found), "the check\nis")
+        XCTAssertEqual(LooseText.range(of: "the check is", in: text, before: "", after: "")?.location, 0)
+        XCTAssertEqual(LooseText.range(of: "the check is", in: text, before: "strong, and ", after: "")?.location, 50)
+    }
+
     func testAQuestionIsTheBoldFirstLineOfTheNote() {
         let body = NoteQuestion.join(question: "What does he mean by struggle? ", body: "Needing something. No enemy required.\n")
         XCTAssertEqual(body, "**What does he mean by struggle?**\n\nNeeding something. No enemy required.")

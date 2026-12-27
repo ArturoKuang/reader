@@ -19,9 +19,10 @@ extension PDFContainerViewController {
         let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         for highlight in session.highlights {
             guard let pageNumber = highlight.page, let page = document.page(at: pageNumber - 1) else { continue }
-            let rects = highlight.rects.isEmpty ? PDFStoredRects.lineRects(forQuote: highlight.quote, on: page) : highlight.rects
-            for rect in rects {
-                let bounds = PDFStoredRects.highlightBounds(rect)
+            let rects = highlight.rects.isEmpty
+                ? PDFStoredRects.lines(of: highlight.quote, before: highlight.prefix, after: highlight.suffix, on: page)
+                : highlight.rects.map(PDFStoredRects.highlightBounds)
+            for bounds in rects {
                 let annotation = PDFAnnotation(bounds: bounds, forType: .highlight, withProperties: nil)
                 if let parts = HighlightAppearance.components(color: highlight.color, dark: dark) {
                     annotation.color = NSColor(calibratedRed: parts.r, green: parts.g, blue: parts.b, alpha: parts.a)
@@ -33,7 +34,9 @@ extension PDFContainerViewController {
                 highlightIDs[ObjectIdentifier(annotation)] = highlight.id
             }
         }
-        if lastMarginNotesEnabled != session.showMarginNotes {
+        underlinedPages = []
+        underlineVisiblePages()
+        if lastMarginNotesEnabled != wantsMarginNotes {
             updateMarginGutter(refit: true)
         }
         overlay.needsLayout = true
@@ -47,6 +50,44 @@ extension PDFContainerViewController {
                 "notes": "\(session.notes.count)",
             ]
         )
+    }
+
+    /// A yellow line under the words the reader wrote about or kept, added as each page comes into view.
+    func underlineVisiblePages() {
+        guard let document = pdfView.document else { return }
+        for page in pdfView.visiblePages {
+            let number = document.index(for: page) + 1
+            guard underlinedPages.insert(number).inserted else { continue }
+            func underline(_ lines: [NSRect], id: String) {
+                for line in lines {
+                    let annotation = NoteLineAnnotation(under: line)
+                    page.addAnnotation(annotation)
+                    annotations.append(annotation)
+                    highlightIDs[ObjectIdentifier(annotation)] = id
+                }
+            }
+            for item in session.annotations where item.page == number && item.hasNote {
+                if item.highlight == nil, HelpSize.of(item.quote) == .argument { continue }
+                underline(lines(of: item, on: page), id: item.id)
+            }
+            for word in session.words {
+                for lookup in word.lookups where lookup.page == number {
+                    underline(PDFStoredRects.lines(of: lookup.quote, before: lookup.prefix, after: lookup.suffix, on: page), id: word.id)
+                }
+            }
+        }
+    }
+
+    /// The lines of a saved passage. The stored rects name one occurrence exactly.
+    func lines(of item: Annotation, on page: PDFPage) -> [NSRect] {
+        let stored = item.rects.filter { $0.count >= 4 }.map(PDFStoredRects.pageRect)
+        guard stored.isEmpty else { return stored }
+        let key = [String(page.pageRef?.pageNumber ?? 0), item.id, item.quote].joined(separator: "\n")
+        if let known = passageLines[key] { return known }
+        let place = item.readingPosition
+        let found = PDFStoredRects.lines(of: item.quote, before: place.prefix ?? "", after: place.suffix ?? "", on: page)
+        passageLines[key] = found
+        return found
     }
 
     func unlockPDF(password: String) -> Bool {
@@ -104,8 +145,18 @@ extension PDFContainerViewController {
     func highlightID(atViewPoint point: NSPoint) -> String? {
         guard let page = pdfView.page(for: point, nearest: true) else { return nil }
         let pagePoint = pdfView.convert(point, to: page)
+        let ids = page.annotations.filter { $0.bounds.contains(pagePoint) }.compactMap { highlightIDs[ObjectIdentifier($0)] }
+        return ids.first { !$0.hasPrefix("w_") }
+    }
+
+    /// The kept word under the pointer. It comes before a highlight around it, being the smaller target.
+    func keptWord(atViewPoint point: NSPoint) -> (note: EarlierNote, rect: NSRect)? {
+        guard let page = pdfView.page(for: point, nearest: false) else { return nil }
+        let pagePoint = pdfView.convert(point, to: page)
         for annotation in page.annotations where annotation.bounds.contains(pagePoint) {
-            if let id = highlightIDs[ObjectIdentifier(annotation)] { return id }
+            guard let id = highlightIDs[ObjectIdentifier(annotation)], id.hasPrefix("w_"),
+                  let note = session.earlierNotes.first(where: { $0.id == id }) else { continue }
+            return (note, pdfView.convert(annotation.bounds, from: page))
         }
         return nil
     }
@@ -221,6 +272,9 @@ extension PDFContainerViewController {
         overlay.pdfView = nil
         overlay.session = nil
         overlay.railView = nil
+        overlay.linesOf = nil
+        overlay.onPeekEcho = nil
+        overlay.onHoverEcho = nil
         overlay.removeFromSuperview()
         marginRail.pdfView = nil
         marginRail.removeFromSuperview()
@@ -228,6 +282,7 @@ extension PDFContainerViewController {
         pdfView.onMouseUp = nil
         pdfView.highlightIDAt = nil
         pdfView.onOpenHighlight = nil
+        pdfView.onClickWordAt = nil
         pdfView.prepareSelection = nil
         pdfView.onReadAloud = nil
         pdfView.isTTSActive = nil
@@ -316,10 +371,8 @@ extension PDFContainerViewController {
         guard let item = session.annotation(matching: id),
               let pageNumber = item.page,
               let page = pdfView.document?.page(at: pageNumber - 1) else { return nil }
-        // The stored line rects name this occurrence exactly; a text search finds only the first.
-        let rect = PDFStoredRects.union(item.rects)
-            ?? PDFStoredRects.union(PDFStoredRects.lineRects(forQuote: item.quote, on: page))
-            ?? page.bounds(for: pdfView.displayBox)
+        let lines = lines(of: item, on: page)
+        let rect = lines.first.map { lines.dropFirst().reduce($0) { $0.union($1) } } ?? page.bounds(for: pdfView.displayBox)
         if reveal, !pdfView.convert(rect, from: page).intersects(pdfView.visibleRect) {
             pdfView.go(to: rect, on: page)
         }

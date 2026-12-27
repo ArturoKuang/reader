@@ -356,6 +356,8 @@ public enum WebBridgeMessage: Equatable, Sendable {
     /// A tracked note's current viewport rectangle, or nil when it has scrolled out of view.
     case noteAnchor(id: String, rect: WebCSSRect?, marginX: Double? = nil)
     case openImage(WebImagePayload)
+    /// A kept word, or the mark beside a line that touches an earlier note, was clicked.
+    case trace(id: String, rect: WebCSSRect)
     case scroll(scrollY: Double?, index: Int?)
     case contextHighlight(id: String?)
     case spine(index: Int)
@@ -388,6 +390,9 @@ public enum WebBridgeMessage: Equatable, Sendable {
                       rect.x.isFinite, rect.y.isFinite, rect.width.isFinite, rect.height.isFinite else { return nil }
                 let marginX = parseDouble(body["marginX"]).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                 return .noteAnchor(id: id, rect: rect, marginX: marginX)
+            case "trace":
+                guard let id = bridgeString(body["id"]), !id.isEmpty, let rect = parseRect(body["rect"]) else { return nil }
+                return .trace(id: id, rect: rect)
             case "open-image":
                 guard let payload = parseImage(body) else { return nil }
                 return .openImage(payload)

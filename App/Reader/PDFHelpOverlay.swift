@@ -32,6 +32,8 @@ final class PDFHelpOverlay: NSView {
     weak var pdfView: PDFView?
     var marks: [Mark] = [] { didSet { needsDisplay = true } }
     var lit: Int? { didSet { if lit != oldValue { needsDisplay = true } } }
+    /// The sentence whose margin mark is under the pointer.
+    var wash: [(page: PDFPage, rect: NSRect)] = [] { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -45,13 +47,16 @@ final class PDFHelpOverlay: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     // Pages stay white in dark mode, so these are the light colors.
+    private static let yellow = NSColor(srgbRed: 0xef / 255, green: 0xc4 / 255, blue: 0x41 / 255, alpha: 1)
     private static let red = NSColor(srgbRed: 0xc9 / 255, green: 0x3d / 255, blue: 0x28 / 255, alpha: 1)
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let pdfView, !marks.isEmpty else { return }
+        guard let pdfView, !marks.isEmpty || !wash.isEmpty else { return }
         func place(_ item: (page: PDFPage, rect: NSRect)) -> NSRect? {
             pdfView.shows(item.page) ? convert(pdfView.convert(item.rect, from: item.page), from: pdfView) : nil
         }
+        Self.yellow.withAlphaComponent(0.3).setFill()
+        for rect in wash.compactMap(place) { NSBezierPath(rect: rect).fill() }
         if let lit, marks.indices.contains(lit) {
             Self.red.withAlphaComponent(0.13).setFill()
             for rect in marks[lit].rects.compactMap(place) {
@@ -107,7 +112,7 @@ extension PDFContainerViewController {
             spans = [(page, range)]
         }
         let lines = spans.flatMap { span in
-            let rects = Self.lineRects(span.range, on: span.page)
+            let rects = PDFStoredRects.lines(span.range, on: span.page)
             let whole = rects.map { rect -> NSRect in
                 let line = span.page.selectionForLine(at: NSPoint(x: rect.midX, y: rect.midY))?.bounds(for: span.page) ?? rect
                 return line.height < rect.height * 1.6 ? line.union(rect) : rect
@@ -116,17 +121,8 @@ extension PDFContainerViewController {
             return zip(rects, whole).map { PDFHelp.Line(page: span.page, rect: $0, end: $1.maxX, column: column) }
         }
         help = PDFHelp(lines: lines, spans: spans, onMove: onMove)
+        overlay.hidesEchoes = true
         reportHelpPlace()
-    }
-
-    /// One rect per line of text. PDFKit cuts a line in two wherever the file spaces its letters oddly.
-    private static func lineRects(_ range: NSRange, on page: PDFPage) -> [NSRect] {
-        let pieces = (page.selection(for: range)?.selectionsByLine() ?? []).map { $0.bounds(for: page) }.filter { $0.width > 0.5 && $0.height > 0.5 }
-        return pieces.reduce(into: []) { lines, piece in
-            guard let last = lines.last, abs(last.midY - piece.midY) < min(last.height, piece.height) / 2,
-                  piece.minX - last.maxX < piece.height * 3, piece.minX >= last.minX else { return lines.append(piece) }
-            lines[lines.count - 1] = last.union(piece)
-        }
     }
 
     func reportHelpPlace() {
@@ -249,7 +245,7 @@ extension PDFContainerViewController {
                 }
             }
             let rects = pieces.flatMap { at, range in
-                Self.lineRects(range, on: help.spans[at].page).map { (page: help.spans[at].page, rect: $0) }
+                PDFStoredRects.lines(range, on: help.spans[at].page).map { (page: help.spans[at].page, rect: $0) }
             }
             let column = rects.first.flatMap { first in help.lines.filter { $0.page === first.page }.map(\.column).min() } ?? 0
             return PDFHelpOverlay.Mark(rects: rects, number: numbered ? index + 1 : nil, column: column)
@@ -260,6 +256,7 @@ extension PDFContainerViewController {
 
     func endHelp() {
         help = nil
+        overlay.hidesEchoes = ttsSessionActive
         helpOverlay.lit = nil
         helpOverlay.marks = []
     }
@@ -288,6 +285,6 @@ extension PDFContainerViewController {
     func glowNote(_ id: String) {
         pdfView.clearSelection()
         guard let item = session.annotation(matching: id), let number = item.page, let page = pdfView.document?.page(at: number - 1) else { return }
-        for rect in item.rects where rect.count >= 4 { flashRect(PDFStoredRects.pageRect(rect), on: page) }
+        for rect in lines(of: item, on: page) { flashRect(rect, on: page) }
     }
 }

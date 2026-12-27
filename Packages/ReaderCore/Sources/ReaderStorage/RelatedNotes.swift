@@ -13,12 +13,13 @@ public struct EarlierNote: Equatable, Sendable, Identifiable {
     public var body: String
     public var word: String?
     public var question: String?
+    public var connections: [NoteConnection]
     public var position: ReadingPosition
     public var updated: String
 
     public init(
         id: String, bookTitle: String, bookPath: String, fingerprint: String, quote: String, body: String,
-        word: String? = nil, question: String? = nil, position: ReadingPosition = ReadingPosition(page: 1), updated: String = ""
+        word: String? = nil, question: String? = nil, connections: [NoteConnection] = [], position: ReadingPosition = ReadingPosition(page: 1), updated: String = ""
     ) {
         self.id = id
         self.bookTitle = bookTitle
@@ -28,6 +29,7 @@ public struct EarlierNote: Equatable, Sendable, Identifiable {
         self.body = body
         self.word = word
         self.question = question
+        self.connections = connections
         self.position = position
         self.updated = updated
     }
@@ -78,8 +80,8 @@ public enum RelatedNotes {
 
     public static func words(in text: String) -> [(surface: String, stem: String)] {
         text.split { !$0.isLetter && $0 != "’" && $0 != "'" }.compactMap { part in
-            let surface = part.trimmingCharacters(in: CharacterSet(charactersIn: "'’"))
-                .replacingOccurrences(of: #"['’]s$"#, with: "", options: .regularExpression)
+            var surface = part.trimmingCharacters(in: CharacterSet(charactersIn: "'’"))
+            if surface.hasSuffix("'s") || surface.hasSuffix("’s") { surface.removeLast(2) }
             guard surface.count > 2, !ignored.contains(surface.lowercased()) else { return nil }
             return (surface, stem(surface))
         }
@@ -99,12 +101,17 @@ public enum RelatedNotes {
         for item in indexed { for term in item.passage.union(item.said) { seen[term, default: 0] += 1 } }
         func weight(_ term: String) -> Double { 1 / Double(max(seen[term] ?? 1, 1)).squareRoot() }
 
+        func isHere(_ note: EarlierNote) -> Bool {
+            note.fingerprint == here && touches(passage, note.word == nil ? note.quote : "")
+        }
+        let linked = Set(notes.filter { $0.id == excluding ? $0.fingerprint == here : isHere($0) }
+            .flatMap { notes.connected(to: $0) }.map { $0.fingerprint + $0.id })
+
         let found: [RelatedNote] = indexed.compactMap { item in
             let note = item.note
             guard note.id != excluding else { return nil }
-            if note.fingerprint == here, touches(passage, note.word == nil ? note.quote : "") {
-                return RelatedNote(note: note, reason: "You wrote this here", score: 100)
-            }
+            if isHere(note) { return RelatedNote(note: note, reason: "You wrote this here", score: 100) }
+            if linked.contains(note.fingerprint + note.id) { return RelatedNote(note: note, reason: "You connected these", score: 50) }
             let inPassage = wanted.intersection(item.passage)
             let inWords = wanted.intersection(item.said).subtracting(inPassage)
             if let word = note.word, stems(word).isSubset(of: wanted), !stems(word).isEmpty {

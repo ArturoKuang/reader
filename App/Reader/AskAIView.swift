@@ -166,7 +166,7 @@ struct AskAIView: View {
 
                 Text("“\(focus.text)”")
                     .font(AITheme.quoteFont)
-                    .foregroundStyle(Color(nsColor: ReaderCardPalette.note.ink))
+                    .foregroundStyle(Paper.ink)
                     .lineLimit(expandedQuote ? 8 : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .onTapGesture { withAnimation(ReaderMotion.unfold(opening: !expandedQuote)) { expandedQuote.toggle() } }
@@ -174,7 +174,7 @@ struct AskAIView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color(nsColor: ReaderCardPalette.note.surface), in: RoundedRectangle(cornerRadius: 10))
+        .background(Paper.subtle, in: RoundedRectangle(cornerRadius: 10))
         .padding(10)
         .fixedSize(horizontal: false, vertical: true)
     }

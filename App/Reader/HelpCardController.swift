@@ -186,7 +186,7 @@ final class HelpCardController: NSObject {
             more: { [weak self] in self?.showMore() },
             light: { [weak self] in self?.pane?.lightHelp($0) },
             showSource: { [weak self] in self?.showSource($0) },
-            openNote: { [weak self] in self?.openNote($0) },
+            openNote: { [weak self] in if let self, let pane = self.pane { self.window?.openNote($0, from: pane) } },
             resized: { [weak self, weak model] height in
                 // SwiftUI is still laying the card out, and would undo a new size given to it now.
                 DispatchQueue.main.async {
@@ -301,16 +301,6 @@ final class HelpCardController: NSObject {
             return
         }
         session.showToast("That line could not be found in the book")
-    }
-
-    private func openNote(_ note: EarlierNote) {
-        guard let window, let session = pane?.session else { return }
-        guard note.fingerprint == session.fingerprint else {
-            window.openBookInOtherPane(url: URL(fileURLWithPath: note.bookPath), position: note.position)
-            return
-        }
-        session.recordJump(from: window.currentReadingPosition, to: note.position)
-        pane?.reveal(note.position)
     }
 
     // MARK: - More

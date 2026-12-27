@@ -8,6 +8,7 @@ enum WebDocumentScript {
         highlightsJSON: String,
         marginNotesJSON: String,
         showMarginNotes: Bool,
+        echoesJSON: String,
         theme: String,
         computedVisibility: Bool
     ) -> String {
@@ -247,9 +248,10 @@ enum WebDocumentScript {
         };
         window.readerPaint(\(highlightsJSON));
         window.readerMarginNotes(\(marginNotesJSON), \(showMarginNotes ? "true" : "false"));
+        window.readerEchoes(\(echoesJSON));
         window.readerTTSSetTheme(\(themeLiteral));
         const reportContextHighlight = event => {
-          const painted = event.target && event.target.closest && event.target.closest("span[data-annotation-id]");
+          const painted = event.target && event.target.closest && event.target.closest("span[data-annotation-id]:not(.reader-hl-word)");
           if (window.webkit) window.webkit.messageHandlers.reader.postMessage({kind: "context-highlight", id: painted ? painted.dataset.annotationId : null});
         };
         document.addEventListener("mousedown", event => {
@@ -263,8 +265,13 @@ enum WebDocumentScript {
             return;
           }
           // A click on a highlight opens its note; a drag that ends on one is a selection.
-          const painted = event.target.closest && event.target.closest("span[data-annotation-id]");
+          // A note on a whole passage opens from its dot, so its words stay plain text.
+          const painted = event.target.closest && event.target.closest("span[data-annotation-id]:not(.reader-hl-dot)");
           const selection = window.getSelection && window.getSelection();
+          if (painted && painted.matches(".reader-hl-word") && (!selection || selection.isCollapsed) && window.webkit) {
+            if (!event.target.closest("a[href]")) window.webkit.messageHandlers.reader.postMessage(window.readerTrace(painted.dataset.annotationId, painted));
+            return;
+          }
           if (painted && painted.dataset.annotationId && (!selection || selection.isCollapsed) && window.webkit) {
             window.webkit.messageHandlers.reader.postMessage({kind: "open-highlight", id: painted.dataset.annotationId, option: !!event.altKey});
             return;

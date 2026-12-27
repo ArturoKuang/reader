@@ -664,34 +664,22 @@ final class FeatureIntegrationTests: XCTestCase {
         )
         session.addNote(to: selection, body: "Margin note on page \(notePage) verifying card layout and scroll cleanup.", ai: false, provider: nil)
         wc.reveal(ReadingPosition(page: notePage))
+        XCTAssertTrue(session.showMarginNotes, "Notes are shown beside the page from the start")
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             guard arrived(at: notePage) else { return false }
-            return pdf.overlay.visibleGlyphCount == 1 && pdf.overlay.visibleCardCount == 0
-        }, "Expected 1 glyph and 0 margin cards while Show Notes in Margin is off")
-
-        // Turn Show Notes in Margin ON.
-        wc.showMarginNotes(nil)
-        XCTAssertTrue(session.showMarginNotes)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            pdf.view.layoutSubtreeIfNeeded()
-            return pdf.overlay.visibleCardCount == 1 && pdf.overlay.visibleGlyphCount == 0
-        }, "Expected 1 margin card and 0 glyphs while Show Notes in Margin is on")
+            return pdf.overlay.visibleCardCount == 1 && pdf.overlay.visibleDotCount == 0
+        }, "Expected 1 margin card and 0 dots while Show Notes in Margin is on")
         XCTAssertLessThan(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX - 100, "Expected dedicated PDF margin gutter")
-        XCTAssertEqual(pdf.overlay.currentRailState, .populated(visibleNoteCount: 1))
 
-        // Scroll away to a distant page with no notes; stale cards and glyphs must be removed
-        // and the rail must transition to the explicit `.emptyPage` state.
+        // Scroll away to a distant page with no notes; stale cards must be removed.
+        // The gutter stays, so the page does not change size on the way.
         let distantPage = notePage >= 5 ? 1 : min(session.pageCount, notePage + 5)
         wc.reveal(ReadingPosition(page: distantPage))
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             guard arrived(at: distantPage) else { return false }
-            return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 0
-        }, "Expected stale PDF margin cards and glyphs to disappear when scrolling away")
-        if case .emptyPage(let bookNoteCount, _) = pdf.overlay.currentRailState {
-            XCTAssertEqual(bookNoteCount, 1)
-        } else {
-            XCTFail("Expected .emptyPage rail state on unannotated page, got \(pdf.overlay.currentRailState)")
-        }
+            return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleDotCount == 0
+        }, "Expected stale PDF margin cards and dots to disappear when scrolling away")
+        XCTAssertLessThan(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX - 100)
 
         // Return to the annotated page; card reappears.
         wc.reveal(ReadingPosition(page: notePage))
@@ -709,14 +697,13 @@ final class FeatureIntegrationTests: XCTestCase {
             pdf.marginRail.scrollWheel(with: scrollEvent)
         }
 
-        // Turn Show Notes in Margin OFF; card disappears, glyph returns, gutter closes.
+        // Turn Show Notes in Margin OFF; card disappears, the note keeps its mark, gutter closes.
         wc.showMarginNotes(nil)
         XCTAssertFalse(session.showMarginNotes)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             pdf.view.layoutSubtreeIfNeeded()
-            return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleGlyphCount == 1
-        }, "Expected margin card to clear and glyph to return when toggled off")
-        XCTAssertEqual(pdf.overlay.currentRailState, .off)
+            return pdf.overlay.visibleCardCount == 0 && pdf.overlay.visibleDotCount == 1
+        }, "Expected margin card to clear and the mark to return when toggled off")
         XCTAssertEqual(pdf.pdfView.frame.maxX, pdf.view.bounds.maxX, accuracy: 2.0)
 
         try staged.hashGuard.verify()
@@ -741,12 +728,9 @@ final class FeatureIntegrationTests: XCTestCase {
         let epubWeb = try XCTUnwrap(epubWC.webController)
         XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: epubSeq, documentPath: stagedEPUB.bookFileURL.path, timeout: 20))
 
-        // Empty state: toggling Show Notes in Margin on before any notes exist renders quiet empty cue.
-        epubWC.showMarginNotes(nil)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-empty').length") == 1
-        }, "Expected quiet empty state in EPUB margin rail when no notes exist")
-        epubWC.showMarginNotes(nil)
+        // Before any note exists, the margin takes no room from the page.
+        XCTAssertTrue(epubSession.showMarginNotes)
+        XCTAssertEqual(Self.evalInt(epubWeb.webView, "document.querySelectorAll('#reader-margin-layer, .reader-margin-notes-shift').length"), 0)
 
         let epubNoteBody = "EPUB margin card body 7742 https://example.org/unbroken-long-reference-token-for-wrap-check-0123456789"
         epubSession.addNote(
@@ -768,14 +752,8 @@ final class FeatureIntegrationTests: XCTestCase {
 
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-glyph').length") == 1
-                && Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 0
-        }, "Expected 1 glyph and 0 margin cards in EPUB when off")
-
-        epubWC.showMarginNotes(nil)
-        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
-            Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1
-                && Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-empty').length") == 0
-        }, "Expected 1 margin card and no empty cue in EPUB when Show Notes in Margin is toggled on")
+                && Self.evalInt(epubWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1
+        }, "Expected 1 margin card in EPUB")
 
         // Hostile unbroken URL must wrap without causing horizontal overflow.
         let noHorizontalOverflow = Self.evalBool(epubWeb.webView, "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
@@ -825,7 +803,6 @@ final class FeatureIntegrationTests: XCTestCase {
             ai: false,
             provider: nil
         )
-        mdWC.showMarginNotes(nil)
 
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
             Self.evalInt(mdWeb.webView, "document.querySelectorAll('.reader-margin-note').length") == 1

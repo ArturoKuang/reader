@@ -31,15 +31,20 @@ enum PDFStoredRects {
         return result
     }
 
-    /// Line rects in page space for `quote` on `page`, used when an annotation has no stored rects.
-    static func lineRects(forQuote quote: String, on page: PDFPage) -> [[Double]] {
-        guard !quote.isEmpty, let string = page.string, let range = string.range(of: quote) else { return [] }
-        let nsRange = NSRange(range, in: string)
-        guard let selection = page.selection(for: nsRange) else { return [] }
-        return selection.selectionsByLine().map { line in
-            let bounds = line.bounds(for: page)
-            return [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY]
+    /// One rect per line of text. PDFKit cuts a line in two wherever the file spaces its letters oddly.
+    static func lines(_ range: NSRange, on page: PDFPage) -> [NSRect] {
+        let pieces = (page.selection(for: range)?.selectionsByLine() ?? []).map { $0.bounds(for: page) }.filter { $0.width > 0.5 && $0.height > 0.5 }
+        return pieces.reduce(into: []) { lines, piece in
+            guard let last = lines.last, abs(last.midY - piece.midY) < min(last.height, piece.height) / 2,
+                  piece.minX - last.maxX < piece.height * 3, piece.minX >= last.minX else { return lines.append(piece) }
+            lines[lines.count - 1] = last.union(piece)
         }
+    }
+
+    /// The lines of a saved passage. Another device may have broken them elsewhere, so only the letters must agree.
+    static func lines(of quote: String, before: String = "", after: String = "", on page: PDFPage) -> [NSRect] {
+        guard let text = page.string, let range = LooseText.range(of: quote, in: text, before: before, after: after) else { return [] }
+        return lines(range, on: page)
     }
 }
 
@@ -83,94 +88,9 @@ final class MarginContainerView: NSView {
     }
 }
 
-/// Sibling rail to the right of `PDFView` that draws the 0.5pt editorial hairline divider,
-/// renders the quiet empty-page caption when no notes appear on screen, and forwards
-/// trackpad/wheel scrolls safely into `PDFView`'s scroll view.
+/// Sibling rail to the right of `PDFView`. It forwards trackpad and wheel scrolls into `PDFView`'s scroll view.
 final class MarginRailView: NSView {
     weak var pdfView: PDFView?
-    private let divider = NSView()
-    private let emptyTitle = NSTextField(wrappingLabelWithString: "")
-    private let emptyDetail = NSTextField(wrappingLabelWithString: "")
-    private(set) var railState: MarginRailState = .off
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-
-        divider.wantsLayer = true
-        addSubview(divider)
-
-        emptyTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
-        emptyTitle.textColor = .tertiaryLabelColor
-        emptyTitle.maximumNumberOfLines = 2
-        emptyTitle.lineBreakMode = .byWordWrapping
-        emptyTitle.drawsBackground = false
-        emptyTitle.isBezeled = false
-        emptyTitle.isEditable = false
-        emptyTitle.isSelectable = false
-        emptyTitle.isHidden = true
-        emptyTitle.setAccessibilityIdentifier(AccessibilityID.marginRailEmptyTitle)
-        addSubview(emptyTitle)
-
-        emptyDetail.font = .systemFont(ofSize: 11)
-        emptyDetail.textColor = .tertiaryLabelColor
-        emptyDetail.maximumNumberOfLines = 3
-        emptyDetail.lineBreakMode = .byWordWrapping
-        emptyDetail.drawsBackground = false
-        emptyDetail.isBezeled = false
-        emptyDetail.isEditable = false
-        emptyDetail.isSelectable = false
-        emptyDetail.isHidden = true
-        addSubview(emptyDetail)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        divider.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.55).cgColor
-    }
-
-    func apply(state: MarginRailState) {
-        railState = state
-        if let copy = state.emptyCopy {
-            emptyTitle.stringValue = copy.title
-            emptyTitle.isHidden = false
-            if let detail = copy.detail, !detail.isEmpty {
-                emptyDetail.stringValue = detail
-                emptyDetail.isHidden = false
-            } else {
-                emptyDetail.stringValue = ""
-                emptyDetail.isHidden = true
-            }
-        } else {
-            emptyTitle.isHidden = true
-            emptyDetail.isHidden = true
-        }
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        let showHairline = bounds.width > 1
-        divider.isHidden = !showHairline
-        divider.frame = NSRect(x: 0, y: 0, width: 0.5, height: bounds.height)
-        guard !emptyTitle.isHidden, bounds.width > 40 else { return }
-        let insetX: CGFloat = 16
-        let contentWidth = max(bounds.width - insetX - 12, 40)
-        emptyTitle.preferredMaxLayoutWidth = contentWidth
-        let titleHeight = ceil(emptyTitle.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: contentWidth, height: 60)).height ?? 16)
-        let topY = bounds.height - 20
-        emptyTitle.frame = NSRect(x: insetX, y: topY - titleHeight, width: contentWidth, height: titleHeight)
-        if !emptyDetail.isHidden {
-            emptyDetail.preferredMaxLayoutWidth = contentWidth
-            let detailHeight = ceil(emptyDetail.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: contentWidth, height: 80)).height ?? 15)
-            emptyDetail.frame = NSRect(x: insetX, y: topY - titleHeight - 4 - detailHeight, width: contentWidth, height: detailHeight)
-        }
-    }
 
     override func scrollWheel(with event: NSEvent) {
         PDFScrollForwarder.forward(event, to: pdfView)
@@ -193,67 +113,46 @@ final class MarginRailView: NSView {
     }
 }
 
-/// A compact copy of a note in the PDF margin. The rule carries the highlight
-/// color, and a short location cue identifies displaced or facing-page notes.
+/// A note at rest beside the line it is about. A short cue names the line when the note had to
+/// move away from it.
 final class MarginNoteCardView: NSView {
     let annotationID: String
     var onOpen: ((String, Bool) -> Void)?
     var onScrollWheel: ((NSEvent) -> Void)?
 
-    private let ruleBar = NSView()
     private let cueLabel = NSTextField(labelWithString: "")
     private let bodyLabel = NSTextField(wrappingLabelWithString: "")
-    private var colorIndex = 1
     private var isHovered = false
     private var hasCue = false
 
-    private static let bodyFont = NSFont(name: "Georgia-Italic", size: 13.5) ?? .systemFont(ofSize: 13.5)
-    private static let cueFont = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-    private static let leftInset: CGFloat = 12
-    private static let rightInset: CGFloat = 8
-    private static let verticalPadding: CGFloat = 8
+    private static let bodyFont = NSFont.systemFont(ofSize: 13.5)
+    private static let cueFont = NSFont.systemFont(ofSize: 11.5)
+    private static let inset: CGFloat = 12
+    private static let verticalPadding: CGFloat = 9
     private static let cueSpacing: CGFloat = 3
 
     init(annotationID: String) {
         self.annotationID = annotationID
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.cornerRadius = 8
+        layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         identifier = NSUserInterfaceItemIdentifier(annotationID)
         setAccessibilityIdentifier(AccessibilityID.marginNoteCard(annotationID))
         setAccessibilityRole(.button)
 
-        ruleBar.wantsLayer = true
-        ruleBar.layer?.cornerRadius = 1
-        addSubview(ruleBar)
-
         cueLabel.font = Self.cueFont
-        cueLabel.textColor = ReaderCardPalette.note.ink
         cueLabel.maximumNumberOfLines = 1
         cueLabel.lineBreakMode = .byTruncatingTail
-        cueLabel.drawsBackground = false
-        cueLabel.isBezeled = false
-        cueLabel.isEditable = false
-        cueLabel.isSelectable = false
         cueLabel.isHidden = true
         addSubview(cueLabel)
-
         bodyLabel.font = Self.bodyFont
-        bodyLabel.textColor = ReaderCardPalette.note.ink
         bodyLabel.maximumNumberOfLines = 5
-        bodyLabel.lineBreakMode = .byWordWrapping
-        bodyLabel.cell?.wraps = true
-        bodyLabel.cell?.isScrollable = false
         bodyLabel.cell?.truncatesLastVisibleLine = true
-        bodyLabel.drawsBackground = false
-        bodyLabel.isBezeled = false
-        bodyLabel.isEditable = false
         bodyLabel.isSelectable = false
         addSubview(bodyLabel)
-
-        let click = NSClickGestureRecognizer(target: self, action: #selector(handleClick))
-        addGestureRecognizer(click)
+        addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(handleClick)))
     }
 
     @available(*, unavailable)
@@ -307,33 +206,19 @@ final class MarginNoteCardView: NSView {
         applyColors()
     }
 
-    func configure(text: String, cue: String?, color: Int) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 2.5
-        paragraph.lineBreakMode = .byWordWrapping
-        let attributed = NSAttributedString(
-            string: text,
-            attributes: [
-                .font: Self.bodyFont,
-                .foregroundColor: ReaderCardPalette.note.ink,
-                .paragraphStyle: paragraph,
-            ]
-        )
-        if bodyLabel.attributedStringValue != attributed {
-            bodyLabel.attributedStringValue = attributed
-        }
+    func configure(text: String, cue: String?) {
+        if bodyLabel.stringValue != text { bodyLabel.stringValue = text }
         let cleanedCue = cue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         hasCue = !cleanedCue.isEmpty
         cueLabel.stringValue = cleanedCue
         cueLabel.isHidden = !hasCue
         toolTip = text
         setAccessibilityLabel(hasCue ? "\(cleanedCue): \(text)" : text)
-        colorIndex = color
         applyColors()
     }
 
     func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        let textWidth = max(width - Self.leftInset - Self.rightInset, 40)
+        let textWidth = max(width - Self.inset * 2, 40)
         bodyLabel.preferredMaxLayoutWidth = textWidth
         let measured = bodyLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textWidth, height: 220)).height
             ?? bodyLabel.sizeThatFits(NSSize(width: textWidth, height: 220)).height
@@ -344,23 +229,22 @@ final class MarginNoteCardView: NSView {
 
     override func layout() {
         super.layout()
-        let textWidth = max(bounds.width - Self.leftInset - Self.rightInset, 0)
+        let textWidth = max(bounds.width - Self.inset * 2, 0)
         bodyLabel.preferredMaxLayoutWidth = textWidth
-        ruleBar.frame = NSRect(x: 5, y: 9, width: 3, height: max(bounds.height - 18, 4))
         let cueHeight: CGFloat = hasCue ? 14 : 0
         if hasCue {
             cueLabel.frame = NSRect(
-                x: Self.leftInset,
+                x: Self.inset,
                 y: bounds.height - Self.verticalPadding - cueHeight,
                 width: textWidth,
                 height: cueHeight
             )
             let bodyTop = bounds.height - Self.verticalPadding - cueHeight - Self.cueSpacing
             let bodyHeight = max(bodyTop - Self.verticalPadding, 0)
-            bodyLabel.frame = NSRect(x: Self.leftInset, y: Self.verticalPadding, width: textWidth, height: bodyHeight)
+            bodyLabel.frame = NSRect(x: Self.inset, y: Self.verticalPadding, width: textWidth, height: bodyHeight)
         } else {
             bodyLabel.frame = NSRect(
-                x: Self.leftInset,
+                x: Self.inset,
                 y: Self.verticalPadding,
                 width: textWidth,
                 height: max(bounds.height - Self.verticalPadding * 2, 0)
@@ -381,13 +265,14 @@ final class MarginNoteCardView: NSView {
     }
 
     private func applyColors() {
-        let tint = ReaderColor.nsColor(colorIndex)
-        let palette = ReaderCardPalette.note
-        let focused = window?.firstResponder === self
-        layer?.backgroundColor = palette.surface.cgColor
-        layer?.borderWidth = focused ? 1.5 : (isHovered ? 1 : 0)
-        layer?.borderColor = palette.rule.cgColor
-        ruleBar.layer?.backgroundColor = tint.withAlphaComponent(isHovered || focused ? 1.0 : 0.85).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let lit = isHovered || window?.firstResponder === self
+            layer?.backgroundColor = HelpInk.ownFill.cgColor
+            layer?.borderWidth = lit ? 1.5 : 0
+            layer?.borderColor = HelpInk.ownLine.cgColor
+        }
+        bodyLabel.textColor = HelpInk.ownText
+        cueLabel.textColor = HelpInk.ownMuted
     }
 
     @objc private func handleClick() {
@@ -396,8 +281,8 @@ final class MarginNoteCardView: NSView {
     }
 }
 
-/// Transparent overlay above `PDFView` and its sibling margin rail that draws clickable note glyphs
-/// and flat editorial marginalia entries.
+/// Transparent overlay above `PDFView` and its sibling margin rail: the reader's notes beside
+/// their lines, and small squares in the page's own margin.
 final class NoteOverlay: NSView {
     var onLayout: (() -> Void)?
     weak var pdfView: PDFView?
@@ -411,13 +296,21 @@ final class NoteOverlay: NSView {
             needsLayout = true
         }
     }
-    private var glyphs: [String: NSImageView] = [:]
-    private static let glyphSide: CGFloat = 20
+    /// The lines of a saved passage on its page, in page space.
+    var linesOf: ((Annotation, PDFPage) -> [NSRect])?
+    var onPeekEcho: ((NoteEcho, NSView) -> Void)?
+    var onHoverEcho: ((PDFPage, [NSRect]) -> Void)?
+    /// Help and Read Aloud have the page to themselves.
+    var hidesEchoes = false { didSet { if oldValue != hidesEchoes { needsLayout = true } } }
+    private var dots: [String: PageMarkView] = [:]
+    private var echoMarks: [String: PageMarkView] = [:]
+    private var echoLines: [String: [NSRect]] = [:]
+    private var shownEchoes: [NoteEcho] = []
     private var cards: [String: MarginNoteCardView] = [:]
 
     var visibleCardCount: Int { cards.count }
-    var visibleGlyphCount: Int { glyphs.count }
-    private(set) var currentRailState: MarginRailState = .off
+    var visibleDotCount: Int { dots.count }
+    var visibleEchoCount: Int { echoMarks.count }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -454,12 +347,10 @@ final class NoteOverlay: NSView {
         super.layout()
         guard let pdfView, let session, let document = pdfView.document else {
             clearAll()
-            updateRailState(.off)
             return
         }
         let notes = session.annotations.filter(\.hasNote)
         onLayout?()
-        let nonEmptyBookNotes = notes.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // During a jump PDFKit can omit the destination from visiblePages,
         // even when currentPage is already on screen. It may not notify us again.
         var visiblePages = pdfView.visiblePages
@@ -489,16 +380,18 @@ final class NoteOverlay: NSView {
         }
 
         var pendingCards: [PendingCard] = []
-        var glyphSlots: [(id: String, y: Double)] = []
-        var glyphX: [String: CGFloat] = [:]
-        var placedGlyphIDs = Set<String>()
+        var dotSlots: [(id: String, y: Double)] = []
+        var dotX: [String: CGFloat] = [:]
+        var placedDotIDs = Set<String>()
         var placedCardIDs = Set<String>()
 
         for item in notes {
             guard let pageNumber = item.page, visible.contains(pageNumber), let page = document.page(at: pageNumber - 1) else { continue }
             let pageRect = convert(pdfView.convert(page.bounds(for: pdfView.displayBox), from: page), from: pdfView)
-            let passage = rect(for: item, on: page, pdfView: pdfView).map { convert($0, from: pdfView) } ?? pageRect
-            let trimmedBody = item.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lines = linesOf?(item, page) ?? []
+            let passage = lines.first.map { convert(pdfView.convert($0, from: page), from: pdfView) } ?? pageRect
+            let text = NoteText(item.body)
+            let trimmedBody = text.words.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if cardColumn != nil, !trimmedBody.isEmpty {
                 let card = cards[item.id] ?? makeCard(item)
@@ -507,29 +400,19 @@ final class NoteOverlay: NSView {
                 pendingCards.append(PendingCard(item: item, card: card, body: trimmedBody, topY: Double(passage.maxY), baseCue: baseCue))
                 placedCardIDs.insert(item.id)
             } else {
-                let glyph = glyphs[item.id] ?? makeGlyph(item)
-                glyphs[item.id] = glyph
-                // Re-resolve the palette after an appearance change.
-                style(glyph)
-                let margin = pdfTrailingX - pageRect.maxX
-                if margin < 18 {
-                    let pageBounds = page.bounds(for: pdfView.displayBox)
-                    let marker = NSRect(x: pageBounds.maxX - 16, y: pageBounds.midY, width: 14, height: 14)
-                    let convertedX = convert(pdfView.convert(marker, from: page), from: pdfView).minX
-                    glyphX[item.id] = min(convertedX, pdfTrailingX - Self.glyphSide - 2)
-                } else {
-                    glyphX[item.id] = min(pageRect.maxX + 4, bounds.maxX - Self.glyphSide - 4)
-                }
-                glyphSlots.append((id: item.id, y: Double(passage.maxY - Self.glyphSide)))
-                glyph.toolTip = trimmedBody.split(whereSeparator: \.isNewline).first.map(String.init) ?? item.quote
-                placedGlyphIDs.insert(item.id)
+                let dot = dots[item.id] ?? makeDot(item, label: trimmedBody.isEmpty ? "Your note" : "Your note: \(trimmedBody)")
+                dots[item.id] = dot
+                dot.quiet = !lines.isEmpty && (item.highlight != nil || HelpSize.of(item.quote) != .argument)
+                dotX[item.id] = max(passage.minX - 24, pageRect.minX + 2)
+                dotSlots.append((id: item.id, y: Double(min(passage.midY, pageRect.maxY - 16) - PageMarkView.side / 2)))
+                placedDotIDs.insert(item.id)
             }
         }
 
         // Remove stale views for notes that were deleted, scrolled off visible pages, or switched mode.
-        for (id, view) in glyphs where !placedGlyphIDs.contains(id) {
+        for (id, view) in dots where !placedDotIDs.contains(id) {
             view.removeFromSuperview()
-            glyphs[id] = nil
+            dots[id] = nil
         }
         for (id, view) in cards where !placedCardIDs.contains(id) {
             view.removeFromSuperview()
@@ -537,9 +420,10 @@ final class NoteOverlay: NSView {
         }
 
         // Two notes on one line stack instead of covering each other.
-        for placed in MarginLayout.stack(glyphSlots, height: Double(Self.glyphSide), gap: 2) {
-            glyphs[placed.id]?.frame = NSRect(x: glyphX[placed.id] ?? 0, y: placed.y, width: Self.glyphSide, height: Self.glyphSide)
+        for placed in MarginLayout.stack(dotSlots, height: Double(PageMarkView.side), gap: 0) {
+            dots[placed.id]?.frame.origin = NSPoint(x: dotX[placed.id] ?? 0, y: placed.y)
         }
+        layoutEchoes(visible, in: document, pdfView: pdfView, session: session)
 
         if let column = cardColumn, !pendingCards.isEmpty {
             let width = CGFloat(column.width)
@@ -547,7 +431,7 @@ final class NoteOverlay: NSView {
             var heights: [String: CGFloat] = [:]
             var firstSlots: [MarginSlot] = []
             for entry in pendingCards {
-                entry.card.configure(text: entry.body, cue: entry.baseCue, color: entry.item.color)
+                entry.card.configure(text: entry.body, cue: entry.baseCue)
                 let height = entry.card.preferredHeight(forWidth: width)
                 heights[entry.item.id] = height
                 firstSlots.append(MarginSlot(id: entry.item.id, topY: entry.topY, height: Double(height)))
@@ -561,7 +445,7 @@ final class NoteOverlay: NSView {
             for entry in pendingCards {
                 if displacedIDs.contains(entry.item.id), entry.baseCue == nil,
                    let cue = Self.displacedCue(for: entry.item) {
-                    entry.card.configure(text: entry.body, cue: cue, color: entry.item.color)
+                    entry.card.configure(text: entry.body, cue: cue)
                     let height = entry.card.preferredHeight(forWidth: width)
                     heights[entry.item.id] = height
                     secondSlots.append(MarginSlot(id: entry.item.id, topY: entry.topY, height: Double(height)))
@@ -578,20 +462,44 @@ final class NoteOverlay: NSView {
             }
         }
 
-        let currentPage = pdfView.currentPage.map { document.index(for: $0) + 1 }
-        let state = MarginLayout.railState(
-            showMarginNotes: session.showMarginNotes && !marginTaken,
-            hasRoom: cardColumn != nil,
-            visibleNoteCount: placedCardIDs.count,
-            bookNoteCount: nonEmptyBookNotes.count,
-            currentPage: currentPage
-        )
-        updateRailState(state)
     }
 
-    private func updateRailState(_ state: MarginRailState) {
-        currentRailState = state
-        railView?.apply(state: state)
+    private func layoutEchoes(_ visible: Set<Int>, in document: PDFDocument, pdfView: PDFView, session: ReaderSession) {
+        if session.echoes != shownEchoes {
+            shownEchoes = session.echoes
+            echoLines = [:]
+            for view in echoMarks.values { view.removeFromSuperview() }
+            echoMarks = [:]
+        }
+        var placed = Set<String>()
+        for echo in shownEchoes where !hidesEchoes && visible.contains(echo.place) {
+            guard let page = document.page(at: echo.place - 1) else { continue }
+            let lines = echoLines[echo.id] ?? PDFStoredRects.lines(of: echo.quote, on: page)
+            echoLines[echo.id] = lines
+            guard let first = lines.first else { continue }
+            let mark = echoMarks[echo.id] ?? makeEcho(echo, page: page)
+            echoMarks[echo.id] = mark
+            // Beside the line the sentence starts on, never on its words.
+            let whole = page.selectionForLine(at: NSPoint(x: first.midX, y: first.midY))?.bounds(for: page) ?? first
+            let line = convert(pdfView.convert(first.union(whole), from: page), from: pdfView)
+            mark.frame.origin = NSPoint(x: max(line.minX - 26, 0), y: line.midY - PageMarkView.side / 2)
+            placed.insert(echo.id)
+        }
+        for (id, view) in echoMarks where !placed.contains(id) {
+            view.removeFromSuperview()
+            echoMarks[id] = nil
+        }
+    }
+
+    private func makeEcho(_ echo: NoteEcho, page: PDFPage) -> PageMarkView {
+        let mark = PageMarkView(id: echo.id, hollow: true, label: echo.label(from: session?.fingerprint ?? ""))
+        mark.onOpen = { [weak self] view, _ in self?.onPeekEcho?(echo, view) }
+        mark.onHover = { [weak self, weak page] inside in
+            guard let self, let page else { return }
+            self.onHoverEcho?(page, inside ? self.echoLines[echo.id] ?? [] : [])
+        }
+        addSubview(mark)
+        return mark
     }
 
     private static func baseCue(for item: Annotation, twoPages: Bool) -> String? {
@@ -618,35 +526,19 @@ final class NoteOverlay: NSView {
     }
 
     private func clearAll() {
-        for view in glyphs.values { view.removeFromSuperview() }
-        glyphs.removeAll()
+        for view in Array(dots.values) + Array(echoMarks.values) { view.removeFromSuperview() }
+        dots.removeAll()
+        echoMarks.removeAll()
         for view in cards.values { view.removeFromSuperview() }
         cards.removeAll()
     }
 
-    private func makeGlyph(_ item: Annotation) -> NSImageView {
-        let image = NSImageView()
-        image.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: "Note")
-        image.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
-        image.imageScaling = .scaleNone
-        image.imageAlignment = .alignCenter
-        image.wantsLayer = true
-        image.layer?.cornerRadius = Self.glyphSide / 2
-        image.layer?.borderWidth = 1
-        image.identifier = NSUserInterfaceItemIdentifier(item.id)
-        image.setAccessibilityRole(.button)
-        image.setAccessibilityLabel("Open note")
-        let click = NSClickGestureRecognizer(target: self, action: #selector(open(_:)))
-        image.addGestureRecognizer(click)
-        addSubview(image)
-        return image
-    }
-
-    private func style(_ glyph: NSImageView) {
-        let palette = ReaderCardPalette.note
-        glyph.contentTintColor = palette.ink
-        glyph.layer?.backgroundColor = palette.surface.cgColor
-        glyph.layer?.borderColor = palette.rule.cgColor
+    private func makeDot(_ item: Annotation, label: String) -> PageMarkView {
+        let id = item.id
+        let dot = PageMarkView(id: id, hollow: false, label: label)
+        dot.onOpen = { [weak self] _, option in self?.openAnnotation(id: id, option: option) }
+        addSubview(dot)
+        return dot
     }
 
     private func makeCard(_ item: Annotation) -> MarginNoteCardView {
@@ -661,14 +553,6 @@ final class NoteOverlay: NSView {
         return card
     }
 
-    private func rect(for item: Annotation, on page: PDFPage, pdfView: PDFView) -> NSRect? {
-        if let stored = item.rects.first, stored.count >= 4 {
-            return pdfView.convert(PDFStoredRects.pageRect(stored), from: page)
-        }
-        guard let string = page.string, let range = string.range(of: item.quote), let selection = page.selection(for: NSRange(range, in: string)) else { return nil }
-        return pdfView.convert(selection.bounds(for: page), from: page)
-    }
-
     private func openAnnotation(id: String, option: Bool) {
         if option {
             (window?.windowController as? ReaderWindowController)?.openInPane(id: id)
@@ -679,10 +563,10 @@ final class NoteOverlay: NSView {
            window.notePopover.toggleOff(id: id, in: pdfView) { return }
         session?.openAnnotation(id)
     }
+}
 
-    @objc private func open(_ sender: NSClickGestureRecognizer) {
-        guard let id = (sender.view as? NSImageView)?.identifier?.rawValue else { return }
-        let option = NSEvent.modifierFlags.contains(.option) || NSApp.currentEvent?.modifierFlags.contains(.option) == true
-        openAnnotation(id: id, option: option)
+extension NoteEcho {
+    func label(from here: String) -> String {
+        "You wrote about this in \(note.fingerprint == here ? "this book" : note.bookTitle)"
     }
 }

@@ -54,6 +54,9 @@ final class PDFContainerViewController: NSViewController {
     var contactHost: NSHostingController<ContactSheetView>?
     var annotations: [PDFAnnotation] = []
     var highlightIDs: [ObjectIdentifier: String] = [:]
+    /// Pages whose notes and kept words already have their yellow line.
+    var underlinedPages = Set<Int>()
+    var passageLines: [String: [NSRect]] = [:]
 
     var didRestorePosition = false
     var didFinishOpeningLayout = false
@@ -78,7 +81,7 @@ final class PDFContainerViewController: NSViewController {
 
     override func loadView() {
         view = MarginContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        lastMarginNotesEnabled = session.showMarginNotes
+        lastMarginNotesEnabled = wantsMarginNotes
         pdfView.translatesAutoresizingMaskIntoConstraints = false
         pdfView.autoScales = false
         pdfView.displayDirection = .vertical
@@ -114,10 +117,17 @@ final class PDFContainerViewController: NSViewController {
         overlay.railView = marginRail
         overlay.onLayout = { [weak self] in
             guard let self else { return }
+            self.underlineVisiblePages()
             self.reportHelpPlace()
             guard let noteEditor = self.noteEditor,
                   let id = noteEditor.activeID(in: self.pdfView) else { return }
             noteEditor.updateAnchor(self.noteRect(for: id), in: self.pdfView, bottomInset: self.ttsBottomInset)
+        }
+        overlay.linesOf = { [weak self] item, page in self?.lines(of: item, on: page) ?? [] }
+        overlay.onHoverEcho = { [weak self] page, lines in self?.helpOverlay.wash = lines.map { (page, $0) } }
+        overlay.onPeekEcho = { [weak self] echo, mark in
+            guard let self, let window = self.view.window?.windowController as? ReaderWindowController else { return }
+            window.peek(echo.note, in: self, relativeTo: mark.bounds, of: mark)
         }
         overlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(overlay)
@@ -189,6 +199,12 @@ final class PDFContainerViewController: NSViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: pdfView)
         pdfView.onMouseUp = { [weak self] in self?.captureSelection() }
         pdfView.highlightIDAt = { [weak self] point in self?.highlightID(atViewPoint: point) }
+        pdfView.onClickWordAt = { [weak self] point in
+            guard let self, let hit = self.keptWord(atViewPoint: point),
+                  let window = self.view.window?.windowController as? ReaderWindowController else { return false }
+            window.peek(hit.note, in: self, relativeTo: hit.rect, of: self.pdfView, atLine: true)
+            return true
+        }
         pdfView.onOpenHighlight = { [weak self] id, option in
             guard let self else { return }
             if option {
@@ -246,16 +262,21 @@ final class PDFContainerViewController: NSViewController {
         scheduleFirstDrawnCheckIfNeeded()
     }
 
-    /// Reserves a right margin lane beside `pdfView` when "Show Notes in Margin" is on so
-    /// margin cards stay readable in fit-page, fit-width, zoomed, and two-page layouts.
+    /// The page gives up room for notes only once the book has one.
+    var wantsMarginNotes: Bool {
+        session.showMarginNotes && session.notes.contains { $0.body.contains { !$0.isWhitespace } }
+    }
+
+    /// Reserves a right margin lane beside `pdfView` so notes stay readable in fit-page,
+    /// fit-width, zoomed, and two-page layouts.
     func updateMarginGutter(refit: Bool = false) {
-        let gutter = MarginLayout.pdfGutterWidth(containerWidth: Double(view.bounds.width), showMarginNotes: session.showMarginNotes)
+        let gutter = MarginLayout.pdfGutterWidth(containerWidth: Double(view.bounds.width), showMarginNotes: wantsMarginNotes)
         let target = -max(CGFloat(gutter), helpGutter)
         let changed = pdfTrailing.map { abs($0.constant - target) > 0.5 } ?? false
         if changed {
             pdfTrailing?.constant = target
         }
-        lastMarginNotesEnabled = session.showMarginNotes
+        lastMarginNotesEnabled = wantsMarginNotes
         if changed, refit {
             view.layoutSubtreeIfNeeded()
             let mode = publishesPosition ? session.fitMode : (lockedFit ?? session.fitMode)

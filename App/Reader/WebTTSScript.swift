@@ -480,6 +480,7 @@ enum WebTTSScript {
       window.readerTTSSetBottomInset = function (px) {
         const isActive = px > 0;
         window.__readerTTSActive = isActive;
+        document.documentElement.classList.toggle("reader-listening", isActive);
         syncTTSGestureListeners(isActive);
         if (!isActive) stopSpring();
         bottomInset = Math.max(0, px);

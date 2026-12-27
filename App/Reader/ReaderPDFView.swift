@@ -15,6 +15,8 @@ final class ReaderPDFView: PDFView {
     private let highlightMenu = HighlightContextMenuBuilder()
     var onOpenHighlight: ((String, Bool) -> Void)?
     var onClickImageAt: ((NSPoint) -> Bool)?
+    /// Opens the kept word at a point. False when there is none.
+    var onClickWordAt: ((NSPoint) -> Bool)?
     var prepareSelection: (() -> Void)?
     /// "Read Aloud from Here", with the clicked point in view coordinates.
     var onReadAloud: ((NSPoint) -> Void)?
@@ -98,6 +100,7 @@ final class ReaderPDFView: PDFView {
             return
         }
         let selecting = !(currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if !dragged, !selecting, onClickWordAt?(point) == true { return }
         if !dragged, !selecting, let id = highlightIDAt?(point) {
             onOpenHighlight?(id, event.modifierFlags.contains(.option))
             return

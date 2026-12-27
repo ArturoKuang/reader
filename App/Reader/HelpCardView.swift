@@ -82,14 +82,14 @@ struct HelpCardView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let gloss = model.gloss { glossText(gloss).padding(.bottom, 4) }
             ForEach(model.related) { found in
-                Button { model.peeking = found } label: { RelatedNoteRow(found: found, here: model.fingerprint) }
+                Button { model.peeking = found } label: { OwnNoteRow(note: found.note, detail: found.reason + " · " + found.note.place(from: model.fingerprint)) }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(AccessibilityID.helpRelatedNote)
                     .popover(isPresented: Binding(get: { model.peeking?.id == found.id }, set: { if !$0 { model.peeking = nil } }), arrowEdge: .leading) {
-                        NotePeek(found: found, here: model.fingerprint) {
+                        NotePeek(note: found.note, here: model.fingerprint, open: {
                             model.peeking = nil
-                            actions.openNote(found.note)
-                        }
+                            actions.openNote($0)
+                        })
                     }
             }
             HStack(spacing: 6) {
@@ -357,89 +357,6 @@ private struct HelpPieceRow: View {
         }
         .onDisappear { if inside { hovered(false) } }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// One of the reader's earlier notes, with the words that tie it to this passage.
-private struct RelatedNoteRow: View {
-    var found: RelatedNote
-    var here: String
-    @State private var inside = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            NoteWords(note: found.note).lineLimit(3)
-            Text(found.reason + " · " + found.note.place(from: here))
-                .font(.system(size: 12))
-                .foregroundStyle(Color(nsColor: found.note.word == nil ? HelpInk.ownMuted : HelpInk.muted))
-                .lineLimit(2)
-        }
-        .multilineTextAlignment(.leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .modifier(OwnWordsSurface(word: found.note.word != nil))
-        .brightness(inside ? -0.02 : 0)
-        .contentShape(Rectangle())
-        .onHover { inside = $0 }
-    }
-}
-
-private struct NoteWords: View {
-    var note: EarlierNote
-
-    var body: some View {
-        if let word = note.word {
-            Text(word).fontWeight(.semibold) + Text(": ") + Text(note.body)
-        } else {
-            Text(note.body)
-        }
-    }
-}
-
-/// Notes are yellow. A saved word is white with a yellow outline.
-struct OwnWordsSurface: ViewModifier {
-    var word: Bool
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
-        content
-            .foregroundStyle(Color(nsColor: word ? HelpInk.text : HelpInk.ownText))
-            .background(Color(nsColor: word ? HelpInk.panel : HelpInk.ownFill), in: shape)
-            .overlay { if word { shape.strokeBorder(Color(nsColor: HelpInk.ownLine), lineWidth: 1.5) } }
-    }
-}
-
-/// An earlier note with the passage it came from, before deciding to go there.
-private struct NotePeek: View {
-    var found: RelatedNote
-    var here: String
-    var open: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(found.note.bookTitle).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-            VStack(alignment: .leading, spacing: 2) {
-                if let question = found.note.question {
-                    Text(question).font(.system(size: 13)).foregroundStyle(Color(nsColor: HelpInk.ownMuted))
-                }
-                NoteWords(note: found.note)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .modifier(OwnWordsSurface(word: found.note.word != nil))
-            if !found.note.quote.isEmpty {
-                Text(found.note.quote).font(Paper.serif(15)).lineSpacing(4).lineLimit(8)
-                    .foregroundStyle(Color(nsColor: HelpInk.muted))
-            }
-            Button(found.note.fingerprint == here ? "Go to this line" : "Open the book here", action: open)
-                .buttonStyle(HelpPrimaryButtonStyle())
-                .accessibilityIdentifier(AccessibilityID.helpOpenNoteButton)
-        }
-        .font(.system(size: 14))
-        .textSelection(.enabled)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(16)
-        .frame(width: 320)
     }
 }
 

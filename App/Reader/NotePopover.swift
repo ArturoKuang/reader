@@ -1,18 +1,27 @@
 import AppKit
 import ReaderCore
+import SwiftUI
 
 /// A single pane-anchored note editor per window. It stays open during reading
 /// and retains the existing session edit token, including blank-draft cleanup.
-final class NotePopoverController: NSObject, NSTextViewDelegate {
+final class NotePopoverController: NSObject, NSTextViewDelegate, NSTextFieldDelegate {
     private static let baseHeight: CGFloat = 160
     private let card = NoteCardSurface(frame: NSRect(x: 0, y: 0, width: 364, height: NotePopoverController.baseHeight))
     private let title = NSTextField(labelWithString: "My note")
-    private let pencil = NSImageView()
     private let closeButton = NSButton()
     private let more = NSButton()
     private let edit = NoteEditButton()
     private var editing = false
-    private var trayBottom: NSLayoutConstraint?
+    /// The question this note answers, when it has one.
+    private let question = NSTextField()
+    private var questionHeight: NSLayoutConstraint?
+    private let linked = NSStackView()
+    private var linkedHeight: NSLayoutConstraint?
+    private let connect = NSButton(title: "Connect", target: nil, action: nil)
+    /// Links to other notes. They end the note's text on disk and are shown as rows here.
+    private var connections: [NoteConnection] = []
+    private var connected: [EarlierNote] = []
+    private(set) var connectPopover: NSPopover?
     private var measuredWidth: CGFloat?
     private weak var host: NSView?
     private var passage: NSRect?
@@ -67,7 +76,11 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         let item = session.annotation(matching: id)
         title.stringValue = item?.ai == true ? "AI note" : "My note"
         suppressChange = true
-        textView.string = item?.body ?? ""
+        let text = NoteText(item?.body ?? "")
+        textView.string = text.words
+        question.stringValue = text.question ?? ""
+        connections = text.connections
+        showConnected([])
         textView.placeholder = "Write a note…"
         location.stringValue = item?.page.map { "p. \($0)" } ?? item?.section ?? ""
         updateSwatches(selected: item?.color ?? session.package.state.lastHighlightColor)
@@ -75,6 +88,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         draftButton.isHidden = !(session.settings.suggestedNotes && hasQuote)
         setEditing(textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         applySuggestionState(.hidden)
+        loadConnected()
         suppressChange = false
         savedTimer?.invalidate()
         saved.isHidden = true
@@ -103,8 +117,107 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         let item = session.flatMap { annotationID.flatMap($0.annotation(matching:)) }
         colors.isHidden = !value || item?.highlight == nil
         footer.isHidden = !value
-        trayBottom?.constant = value ? -36 : -5
-        preferredHeight = Self.baseHeight + (draftTrayHeightConstraint?.constant ?? 0)
+        connect.isHidden = value
+        question.isEditable = value
+        question.isSelectable = value
+        question.isHidden = !value && question.stringValue.isEmpty
+        questionHeight?.constant = question.isHidden ? 0 : 20
+        preferredHeight = Self.baseHeight + extraHeight
+    }
+
+    /// The rows that come and go around the note's own words.
+    private var extraHeight: CGFloat {
+        (draftTrayHeightConstraint?.constant ?? 0) + (questionHeight?.constant ?? 0) + (linkedHeight?.constant ?? 0)
+    }
+
+    private var draft: NoteText { NoteText(question: question.stringValue, words: textView.string, connections: connections) }
+
+    // MARK: - Connected notes
+
+    /// This note as the other notes see it. Nil until it says something.
+    private func asEarlierNote() -> EarlierNote? {
+        guard let session, let id = annotationID, let noteID = session.annotation(matching: id)?.note?.id else { return nil }
+        return session.earlierNotes.first { $0.id == noteID }
+    }
+
+    private func loadConnected() {
+        guard let session, let token, let note = asEarlierNote() else { return showConnected([]) }
+        NoteShelf.shared.all(with: session) { [weak self] notes in
+            guard let self, self.token == token else { return }
+            self.showConnected(notes.connected(to: note))
+            self.reposition()
+        }
+    }
+
+    private func showConnected(_ notes: [EarlierNote]) {
+        connected = notes
+        linked.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, note) in notes.prefix(3).enumerated() {
+            let row = NSButton(title: "", target: self, action: #selector(peekConnected(_:)))
+            row.tag = index
+            row.isBordered = false
+            row.lineBreakMode = .byTruncatingTail
+            row.alignment = .left
+            row.image = NSImage(systemSymbolName: "arrow.left.and.right", accessibilityDescription: nil)
+            row.imagePosition = .imageLeading
+            row.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
+            row.contentTintColor = HelpInk.ownMuted
+            row.attributedTitle = NSAttributedString(string: " " + note.body.split(whereSeparator: \.isWhitespace).joined(separator: " "), attributes: [
+                .font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: HelpInk.ownText,
+            ])
+            row.toolTip = "\(note.bookTitle): \(note.body)"
+            row.setAccessibilityLabel("Connected note in \(note.bookTitle): \(note.body)")
+            row.setAccessibilityIdentifier(AccessibilityID.notePopoverConnectedNote)
+            row.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            row.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            linked.addArrangedSubview(row)
+        }
+        linkedHeight?.constant = CGFloat(min(notes.count, 3)) * 22
+        measuredWidth = nil
+        preferredHeight = Self.baseHeight + extraHeight
+    }
+
+    @objc private func peekConnected(_ sender: NSButton) {
+        guard connected.indices.contains(sender.tag), let window = card.window?.windowController as? ReaderWindowController,
+              let pane = window.activePaneController else { return }
+        window.peek(connected[sender.tag], in: pane, relativeTo: sender.bounds, of: sender)
+    }
+
+    @objc private func chooseConnection(_ sender: NSButton) {
+        guard let session, let token, let note = asEarlierNote() else { return }
+        NoteShelf.shared.all(with: session) { [weak self] notes in
+            guard let self, self.token == token else { return }
+            let list = ConnectList(
+                notes: notes.filter { $0.word == nil && $0.address != note.address }, here: session.fingerprint,
+                connected: Set(notes.connected(to: note).map(\.address)),
+                toggle: { [weak self] in self?.toggleConnection($0) ?? false }
+            )
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.contentViewController = NSHostingController(rootView: list)
+            self.connectPopover = popover
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+        }
+    }
+
+    private func toggleConnection(_ other: EarlierNote) -> Bool {
+        guard let session, let token, let note = asEarlierNote() else { return false }
+        if let back = other.connections.first(where: { $0.id == note.address }) {
+            // The link is written in the other note, and only the book that is open can be changed.
+            guard other.fingerprint == note.fingerprint else {
+                session.showToast("Open “\(other.bookTitle)” to disconnect this one")
+                return false
+            }
+            session.disconnect(other.id, from: back)
+        }
+        let own = connections.contains { $0.id == other.address }
+        if own || !other.connections.contains(where: { $0.id == note.address }) {
+            connections = draft.toggling(NoteConnection(to: other)).connections
+            session.queueNoteBody(token, body: draft.markdown)
+            session.flushNoteBodies()
+        }
+        loadConnected()
+        return true
     }
 
     @objc private func toggleEditing() {
@@ -172,7 +285,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             let body = textView.attributedString().boundingRect(
                 with: NSSize(width: width, height: 192), options: [.usesLineFragmentOrigin, .usesFontLeading]
             )
-            preferredHeight = min(250, max(84, ceil(body.height) + 60))
+            preferredHeight = min(320, max(84, ceil(body.height) + 82 + extraHeight))
             if let fitted = NoteCardPlacement.place(
                 anchor: passage, viewport: viewport, flipped: host.isFlipped, preferredHeight: preferredHeight,
                 fallback: center, marginX: marginX
@@ -200,13 +313,13 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
     }
 
     func applyPalette() {
-        guard let session else { return }
+        guard session != nil else { return }
         card.effectiveAppearance.performAsCurrentDrawingAppearance {
-            let palette: ReaderCardPalette = session.isPDF ? .note : .note(on: ReaderCardPalette.bookPaper(session.package.state))
+            let palette = ReaderCardPalette.note
             card.style(palette)
-            for field in [location, saved, title] { field.textColor = palette.ink }
-            for button in [edit, more, closeButton, draftButton] { button.contentTintColor = palette.ink }
-            pencil.contentTintColor = palette.ink
+            title.textColor = palette.ink
+            for field in [location, saved, question] { field.textColor = HelpInk.ownMuted }
+            for button in [edit, connect, more, closeButton, draftButton] { button.contentTintColor = palette.ink }
             textView.textColor = palette.ink
             textView.insertionPointColor = palette.ink
             textView.needsDisplay = true
@@ -262,6 +375,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
 
     private func closeNow(animated: Bool) {
         presentation += 1
+        connectPopover?.close()
         onLayout = nil
         stopTracking?()
         stopTracking = nil
@@ -284,9 +398,6 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         root.setAccessibilityLabel("Note editor")
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.translatesAutoresizingMaskIntoConstraints = false
-        pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
-        pencil.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        pencil.translatesAutoresizingMaskIntoConstraints = false
         edit.isBordered = false
         edit.font = .systemFont(ofSize: 12, weight: .semibold)
         edit.setAccessibilityIdentifier(AccessibilityID.notePopoverEditButton)
@@ -303,7 +414,6 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         closeButton.action = #selector(closeCard)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(title)
-        root.addSubview(pencil)
         root.addSubview(closeButton)
         colors.orientation = .horizontal
         colors.spacing = 4
@@ -326,6 +436,30 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             swatches.append(swatch)
             colors.addArrangedSubview(swatch)
         }
+        question.isBordered = false
+        question.drawsBackground = false
+        question.focusRingType = .none
+        question.font = .systemFont(ofSize: 13)
+        question.lineBreakMode = .byTruncatingTail
+        question.placeholderString = "Your question, if you have one"
+        question.delegate = self
+        question.setAccessibilityIdentifier(AccessibilityID.notePopoverQuestionField)
+        question.setAccessibilityLabel("Your question")
+        question.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(question)
+        linked.orientation = .vertical
+        linked.alignment = .leading
+        linked.spacing = 0
+        linked.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(linked)
+        connect.isBordered = false
+        connect.font = .systemFont(ofSize: 12, weight: .semibold)
+        connect.toolTip = "Connect this note to another one"
+        connect.setAccessibilityIdentifier(AccessibilityID.notePopoverConnectButton)
+        connect.target = self
+        connect.action = #selector(chooseConnection(_:))
+        connect.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(connect)
         location.font = .systemFont(ofSize: 11, weight: .regular)
         location.textColor = .secondaryLabelColor
         location.lineBreakMode = .byTruncatingTail
@@ -343,7 +477,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         scroll.drawsBackground = false
         textView.frame = NSRect(origin: .zero, size: scroll.contentSize)
         textView.isRichText = false
-        textView.font = NSFont(name: "Georgia-Italic", size: 17) ?? .systemFont(ofSize: 17)
+        textView.font = .systemFont(ofSize: 15)
         textView.drawsBackground = false
         textView.textColor = .labelColor
         textView.insertionPointColor = .controlAccentColor
@@ -427,13 +561,23 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         root.addSubview(more)
         let trayHeight = draftTray.heightAnchor.constraint(equalToConstant: 0)
         draftTrayHeightConstraint = trayHeight
-        let trayPosition = draftTray.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -36)
-        trayBottom = trayPosition
+        let questionRow = question.heightAnchor.constraint(equalToConstant: 0)
+        questionHeight = questionRow
+        let linkedRows = linked.heightAnchor.constraint(equalToConstant: 0)
+        linkedHeight = linkedRows
         NSLayoutConstraint.activate([
-            pencil.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
-            pencil.widthAnchor.constraint(equalToConstant: 16),
-            pencil.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: pencil.trailingAnchor, constant: 5),
+            question.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 17),
+            question.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -15),
+            question.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 1),
+            questionRow,
+            linked.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 15),
+            linked.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -15),
+            linked.bottomAnchor.constraint(equalTo: draftTray.topAnchor, constant: -2),
+            linkedRows,
+            connect.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 15),
+            connect.centerYAnchor.constraint(equalTo: root.bottomAnchor, constant: -19),
+            connect.heightAnchor.constraint(equalToConstant: 28),
+            title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 17),
             title.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             location.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 8),
             location.trailingAnchor.constraint(equalTo: edit.leadingAnchor, constant: -4),
@@ -454,14 +598,14 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
             colors.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -9),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
-            scroll.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 1),
-            scroll.bottomAnchor.constraint(equalTo: draftTray.topAnchor, constant: -4),
+            scroll.topAnchor.constraint(equalTo: question.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: linked.topAnchor, constant: -2),
             completion.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
             completion.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             completion.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
             draftTray.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             draftTray.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            trayPosition,
+            draftTray.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -36),
             trayHeight,
             footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -15),
             footer.centerYAnchor.constraint(equalTo: root.bottomAnchor, constant: -20),
@@ -472,14 +616,27 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         guard !suppressChange, let token else { return }
         if !editing {
             // Ending field editing can report a final change after Save.
-            if let id = annotationID, session?.annotation(matching: id)?.body == textView.string { return }
+            if let id = annotationID, let body = session?.annotation(matching: id)?.body, NoteText(body).words == textView.string { return }
             setEditing(true)
             reposition()
         }
-        session?.queueNoteBody(token, body: textView.string)
+        session?.queueNoteBody(token, body: draft.markdown)
         markSaving()
         updateCompletion()
         textView.needsDisplay = true
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        // A question alone is not a note yet.
+        guard !suppressChange, let token, textView.string.contains(where: { !$0.isWhitespace }) else { return }
+        session?.queueNoteBody(token, body: draft.markdown)
+        markSaving()
+    }
+
+    func control(_ control: NSControl, textView field: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard command == #selector(NSResponder.insertNewline(_:)) || command == #selector(NSResponder.insertTab(_:)) else { return false }
+        textView.window?.makeFirstResponder(textView)
+        return true
     }
 
     /// "Saving…" while typing is pending, then "Saved" once the session has flushed it.
@@ -777,7 +934,7 @@ final class NotePopoverController: NSObject, NSTextViewDelegate {
         }
         draftBottomConstraint?.isActive = !draftTray.isHidden
         edit.isEnabled = draftTray.isHidden
-        preferredHeight = Self.baseHeight + (draftTrayHeightConstraint?.constant ?? 0)
+        preferredHeight = Self.baseHeight + extraHeight
         reposition()
     }
 
