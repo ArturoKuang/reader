@@ -2,7 +2,7 @@
 import { expect, it, jest } from "@jest/globals";
 import { stubLayout } from "../reader/domStubs";
 import { Flow } from "./flow";
-import { Help } from "./help";
+import { dragWord, Help } from "./help";
 
 it("keeps an EPUB definition the width of the original column until the window changes", () => {
   stubLayout();
@@ -78,4 +78,42 @@ it.each([
   expect(handles.map((h) => parseFloat(h.style.left) + 1)).toEqual([from, to]);
   expect(handles.map((h) => h.classList.contains("rtl"))).toEqual(mirror);
   help.close();
+});
+
+it.each([
+  { text: "בוקר שקט ליד הנהר", x: 158, caret: 3, want: 0 },
+  { text: "درب طويل بين الجبال", x: 26, caret: 0, want: 3 },
+  { text: "בוקר שקט ליד הנהר", x: 135, caret: 3, want: 0 },
+  { text: "درب طويل بين الجبال", x: 73, caret: 0, want: 2 },
+])("keeps the drag near $x in “$text” when the caret jumps across the line", ({ text, x, caret, want }) => {
+  stubLayout();
+  document.body.innerHTML = "<p></p>";
+  document.querySelector("p")!.textContent = text;
+  const flow = new Flow(document.body);
+  const words = flow.words(0, text.length);
+  const line = { left: 28, right: 159, top: 222, bottom: 249 };
+  const boxes = [[127, 159], [92, 123], [65, 88], [28, 61]].map(([left, right]) =>
+    ({ ...line, left: left!, right: right! }));
+  jest.spyOn(flow, "lines").mockImplementation((start, end) => {
+    if (start === 0 && end === text.length) return [line];
+    return [boxes[words.findIndex((word) => word.start === start)]!];
+  });
+  expect(dragWord(flow, words[caret]!, boxes[caret]!, x)).toEqual(words[want]);
+});
+
+it("ignores words on other lines and avoids scanning ordinary drags", () => {
+  stubLayout();
+  document.body.innerHTML = "<p>The river ran north</p><p>Another paragraph.</p>";
+  const flow = new Flow(document.body);
+  const row = { left: 92, right: 137, top: 120, bottom: 144 };
+  const word = flow.wordAt(4)!;
+  const layout = jest.spyOn(flow, "lines").mockReturnValue([
+    row, { left: 12, right: 142, top: 150, bottom: 174 },
+  ]);
+  const scan = jest.spyOn(flow, "words");
+  expect(dragWord(flow, word, row, 91)).toBe(word);
+  expect(layout).not.toHaveBeenCalled();
+  expect(dragWord(flow, word, row, 25)).toBe(word);
+  expect(layout).toHaveBeenCalledWith(0, "The river ran north".length);
+  expect(scan).not.toHaveBeenCalled();
 });

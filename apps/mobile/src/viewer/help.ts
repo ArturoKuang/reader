@@ -39,6 +39,33 @@ function handlePositions({ flow, start, end }: Passage, first: Box, last: Box) {
   };
 }
 
+/** At a line edge the browser can put a caret at the other end of
+ * the line, especially in Arabic or Hebrew. Keep the closest printed word. */
+export function dragWord(flow: Flow, word: TextRange, row: Box, x: number): TextRange {
+  const distance = (box: Box) => Math.max(0, box.left - x, x - box.right);
+  let gap = distance(row);
+  if (gap <= 4) return word;
+  const paragraph = flow.paragraphAt(word.start);
+  // Bound layout work on exceptionally long paragraphs.
+  const start = Math.max(paragraph.start, word.start - 160);
+  const end = Math.min(paragraph.end, word.end + 160);
+  const y = (row.top + row.bottom) / 2;
+  // Most misses are just outside the margin. Only inspect individual words
+  // if the text actually extends closer to the finger on this line.
+  const closer = (box: Box) => box.top <= y && y <= box.bottom && distance(box) < gap;
+  if (!flow.lines(start, end).some(closer)) return word;
+  let closest = word;
+  for (const other of flow.words(start, end)) {
+    for (const box of flow.lines(other.start, other.end)) {
+      if (!closer(box)) continue;
+      gap = distance(box);
+      closest = other;
+      if (!gap) return other;
+    }
+  }
+  return closest;
+}
+
 export interface Host {
   /** Holds the cards. It must scroll with the text. */
   parent: HTMLElement;
@@ -460,10 +487,13 @@ export class Help {
       const word = flow.wordAt(index) ?? flow.wordAt(index - 1);
       if (!word) continue;
       const slack = exact ? { x: 16, y: 10 } : { x: Infinity, y: 30 };
-      const near = flow.lines(word.start, word.end).some((line) =>
-        x + frame.left > line.left - slack.x && x + frame.left < line.right + slack.x &&
-        y + frame.top > line.top - slack.y && y + frame.top < line.bottom + slack.y);
-      if (near) return word;
+      const px = x + frame.left;
+      const py = y + frame.top;
+      const lines = flow.lines(word.start, word.end);
+      const row = lines.find((line) =>
+        px > line.left - slack.x && px < line.right + slack.x &&
+        py > line.top - slack.y && py < line.bottom + slack.y);
+      if (row) return exact || lines.length > 1 ? word : dragWord(flow, word, row, px);
     }
     return null;
   }
