@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import type { ReactElement } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
+import { DAY_SECONDS, initialCard } from "../notebook/fsrs";
+import { cardKey } from "../notebook/learningStore";
+import { shelfKey } from "../shared/shelf";
 import { unpairedStatus } from "../sync/controller";
 import type { ReadElsewhere } from "../sync/engine";
 import { LibraryScreen } from "./LibraryScreen";
@@ -119,6 +123,43 @@ describe("what the library shows", () => {
     mockSyncState.current = null;
     mockCached.clear();
     mockStore.clear();
+  });
+
+  it("keeps books and a path to retry Review when its count is unavailable", async () => {
+    mockStore.set("reader.learning.v1", "{broken");
+    const launch = jest.fn<(books: readonly LibraryBook[]) => void>();
+    await render(wrap(<LibraryScreen onOpenBook={() => undefined} onOpenReview={launch} />));
+    await fireEvent.press(await screen.findByLabelText("Review"));
+    expect(launch.mock.calls[0]?.[0].some((book) => book.fingerprint === "fp-guide")).toBe(true);
+    expect(mockStore.get("reader.learning.v1")).toBe("{broken");
+  });
+
+  it("shows due items and books together from one read, even when a parent changes its callbacks", async () => {
+    const get = jest.mocked(AsyncStorage.getItem);
+    get.mockClear();
+    const note = {
+      id: "n1", quote: "The Moon is falling too.", body: "It misses the Earth.",
+      prefix: "", suffix: "", page: 1, ai: false, scope: "passage", extras: {},
+    };
+    mockStore.set(shelfKey("fp-guide"), JSON.stringify({ lastColor: 1, notes: [note], highlights: [] }));
+    const card = initialCard(note.id, "note", Date.now() / 1_000 - 4 * DAY_SECONDS);
+    mockStore.set("reader.learning.v1", JSON.stringify({ [cardKey("fp-guide", note.id)]: card }));
+    const launch = jest.fn<(books: readonly LibraryBook[]) => void>();
+    const page = (active: boolean) => wrap(<LibraryScreen active={active}
+      onOpenBook={() => undefined} onOpenReview={(books) => launch(books)} />);
+    const tree = await render(page(true));
+    const banner = await screen.findByTestId("library-review-banner");
+    expect(screen.getByLabelText("Review 1 due")).toBeTruthy();
+    await fireEvent.press(banner);
+    expect(launch.mock.calls[0]?.[0].find((book) => book.fingerprint === "fp-guide")?.noteCount).toBe(1);
+    await tree.rerender(page(true));
+    for (const key of [shelfKey("fp-long"), shelfKey("fp-guide"), "reader.progress.fp-guide", "reader.learning.v1"]) {
+      expect(get.mock.calls.filter(([id]) => id === key)).toHaveLength(1);
+    }
+    await tree.rerender(page(false));
+    mockStore.delete("reader.learning.v1");
+    await tree.rerender(page(true));
+    await waitFor(() => expect(screen.queryByTestId("library-review-banner")).toBeNull());
   });
 
   it("puts the book being read first, with the line the reader stopped at", async () => {

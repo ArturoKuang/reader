@@ -10,7 +10,8 @@ import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
 import { coverUri } from "../reader/bookText";
 import { readShelf } from "../reader/shelfWrites";
-import { loadReviewListsForBooks } from "./loadReviewLists";
+import { buildReviewLists } from "../notebook/learningStore";
+import { resolveBookAnnotations, type BookAnnotationsSnapshot } from "../sync/bookAnnotations";
 import { ownWords } from "../shared/ownWords";
 import { useSync } from "./sync/SyncProvider";
 import { SyncSheet, SyncStatusChip } from "./sync/SyncStatusChip";
@@ -65,8 +66,9 @@ export function LibraryScreen({
   const updater = useUpdater();
   const insets = useSafeAreaInsets();
   const status = sync?.status ?? unpairedStatus;
-  const [books, setBooks] = useState<LibraryBook[]>([]);
-  const [dueReviewCount, setDueReviewCount] = useState(0);
+  const [{ books, dueReviewCount }, setLibrary] = useState<{ books: LibraryBook[]; dueReviewCount: number | null }>({
+    books: [], dueReviewCount: 0,
+  });
   const [refreshing, setRefreshing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -77,7 +79,8 @@ export function LibraryScreen({
     if (books.length) onBooksChange?.(books);
   }, [books, onBooksChange]);
 
-  const computeBooks = useCallback(async (): Promise<LibraryBook[]> => {
+  const includesReview = !!onOpenReview;
+  const loadLibrary = useCallback(async () => {
     const remote = sync?.books ?? [];
     const fingerprints = new Set<string>([
       ...sampleBooks.map((sample) => sample.fingerprint),
@@ -86,10 +89,13 @@ export function LibraryScreen({
     const counts: Record<string, LibraryCounts> = {};
     const progress: Record<string, BookProgress | null> = {};
     const elsewhere: Record<string, ReadElsewhere | null> = {};
+    const annotations = new Map<string, BookAnnotationsSnapshot>();
     await Promise.all([...fingerprints].map(async (id) => {
       const [shelf, place] = await Promise.all([readShelf(id), AsyncStorage.getItem(progressKey(id))]);
-      const merged = sync ? sync.mergeShelf(shelf, id) : shelf;
       const records = sync?.recordsFor(id) ?? [];
+      const snapshot = resolveBookAnnotations(shelf, records, sync ? (local) => sync.mergeShelf(local, id) : undefined);
+      const merged = snapshot.shelf;
+      if (includesReview) annotations.set(id, snapshot);
       const highlightIds = new Set(merged.highlights.map((highlight) => highlight.id));
       const noteIds = new Set(merged.notes.map((note) => note.id));
       for (const record of records) {
@@ -109,7 +115,7 @@ export function LibraryScreen({
       }),
     ]);
     for (const sample of sampleBooks) cached.add(sample.sha256);
-    return buildLibrary({
+    const books = buildLibrary({
       samples: sampleBooks,
       remote,
       pausedBookIds: status.pausedBookIds,
@@ -120,32 +126,31 @@ export function LibraryScreen({
       uploads: sync?.uploads,
       coverOf: coverUri,
     });
-  }, [status.pausedBookIds, sync]);
+    // Publish the shelf and review count together so a late row cannot
+    // move the book under a tap. Use the same notes and words for both.
+    if (!includesReview) return { books, dueReviewCount: 0 };
+    const sources = books.flatMap((book) => {
+      const found = annotations.get(book.fingerprint);
+      return found ? [{ book, notes: found.notes, words: found.words }] : [];
+    });
+    // Missing history is different from an empty queue. Keep the books
+    // accessible and let Review retry without presenting a false count.
+    const lists = await buildReviewLists(sources).catch(() => null);
+    return { books, dueReviewCount: lists?.due.length ?? null };
+  }, [includesReview, status.pausedBookIds, sync]);
 
   // Showing the samples alone first would make the whole shelf jump.
   const reading = active && sync?.ready !== false;
   useEffect(() => {
     if (!reading) return;
     let cancelled = false;
-    void computeBooks().then((next) => {
-      if (!cancelled) setBooks(next);
+    void loadLibrary().then((next) => {
+      if (!cancelled) setLibrary(next);
     });
     return () => {
       cancelled = true;
     };
-  }, [computeBooks, reading]);
-
-  useEffect(() => {
-    if (!onOpenReview || !reading) return;
-    let cancelled = false;
-    void computeBooks().then(async (next) => {
-      const { due } = await loadReviewListsForBooks(next, sync);
-      if (!cancelled) setDueReviewCount(due.length);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [computeBooks, onOpenReview, reading, sync]);
+  }, [loadLibrary, reading]);
 
   const addBook = useCallback(
     async (file: IncomingBook, openAfter: boolean) => {
@@ -216,7 +221,7 @@ export function LibraryScreen({
     try {
       await sync?.syncNow();
       await sync?.refreshLibrary();
-      setBooks(await computeBooks());
+      setLibrary(await loadLibrary());
     } finally {
       setRefreshing(false);
     }
@@ -262,7 +267,7 @@ export function LibraryScreen({
             {updater?.shouldShowBanner ? (
               <UpdateBanner state={updater.state} onOpen={() => setUpdatesOpen(true)} onDismiss={() => updater.dismissBanner()} />
             ) : null}
-            {onOpenReview && dueReviewCount > 0 ? (
+            {onOpenReview && dueReviewCount !== 0 ? (
               <ReviewBanner dueCount={dueReviewCount} onPress={() => onOpenReview(books)} />
             ) : null}
             {attention ? chip : null}

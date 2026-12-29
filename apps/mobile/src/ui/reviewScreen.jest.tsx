@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
@@ -63,6 +63,102 @@ function wrap(node: ReactElement) {
 }
 
 describe("ReviewScreen", () => {
+  async function beginAnswer() {
+    await AsyncStorage.clear();
+    const note = {
+      id: "n1", quote: "A moving stone.", body: "It travels sideways.",
+      prefix: "", suffix: "", page: 1, ai: false, scope: "passage" as const, extras: {},
+    };
+    const shelf = { lastColor: 1, highlights: [], notes: [note] };
+    jest.mocked(readShelf).mockResolvedValue(shelf);
+    const key = cardKey(BOOK.fingerprint, note.id);
+    const card = initialCard(note.id, "note", Date.now() / 1_000 - 5 * DAY_SECONDS);
+    await saveCardMap({ [key]: card });
+    const page = () => wrap(<ReviewScreen books={[BOOK]} onBack={() => undefined} onOpenSource={() => undefined} />);
+    const tree = await render(page());
+    await fireEvent.changeText(await screen.findByTestId("review-recall-input"), "It keeps falling.");
+    await fireEvent.press(screen.getByTestId("review-confidence-shaky"));
+    return { key, card, note, shelf, refresh: () => tree.rerender(page()) };
+  }
+
+  it("keeps a draft on its own question when another due item arrives", async () => {
+    const { key, card, note, shelf, refresh } = await beginAnswer();
+    const other = { ...note, id: "n2", quote: "A tree.", body: "Oak." };
+    jest.mocked(readShelf).mockResolvedValue({ ...shelf, notes: [other, note] });
+    const second = { ...card, id: other.id, dueAt: card.dueAt - DAY_SECONDS };
+    await saveCardMap({ [key]: card, [cardKey(BOOK.fingerprint, other.id)]: second });
+    await refresh();
+    expect(screen.getByText(/A moving stone/)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("review-reveal"));
+    expect(screen.getByText("It travels sideways.")).toBeTruthy();
+    expect(screen.getByText("It keeps falling.")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("review-grade-good"));
+    expect(await screen.findByText(/A tree\./)).toBeTruthy();
+    expect((await loadCardMap())[key]).toMatchObject({ turn: 1, lastGrade: 3, lastConfidence: "Shaky" });
+    expect(screen.getByTestId("review-recall-input").props.value).toBe("");
+  });
+
+  it("records only the first grade while a save is pending", async () => {
+    const { key } = await beginAnswer();
+    await fireEvent.press(screen.getByTestId("review-reveal"));
+    const write = jest.mocked(AsyncStorage.setItem);
+    const save = write.getMockImplementation()!;
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { finish = resolve; });
+    write.mockClear();
+    write.mockImplementationOnce(async (name, value) => {
+      await waiting;
+      return save(name, value);
+    });
+    await fireEvent.press(screen.getByTestId("review-grade-good"));
+    await fireEvent.press(screen.getByTestId("review-grade-easy"));
+    await act(async () => { finish(); });
+    expect(await screen.findByText("Nothing else due today")).toBeTruthy();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect((await loadCardMap())[key]).toMatchObject({ lastGrade: 3, turn: 1 });
+  });
+
+  it.each(["read", "write"])("keeps the answer and all schedules if the %s fails, then lets the reader try again", async (step) => {
+    const { key, card } = await beginAnswer();
+    const other = { ...card, id: "n_other" };
+    const otherKey = cardKey(BOOK.fingerprint, other.id);
+    await saveCardMap({ [key]: card, [otherKey]: other });
+    await fireEvent.press(screen.getByTestId("review-reveal"));
+    if (step === "read") jest.mocked(AsyncStorage.getItem).mockRejectedValueOnce(new Error("unavailable"));
+    else jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error("disk full"));
+    await fireEvent.press(screen.getByTestId("review-grade-good"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/save/i);
+    expect(screen.getByText("It keeps falling.")).toBeTruthy();
+    expect(await loadCardMap()).toEqual({ [key]: card, [otherKey]: other });
+    await fireEvent.press(screen.getByTestId("review-grade-good"));
+    expect(await screen.findByText("Nothing else due today")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    const stored = await loadCardMap();
+    expect(stored[key]).toMatchObject({ lastGrade: 3, turn: 1, lastConfidence: "Shaky" });
+    expect(stored[otherKey]).toEqual(other);
+  });
+
+  it.each(["shelf", "history"])("retries a failed %s refresh without grading twice", async (where) => {
+    const { key } = await beginAnswer();
+    await fireEvent.press(screen.getByTestId("review-reveal"));
+    if (where === "shelf") {
+      jest.mocked(readShelf).mockRejectedValueOnce(new Error("shelf unavailable"));
+    } else {
+      const read = jest.mocked(AsyncStorage.getItem);
+      read.mockImplementationOnce(read.getMockImplementation()!).mockRejectedValueOnce(new Error("history unavailable"));
+    }
+    const write = jest.mocked(AsyncStorage.setItem);
+    write.mockClear();
+    await fireEvent.press(screen.getByTestId("review-grade-good"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/open your review/);
+    expect(screen.queryByText("Nothing else due today")).toBeNull();
+    expect(screen.queryByTestId("review-grade-good")).toBeNull();
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(await screen.findByText("Nothing else due today")).toBeTruthy();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect((await loadCardMap())[key]).toMatchObject({ turn: 1, lastGrade: 3, lastConfidence: "Shaky" });
+  });
+
   it("reviews an offline word in its sentence and restores its schedule after a near miss", async () => {
     await AsyncStorage.clear();
     const mockReadShelf = readShelf as jest.MockedFunction<typeof readShelf>;

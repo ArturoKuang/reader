@@ -1,8 +1,11 @@
 import { describe, expect, it, jest } from "@jest/globals";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
+import { initialCard } from "../notebook/fsrs";
+import { cardKey } from "../notebook/learningStore";
 import * as Speech from "expo-speech";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { NotebookScreen } from "./NotebookScreen";
@@ -76,7 +79,7 @@ jest.mock("@react-native-async-storage/async-storage", () => {
   return {
     __esModule: true,
     default: {
-      getItem: jest.fn(async (key: string) => (key.includes("fp-epub") ? epubShelf : pdfShelf)),
+      getItem: jest.fn(async (key: string) => key === "reader.learning.v1" ? null : (key.includes("fp-epub") ? epubShelf : pdfShelf)),
       setItem: jest.fn(async () => undefined),
     },
   };
@@ -127,6 +130,37 @@ function wrap(node: ReactElement) {
 }
 
 describe("notebook rows", () => {
+  it("keeps notebook entries available while a review history read is retried", async () => {
+    const read = jest.mocked(AsyncStorage.getItem);
+    const original = read.getMockImplementation()!;
+    const write = jest.mocked(AsyncStorage.setItem);
+    write.mockClear();
+    const cards = { [cardKey(book.fingerprint, "h1")]: initialCard("h1", "note", 100) };
+    read.mockImplementation(async (key) => key === "reader.learning.v1" ? "{broken" : original(key));
+    try {
+      await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={() => undefined} />));
+      await screen.findByText("The narrator.");
+      await fireEvent.press(screen.getByTestId("notebook-tab-notes"));
+      expect(screen.getByRole("alert")).toHaveTextContent(/open your review/);
+      expect(screen.getByText("The narrator.")).toBeTruthy();
+      expect(screen.queryByTestId("notebook-review-note-h1")).toBeNull();
+      read.mockImplementation(async (key) => key === "reader.learning.v1" ? JSON.stringify(cards) : original(key));
+      await fireEvent.press(screen.getByText("Try again"));
+      expect(await screen.findByText(/Take out/)).toBeTruthy();
+      expect(write).not.toHaveBeenCalled();
+      write.mockRejectedValueOnce(new Error("disk full"));
+      await fireEvent.press(screen.getByTestId("notebook-review-note-h1"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/save/);
+      expect(screen.getByText(/Take out/)).toBeTruthy();
+      await fireEvent.press(screen.getByTestId("notebook-review-note-h1"));
+      expect(await screen.findByText(/Bring back/)).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(write).toHaveBeenLastCalledWith("reader.learning.v1", "{}");
+    } finally {
+      read.mockImplementation(original);
+    }
+  });
+
   it("renders the note body without a Note: prefix and jumps with structured PDF locator", async () => {
     const onJump = jest.fn();
     await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={onJump} />));

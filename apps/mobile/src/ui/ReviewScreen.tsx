@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import {
@@ -50,15 +50,34 @@ export function ReviewScreen({
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const editor = useRef<ComponentRef<typeof TextInput>>(null);
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    const listener = Keyboard.addListener("keyboardDidShow", () => {
+      if (!editor.current?.isFocused()) return;
+      setTyping(true);
+      // The header can grow to two rows with larger text.
+      scroll.current?.measureInWindow((_, top) => {
+        const input = editor.current;
+        if (input?.isFocused()) scroll.current?.scrollResponderScrollNativeHandleToKeyboard(input, top + 16, true);
+      });
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => setTyping(false));
+    return () => { listener.remove(); hide.remove(); };
+  }, []);
   const own = ownWords(palette.mode === "dark");
-  const [loading, setLoading] = useState(true);
+  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "saveFailed" | "loadFailed">("loading");
+  const saving = phase === "saving";
+  const savingRef = useRef(false);
   const [due, setDue] = useState<DueReviewItem[]>([]);
   const [scheduled, setScheduled] = useState<DueReviewItem[]>([]);
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1_000));
   const [clozeInput, setClozeInput] = useState("");
   const [recallInput, setRecallInput] = useState("");
   const [confidence, setConfidence] = useState<ReviewConfidence>("");
-  const [revealed, setRevealed] = useState(false);
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [timingOpen, setTimingOpen] = useState(false);
   const [recovery, setRecovery] = useState<{
     item: DueReviewItem;
@@ -71,15 +90,10 @@ export function ReviewScreen({
   const fetchLists = useCallback((timestampSeconds: number) =>
     loadReviewListsForBooks(books, sync, timestampSeconds), [books, sync]);
 
-  const reload = useCallback(async () => {
-    const now = Date.now() / 1_000;
-    const lists = await fetchLists(now);
-    setNowSeconds(now);
-    setDue(lists.due);
-    setScheduled(lists.scheduled);
-  }, [fetchLists]);
-
   useEffect(() => {
+    // Refresh between cards. A changed shelf must not swap the question
+    // out from under an answer or a confidence choice.
+    if (phase !== "loading") return;
     let cancelled = false;
     const now = Date.now() / 1_000;
     void fetchLists(now).then((lists) => {
@@ -87,48 +101,70 @@ export function ReviewScreen({
       setNowSeconds(now);
       setDue(lists.due);
       setScheduled(lists.scheduled);
-      setLoading(false);
+      setPhase("ready");
+    }).catch(() => {
+      if (!cancelled) setPhase("loadFailed");
     });
     return () => {
       cancelled = true;
     };
-  }, [fetchLists]);
+  }, [fetchLists, phase]);
 
-  const current = due[0] ?? null;
+  const current = (revealedKey && due.find((item) => item.key === revealedKey)) || due[0] || null;
+  const revealed = !!current && current.key === revealedKey;
   const question = typeof current?.note?.extras.question === "string" ? current.note.extras.question.trim() : "";
   const quote = current?.note?.quote.trim();
-  const availableWidth = width - insets.left - insets.right;
+  const availableWidth = Math.min(layout.maxWidth, width - insets.left - insets.right);
   const wide = availableWidth / fontScale >= 340;
   // Allow 48 points for the inset and gaps, then at least 66 per grade.
   const fourAcross = (availableWidth - 48) / fontScale >= 266;
+  // Android scales large fonts nonlinearly. A pair of grade buttons still
+  // fits at 200% on a 320dp screen with the full interval underneath.
+  const singleColumn = (availableWidth - 48) / fontScale < (Platform.OS === "android" ? 134 : 154);
   // Leave room to compare both answers in a short window.
-  const pinGrades = height - insets.top - insets.bottom >= (fourAcross ? 260 : 310) + fontScale * 92;
+  const pinGrades = !singleColumn && height - insets.top - insets.bottom >= (fourAcross ? 260 : 310) + fontScale * 125;
+  const title = recovery ? "Recovery" : current ? "Review · " + due.length + " due" : "Review";
 
   function reveal() {
     Keyboard.dismiss();
-    setRevealed(true);
+    if (current) setRevealedKey(current.key);
   }
 
-  const applyGrade = useCallback(async (item: DueReviewItem, grade: FSRSGrade, wrongTyped?: string) => {
+  const saveChange = useCallback(async (item: DueReviewItem, next: FSRSCard, onSaved: () => void) => {
+    if (savingRef.current || phase === "loading") return;
+    savingRef.current = true;
+    setPhase("saving");
+    try {
+      await updateReviewCard(item.book.fingerprint, next);
+      onSaved();
+      setPhase("loading");
+    } catch {
+      setPhase("saveFailed");
+    } finally {
+      savingRef.current = false;
+    }
+  }, [phase]);
+
+  const applyGrade = useCallback((item: DueReviewItem, grade: FSRSGrade, wrongTyped?: string) => {
     const now = Date.now() / 1_000;
     Keyboard.dismiss();
     const prev = item.card;
     const next = schedule(prev, grade, now, confidence);
-    await updateReviewCard(item.book.fingerprint, next);
-    setClozeInput("");
-    setRecallInput("");
-    setConfidence("");
-    setRevealed(false);
-    setTimingOpen(false);
-    if (next.retry) {
-      setRecovery({ item, previous: prev, next, wrongTyped });
-      setReceipt(null);
-    } else {
-      setRecovery(null);
-      setReceipt(`${item.book.title} · ${FSRS_GRADES[grade - 1].label} · Returns ${formatDate(next.dueAt)}`);
-    }
-    await reload();
-  }, [confidence, reload]);
+    void saveChange(item, next, () => {
+      setClozeInput("");
+      setRecallInput("");
+      setConfidence("");
+      setRevealedKey(null);
+      setTimingOpen(false);
+      if (next.retry) {
+        setRecovery({ item, previous: prev, next, wrongTyped });
+        setReceipt(null);
+      } else {
+        setRecovery(null);
+        setReceipt(`${item.book.title} · ${FSRS_GRADES[grade - 1].label} · Returns ${formatDate(next.dueAt)}`);
+      }
+    });
+  }, [confidence, saveChange]);
 
   function handleCheckCloze(item: DueReviewItem) {
     if (!item.word) return;
@@ -182,7 +218,7 @@ export function ReviewScreen({
   const noteBoxStyle = [styles.noteBox, { color: own.ink, backgroundColor: own.fill }];
   const wordBoxStyle = [styles.noteBox, { color: palette.ink, borderWidth: 1.5, borderColor: own.line }];
 
-  const grades = current && revealed && !recovery ? (
+  const grades = current && revealed && !recovery && phase !== "loading" && phase !== "loadFailed" ? (
     <View testID="review-grades" style={styles.gradeSection}>
       <Text style={[styles.subheading, { color: palette.ink }]}>How did recall feel?</Text>
       <View style={styles.gradeGrid}>
@@ -199,9 +235,11 @@ export function ReviewScreen({
               testID={`review-grade-${label.toLowerCase()}`}
               accessibilityRole="button"
               accessibilityLabel={label + ", " + sub}
+              disabled={saving}
               style={({ pressed }) => [
                 styles.gradeBtn,
-                { flexBasis: fourAcross ? "22%" : "46%", borderColor: palette.line, backgroundColor: pressed ? palette.pill : palette.paper },
+                singleColumn && styles.stackedGrade,
+                { flexBasis: fourAcross ? "22%" : singleColumn ? "100%" : "46%", borderColor: palette.line, backgroundColor: pressed ? palette.pill : palette.paper },
               ]}
               onPress={() => void applyGrade(current, grade)}
             >
@@ -214,17 +252,38 @@ export function ReviewScreen({
     </View>
   ) : null;
 
+  const trailing = typing ? (
+    <PaperAction testID="review-dismiss-keyboard" label="Done" accessibilityLabel="Hide keyboard" onPress={Keyboard.dismiss} />
+  ) : !pinGrades && grades ? (
+    <PaperAction testID="review-show-grades" label="Grades" accessibilityLabel="Show grades"
+      onPress={() => scroll.current?.scrollToEnd({ animated: false })} />
+  ) : (
+    <PaperAction label={singleColumn ? "Later" : "Finish later"} accessibilityLabel="Finish later" onPress={onBack} color={palette.muted} />
+  );
+
   return (
     <KeyboardAvoidingView testID="review-screen" behavior="padding" keyboardVerticalOffset={insets.top}
       style={[styles.screen, { backgroundColor: palette.paper }]}>
-      <PaperHeader title={recovery ? "Recovery" : current ? "Review · " + due.length + " due" : "Review"}
-        backTestID="review-back" onBack={onBack}
-        trailing={<PaperAction label="Finish later" onPress={onBack} color={palette.muted} />} />
-      <ScrollView testID="review-scroll" style={styles.screen}
+      <PaperHeader title={singleColumn ? undefined : title}
+        backTestID="review-back" onBack={onBack} trailing={trailing} />
+      {phase === "saveFailed" ? (
+        <Text accessibilityRole="alert" style={[styles.feedback, { color: palette.statusError }]}>
+          Couldn’t save this change. Please try again.
+        </Text>
+      ) : null}
+      <ScrollView ref={scroll} testID="review-scroll" style={styles.screen}
         key={recovery ? "recovery" : (current?.key ?? "done") + String(revealed)}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={[styles.content, { paddingBottom: pinGrades && grades ? 16 : insets.bottom + 20 }]}>
-        {loading ? <ActivityIndicator accessibilityLabel="Loading review" color={palette.muted} /> : recovery ? (
+        {singleColumn ? <Text accessibilityRole="header" style={[styles.heading, { color: palette.ink }]}>{title}</Text> : null}
+        {phase === "loading" ? <ActivityIndicator accessibilityLabel="Loading review" color={palette.muted} /> : phase === "loadFailed" ? (
+          <View style={styles.card}>
+            <Text accessibilityRole="alert" style={[styles.bodyText, { color: palette.statusError }]}>Couldn’t open your review.</Text>
+            <Pressable accessibilityRole="button" style={primaryBtnStyle} onPress={() => setPhase("loading")}>
+              <Text style={primaryBtnTextStyle}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : recovery ? (
           <View style={styles.card}>
             <Text style={[styles.kicker, { color: palette.muted }]}>Review · {recovery.item.book.title}</Text>
             <Text style={[styles.heading, { color: palette.ink }]}>
@@ -251,19 +310,17 @@ export function ReviewScreen({
               <Text style={[styles.link, { color: palette.accent }]}>View source line ↗</Text>
             </Pressable>
             <View style={styles.actions}>
-              <Pressable accessibilityRole="button" style={primaryBtnStyle} onPress={() => setRecovery(null)}>
+              <Pressable accessibilityRole="button" style={primaryBtnStyle} disabled={saving} onPress={() => setRecovery(null)}>
                 <Text style={primaryBtnTextStyle}>
                   {due.length > 1 ? "Continue" : "Try again"}
                 </Text>
               </Pressable>
               <Pressable accessibilityRole="button"
                 style={secondaryBtnStyle}
+                disabled={saving}
                 onPress={() => {
                   const deferred = deferToTomorrow(recovery.next, Date.now() / 1_000);
-                  void updateReviewCard(recovery.item.book.fingerprint, deferred).then(async () => {
-                    setRecovery(null);
-                    await reload();
-                  });
+                  void saveChange(recovery.item, deferred, () => setRecovery(null));
                 }}
               >
                 <Text style={secondaryBtnTextStyle}>Leave for tomorrow</Text>
@@ -271,14 +328,14 @@ export function ReviewScreen({
               {recovery.wrongTyped ? (
                 <Pressable accessibilityRole="button"
                   testID="review-override-same"
+                  disabled={saving}
                   style={secondaryBtnStyle}
                   onPress={() => {
                     const typed = recovery.wrongTyped ?? "";
-                    void updateReviewCard(recovery.item.book.fingerprint, recovery.previous).then(async () => {
+                    void saveChange(recovery.item, recovery.previous, () => {
                       setRecovery(null);
                       setClozeInput(typed);
-                      setRevealed(true);
-                      await reload();
+                      setRevealedKey(recovery.item.key);
                     });
                   }}
                 >
@@ -336,6 +393,7 @@ export function ReviewScreen({
                   })()}
                   <TextInput
                     testID="review-cloze-input"
+                    ref={editor}
                     value={clozeInput}
                     onChangeText={setClozeInput}
                     onSubmitEditing={() => handleCheckCloze(current)}
@@ -393,13 +451,14 @@ export function ReviewScreen({
                     ) : null}
                     <TextInput
                       testID="review-recall-input"
+                      ref={editor}
                       value={recallInput}
                       onChangeText={setRecallInput}
                       accessibilityLabel="Your recall"
                       placeholder="Think it through or write a few words…"
                       placeholderTextColor={palette.muted}
                       multiline
-                      style={[inputStyle, styles.multiline]}
+                      style={[inputStyle, styles.multiline, { maxHeight: Math.max(88, Math.min(220, height * 0.31)) }]}
                     />
                     <View style={styles.confidenceRow}>
                       <Text style={[styles.caption, { color: palette.muted }, !wide && styles.full]}>How sure?</Text>
@@ -413,6 +472,7 @@ export function ReviewScreen({
                             accessibilityState={{ selected }}
                             style={[
                               styles.chip,
+                              singleColumn && styles.stackedChip,
                               { borderColor: selected ? palette.ink : palette.line },
                               selected ? { backgroundColor: palette.pill } : null,
                             ]}
@@ -445,8 +505,6 @@ export function ReviewScreen({
               </View>
             )}
 
-            {!pinGrades && grades}
-
             <View style={styles.controls}>
               <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => jumpToSource(current)}>
                 <Text style={[styles.link, { color: palette.accent }]}>View source line ↗</Text>
@@ -455,7 +513,8 @@ export function ReviewScreen({
             </View>
           </View>
         )}
-        {receipt ? <Text style={[styles.receipt, { color: palette.muted }]}>{receipt}</Text> : null}
+        {receipt && !revealed ? <Text style={[styles.receipt, { color: palette.muted }]}>{receipt}</Text> : null}
+        {!pinGrades && grades}
       </ScrollView>
       {pinGrades && grades ? (
         <View style={[styles.footer, { borderTopColor: palette.line, backgroundColor: palette.paper, paddingBottom: Math.max(insets.bottom, 12) }]}>
@@ -511,6 +570,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   chipLabel: { fontSize: 14, textAlign: "center" },
+  stackedChip: { flexBasis: "100%" },
   chipLabelOn: { fontWeight: "600" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   primaryBtn: {
@@ -542,6 +602,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
     gap: 2,
   },
+  stackedGrade: { paddingVertical: 4 },
   gradeLabel: { ...typeRamp.label, textAlign: "center" },
   caption: { fontSize: 12 },
   link: typeRamp.label,
@@ -550,4 +611,5 @@ const styles = StyleSheet.create({
   timingGrid: { gap: 2 },
   scheduledRow: { paddingVertical: 6, borderBottomWidth: 1, gap: 2 },
   receipt: { fontSize: 12, textAlign: "center" },
+  feedback: { ...typeRamp.meta, textAlign: "center", paddingHorizontal: 16, paddingVertical: 6 },
 });

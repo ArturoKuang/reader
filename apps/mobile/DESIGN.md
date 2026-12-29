@@ -76,6 +76,14 @@ Draw [cloth covers](src/ui/BookCover.tsx) for books not opened yet. A PDF then s
 
 **Selecting text** keeps the passage in place. **Note** opens the editor without a tutor request. The ⋯ menu keeps its writing action and all six colors. If an earlier note arrives while the menu is open, show it when the reader closes the menu so the action under their finger stays put.
 
+## Reviewing a note or word
+
+In Notebook, a reader can put a note or word in review. Keep the review action separate from the tap that opens the source. In Library, present the due count and books together so a book stays under the reader’s finger as the shelf loads. With nothing due, leave that space to the books.
+
+Use the saved question, or the source line when a question is missing. Keep the answer hidden until requested. The draft, confidence and current step stay put on a trip to the book and back. After reveal, keep the two answers distinct. Keep all four ratings and their next intervals together. Pin them only with room to read the answer. On short screens or at large type sizes, **Grades** moves to them in one tap. The largest text sizes can use a single column.
+
+Check the last line of a long answer above the software keyboard, including on a small iPhone with large text. Check a rapid second rating tap, an unavailable schedule and a failed save. Only a successful change should advance the queue.
+
 ## Motion and regression checks
 
 | Transition | Enter / exit | Behavior |

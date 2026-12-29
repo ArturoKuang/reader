@@ -1,50 +1,40 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useTheme } from "./ThemeProvider";
-import { tokens } from "./tokens";
+import { Pressable, StyleSheet, Text } from "react-native";
+import { Icon } from "./Icon";
+import { layout, typeRamp } from "./Paper";
+import { useTheme } from "./ThemeContext";
 
-export function ReviewBanner({
-  dueCount,
-  onPress,
-}: {
-  dueCount: number;
+export function ReviewBanner({ dueCount, onPress }: {
+  dueCount: number | null;
   onPress: () => void;
 }) {
   const { palette } = useTheme();
-  if (dueCount <= 0) return null;
+  if (dueCount === 0) return null;
   return (
     <Pressable
       testID="library-review-banner"
       onPress={onPress}
-      style={[
-        styles.banner,
-        { backgroundColor: palette.paper, borderColor: palette.line },
-      ]}
       accessibilityRole="button"
-      accessibilityLabel={`Review ${dueCount} due`}
+      accessibilityLabel={dueCount === null ? "Review" : `Review ${dueCount} due`}
+      style={({ pressed }) => [
+        styles.row,
+        { backgroundColor: pressed ? palette.pill : palette.paper, borderColor: palette.line },
+      ]}
     >
-      <View style={styles.copy}>
-        <Text style={[styles.title, { color: palette.ink }]}>Review · {dueCount} due</Text>
-        <Text style={[styles.subtitle, { color: palette.muted }]}>Focused FSRS-6 recall session</Text>
-      </View>
-      <Text style={[styles.arrow, { color: palette.muted }]}>→</Text>
+      <Text style={[styles.title, { color: palette.ink }]}>{dueCount === null ? "Review" : `Review · ${dueCount} due`}</Text>
+      <Icon name="arrow" color={palette.muted} size={18} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  banner: {
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    marginHorizontal: 14,
-    marginTop: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: tokens.radius.card,
-    borderWidth: 1,
+    minHeight: layout.target,
+    gap: 8,
+    paddingVertical: 10,
+    marginBottom: 12,
+    borderBottomWidth: layout.hairline,
   },
-  copy: { flex: 1, gap: 2 },
-  title: { fontSize: 15, fontWeight: "600" },
-  subtitle: { fontSize: 13 },
-  arrow: { fontSize: 18, marginLeft: 8 },
+  title: { ...typeRamp.folio, flex: 1, fontWeight: "600" },
 });

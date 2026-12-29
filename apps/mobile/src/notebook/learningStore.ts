@@ -33,22 +33,24 @@ function isValidCard(value: unknown): value is FSRSCard {
   );
 }
 
-export async function loadCardMap(): Promise<LearningCardMap> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const result: LearningCardMap = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isValidCard(value)) {
-        result[key] = value;
-      }
-    }
-    return result;
-  } catch {
-    return {};
+// Only a missing key is an empty collection. A failed read must never
+// turn the next grade into a replacement for the whole review history.
+async function storedCards(): Promise<Record<string, unknown>> {
+  const raw = await AsyncStorage.getItem(STORAGE_KEY);
+  if (raw === null) return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Unreadable review history");
   }
+  return parsed as Record<string, unknown>;
+}
+
+export async function loadCardMap(): Promise<LearningCardMap> {
+  const result: LearningCardMap = {};
+  for (const [key, value] of Object.entries(await storedCards())) {
+    if (isValidCard(value)) result[key] = value;
+  }
+  return result;
 }
 
 export async function saveCardMap(map: LearningCardMap): Promise<void> {
@@ -69,23 +71,21 @@ export async function enrollInReview(
   itemKind: ReviewItemKind,
   nowSeconds = Date.now() / 1_000,
 ): Promise<FSRSCard> {
-  const map = await loadCardMap();
   const card = initialCard(itemId, itemKind, nowSeconds);
-  map[cardKey(bookFingerprint, itemId)] = card;
-  await saveCardMap(map);
+  await updateReviewCard(bookFingerprint, card);
   return card;
 }
 
 export async function removeFromReview(bookFingerprint: string, itemId: string): Promise<void> {
-  const map = await loadCardMap();
+  const map = await storedCards();
   delete map[cardKey(bookFingerprint, itemId)];
-  await saveCardMap(map);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(map));
 }
 
 export async function updateReviewCard(bookFingerprint: string, card: FSRSCard): Promise<void> {
-  const map = await loadCardMap();
+  const map = await storedCards();
   map[cardKey(bookFingerprint, card.id)] = card;
-  await saveCardMap(map);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(map));
 }
 
 export async function isItemInReview(bookFingerprint: string, itemId: string): Promise<boolean> {
