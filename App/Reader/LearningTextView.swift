@@ -11,6 +11,7 @@ struct LearningTextView: NSViewRepresentable {
     var useSerif: Bool = true
     var isEditable: Bool = true
     var focusToken: Int = 0
+    var focusPosition: ReaderInputTextView.FocusPosition = .selection
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -65,7 +66,7 @@ struct LearningTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         if focusToken > 0 {
             context.coordinator.lastFocusToken = focusToken
-            textView.requestFocus()
+            textView.requestFocus(at: focusPosition)
         }
         return scroll
     }
@@ -91,7 +92,7 @@ struct LearningTextView: NSViewRepresentable {
         }
         if focusToken > 0 && focusToken != context.coordinator.lastFocusToken {
             context.coordinator.lastFocusToken = focusToken
-            textView.requestFocus()
+            textView.requestFocus(at: focusPosition)
         }
     }
 

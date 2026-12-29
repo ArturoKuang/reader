@@ -244,6 +244,10 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     case imageLightboxZoomReset = "image-lightbox-zoom-reset"
 
     // MARK: - Dynamic Identifiers
+    static func honestCheckClause(_ index: Int) -> DynamicAccessibilityID {
+        DynamicAccessibilityID(rawValue: "honest-check-clause-\(index)")
+    }
+
     static func highlightColor(_ index: Int) -> DynamicAccessibilityID {
         DynamicAccessibilityID(rawValue: "highlight-color-\(index)")
     }

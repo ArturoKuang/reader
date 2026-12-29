@@ -103,6 +103,7 @@ final class LearningController: ObservableObject {
     // Moment 2: Honest Check
     @Published var honestCheckFocus: SelectionContext?
     @Published var honestCheckNoteID: String?
+    var honestCheckDraftID: String?
     @Published var honestCheckDraft = ""
     @Published var honestCheckQuestion = ""
     @Published var honestCheckPhase: HonestCheckPhase = .idle
@@ -146,12 +147,10 @@ final class LearningController: ObservableObject {
     }
 
     func cancelAll() {
-        checkGeneration += 1
+        cancelHonestCheck()
         wrapGeneration += 1
-        checkTask?.cancel()
         wrapTask?.cancel()
         preReadTask?.cancel()
-        checkRunner?.cancel()
         wrapRunner?.cancel()
     }
 
@@ -227,22 +226,40 @@ final class LearningController: ObservableObject {
 
     var unfinishedPassageDrafts: [UnfinishedDraft] {
         state.drafts.values
-            .filter { $0.kind == .passage && !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .filter {
+                $0.kind == .passage && !($0.body + $0.question).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     var currentDraftKey: String {
+        if let draftID = honestCheckDraftID { return draftID }
         if let noteID = honestCheckNoteID { return "note:\(noteID)" }
-        let quote = honestCheckFocus?.text ?? ""
-        return "passage:\(SHA256.hex(Data(quote.utf8)).prefix(16))"
+        func key(_ value: String) -> String {
+            "passage:\(SHA256.hex(Data(value.utf8)).prefix(16))"
+        }
+        guard let focus = honestCheckFocus else { return key("") }
+        // Older drafts used the quote alone. Keep that key for its original
+        // location while allowing the same words to occur on another page.
+        let legacy = key(focus.text)
+        if let prior = state.drafts[legacy], prior.cfi == focus.cfi,
+           prior.cfi != nil || prior.page == focus.page {
+            return legacy
+        }
+        if let cfi = focus.cfi { return key("\(cfi)\n\(focus.text)") }
+        if let page = focus.page { return key("\(page)\n\(focus.text)") }
+        return legacy
     }
 
     func stashHonestCheckDraft() {
         guard let session else { return }
         let key = currentDraftKey
         let trimmed = honestCheckDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let original = honestCheckNoteID.flatMap { id in session.notes.first(where: { $0.id == id })?.body }
-        if trimmed.isEmpty || (original != nil && trimmed == original?.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        let question = honestCheckQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = honestCheckNoteID.flatMap { id in session.notes.first(where: { $0.id == id }) }
+        let originalQuestion = original?.extras["question"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let unchanged = trimmed == original?.body.trimmingCharacters(in: .whitespacesAndNewlines) && question == originalQuestion
+        if (trimmed.isEmpty && question.isEmpty) || unchanged {
             state.drafts.removeValue(forKey: key)
         } else {
             state.drafts[key] = UnfinishedDraft(
@@ -262,9 +279,7 @@ final class LearningController: ObservableObject {
     }
 
     func resumeUnfinishedDraft(_ draft: UnfinishedDraft) {
-        guard let session else { return }
-        honestCheckNoteID = draft.noteID
-        honestCheckFocus = SelectionContext(
+        let focus = SelectionContext(
             text: draft.quote,
             page: draft.page,
             cfi: draft.cfi,
@@ -275,13 +290,9 @@ final class LearningController: ObservableObject {
             rects: [],
             ttsStart: nil
         )
-        honestCheckDraft = draft.body
-        honestCheckQuestion = draft.question
-        honestCheckPhase = .idle
+        openHonestCheck(focus: focus, noteID: draft.noteID, initialDraft: draft.body,
+                        initialQuestion: draft.question, draftID: draft.id)
         honestCheckRestoredFromDraft = true
-        honestCheckFocusToken &+= 1
-        studyMode = .honestCheck
-        session.show(tab: .study, forceOpen: true)
     }
 
     // MARK: - Moment 1: Re-entry
@@ -497,11 +508,11 @@ final class LearningController: ObservableObject {
             rects: [],
             ttsStart: nil
         )
-        let text = guess.guess
-        let q = guess.question
+        openHonestCheck(focus: focus, initialDraft: guess.guess, initialQuestion: guess.question)
+        // Transfer the guess into Unfinished in the same save. The reader may
+        // close the book before typing anything else in the editor.
         state.reentry.travelingGuess = nil
-        saveState()
-        openHonestCheck(focus: focus, noteID: nil, initialDraft: text, initialQuestion: q)
+        stashHonestCheckDraft()
     }
 
     // MARK: - Moment 4: Explicit FSRS-6 Opt-in

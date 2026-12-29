@@ -390,7 +390,8 @@ private struct UnfinishedDraftsStrip: View {
                     Button {
                         learning.resumeUnfinishedDraft(draft)
                     } label: {
-                        Text(String(draft.body.prefix(80)))
+                        let preview = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Text(String((preview.isEmpty ? draft.question : preview).prefix(80)))
                             .font(.caption)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)

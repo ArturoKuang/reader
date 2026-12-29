@@ -4,33 +4,38 @@ import ReaderCore
 extension LearningController {
     // MARK: - Moment 2: Honest Check
 
+    func cancelHonestCheck() {
+        checkGeneration &+= 1
+        checkTask?.cancel()
+        checkRunner?.cancel()
+        checkTask = nil
+        checkRunner = nil
+    }
+
     func openHonestCheck(
         focus: SelectionContext?,
         noteID: String? = nil,
         initialDraft: String? = nil,
-        initialQuestion: String? = nil
+        initialQuestion: String? = nil,
+        draftID: String? = nil
     ) {
         guard let session else { return }
+        cancelHonestCheck()
+        clearEvidenceReturn(kind: .honestCheck)
         honestCheckFocus = focus ?? session.selection
         honestCheckNoteID = noteID
+        honestCheckDraftID = draftID
         let saved = state.drafts[currentDraftKey]
-        if let initialDraft {
-            honestCheckDraft = initialDraft
-            honestCheckRestoredFromDraft = false
-        } else if let saved {
-            honestCheckDraft = saved.body
-            honestCheckQuestion = saved.question
-            honestCheckRestoredFromDraft = true
-        } else if let noteID, let existing = session.notes.first(where: { $0.id == noteID }) {
-            honestCheckDraft = existing.body
-            honestCheckQuestion = existing.extras["question"]?.string ?? ""
-            honestCheckRestoredFromDraft = false
-        } else {
-            honestCheckDraft = ""
-            honestCheckQuestion = initialQuestion ?? ""
-            honestCheckRestoredFromDraft = false
+        // Bringing a new guess or recall to a passage with another unfinished
+        // answer must leave the earlier answer available in Unfinished.
+        if draftID == nil, let saved, let initialDraft,
+           saved.body != initialDraft || (initialQuestion != nil && initialQuestion != saved.question) {
+            honestCheckDraftID = "passage:\(IDs.make("d"))"
         }
-        if let initialQuestion { honestCheckQuestion = initialQuestion }
+        let existing = noteID.flatMap { id in session.notes.first(where: { $0.id == id }) }
+        honestCheckDraft = initialDraft ?? saved?.body ?? existing?.body ?? ""
+        honestCheckQuestion = initialQuestion ?? saved?.question ?? existing?.extras["question"]?.string ?? ""
+        honestCheckRestoredFromDraft = initialDraft == nil && saved != nil
         honestCheckPhase = .idle
         localCompareOpen = false
         checkedLocalClauses = []
@@ -60,15 +65,13 @@ extension LearningController {
         let settings = ReaderSession.withResolvedCLIs(env.settings.load())
         let provider = ReaderSession.resolveUsableProvider(requested: session.effectiveAskProvider, settings: settings)
         guard ReaderSession.isProviderUsable(provider, settings: settings) else {
-            honestCheckPhase = .pausedOffline("AI Check paused — no provider configured or reachable. Your draft is saved under Unfinished.")
+            honestCheckPhase = .pausedOffline("AI check paused. No provider is available.")
             localCompareOpen = true
             return
         }
 
-        checkGeneration += 1
+        cancelHonestCheck()
         let generation = checkGeneration
-        checkTask?.cancel()
-        checkRunner?.cancel()
         let runnerInstance = env.makeCommandRunner()
         checkRunner = runnerInstance
         honestCheckPhase = .listingClaims
@@ -101,7 +104,7 @@ extension LearningController {
                     now: now,
                     onStage: { stage in
                         Task { @MainActor [weak self] in
-                            guard let self, self.checkGeneration == generation else { return }
+                            guard let self, self.checkGeneration == generation, self.honestCheckPhase.isBusy else { return }
                             self.honestCheckPhase = stage == .listingClaims ? .listingClaims : .readingDraft
                         }
                     }
@@ -171,6 +174,7 @@ extension LearningController {
             }
         }
         state.drafts.removeValue(forKey: key)
+        honestCheckDraftID = nil
         honestCheckRestoredFromDraft = false
         clearEvidenceReturn(kind: .honestCheck)
         saveState()

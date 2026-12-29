@@ -2,6 +2,13 @@
 
 Use the isolated launch and cleanup instructions in the verification skill. Start with a staged book and a saved note. Keep the original book hash and inspect the sidecar after each save.
 
+## Check My Words
+
+- Select a long passage and choose **Study → Check My Words**. Type immediately. Compare the value of `honest-check-draft-input` with the draft in `learning.json`. Repeat with just a question, then reopen it from **Unfinished**.
+- Click `honest-check-compare-button` and mark `honest-check-clause-0`. Check the count and checkbox state after switching to **Passage** and back. Press End. The final part should appear while the editor and **Keep** stay in place.
+- Use `honest-check-run-button` only in the isolated test host. With no provider, check for the reason and the offline checklist. With a fake result, switch between **Compare** and **Feedback**. A new passage must start with an independent question and checklist.
+- Use `honest-check-keep-button`, then save. Verify the question, body and location in `notes.md` and the removal of only that draft from `learning.json`. Repeated lines on other pages should keep their drafts.
+
 ## Wrap Up Chapter
 
 - Open **Study → Wrap Up Chapter**. Type without clicking first. Select **Compare** and check the recall alongside saved notes and highlights. Select a highlight, check the book position and use the return control. Repeat offline. With no annotations, check the empty state.

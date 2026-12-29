@@ -260,6 +260,213 @@ final class PassageHelpTests: XCTestCase {
         }
     }
 
+    func testHonestCheckKeepsTheDraftAndActionsInReachWithLongFeedback() throws {
+        let (session, controller, pane) = try open("pdf-text-10p", named: "study-layout")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        let window = try XCTUnwrap(controller.window)
+        let study = session.learning
+        _ = try select(from: "brown", to: "lazy", page: 3, in: pdf)
+        var selection = try XCTUnwrap(session.selection)
+        selection.text = String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 12)
+        study.openHonestCheck(focus: selection)
+        controller.applyChrome()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { controller.panelItem?.isCollapsed == false })
+        study.honestCheckDraft = "The dog jumped."
+        let claims = (1...12).map { index in
+            HonestCheckClaim(
+                id: "claim-\(index)", claim: "The fox jumped over the dog.",
+                quote: "The quick brown fox jumps over the lazy dog.",
+                status: index == 1 ? .inverted : .missing,
+                explanation: "It was the fox that moved. The dog stayed still."
+            )
+        }
+        let result = HonestCheckResult(draft: study.honestCheckDraft, passageQuote: selection.text,
+                                       rubricClaims: claims, providerLabel: "Fixture", checkedAt: 0)
+        func collect(_ node: E2EElementNode) -> [E2EElementNode] {
+            [node] + node.children.flatMap(collect)
+        }
+        for (width, height) in [(820.0, 480.0), (1240.0, 800.0)] {
+            window.setContentSize(NSSize(width: width, height: height))
+            for (step, title) in ["Compare", "Passage", "Compare", "Feedback"].enumerated() {
+                study.honestCheckPhase = step >= 2 ? .done(result) : .idle
+                study.localCompareOpen = step == 1 || step == 3
+                let controls: [AccessibilityID] = [
+                    .honestCheckDraftInput, .honestCheckRunButton, .honestCheckKeepButton, .honestCheckCompareButton,
+                ]
+                // The split view animates its inspector into place. Wait for its actual
+                // on-screen position before checking vertical overflow in each state.
+                var nodes: [E2EElementNode] = []
+                XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+                    let tree = E2ETreeWalker.shared.buildTree(windowFilter: window.title)
+                    nodes = tree.windows.flatMap { collect($0.root) }
+                    guard let field = nodes.first(where: { $0.identifier == AccessibilityID.honestCheckDraftInput.rawValue }),
+                          field.value == study.honestCheckDraft,
+                          field.frame.x + field.frame.width <= window.frame.maxX else { return false }
+                    let toggle = nodes.first { $0.identifier == AccessibilityID.honestCheckCompareButton.rawValue }
+                    let checklist = nodes.contains { $0.identifier == AccessibilityID.honestCheckClause(0).rawValue && $0.role == "AXCheckBox" }
+                    let audit = nodes.contains { $0.identifier == AccessibilityID.honestCheckAuditDisclosure.rawValue }
+                    return toggle?.label == title && checklist == study.localCompareOpen && audit == (step == 2)
+                })
+                for id in controls {
+                    let node = try XCTUnwrap(nodes.first { $0.identifier == id.rawValue })
+                    let frame = node.frame
+                    if id == .honestCheckDraftInput {
+                        XCTAssertEqual(node.value, study.honestCheckDraft)
+                    } else {
+                        XCTAssertTrue(node.enabled, id.rawValue)
+                    }
+                    XCTAssertTrue(window.frame.contains(NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)),
+                                  "\(id.rawValue) in step \(step) at height \(height) has \(frame) in \(window.frame)")
+                }
+            }
+        }
+    }
+
+    func testHonestCheckDistinguishesRepeatedPassagesAndResumesAQuestionByItself() throws {
+        let (session, _, pane) = try open("pdf-text-10p", named: "study-anchors")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "fox", page: 3, in: pdf)
+        let first = try XCTUnwrap(session.selection)
+        // The same sentence can appear twice, for example in a later recap.
+        var repeated = first
+        repeated.page = 5
+        let study = session.learning
+        study.openHonestCheck(focus: first)
+        study.honestCheckQuestion = "What colour is the fox?"
+        study.stashHonestCheckDraft()
+        study.loadState()
+        XCTAssertEqual(study.unfinishedPassageDrafts.first?.question, "What colour is the fox?")
+        study.openHonestCheck(focus: first)
+        XCTAssertEqual(study.honestCheckQuestion, "What colour is the fox?")
+        study.honestCheckDraft = "A brown fox."
+        study.stashHonestCheckDraft()
+        study.openHonestCheck(focus: repeated)
+        XCTAssertEqual(study.honestCheckDraft, "")
+        XCTAssertEqual(study.honestCheckQuestion, "")
+        study.honestCheckDraft = "This is the same animal again."
+        study.stashHonestCheckDraft()
+        study.loadState()
+        study.openHonestCheck(focus: first)
+        XCTAssertEqual(study.honestCheckDraft, "A brown fox.")
+        XCTAssertEqual(study.unfinishedPassageDrafts.count, 2)
+        study.keepHonestCheckDraft()
+        let note = try XCTUnwrap(session.notes.first)
+        XCTAssertEqual(note.extras["question"]?.string, "What colour is the fox?")
+        study.honestCheckQuestion = "Which animal?"
+        study.stashHonestCheckDraft()
+        study.loadState()
+        study.openHonestCheck(focus: first, noteID: note.id)
+        XCTAssertEqual(study.honestCheckQuestion, "Which animal?")
+        XCTAssertEqual(session.notes.first?.extras["question"]?.string, "What colour is the fox?")
+        study.keepHonestCheckDraft()
+        XCTAssertEqual(session.notes.first?.extras["question"]?.string, "Which animal?")
+        XCTAssertEqual(study.unfinishedPassageDrafts.map(\.body), ["This is the same animal again."])
+    }
+
+    func testHonestCheckReusesAnOlderDraftOnlyAtItsOriginalLocation() throws {
+        let (session, _, pane) = try open("pdf-text-10p", named: "study-legacy-draft")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "fox", page: 3, in: pdf)
+        let original = try XCTUnwrap(session.selection)
+        let study = session.learning
+        let key = "passage:\(SHA256.hex(Data(original.text.utf8)).prefix(16))"
+        study.state.drafts[key] = UnfinishedDraft(
+            id: key, kind: .passage, quote: original.text, question: "Which animal?",
+            body: "The fox.", page: original.page, updatedAt: 1
+        )
+        study.saveState()
+        study.loadState()
+        var elsewhere = original
+        elsewhere.page = 5
+        study.openHonestCheck(focus: elsewhere)
+        XCTAssertTrue(study.honestCheckDraft.isEmpty)
+        study.openHonestCheck(focus: original)
+        XCTAssertTrue(study.honestCheckRestoredFromDraft)
+        XCTAssertEqual(study.honestCheckDraft, "The fox.")
+        XCTAssertEqual(study.honestCheckQuestion, "Which animal?")
+        study.keepHonestCheckDraft()
+        study.loadState()
+        XCTAssertTrue(study.state.drafts.isEmpty)
+        XCTAssertEqual(session.notes.first?.body, "The fox.")
+
+        var passage = original
+        passage.cfi = EPUBCFI.make(spineIndex: 1, start: 0, end: original.text.count).value
+        study.openHonestCheck(focus: passage)
+        study.honestCheckDraft = "The first occurrence."
+        study.stashHonestCheckDraft()
+        var repeated = passage
+        repeated.cfi = EPUBCFI.make(spineIndex: 1, start: 60, end: 60 + original.text.count).value
+        study.openHonestCheck(focus: repeated)
+        XCTAssertTrue(study.honestCheckDraft.isEmpty)
+        passage.page = 4
+        study.openHonestCheck(focus: passage)
+        XCTAssertEqual(study.honestCheckDraft, "The first occurrence.")
+    }
+
+    func testRewritingATravelingGuessKeepsTheWordsEvenBeforeAnotherKeystroke() throws {
+        let (session, _, pane) = try open("pdf-text-10p", named: "study-guess-draft")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "fox", page: 3, in: pdf)
+        let study = session.learning
+        study.openHonestCheck(focus: session.selection)
+        study.honestCheckDraft = "I saw a dog."
+        study.stashHonestCheckDraft()
+        let originalKey = study.currentDraftKey
+        study.preReadQuestion = "What crosses the path?"
+        study.reentryGuessDraft = "It might be a fox."
+        study.commitTravelingGuess()
+        study.rewriteGuessAsNote()
+        XCTAssertEqual(study.honestCheckDraft, "It might be a fox.")
+        study.loadState()
+        XCTAssertNil(study.state.reentry.travelingGuess)
+        XCTAssertEqual(study.unfinishedPassageDrafts.count, 2)
+        let draft = try XCTUnwrap(study.unfinishedPassageDrafts.first { $0.id != originalKey })
+        XCTAssertEqual(draft.body, "It might be a fox.")
+        XCTAssertEqual(draft.question, "What crosses the path?")
+        XCTAssertTrue(session.notes.isEmpty)
+        study.resumeUnfinishedDraft(draft)
+        study.keepHonestCheckDraft()
+        XCTAssertEqual(session.notes.first?.body, "It might be a fox.")
+        XCTAssertEqual(study.unfinishedPassageDrafts.map(\.body), ["I saw a dog."])
+    }
+
+    func testStartingAnotherPassageCancelsThePreviousCheckAndResetsItsQuestion() throws {
+        let env = AppEnvironment.current
+        let fake = try XCTUnwrap(env.fakeHTTPTransport)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
+        var settings = env.settings.load()
+        settings.defaultProvider = .openai
+        env.settings.save(settings)
+        let (session, _, pane) = try open("pdf-text-10p", named: "study-draft")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { session.bookText != nil })
+        _ = try select(from: "brown", to: "fox", page: 3, in: pdf)
+        let first = try XCTUnwrap(session.selection)
+        _ = try select(from: "harbor", to: "beacon", page: 5, in: pdf)
+        let next = try XCTUnwrap(session.selection)
+        let study = session.learning
+        study.openHonestCheck(focus: first, initialDraft: "The fox is brown.", initialQuestion: "What colour?")
+        fake.reset()
+        fake.enqueueOpenAI(text: #"{"claims":[{"id":"fox","claim":"The fox is brown.","quote":"brown fox","trap":""}]}"#)
+        fake.enqueueOpenAI(text: #"{"evaluations":[{"id":"fox","status":"holds","explanation":"Matches the words."}]}"#)
+        study.runHonestCheck()
+        let pending = try XCTUnwrap(study.checkTask)
+        XCTAssertTrue(study.honestCheckPhase.isBusy)
+        study.openHonestCheck(focus: next, initialDraft: "A light in the harbour.")
+        XCTAssertTrue(pending.isCancelled)
+        AppTestHarness.drainRunLoop(cycles: 10)
+        XCTAssertEqual(study.honestCheckPhase, .idle)
+        XCTAssertEqual(study.honestCheckQuestion, "")
+        XCTAssertEqual(study.honestCheckDraft, "A light in the harbour.")
+        XCTAssertEqual(study.honestCheckFocus?.text, next.text)
+        study.localCompareOpen = true
+        study.checkedLocalClauses = [0]
+        study.resumeUnfinishedDraft(try XCTUnwrap(study.unfinishedPassageDrafts.first { $0.page == 3 }))
+        XCTAssertFalse(study.localCompareOpen)
+        XCTAssertTrue(study.checkedLocalClauses.isEmpty)
+        XCTAssertEqual(study.honestCheckQuestion, "What colour?")
+    }
+
     func testReentryResumesOnlyTheRecallForTheSelectedNote() throws {
         let (session, _, pane) = try open("pdf-text-10p", named: "reentry-recall")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
