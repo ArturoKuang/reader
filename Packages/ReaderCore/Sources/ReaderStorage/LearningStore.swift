@@ -127,7 +127,9 @@ public enum LearningStore {
     private static func shouldPrefer(candidate: FSRSCard, over existing: FSRSCard?) -> Bool {
         guard let existing else { return true }
         if candidate.turn != existing.turn { return candidate.turn > existing.turn }
-        return candidate.lastReviewedAt > existing.lastReviewedAt
+        // The same turn in a Markdown comment can round up by milliseconds.
+        // Keep the precise local schedule when the saved fields agree.
+        return candidate.lastReviewedAt > existing.lastReviewedAt && !candidate.matchesReview(existing)
     }
 }
 
@@ -158,7 +160,7 @@ public enum LibraryLearningIndex {
 
     /// Take the due count, active prompt and upcoming dates from one library snapshot.
     public static func dueItems(in entries: [DueReviewEntry], now: TimeInterval) -> [DueReviewEntry] {
-        entries.filter { $0.card.dueAt <= now }.sorted { lhs, rhs in
+        entries.filter { $0.card.isDue(at: now) }.sorted { lhs, rhs in
             if lhs.card.retry != rhs.card.retry { return !lhs.card.retry && rhs.card.retry }
             if lhs.card.retry && lhs.card.lastReviewedAt != rhs.card.lastReviewedAt {
                 return lhs.card.lastReviewedAt < rhs.card.lastReviewedAt

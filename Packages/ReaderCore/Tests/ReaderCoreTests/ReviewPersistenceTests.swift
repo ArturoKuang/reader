@@ -25,6 +25,29 @@ final class ReviewPersistenceTests: XCTestCase {
         }
     }
 
+    func testImmediateRetryStaysDueAcrossMarkdownRounding() throws {
+        let fs = MemoryFileSystem()
+        let front = FrontMatter(kind: "notes", document: "Gravity.md", fingerprint: book.fingerprint)
+        let card = FSRSCard.initial(id: "n_stone", itemKind: .note, now: now - 400_000)
+        let index = LibraryIndex(documents: [book])
+        var package = SidecarPackage.empty(identity: front)
+        package.notes.notes = [NoteEntry(id: card.id, quote: "a stone", body: "It falls.")]
+        for fraction in [0.0057, 0.006, 0.0087, 0.014, 0.0156, 0.0199] {
+            let instant = now + fraction
+            let retry = FSRSScheduler.schedule(card, grade: .forgot, now: instant)
+            var state = LearningState.empty
+            state.cards[card.id] = retry
+            try LearningStore.save(state, to: path, fs: fs)
+            package.notes.notes[0].extras["fsrs"] = retry.toJSONValue()
+            try package.write(to: book.sidecarPath, fs: fs)
+            let scheduled = LibraryLearningIndex.loadAllScheduledCards(index: index, fs: fs)
+            XCTAssertEqual(scheduled.first?.card, retry)
+            XCTAssertEqual(LibraryLearningIndex.dueItems(in: scheduled, now: instant).count, 1)
+            XCTAssertEqual(FSRSScheduler.dueCards([retry], now: instant), [retry])
+            XCTAssertTrue(LibraryLearningIndex.dueItems(in: scheduled, now: instant - 1).isEmpty)
+        }
+    }
+
     func testAnEditedAnswerWithAnUnchangedScheduleCannotReceiveTheOldGrade() throws {
         let fs = MemoryFileSystem()
         let card = FSRSCard.initial(id: "n_stone", itemKind: .note, now: now - 400_000)
