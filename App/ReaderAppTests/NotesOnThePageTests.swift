@@ -76,6 +76,95 @@ final class NotesOnThePageTests: XCTestCase {
 
     private func body(of id: String, in session: ReaderSession) -> String { session.notes.first { $0.id == id }?.body ?? "" }
 
+    func testAnEarlierNoteFitsThePopoverEvenWithAFullPageOfText() {
+        func measured(_ body: String, word: String? = nil) -> CGSize {
+            let note = EarlierNote(id: "n_earlier", bookTitle: "Struggle", bookPath: "/Struggle.md",
+                                   fingerprint: "test", quote: Self.sentence, body: body, word: word)
+            let view = NSHostingView(rootView: NotePeek(note: note, here: "test", open: { _ in }))
+            return view.fittingSize
+        }
+        let short = measured("A single idea.")
+        XCTAssertGreaterThan(short.height, 100)
+        XCTAssertLessThan(short.height, 330)
+        for large in [measured(Self.filler), measured(Self.filler, word: "dearth")] {
+            XCTAssertGreaterThan(large.height, short.height)
+            XCTAssertLessThanOrEqual(large.height, 550)
+            XCTAssertLessThanOrEqual(large.width, 400)
+        }
+    }
+
+    func testPageKeysReadALongPreviewWithoutClickingOrMovingTheBook() throws {
+        let (session, wc, web) = try open("Struggle.md", Self.book)
+        let book = try XCTUnwrap(web.webView)
+        let note = EarlierNote(id: "n_long", bookTitle: "Struggle", bookPath: "/Struggle.md",
+                               fingerprint: session.fingerprint, quote: Self.sentence, body: Self.filler)
+        wc.peek(note, in: web, relativeTo: NSRect(x: 400, y: 250, width: 30, height: 18), of: book)
+        defer { wc.notePeek?.close() }
+        let host = try XCTUnwrap(wc.notePeek?.contentViewController?.view)
+        func scroller(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for child in view.subviews {
+                if let found = scroller(child) { return found }
+            }
+            return nil
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) {
+            guard let responder = host.window?.firstResponder as? NSView else { return false }
+            return responder.isDescendant(of: host) && scroller(host) != nil
+        })
+        let window = try XCTUnwrap(host.window)
+        let scroll = try XCTUnwrap(scroller(host))
+        func send(_ key: Int, code: UInt16) throws {
+            let value = String(try XCTUnwrap(UnicodeScalar(key)))
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: value,
+                charactersIgnoringModifiers: value, isARepeat: false, keyCode: code))
+            window.sendEvent(event)
+        }
+        let initial = try XCTUnwrap(AppTestHarness.evaluateJS("scrollY", in: book) as? Double)
+        let top = scroll.documentVisibleRect.minY
+        try send(NSPageDownFunctionKey, code: 121)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { abs(scroll.documentVisibleRect.minY - top) > 100 })
+        try send(NSEndFunctionKey, code: 119)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { abs(scroll.documentVisibleRect.minY - top) > 600 })
+        try send(NSHomeFunctionKey, code: 115)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { abs(scroll.documentVisibleRect.minY - top) < 1 })
+        XCTAssertEqual(try AppTestHarness.evaluateJS("scrollY", in: book) as? Double, initial)
+    }
+
+    func testReentryKeepsTheAnswerOutOfTheMarginButLeavesOtherNotesInPlace() throws {
+        let (session, _, web) = try open("Recall.md", Self.book)
+        let webView = try XCTUnwrap(web.webView)
+        session.addNote(to: selection(Self.sentence), body: "First thought", ai: false, provider: nil)
+        session.addNote(to: selection(Self.argument), body: "Another thought", ai: false, provider: nil)
+        // Timestamps can be tied in a test. Make the order explicit and
+        // different from the order of the passages in the book.
+        session.package.notes.notes[0].updated = "2026-01-01T00:00:00Z"
+        session.package.notes.notes[1].updated = "2026-01-02T00:00:00Z"
+        func visibleCards() -> Int {
+            let script = "[...document.querySelectorAll('.reader-margin-note')].filter(el => getComputedStyle(el).visibility === 'visible').length"
+            return (try? AppTestHarness.evaluateJS(script, in: webView) as? Int) ?? -1
+        }
+        func edge() throws -> Double {
+            try XCTUnwrap(AppTestHarness.evaluateJS("document.querySelector('p').getBoundingClientRect().left", in: webView) as? Double)
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { visibleCards() == 2 })
+        let x = try edge()
+        let notes = session.notes
+        session.learning.showReentryCue()
+        XCTAssertEqual(session.learning.reentryNote?.id, notes[1].id)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { visibleCards() == 1 })
+        session.learning.startReentryRecall()
+        XCTAssertTrue(session.showMarginNotes)
+        XCTAssertEqual(visibleCards(), 1)
+        XCTAssertEqual(try edge(), x, accuracy: 1)
+        session.learning.dismissReentry()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { visibleCards() == 2 })
+        XCTAssertEqual(try edge(), x, accuracy: 1)
+        XCTAssertEqual(session.notes, notes)
+    }
+
     func testNotesAndKeptWordsAreMarkedOnAWebPage() throws {
         let (session, wc, web) = try open("Struggle.md", Self.book)
         XCTAssertTrue(session.showMarginNotes, "Notes are shown beside the page from the start")
@@ -149,6 +238,24 @@ final class NotesOnThePageTests: XCTestCase {
         session.addNote(to: selection(sentence, page: 3), body: "An animal at speed.", ai: false, provider: nil)
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { pdf.view.layoutSubtreeIfNeeded(); return lines() >= 1 && pdf.overlay.visibleCardCount == 1 })
         let noted = lines()
+        let pageWidth = pdf.pdfView.frame.width
+        session.learning.showReentryCue()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { pdf.view.layoutSubtreeIfNeeded(); return pdf.overlay.visibleCardCount == 0 })
+        XCTAssertEqual(pdf.pdfView.frame.width, pageWidth, accuracy: 1)
+        XCTAssertEqual(lines(), noted)
+        session.learning.dismissReentry()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { pdf.view.layoutSubtreeIfNeeded(); return pdf.overlay.visibleCardCount == 1 })
+        wc.showMarginNotes(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { pdf.view.layoutSubtreeIfNeeded(); return pdf.overlay.visibleDotCount == 1 })
+        let dot = try XCTUnwrap(pdf.overlay.subviews.compactMap { $0 as? PageMarkView }.first)
+        XCTAssertEqual(dot.accessibilityLabel(), "Your note: An animal at speed.")
+        session.learning.showReentryCue()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { dot.accessibilityLabel() == "Your note" })
+        XCTAssertEqual(dot.toolTip, "Your note")
+        session.learning.dismissReentry()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { dot.accessibilityLabel() == "Your note: An animal at speed." })
+        wc.showMarginNotes(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { pdf.view.layoutSubtreeIfNeeded(); return pdf.overlay.visibleCardCount == 1 })
         session.keepWord("lazy", meaning: "Unwilling to move.", here: "", partOfSpeech: "adjective", provider: "Test", selection: selection("lazy", page: 3))
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { lines() == noted + 1 })
         let word = try XCTUnwrap(page.annotations.last { $0 is NoteLineAnnotation })

@@ -30,6 +30,7 @@ import {
   libraryRoute,
   notebookRoute,
   readerRoute,
+  reviewBehind,
   reviewRoute,
   settingsRoute,
   wordsRoute,
@@ -52,6 +53,7 @@ export function AppShell() {
     setBooks(next);
   }, []);
   const [route, setRoute] = useState<AppRoute>(libraryRoute);
+  const review = reviewBehind(route);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [incoming, setIncoming] = useState<IncomingBook | null>(null);
@@ -253,14 +255,16 @@ export function AppShell() {
           onBack={() => setRoute(backFrom(route))}
         />
       ) : null}
-      {route.name === "review" ? (
-        <ReviewScreen
-          books={route.books}
-          onBack={() => setRoute(backFrom(route))}
-          onOpenSource={(book, jumpTo) => {
-            void openBook(book, jumpTo, libraryRoute);
-          }}
-        />
+      {review ? (
+        <View style={[StyleSheet.absoluteFill, route !== review && styles.hidden]}>
+          <ReviewScreen
+            books={review.books}
+            onBack={() => setRoute(backFrom(review))}
+            onOpenSource={(book, jumpTo) => {
+              void openBook(book, jumpTo, review);
+            }}
+          />
+        </View>
       ) : null}
       {route.name === "reader" ? (
         <BookReader

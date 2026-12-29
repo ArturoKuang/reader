@@ -230,7 +230,7 @@ describe("BookReader debug test/select deep link & perf mark handling", () => {
     const help = shownHelp(injectedScripts);
     expect(help).toMatchObject({ id: "s1", offer: true, size: "word" });
     expect(helpBlock(help, "actions")?.menu?.colors.map((color) => color.id)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(helpLabels(help)).toEqual(["What it means here", "Select the whole paragraph", "Write a note", "Copy", "Share"]);
+    expect(helpLabels(help)).toEqual(["What it means here", "Note", "Select the whole paragraph", "Write a note", "Copy", "Share"]);
 
     await rendered.unmount();
     expect(removeSpy).toHaveBeenCalledTimes(1);

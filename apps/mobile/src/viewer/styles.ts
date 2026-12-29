@@ -12,6 +12,7 @@ export const helpStyles = `
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 .ui{pointer-events:auto;font:15px/1.5 -apple-system,BlinkMacSystemFont,Roboto,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none;overflow-wrap:anywhere;-webkit-user-select:none;user-select:none}
 button,input,textarea{font:inherit;color:inherit;border-radius:0;-webkit-appearance:none;appearance:none}
+:host(:not([data-android])) [data-script]{font-family:sans-serif}
 input,textarea{user-select:text;-webkit-user-select:text}
 button{background:none;border:0;padding:0;text-align:left;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
@@ -29,9 +30,19 @@ svg{display:block}
 .primary{background:var(--btn);color:var(--btnink);padding:6px 17px;font-weight:600;transition:transform .1s}.primary:active{transform:scale(.97)}
 .quiet{padding:6px 11px;color:var(--mut)}.quiet:active,.quiet[aria-expanded=true]{background:var(--hover);color:var(--ink)}
 button:disabled{opacity:.45;cursor:default}
-.more{margin-left:auto;padding:6px 11px}
+.more{margin-left:auto;min-width:44px;justify-content:center}
+.bub .primary{padding-inline:12px}
+.bub [data-act=write]{min-width:44px;justify-content:center;padding-inline:8px;color:var(--ink)}
 .mine{display:block;width:100%;background:var(--you);color:var(--youink);border-radius:15px 15px 9px 9px;padding:9px 13px;margin-bottom:7px}
 .mine small{display:block;color:var(--youmut);font-size:12.5px;margin-top:2px}.mine span{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.bub .mine small,.bub.tight .mine span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bub.brief .mine span{-webkit-line-clamp:1}
+.bub.tight{display:flex;align-items:center;gap:6px;max-width:min(540px,calc(100% - 16px))}
+.bub.tight .mine{flex:1;min-width:44px;margin:0;padding:4px 10px;line-height:19px;border-radius:14px}
+.bub.tight .mine span{display:block}
+.bub.tight .mine small{line-height:16px;margin-top:1px}
+.bub.tight .actions{flex-shrink:0}
+@media(max-width:359px){.bub.tight .actions{gap:0}.bub.tight .primary{padding-inline:8px}.bub.tight [data-act=write]{padding-inline:4px}}
 .mine.word{background:var(--panel);box-shadow:inset 0 0 0 1.5px var(--youline);color:var(--ink)}.mine.word small{color:var(--mut)}
 .card .mine{border-radius:12px;margin:0 0 8px}
 
@@ -84,7 +95,7 @@ button:disabled{opacity:.45;cursor:default}
 @keyframes fade{from{opacity:0}}[hidden]{display:none!important}
 
 .clip{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0}
-.menu{position:absolute;z-index:3;min-width:216px;max-width:300px;background:var(--panel);border-radius:22px;box-shadow:var(--lift);padding:8px;animation:rise .16s var(--ease)}
+.menu{position:absolute;z-index:3;min-width:216px;max-width:300px;overflow:auto;overscroll-behavior:contain;background:var(--panel);border-radius:22px;box-shadow:var(--lift);padding:8px;animation:rise .16s var(--ease)}
 :host([data-android]) .menu{border-radius:16px}
 .menu .row{display:flex;align-items:center;width:100%;min-height:44px;padding:8px 13px;border-radius:14px}.menu .row:active{background:var(--hover)}
 .dots{display:flex;padding:2px 2px 6px;border-bottom:1px solid var(--line);margin-bottom:5px}
@@ -94,6 +105,9 @@ button:disabled{opacity:.45;cursor:default}
 .hnd.a::before{top:-10px}.hnd.z::before{bottom:-10px}
 :host([data-android]) .hnd{width:0}:host([data-android]) .hnd::before{width:21px;height:21px;top:auto;bottom:-21px;left:0;border-radius:0 50% 50% 50%}
 :host([data-android]) .hnd.a::before{left:-21px;border-radius:50% 0 50% 50%}:host([data-android]) .hnd::after{inset:0 -22px -30px}
+:host([data-android]) .hnd.a.above::before{top:-21px;bottom:auto;border-radius:50% 50% 0 50%}
+:host([data-android]) .hnd.a.above::after{inset:-30px -22px 0}
+:host([data-android]) .hnd.rtl{transform:scaleX(-1)}
 .busy .hnd{visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important}}
 `;

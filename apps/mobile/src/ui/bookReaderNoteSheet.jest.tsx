@@ -5,6 +5,7 @@ import { AccessibilityInfo, AppState, BackHandler } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
+import type { JumpTo } from "../shared/navigation";
 import { parseProgress, progressKey, serializeProgress } from "../library/progress";
 import { parseShelf, serializeShelf, shelfKey, type BookShelf } from "../shared/shelf";
 import { resetShelfWritesForTests } from "../reader/shelfWrites";
@@ -238,11 +239,12 @@ async function viewer(message: object) {
   });
 }
 
-async function openReader() {
+async function openReader(jumpTo?: JumpTo) {
   const rendered = await render(
     wrap(
       <BookReader
         book={book}
+        jumpTo={jumpTo}
         loadBase64={async () => "JVBERi0xLjQK"}
         onBack={() => undefined}
         onOpenNotebook={() => undefined}
@@ -503,6 +505,21 @@ describe("BookReader keeps what the reader writes and offers Undo", () => {
     await settle();
     expect(stored().notes).toEqual([savedNote]);
     expect(mockEngineNotes.get("h_first")).toMatchObject({ deleted: false, dirty: true });
+    await rendered.unmount();
+  });
+
+  it("points to a source line without showing the review answer", async () => {
+    seed({ notes: [savedNote] });
+    const rendered = await openReader({ highlightId: savedNote.id, sourceOnly: true });
+    expect(noteShown()).toBeUndefined();
+    expect(sentMessages(injectedScripts)).toContainEqual({ type: "glow", id: savedNote.id });
+    await rendered.unmount();
+  });
+
+  it("still opens a note when the same passage is followed from the notebook", async () => {
+    seed({ notes: [savedNote] });
+    const rendered = await openReader({ highlightId: savedNote.id });
+    expect(noteShown()).toBe(savedNote.body);
     await rendered.unmount();
   });
 

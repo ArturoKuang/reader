@@ -75,7 +75,7 @@ final class LearningOverlayHost {
         view.translatesAutoresizingMaskIntoConstraints = false
         view.sizingOptions = [.intrinsicContentSize]
         pane.addSubview(view, positioned: .above, relativeTo: nil)
-        let width = view.widthAnchor.constraint(equalToConstant: 296)
+        let width = view.widthAnchor.constraint(equalToConstant: 390)
         width.priority = .defaultHigh
         NSLayoutConstraint.activate([
             view.topAnchor.constraint(equalTo: pane.safeAreaLayoutGuide.topAnchor, constant: 12),
@@ -121,14 +121,14 @@ private struct LearningTopOverlayView: View {
             if learning.reentryVisible {
                 ReentrySlipView(session: session, learning: learning)
                     .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let guess = learning.state.reentry.travelingGuess {
+            } else if let guess = learning.state.reentry.travelingGuess {
                 TravelingGuessSlipView(guess: guess, learning: learning)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .fixedSize(horizontal: false, vertical: true)
+        .frame(maxHeight: .infinity, alignment: .topTrailing)
     }
 }
 
@@ -136,23 +136,31 @@ private struct ReentrySlipView: View {
     @ObservedObject var session: ReaderSession
     @ObservedObject var learning: LearningController
 
+    private var heading: String {
+        switch learning.reentryStep {
+        case .offer: return learning.reentryHeading
+        case .recall: return "What do you remember?"
+        case .shown: return "Compare with your note"
+        case .guess: return "Before reading"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(learning.reentryStep == .offer
-                         ? "You stopped here \(learning.reentryDaysAway) \(learning.reentryDaysAway == 1 ? "day" : "days") ago."
-                         : (learning.reentryStep == .guess ? "Before reading" : "After \(learning.reentryDaysAway) \(learning.reentryDaysAway == 1 ? "day" : "days")"))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(AITheme.inkPrimary)
-                }
+                Text(heading)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Paper.ink)
+                    .frame(minHeight: 24)
                 Spacer(minLength: 4)
                 Button {
                     learning.dismissReentry()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(AITheme.inkSecondary)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Paper.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(AccessibilityID.reentryDismissButton)
@@ -164,11 +172,11 @@ private struct ReentrySlipView: View {
                 HStack(spacing: 8) {
                     if learning.reentryNote != nil {
                         Button("Recall my note") { learning.startReentryRecall() }
-                            .controlSize(.small)
+                            .controlSize(.regular)
                             .accessibilityIdentifier(AccessibilityID.reentryRecallButton)
                     }
                     Button("Guess, then read") { learning.startReentryGuess() }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .accessibilityIdentifier(AccessibilityID.reentryGuessButton)
                 }
                 if !learning.reentryEchoes.isEmpty {
@@ -205,8 +213,16 @@ private struct ReentrySlipView: View {
 
             case .recall:
                 if let note = learning.reentryNote {
-                    Text(note.extras["question"]?.string ?? "What did you note about this passage?")
-                        .font(AITheme.proseFont)
+                    let question = note.extras["question"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let quote = note.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !question.isEmpty || !quote.isEmpty {
+                        ReentryText(limit: 92) {
+                            Text(question.isEmpty ? "“\(quote)”" : question)
+                                .font(question.isEmpty ? Paper.serif(16) : .system(size: 14, weight: .medium))
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     LearningTextView(
                         text: Binding(
                             get: { learning.reentryRecallDraft },
@@ -215,92 +231,133 @@ private struct ReentrySlipView: View {
                         placeholder: "Think it through or jot it here…",
                         accessibilityID: .reentryRecallInput,
                         accessibilityLabel: "Recall from memory",
-                        useSerif: false
+                        useSerif: false,
+                        focusToken: 1
                     )
-                    .frame(height: 58)
+                    .frame(height: 82)
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(AITheme.hairline, lineWidth: 0.75))
                     HStack(spacing: 8) {
                         Button("Show my note") { learning.revealReentryNote() }
                             .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                            .controlSize(.regular)
                         Button("Read on") { learning.dismissReentry() }
-                            .controlSize(.small)
+                            .controlSize(.regular)
                     }
                 }
 
             case .shown:
                 let typed = learning.reentryRecallDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !typed.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("JUST NOW").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(AITheme.inkSecondary)
-                        Text(typed).font(.system(size: 12))
+                HStack(alignment: .top, spacing: 12) {
+                    if !typed.isEmpty {
+                        Paper.kicker("YOU RECALLED")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    Paper.kicker("SAVED NOTE")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if let note = learning.reentryNote {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("\(learning.reentryDaysAway) \(learning.reentryDaysAway == 1 ? "DAY" : "DAYS") AGO")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(AITheme.inkSecondary)
-                        Text(note.body).font(AITheme.proseFont)
+                ReentryText(limit: 164, focusOnOpen: true) {
+                    HStack(alignment: .top, spacing: 12) {
+                        if !typed.isEmpty {
+                            Text(typed)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 8)
+                        }
+                        if let note = learning.reentryNote {
+                            Text(note.body)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                                .modifier(OwnWordsSurface(word: false))
+                        }
                     }
+                    .font(.system(size: 13))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
                     Button("In my words") { learning.openReentryInMyWords() }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                     if let note = learning.reentryNote {
-                        Button("Go to that line") {
+                        Button("Go to line") {
+                            learning.dismissReentry()
                             ReaderWindowController.controller(for: session)?
                                 .reveal(ReadingPosition(page: note.page, cfi: note.cfi, section: note.section, quote: note.quote))
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                     }
                     Button("Read on") { learning.dismissReentry() }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                 }
 
             case .guess:
-                if learning.reentryPreReadLoading {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text("Drafting a question…").font(AITheme.metaFont).foregroundStyle(AITheme.inkSecondary)
-                    }
-                } else {
+                ReentryText(limit: 92) {
                     Text(learning.preReadQuestion)
                         .font(AITheme.proseFont)
                         .fixedSize(horizontal: false, vertical: true)
-                    if learning.reentryPreReadOffline {
-                        Text("AI question paused — using a general prompt.")
-                            .font(AITheme.metaFont)
-                            .foregroundStyle(AITheme.statusWarn)
+                }
+                if learning.reentryPreReadLoading && learning.reentryGuessDraft.isEmpty {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Looking for a more specific question…")
+                            .font(AITheme.metaFont).foregroundStyle(AITheme.inkSecondary)
                     }
+                } else if learning.reentryPreReadOffline {
+                    Text("Using a general question offline.")
+                        .font(AITheme.metaFont)
+                        .foregroundStyle(AITheme.inkSecondary)
                 }
                 LearningTextView(
                     text: $learning.reentryGuessDraft,
                     placeholder: "A guess is fine…",
                     accessibilityID: .reentryGuessInput,
                     accessibilityLabel: "Your guess",
-                    useSerif: false
+                    useSerif: false,
+                    focusToken: 1
                 )
-                .frame(height: 56)
+                .frame(height: 82)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(AITheme.hairline, lineWidth: 0.75))
                 HStack(spacing: 8) {
                     Button("Hold my guess") { learning.commitTravelingGuess() }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .disabled(learning.reentryGuessDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button("Just read") { learning.dismissReentry() }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                 }
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(AITheme.hairline, lineWidth: 0.75))
-        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .background {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(nsColor: .windowBackgroundColor))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(AITheme.hairline, lineWidth: 0.75))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.reentryBanner)
+    }
+}
+
+/// Let short text take its natural height. Only the long passage scrolls.
+private struct ReentryText<Content: View>: View {
+    let limit: CGFloat
+    var focusOnOpen = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+                .fixedSize(horizontal: false, vertical: true)
+            StudyScrollView(focusOnOpen: focusOnOpen) {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 8)
+            }
+            .frame(height: limit)
+        }
+        .frame(maxWidth: .infinity, maxHeight: limit, alignment: .topLeading)
     }
 }
 
@@ -313,20 +370,22 @@ private struct TravelingGuessSlipView: View {
             Text("YOUR GUESS, BEFORE READING")
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(AITheme.inkSecondary)
-            Text(guess.guess)
-                .font(AITheme.proseFont)
-                .fixedSize(horizontal: false, vertical: true)
+            ReentryText(limit: 120) {
+                Text(guess.guess)
+                    .font(AITheme.proseFont)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 8) {
                 Button("Rewrite as a note") { learning.rewriteGuessAsNote() }
-                    .controlSize(.small)
+                    .controlSize(.regular)
                 Button("Put away") { learning.dismissTravelingGuess() }
-                    .controlSize(.small)
+                    .controlSize(.regular)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(AITheme.hairline, lineWidth: 0.75))
+        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(AITheme.hairline, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
     }
 }

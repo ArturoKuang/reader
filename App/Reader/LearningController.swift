@@ -81,9 +81,17 @@ final class LearningController: ObservableObject {
     @Published var studyMode: StudyMode = .honestCheck
 
     // Moment 1: Re-entry
-    @Published var reentryVisible = false
+    @Published var reentryVisible = false {
+        didSet {
+            if reentryNote != nil, oldValue != reentryVisible { session?.publishAnnotationsChanged() }
+        }
+    }
     @Published var reentryStep: ReentryStep = .offer
-    @Published var reentryNote: NoteEntry?
+    @Published var reentryNote: NoteEntry? {
+        didSet {
+            if reentryVisible, oldValue?.id != reentryNote?.id { session?.publishAnnotationsChanged() }
+        }
+    }
     @Published var reentryEchoes: [CrossBookNote] = []
     @Published var reentryCrossExpanded = false
     @Published var reentryRecallDraft = ""
@@ -95,6 +103,7 @@ final class LearningController: ObservableObject {
     // Moment 2: Honest Check
     @Published var honestCheckFocus: SelectionContext?
     @Published var honestCheckNoteID: String?
+    var honestCheckDraftID: String?
     @Published var honestCheckDraft = ""
     @Published var honestCheckQuestion = ""
     @Published var honestCheckPhase: HonestCheckPhase = .idle
@@ -116,7 +125,6 @@ final class LearningController: ObservableObject {
     @Published var wrapSavedNoteID: String?
     @Published var wrapSelectedChapterNoteID: String?
     @Published var wrapSelectedOtherNoteID: String?
-    @Published var wrapSynthesisDraft = ""
     @Published var wrapSavedSynthesisID: String?
     @Published var crossBookNotes: [CrossBookNote] = []
 
@@ -139,12 +147,10 @@ final class LearningController: ObservableObject {
     }
 
     func cancelAll() {
-        checkGeneration += 1
+        cancelHonestCheck()
         wrapGeneration += 1
-        checkTask?.cancel()
         wrapTask?.cancel()
         preReadTask?.cancel()
-        checkRunner?.cancel()
         wrapRunner?.cancel()
     }
 
@@ -220,22 +226,44 @@ final class LearningController: ObservableObject {
 
     var unfinishedPassageDrafts: [UnfinishedDraft] {
         state.drafts.values
-            .filter { $0.kind == .passage && !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .filter {
+                $0.kind == .passage && !($0.body + $0.question).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     var currentDraftKey: String {
+        if let draftID = honestCheckDraftID { return draftID }
         if let noteID = honestCheckNoteID { return "note:\(noteID)" }
-        let quote = honestCheckFocus?.text ?? ""
-        return "passage:\(SHA256.hex(Data(quote.utf8)).prefix(16))"
+        func key(_ value: String) -> String {
+            "passage:\(SHA256.hex(Data(value.utf8)).prefix(16))"
+        }
+        guard let focus = honestCheckFocus else { return key("") }
+        let location = focus.cfi ?? focus.page.map(String.init)
+        let passage = (location.map { $0 + "\n" } ?? "") + focus.text
+        // A page can contain the same line twice. Keep old quote and page keys
+        // at their saved location, and let a new selection use its own context.
+        let exact = key("\(passage)\n\(focus.prefix.utf8.count):\(focus.prefix)\(focus.suffix)")
+        if state.drafts[exact] != nil { return exact }
+        for older in [key(passage), key(focus.text)] {
+            guard let prior = state.drafts[older], prior.cfi == focus.cfi,
+                  prior.cfi != nil || prior.page == focus.page,
+                  prior.prefix == nil || prior.prefix == focus.prefix,
+                  prior.suffix == nil || prior.suffix == focus.suffix else { continue }
+            return older
+        }
+        return exact
     }
 
     func stashHonestCheckDraft() {
         guard let session else { return }
         let key = currentDraftKey
         let trimmed = honestCheckDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let original = honestCheckNoteID.flatMap { id in session.notes.first(where: { $0.id == id })?.body }
-        if trimmed.isEmpty || (original != nil && trimmed == original?.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        let question = honestCheckQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = honestCheckNoteID.flatMap { id in session.notes.first(where: { $0.id == id }) }
+        let originalQuestion = original?.extras["question"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let unchanged = trimmed == original?.body.trimmingCharacters(in: .whitespacesAndNewlines) && question == originalQuestion
+        if (trimmed.isEmpty && question.isEmpty) || unchanged {
             state.drafts.removeValue(forKey: key)
         } else {
             state.drafts[key] = UnfinishedDraft(
@@ -247,6 +275,8 @@ final class LearningController: ObservableObject {
                 page: honestCheckFocus?.page ?? session.page,
                 cfi: honestCheckFocus?.cfi,
                 section: honestCheckFocus?.section ?? session.sectionTitle,
+                prefix: honestCheckFocus?.prefix,
+                suffix: honestCheckFocus?.suffix,
                 noteID: honestCheckNoteID,
                 updatedAt: AppEnvironment.current.clock.now().timeIntervalSince1970
             )
@@ -255,42 +285,57 @@ final class LearningController: ObservableObject {
     }
 
     func resumeUnfinishedDraft(_ draft: UnfinishedDraft) {
-        guard let session else { return }
-        honestCheckNoteID = draft.noteID
-        honestCheckFocus = SelectionContext(
+        let focus = SelectionContext(
             text: draft.quote,
             page: draft.page,
             cfi: draft.cfi,
             section: draft.section,
-            prefix: "",
-            suffix: "",
+            prefix: draft.prefix ?? "",
+            suffix: draft.suffix ?? "",
             sentence: draft.quote,
             rects: [],
             ttsStart: nil
         )
-        honestCheckDraft = draft.body
-        honestCheckQuestion = draft.question
-        honestCheckPhase = .idle
+        openHonestCheck(focus: focus, noteID: draft.noteID, initialDraft: draft.body,
+                        initialQuestion: draft.question, draftID: draft.id)
         honestCheckRestoredFromDraft = true
-        honestCheckFocusToken &+= 1
-        studyMode = .honestCheck
-        session.show(tab: .study, forceOpen: true)
     }
 
     // MARK: - Moment 1: Re-entry
 
-    var reentryDaysAway: Int {
-        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
-        return state.reentry.daysAway(now: now) ?? 1
+    /// Reserve the margin for the answer without showing it during recall.
+    func concealsMarginNote(_ item: Annotation) -> Bool {
+        guard reentryVisible, let reentryNote else { return false }
+        return item.note?.id == reentryNote.id
+    }
+
+    var reentryHeading: String {
+        let fallback = "Pick up where you left off"
+        guard let closed = state.reentry.lastClosedAt else { return fallback }
+        let elapsed = AppEnvironment.current.clock.now().timeIntervalSince1970 - closed
+        guard elapsed.isFinite, elapsed >= 3_600 else { return fallback }
+        if elapsed < FSRSScheduler.daySeconds {
+            let hours = Int(elapsed / 3_600)
+            return "Back after \(hours) \(hours == 1 ? "hour" : "hours")"
+        }
+        guard let days = Int(exactly: floor(elapsed / FSRSScheduler.daySeconds)) else { return fallback }
+        return "Back after \(days) \(days == 1 ? "day" : "days")"
     }
 
     func showReentryCue(force: Bool = true) {
         guard let session else { return }
+        cancelPreRead()
         refreshCrossBookNotes()
         let candidates = session.notes.filter {
             !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.scope != "synthesis"
         }
-        reentryNote = candidates.last(where: { $0.page == session.page }) ?? candidates.last
+        // A newly written note can be appended in memory, then reordered on disk.
+        // Prefer the current page and use the edit time within that set.
+        reentryNote = candidates.max { left, right in
+            let here = left.page == session.page
+            if here != (right.page == session.page) { return !here }
+            return (left.updated ?? left.created ?? "") < (right.updated ?? right.created ?? "")
+        }
         let contextText = [reentryNote?.quote, reentryNote?.body, session.sectionTitle]
             .compactMap { $0 }
             .joined(separator: " ")
@@ -306,6 +351,7 @@ final class LearningController: ObservableObject {
     }
 
     func dismissReentry() {
+        cancelPreRead()
         reentryVisible = false
         reentryStep = .offer
         state.reentry.lastDismissedAt = AppEnvironment.current.clock.now().timeIntervalSince1970
@@ -313,10 +359,28 @@ final class LearningController: ObservableObject {
     }
 
     func startReentryRecall() {
+        guard let note = reentryNote else { return }
+        // Older packages have just one unkeyed recall. Associate it with the
+        // first note the reader resumes, without showing it on every page.
+        if !state.reentry.recallDraft.isEmpty, !state.drafts.keys.contains(where: { $0.hasPrefix("reentry:") }) {
+            updateReentryRecall(state.reentry.recallDraft)
+        }
+        reentryRecallDraft = state.drafts["reentry:\(note.id)"]?.body ?? ""
         reentryStep = .recall
     }
 
     func updateReentryRecall(_ text: String) {
+        guard let note = reentryNote else { return }
+        let key = "reentry:\(note.id)"
+        if text.isEmpty {
+            state.drafts.removeValue(forKey: key)
+        } else {
+            state.drafts[key] = UnfinishedDraft(
+                id: key, kind: .review, quote: note.quote, body: text,
+                page: note.page, cfi: note.cfi, section: note.section, noteID: note.id,
+                updatedAt: AppEnvironment.current.clock.now().timeIntervalSince1970
+            )
+        }
         reentryRecallDraft = text
         state.reentry.recallDraft = text
         saveState()
@@ -347,10 +411,19 @@ final class LearningController: ObservableObject {
         openHonestCheck(focus: focus, noteID: note?.id, initialDraft: recalled.isEmpty ? nil : recalled)
     }
 
+    private func cancelPreRead() {
+        preReadTask?.cancel()
+        preReadTask = nil
+        reentryPreReadLoading = false
+    }
+
     func startReentryGuess() {
         guard let session else { return }
+        cancelPreRead()
         reentryStep = .guess
         reentryPreReadOffline = false
+        // A dismissed draft still belongs to the question the reader saw.
+        if !reentryGuessDraft.isEmpty, !preReadQuestion.isEmpty { return }
         let fallback = "Before reading further in \(session.sectionTitle.isEmpty ? "this section" : session.sectionTitle), what claim or mechanism do you expect next?"
         preReadQuestion = fallback
         guard let bookText = session.bookText else { return }
@@ -366,7 +439,6 @@ final class LearningController: ObservableObject {
         let env = AppEnvironment.current
         let bookPath = session.bookURL.path
         let section = session.sectionTitle.isEmpty ? nil : session.sectionTitle
-        preReadTask?.cancel()
         preReadTask = Task.detached(priority: .userInitiated) { [weak self] in
             let router = AIRouter(
                 settings: settings,
@@ -389,13 +461,15 @@ final class LearningController: ObservableObject {
                     fs: env.fs
                 )
                 await MainActor.run {
-                    self?.preReadQuestion = result.question
-                    self?.reentryPreReadLoading = false
+                    guard !Task.isCancelled, let self else { return }
+                    self.reentryPreReadLoading = false
+                    if self.reentryGuessDraft.isEmpty { self.preReadQuestion = result.question }
                 }
             } catch {
                 await MainActor.run {
-                    self?.reentryPreReadOffline = true
-                    self?.reentryPreReadLoading = false
+                    guard !Task.isCancelled, let self else { return }
+                    self.reentryPreReadOffline = true
+                    self.reentryPreReadLoading = false
                 }
             }
         }
@@ -405,6 +479,7 @@ final class LearningController: ObservableObject {
         guard let session else { return }
         let text = reentryGuessDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        cancelPreRead()
         state.reentry.travelingGuess = TravelingGuess(
             id: IDs.make("g"),
             question: preReadQuestion,
@@ -439,11 +514,11 @@ final class LearningController: ObservableObject {
             rects: [],
             ttsStart: nil
         )
-        let text = guess.guess
-        let q = guess.question
+        openHonestCheck(focus: focus, initialDraft: guess.guess, initialQuestion: guess.question)
+        // Transfer the guess into Unfinished in the same save. The reader may
+        // close the book before typing anything else in the editor.
         state.reentry.travelingGuess = nil
-        saveState()
-        openHonestCheck(focus: focus, noteID: nil, initialDraft: text, initialQuestion: q)
+        stashHonestCheckDraft()
     }
 
     // MARK: - Moment 4: Explicit FSRS-6 Opt-in
@@ -481,17 +556,73 @@ final class LearningController: ObservableObject {
         session.showToast("Removed from review")
     }
 
-    func applyReviewedCard(_ card: FSRSCard) {
+    func applyReviewedCard(_ card: FSRSCard, replacing previous: FSRSCard, source: DueReviewEntry? = nil) throws {
+        guard let session, let path = statePath else { throw LearningStore.ReviewError.missingSource }
+        if let source, !session.writesToVault {
+            guard source.card.id == card.id, source.bookFingerprint == session.fingerprint else {
+                throw LearningStore.ReviewError.missingSource
+            }
+            try refreshReviewSource(source, in: session)
+        }
+        let mirrored = card.itemKind == .note
+            ? session.notes.first { $0.id == card.id }?.extras["fsrs"]
+            : session.words.first { $0.id == card.id }?.extras["fsrs"]
+        try LearningStore.saveReview(
+            card, replacing: previous, mirrored: mirrored, to: path, fs: AppEnvironment.current.fs
+        )
         state.cards[card.id] = card
-        saveState()
+        if !session.writesToVault, LearningStore.applyExtras(from: state, to: &session.package, only: card.id) {
+            session.markSidecarChanged()
+        }
+        postLearningChanged()
+    }
+
+    /// A grade changes an entry's metadata. Rebase that single clean entry on
+    /// the validated disk version first, or the next save will see two edits
+    /// and restore the old answer as a conflicting copy.
+    private func refreshReviewSource(_ source: DueReviewEntry, in session: ReaderSession) throws {
+        let id = source.card.id
+        if !source.isWord { session.flushNoteBodies() }
+        if let note = source.note {
+            let local = session.notes.first { $0.id == id }
+            let base = session.lastSyncedSidecarPackage.notes.notes.first { $0.id == id }
+            guard local == base else {
+                guard source.matchesSource(note: local, word: nil) else { throw LearningStore.ReviewError.sourceChanged }
+                return
+            }
+            guard note != local else { return }
+            replace(note, in: &session.package.notes.notes, id: \.id)
+            replace(note, in: &session.lastSyncedSidecarPackage.notes.notes, id: \.id)
+            session.revokeStaleNoteEdits()
+        } else if let word = source.word {
+            let local = session.words.first { $0.id == id }
+            let base = session.lastSyncedSidecarPackage.words.words.first { $0.id == id }
+            guard local == base else {
+                guard source.matchesSource(note: nil, word: local) else { throw LearningStore.ReviewError.sourceChanged }
+                return
+            }
+            guard word != local else { return }
+            replace(word, in: &session.package.words.words, id: \.id)
+            replace(word, in: &session.lastSyncedSidecarPackage.words.words, id: \.id)
+        }
+        session.annotationRevision += 1
+        session.publishAnnotationsChanged()
+    }
+
+    private func replace<T>(_ entry: T, in entries: inout [T], id: KeyPath<T, String>) {
+        if let i = entries.firstIndex(where: { $0[keyPath: id] == entry[keyPath: id] }) {
+            entries[i] = entry
+        } else {
+            entries.append(entry)
+        }
     }
 
     // MARK: - Evidence Return Pill
 
-    func jumpToEvidence(quote: String, page: Int?, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
+    func jumpToEvidence(_ position: ReadingPosition, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
         guard let session, let wc = ReaderWindowController.controller(for: session) else { return }
         evidenceReturn = EvidenceReturnTarget(kind: kind, label: label, onReturn: onReturn)
-        wc.reveal(ReadingPosition(page: page, cfi: nil, section: nil, quote: quote.isEmpty ? nil : quote))
+        wc.reveal(position)
     }
 
     func clearEvidenceReturn(kind: EvidenceReturnTarget.Kind? = nil) {

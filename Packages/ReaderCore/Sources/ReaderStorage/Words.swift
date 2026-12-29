@@ -12,6 +12,40 @@ public struct WordUndo: Equatable, Sendable {
     }
 }
 
+/// Use the same lookup for the question, the answer and the return to the book.
+public struct WordReviewCue: Equatable, Sendable {
+    public let lookup: LookupEntry?
+    public let prompt: String?
+    public let answer: String
+    public let meaning: String
+    public let hint: String?
+
+    public var canRecall: Bool { prompt != nil || hint != nil }
+
+    public init(_ word: WordEntry) {
+        func useful(_ text: String) -> Bool { text.rangeOfCharacter(from: .alphanumerics) != nil }
+        meaning = WordStore.effectiveDefinition(for: word)
+        let masked = LearningTextAnalyzer.clozePrompt(word: word.word, text: meaning) ?? meaning
+        hint = useful(masked) ? masked : nil
+        // A later sentence with “art” makes a clearer cue than an early “part”.
+        // Preserve the literal fallback for scripts without word breaks.
+        for allowEmbedded in [false, true] {
+            for entry in word.lookups {
+                guard let line = LearningTextAnalyzer.clozePrompt(
+                    word: word.word, text: entry.sentence, allowEmbedded: allowEmbedded
+                ), useful(line) else { continue }
+                lookup = entry
+                prompt = line
+                answer = entry.sentence
+                return
+            }
+        }
+        lookup = word.lookups.first { $0.quote.localizedCaseInsensitiveContains(word.word) }
+        prompt = nil
+        answer = word.word
+    }
+}
+
 public enum WordStore {
     public static func record(
         words: inout [WordEntry],
@@ -231,16 +265,28 @@ public enum WordExport {
 }
 
 public enum SentenceSpan {
-    public static func sentence(containing quote: String, in text: String) -> (sentence: String, prefix: String, suffix: String)? {
-        guard !quote.isEmpty, let range = text.range(of: quote) else { return nil }
+    public static func sentence(
+        containing quote: String, in text: String, atUTF16Offset offset: Int? = nil
+    ) -> (sentence: String, prefix: String, suffix: String)? {
+        guard !quote.isEmpty, let first = text.range(of: quote) else { return nil }
+        var range = first
+        if let offset, offset >= 0, offset < text.utf16.count,
+           let index = Range(NSRange(location: offset, length: 0), in: text)?.lowerBound {
+            // PDFKit can include leading white space in a selection.
+            let position = text[index...].drop(while: \.isWhitespace).startIndex
+            range = text.range(of: quote, options: .anchored, range: position..<text.endIndex) ?? first
+        }
         let start = boundaryStart(text, before: range.lowerBound)
-        let end = boundaryEnd(text, after: range.upperBound)
+        let endsSentence = quote.last.map { ".?!".contains($0) } ?? false
+        let end = endsSentence ? range.upperBound : boundaryEnd(text, after: range.upperBound)
         let sentence = String(text[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = String(text[start..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = String(text[range.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrefix = prefix.count > 80 ? String(prefix.suffix(80)) : prefix
-        let trimmedSuffix = suffix.count > 80 ? String(suffix.prefix(80)) : suffix
-        return (sentence, trimmedPrefix, trimmedSuffix)
+        // A repeated sentence can be distinguished only by words outside it.
+        let repeated = range != first || text[range.upperBound...].contains(quote)
+        let before = repeated ? text.startIndex : start
+        let after = repeated ? text.endIndex : end
+        let prefix = String(text[before..<range.lowerBound].suffix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = String(text[range.upperBound..<after].prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (sentence, prefix, suffix)
     }
 
     private static func boundaryStart(_ text: String, before index: String.Index) -> String.Index {

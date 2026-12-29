@@ -1,35 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import {
   DAY_SECONDS,
   FSRS_GRADES,
   REVIEW_CONFIDENCE_OPTIONS,
   clozeMatches,
-  clozeSentence,
   deferToTomorrow,
   elapsedDays,
   intervalLabel,
   recallProbability,
   schedule,
+  wordReviewCue,
   type FSRSCard,
   type FSRSGrade,
   type ReviewConfidence,
 } from "../notebook/fsrs";
 import {
-  buildReviewLists,
-  updateReviewCard,
-  type BookReviewSource,
+  saveReviewIfCurrent,
   type DueReviewItem,
 } from "../notebook/learningStore";
-import { readShelf } from "../reader/shelfWrites";
-import { wordFromPayload } from "../sync/payload";
-import type { JsonObject } from "../sync/wire";
+import { loadReviewListsForBooks, reviewSource } from "./loadReviewLists";
+import { passageLocator } from "../shared/navigation";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeProvider";
 import type { JumpTo } from "./navigation";
+import { ownWords } from "../shared/ownWords";
+import { layout, PaperAction, PaperHeader, typeRamp } from "./Paper";
 import { tokens } from "./tokens";
 
 function formatDate(epochSeconds: number): string {
@@ -37,18 +35,6 @@ function formatDate(epochSeconds: number): string {
     month: "short",
     day: "numeric",
   });
-}
-
-function wordsForRecords(
-  records: readonly { kind: string; id: string; deleted: boolean; payload: JsonObject }[],
-): WordRecord[] {
-  const words = new Map<string, WordRecord>();
-  for (const record of records) {
-    if (record.kind !== "word" || record.deleted) continue;
-    const word = wordFromPayload(record.id, record.payload);
-    if (word) words.set(word.id, word);
-  }
-  return [...words.values()];
 }
 
 export function ReviewScreen({
@@ -63,13 +49,35 @@ export function ReviewScreen({
   const sync = useSync();
   const { palette } = useTheme();
   const insets = useSafeAreaInsets();
+  const { width, height, fontScale } = useWindowDimensions();
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const editor = useRef<ComponentRef<typeof TextInput>>(null);
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    const listener = Keyboard.addListener("keyboardDidShow", () => {
+      if (!editor.current?.isFocused()) return;
+      setTyping(true);
+      // The header can grow to two rows with larger text.
+      scroll.current?.measureInWindow((_, top) => {
+        const input = editor.current;
+        if (input?.isFocused()) scroll.current?.scrollResponderScrollNativeHandleToKeyboard(input, top + 16, true);
+      });
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => setTyping(false));
+    return () => { listener.remove(); hide.remove(); };
+  }, []);
+  const own = ownWords(palette.mode === "dark");
+  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "saveFailed" | "loadFailed" | "changed">("loading");
+  const saving = phase === "saving";
+  const savingRef = useRef(false);
   const [due, setDue] = useState<DueReviewItem[]>([]);
   const [scheduled, setScheduled] = useState<DueReviewItem[]>([]);
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1_000));
   const [clozeInput, setClozeInput] = useState("");
   const [recallInput, setRecallInput] = useState("");
   const [confidence, setConfidence] = useState<ReviewConfidence>("");
-  const [revealed, setRevealed] = useState(false);
+  const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [timingOpen, setTimingOpen] = useState(false);
   const [recovery, setRecovery] = useState<{
     item: DueReviewItem;
@@ -79,30 +87,13 @@ export function ReviewScreen({
   } | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
 
-  const fetchLists = useCallback(async (timestampSeconds: number) => {
-    const sources: BookReviewSource[] = [];
-    for (const book of books) {
-      const shelf = await readShelf(book.fingerprint);
-      const merged = sync ? sync.mergeShelf(shelf, book.fingerprint) : shelf;
-      const records = sync?.recordsFor(book.fingerprint) ?? [];
-      sources.push({
-        book,
-        notes: merged.notes,
-        words: wordsForRecords(records),
-      });
-    }
-    return buildReviewLists(sources, timestampSeconds);
-  }, [books, sync]);
-
-  const reload = useCallback(async () => {
-    const now = Date.now() / 1_000;
-    const lists = await fetchLists(now);
-    setNowSeconds(now);
-    setDue(lists.due);
-    setScheduled(lists.scheduled);
-  }, [fetchLists]);
+  const fetchLists = useCallback((timestampSeconds: number) =>
+    loadReviewListsForBooks(books, sync, timestampSeconds), [books, sync]);
 
   useEffect(() => {
+    // Refresh between cards. A changed shelf must not swap the question
+    // out from under an answer or a confidence choice.
+    if (phase !== "loading") return;
     let cancelled = false;
     const now = Date.now() / 1_000;
     void fetchLists(now).then((lists) => {
@@ -110,57 +101,108 @@ export function ReviewScreen({
       setNowSeconds(now);
       setDue(lists.due);
       setScheduled(lists.scheduled);
+      setPhase("ready");
+    }).catch(() => {
+      if (!cancelled) setPhase("loadFailed");
     });
     return () => {
       cancelled = true;
     };
-  }, [fetchLists]);
+  }, [fetchLists, phase]);
 
-  const current = due[0] ?? null;
+  const current = (revealedKey && due.find((item) => item.key === revealedKey)) || due[0] || null;
+  const revealed = !!current && current.key === revealedKey;
+  const displayed = recovery?.item ?? current;
+  const word = displayed?.word;
+  const cue = useMemo(() => word && wordReviewCue(word), [word]);
+  const question = typeof current?.note?.extras.question === "string" ? current.note.extras.question.trim() : "";
+  const quote = current?.note?.quote.trim();
+  const topic = cue?.prompt ? "A word in context" : cue ? "From your words" : "From your notes";
+  const availableWidth = Math.min(layout.maxWidth, width - insets.left - insets.right);
+  const wide = availableWidth / fontScale >= 340;
+  // Allow 48 points for the inset and gaps, then at least 66 per grade.
+  const fourAcross = (availableWidth - 48) / fontScale >= 266;
+  // Android scales large fonts nonlinearly. A pair of grade buttons still
+  // fits at 200% on a 320dp screen with the full interval underneath.
+  const singleColumn = (availableWidth - 48) / fontScale < (Platform.OS === "android" ? 134 : 154);
+  // Leave room to compare both answers in a short window.
+  const pinGrades = !singleColumn && height - insets.top - insets.bottom >= (fourAcross ? 260 : 310) + fontScale * 125;
+  const title = phase === "changed" ? "Review" : recovery ? "Recovery" : current ? "Review · " + due.length + " due" : "Review";
+  const draft = recovery?.wrongTyped || clozeInput || recallInput;
 
-  async function applyGrade(item: DueReviewItem, grade: FSRSGrade, wrongTyped?: string) {
-    const now = Date.now() / 1_000;
-    const prev = item.card;
-    const next = schedule(prev, grade, now, confidence);
-    await updateReviewCard(item.book.fingerprint, next);
+  function reloadReview() {
     setClozeInput("");
     setRecallInput("");
     setConfidence("");
-    setRevealed(false);
+    setRevealedKey(null);
     setTimingOpen(false);
-    if (next.retry) {
-      setRecovery({ item, previous: prev, next, wrongTyped });
-      setReceipt(null);
-    } else {
-      setRecovery(null);
-      setReceipt(`${item.book.title} · ${FSRS_GRADES[grade - 1].label} · Returns ${formatDate(next.dueAt)}`);
-    }
-    await reload();
+    setReceipt(null);
+    setRecovery(null);
+    setPhase("loading");
   }
+
+  function reveal() {
+    Keyboard.dismiss();
+    if (current) setRevealedKey(current.key);
+  }
+
+  const saveChange = useCallback(async (item: DueReviewItem, next: FSRSCard, onSaved: () => void) => {
+    if (savingRef.current || (phase !== "ready" && phase !== "saveFailed")) return;
+    savingRef.current = true;
+    setPhase("saving");
+    try {
+      const source = await reviewSource(item.book, sync);
+      // During recovery the first grade has already been saved.
+      const shown = recovery ? { ...item, card: recovery.next } : item;
+      if (!await saveReviewIfCurrent(source, shown, next)) {
+        setPhase("changed");
+        return;
+      }
+      onSaved();
+      setPhase("loading");
+    } catch {
+      setPhase("saveFailed");
+    } finally {
+      savingRef.current = false;
+    }
+  }, [phase, recovery, sync]);
+
+  const applyGrade = useCallback((item: DueReviewItem, grade: FSRSGrade, wrongTyped?: string) => {
+    const now = Date.now() / 1_000;
+    Keyboard.dismiss();
+    const prev = item.card;
+    const next = schedule(prev, grade, now, confidence);
+    void saveChange(item, next, () => {
+      setClozeInput("");
+      setRecallInput("");
+      setConfidence("");
+      setRevealedKey(null);
+      setTimingOpen(false);
+      if (next.retry) {
+        setRecovery({ item, previous: prev, next, wrongTyped });
+        setReceipt(null);
+      } else {
+        setRecovery(null);
+        setReceipt(`${item.book.title} · ${FSRS_GRADES[grade - 1].label} · Returns ${formatDate(next.dueAt)}`);
+      }
+    });
+  }, [confidence, saveChange]);
 
   function handleCheckCloze(item: DueReviewItem) {
     if (!item.word) return;
     const typed = clozeInput.trim();
-    if (!typed) {
-      setRevealed(true);
-      return;
-    }
-    if (clozeMatches(typed, item.word.word) || item.card.retry) {
-      setRevealed(true);
+    if (!typed || clozeMatches(typed, item.word.word) || item.card.retry) {
+      reveal();
     } else {
       void applyGrade(item, 1, typed);
     }
   }
 
   function jumpToSource(item: DueReviewItem) {
-    const page = item.note?.page ?? item.word?.lookups[0]?.page;
-    const locator =
-      item.book.format === "pdf" && typeof page === "number" && page > 0
-        ? ({ format: "pdf", page } as const)
-        : undefined;
-    const highlightId = item.note?.id;
-    if (highlightId && locator) onOpenSource(item.book, { highlightId, locator });
-    else if (highlightId) onOpenSource(item.book, { highlightId });
+    Keyboard.dismiss();
+    const anchor = item.note ?? cue?.lookup;
+    const locator = passageLocator(item.book.format, anchor?.page, anchor?.cfi);
+    if (anchor?.id) onOpenSource(item.book, { highlightId: anchor.id, sourceOnly: true, ...(locator && { locator }) });
     else if (locator) onOpenSource(item.book, { locator });
     else onOpenSource(item.book);
   }
@@ -169,7 +211,8 @@ export function ReviewScreen({
     const r = recallProbability(elapsedDays(card, nowSeconds), card.stability);
     return (
       <View style={[styles.timingBox, { borderTopColor: palette.line }]}>
-        <Pressable onPress={() => setTimingOpen((open) => !open)}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: timingOpen }} style={styles.textButton}
+          onPress={() => setTimingOpen((open) => !open)}>
           <Text style={[styles.timingToggle, { color: palette.muted }]}>
             Review timing · FSRS-6 {timingOpen ? "▾" : "▸"}
           </Text>
@@ -188,34 +231,171 @@ export function ReviewScreen({
     );
   }
 
-  const cardStyle = [styles.card, { backgroundColor: palette.paper, borderColor: palette.line }];
   const inputStyle = [styles.input, { borderColor: palette.line, color: palette.ink, backgroundColor: palette.paper }];
   const primaryBtnStyle = [styles.primaryBtn, { backgroundColor: palette.ink }];
   const primaryBtnTextStyle = [styles.primaryBtnText, { color: palette.paper }];
   const secondaryBtnStyle = [styles.secondaryBtn, { borderColor: palette.line }];
   const secondaryBtnTextStyle = [styles.secondaryBtnText, { color: palette.ink }];
-  const noteBoxStyle = [styles.noteBox, { color: palette.ink, backgroundColor: palette.canvas }];
+  const noteBoxStyle = [styles.noteBox, { color: own.ink, backgroundColor: own.fill }];
+  const sourceLink = displayed && (
+    <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => jumpToSource(displayed)}>
+      <Text style={[styles.link, { color: palette.accent }]}>{word && !cue?.lookup ? "Open book ↗" : "View source line ↗"}</Text>
+    </Pressable>
+  );
+  const wordAnswer = word && cue && (recovery || revealed) ? (
+    <View style={styles.block}>
+      <Text testID="review-word-answer" accessibilityRole="header" style={[styles.heading, { color: palette.ink }]}>
+        {word.word}
+      </Text>
+      {cue.prompt ? <Text style={[styles.prose, { color: palette.ink }]}>{cue.answer}</Text> : null}
+      {cue.meaning ? (
+        <View style={styles.answer}>
+          <Text style={[styles.kicker, { color: palette.muted }]}>Your lookup</Text>
+          <Text style={[styles.noteBox, { color: palette.ink, borderWidth: 1.5, borderColor: own.line }]}>{cue.meaning}</Text>
+        </View>
+      ) : null}
+    </View>
+  ) : null;
 
-  return (
-    <View style={[styles.screen, { backgroundColor: palette.canvas, paddingBottom: Math.max(insets.bottom, 16) }]} testID="review-screen">
-      <View style={[styles.header, { borderBottomColor: palette.line }]}>
-        <Pressable testID="review-back" onPress={onBack} style={styles.back} accessibilityLabel="Back">
-          <Text style={[styles.backLabel, { color: palette.muted }]}>‹</Text>
-        </Pressable>
-        <Text style={[styles.headerTitle, { color: palette.ink }]}>
-          {recovery ? "Recovery" : current ? `Review · ${due.length} due` : "Review"}
+  const spoken = (text: string) => text.replace(/________/g, "blank");
+  const placeholder = cue?.prompt ? "Type the missing word" : "Type the word";
+  const wordPrompt = !current || !cue || wordAnswer ? null : !cue.canRecall ? (
+    <View style={styles.block}>
+      <Text style={[styles.bodyText, { color: palette.ink }]}>
+        This word has no saved sentence or meaning to use as a clue.
+      </Text>
+      <Pressable accessibilityRole="button" testID="review-reveal" style={primaryBtnStyle} onPress={reveal}>
+        <Text style={primaryBtnTextStyle}>Show word</Text>
+      </Pressable>
+    </View>
+  ) : (
+    <View style={styles.block}>
+      <Text accessibilityLabel={cue.prompt ? spoken(cue.prompt) : undefined} style={[styles.prose, { color: palette.ink }]}>
+        {cue.prompt ?? "Which word did you save for this meaning?"}
+      </Text>
+      {!cue.prompt && cue.hint ? (
+        <Text accessibilityLabel={spoken(cue.hint)} style={[styles.bodyText, { color: palette.ink }]}>{cue.hint}</Text>
+      ) : null}
+      <TextInput
+        testID="review-cloze-input"
+        ref={editor}
+        value={clozeInput}
+        onChangeText={setClozeInput}
+        onSubmitEditing={() => handleCheckCloze(current)}
+        accessibilityLabel={placeholder}
+        placeholder={placeholder}
+        placeholderTextColor={palette.muted}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={inputStyle}
+      />
+      {cue.prompt && cue.hint ? (
+        <Text accessibilityLabel={"Your meaning: " + spoken(cue.hint)} style={[styles.caption, { color: palette.muted }]}>
+          Your meaning: {cue.hint}
         </Text>
-        <Pressable onPress={onBack}>
-          <Text style={[styles.captionLink, { color: palette.muted }]}>Finish later</Text>
+      ) : null}
+      <View style={styles.actions}>
+        <Pressable accessibilityRole="button"
+          testID="review-check-word"
+          style={primaryBtnStyle}
+          onPress={() => handleCheckCloze(current)}
+        >
+          <Text style={primaryBtnTextStyle}>Check the word</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={secondaryBtnStyle} onPress={() => void applyGrade(current, 1)}>
+          <Text style={secondaryBtnTextStyle}>I don&apos;t remember</Text>
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
-        {recovery ? (
-          <View style={cardStyle}>
+    </View>
+  );
+
+  const grades = current && revealed && !recovery && (saving || phase === "ready" || phase === "saveFailed") ? (
+    <View testID="review-grades" style={styles.gradeSection}>
+      <Text style={[styles.subheading, { color: palette.ink }]}>How did recall feel?</Text>
+      <View style={styles.gradeGrid}>
+        {FSRS_GRADES.map(({ grade, label }) => {
+          const preview = schedule(current.card, grade, nowSeconds, confidence);
+          const sub = preview.retry
+            ? "This session"
+            : preview.dueAt - preview.lastReviewedAt <= DAY_SECONDS
+              ? "Tomorrow"
+              : intervalLabel(preview);
+          return (
+            <Pressable
+              key={grade}
+              testID={`review-grade-${label.toLowerCase()}`}
+              accessibilityRole="button"
+              accessibilityLabel={label + ", " + sub}
+              disabled={saving}
+              style={({ pressed }) => [
+                styles.gradeBtn,
+                singleColumn && styles.stackedGrade,
+                { flexBasis: fourAcross ? "22%" : singleColumn ? "100%" : "46%", borderColor: palette.line, backgroundColor: pressed ? palette.pill : palette.paper },
+              ]}
+              onPress={() => void applyGrade(current, grade)}
+            >
+              <Text style={[styles.gradeLabel, { color: palette.ink }]}>{label}</Text>
+              <Text style={[styles.gradeHint, { color: palette.muted }]}>{sub}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  ) : null;
+
+  const trailing = typing ? (
+    <PaperAction testID="review-dismiss-keyboard" label="Done" accessibilityLabel="Hide keyboard" onPress={Keyboard.dismiss} />
+  ) : !pinGrades && grades ? (
+    <PaperAction testID="review-show-grades" label="Grades" accessibilityLabel="Show grades"
+      onPress={() => scroll.current?.scrollToEnd({ animated: false })} />
+  ) : (
+    <PaperAction label={singleColumn ? "Later" : "Finish later"} accessibilityLabel="Finish later" onPress={onBack} color={palette.muted} />
+  );
+
+  return (
+    <KeyboardAvoidingView testID="review-screen" behavior="padding" keyboardVerticalOffset={insets.top}
+      style={[styles.screen, { backgroundColor: palette.paper }]}>
+      <PaperHeader title={singleColumn ? undefined : title}
+        backTestID="review-back" onBack={onBack} trailing={phase === "changed" ? null : trailing} />
+      {phase === "saveFailed" ? (
+        <Text accessibilityRole="alert" style={[styles.feedback, { color: palette.statusError }]}>
+          Couldn’t save this change. Please try again.
+        </Text>
+      ) : null}
+      <ScrollView ref={scroll} testID="review-scroll" style={styles.screen}
+        key={phase === "changed" ? "changed" : recovery ? "recovery" : (current?.key ?? "done") + String(revealed)}
+        keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        contentContainerStyle={[styles.content, { paddingBottom: pinGrades && grades ? 16 : insets.bottom + 20 }]}>
+        {singleColumn ? <Text accessibilityRole="header" style={[styles.heading, { color: palette.ink }]}>{title}</Text> : null}
+        {phase === "loading" ? <ActivityIndicator accessibilityLabel="Loading review" color={palette.muted} /> : phase === "loadFailed" ? (
+          <View style={styles.card}>
+            <Text accessibilityRole="alert" style={[styles.bodyText, { color: palette.statusError }]}>Couldn’t open your review.</Text>
+            <Pressable accessibilityRole="button" style={primaryBtnStyle} onPress={() => setPhase("loading")}>
+              <Text style={primaryBtnTextStyle}>Try again</Text>
+            </Pressable>
+          </View>
+        ) : phase === "changed" ? (
+          <View style={styles.card}>
+            <Text accessibilityRole="alert" style={[styles.heading, { color: palette.ink }]}>This review changed</Text>
+            <Text style={[styles.bodyText, { color: palette.inkSecondary }]}>
+              Your grade wasn’t saved. Reload to see what’s due.
+            </Text>
+            <Pressable testID="review-reload" accessibilityRole="button" style={primaryBtnStyle} onPress={reloadReview}>
+              <Text style={primaryBtnTextStyle}>Reload review</Text>
+            </Pressable>
+            {draft.trim() ? (
+              <View style={styles.answer}>
+                <Text style={[styles.kicker, { color: palette.muted }]}>Your answer</Text>
+                <Text selectable style={[styles.bodyText, { color: palette.ink }]}>{draft}</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : recovery ? (
+          <View style={styles.card}>
             <Text style={[styles.kicker, { color: palette.muted }]}>Review · {recovery.item.book.title}</Text>
             <Text style={[styles.heading, { color: palette.ink }]}>
               {recovery.wrongTyped
-                ? "Your answer and your note say different things"
+                ? "A different word"
                 : "A shorter interval"}
             </Text>
             <Text style={[styles.caption, { color: palette.muted }]}>
@@ -225,41 +405,35 @@ export function ReviewScreen({
             {recovery.wrongTyped ? (
               <Text style={[styles.bodyText, { color: palette.ink }]}>You answered: {recovery.wrongTyped}</Text>
             ) : null}
-            <Text style={noteBoxStyle}>
-              {recovery.item.word?.definition ?? recovery.item.note?.body ?? ""}
-            </Text>
-            <Pressable onPress={() => jumpToSource(recovery.item)}>
-              <Text style={[styles.link, { color: palette.accent }]}>View source line ↗</Text>
-            </Pressable>
+            {wordAnswer ?? <Text style={noteBoxStyle}>{recovery.item.note?.body}</Text>}
+            {sourceLink}
             <View style={styles.actions}>
-              <Pressable style={primaryBtnStyle} onPress={() => setRecovery(null)}>
+              <Pressable accessibilityRole="button" style={primaryBtnStyle} disabled={saving} onPress={() => setRecovery(null)}>
                 <Text style={primaryBtnTextStyle}>
                   {due.length > 1 ? "Continue" : "Try again"}
                 </Text>
               </Pressable>
-              <Pressable
+              <Pressable accessibilityRole="button"
                 style={secondaryBtnStyle}
+                disabled={saving}
                 onPress={() => {
                   const deferred = deferToTomorrow(recovery.next, Date.now() / 1_000);
-                  void updateReviewCard(recovery.item.book.fingerprint, deferred).then(async () => {
-                    setRecovery(null);
-                    await reload();
-                  });
+                  void saveChange(recovery.item, deferred, () => setRecovery(null));
                 }}
               >
                 <Text style={secondaryBtnTextStyle}>Leave for tomorrow</Text>
               </Pressable>
               {recovery.wrongTyped ? (
-                <Pressable
+                <Pressable accessibilityRole="button"
                   testID="review-override-same"
+                  disabled={saving}
                   style={secondaryBtnStyle}
                   onPress={() => {
                     const typed = recovery.wrongTyped ?? "";
-                    void updateReviewCard(recovery.item.book.fingerprint, recovery.previous).then(async () => {
+                    void saveChange(recovery.item, recovery.previous, () => {
                       setRecovery(null);
                       setClozeInput(typed);
-                      setRevealed(true);
-                      await reload();
+                      setRevealedKey(recovery.item.key);
                     });
                   }}
                 >
@@ -270,7 +444,7 @@ export function ReviewScreen({
             {renderTiming(recovery.next)}
           </View>
         ) : !current ? (
-          <View style={cardStyle}>
+          <View style={styles.card}>
             <Text style={[styles.heading, { color: palette.ink }]}>Nothing else due today</Text>
             {scheduled.map((item) => (
               <View key={item.key} style={[styles.scheduledRow, { borderBottomColor: palette.line }]}>
@@ -283,114 +457,82 @@ export function ReviewScreen({
                 </Text>
               </View>
             ))}
-            <Pressable style={primaryBtnStyle} onPress={onBack}>
+            <Pressable accessibilityRole="button" style={primaryBtnStyle} onPress={onBack}>
               <Text style={primaryBtnTextStyle}>Back to Library</Text>
             </Pressable>
           </View>
         ) : (
-          <View style={cardStyle}>
-            <Text style={[styles.kicker, { color: palette.muted }]}>
-              {current.book.title} · {current.word ? "Word" : "Note"}
-            </Text>
-            <Text style={[styles.heading, { color: palette.ink }]}>
-              {current.card.retry
-                ? "Back to this one"
-                : current.word
-                  ? "A word in context"
-                  : "From your notes"}
-            </Text>
-            {current.word ? (
-              revealed ? (
-                <View style={styles.block}>
-                  <Text style={[styles.prose, { color: palette.ink }]}>
-                    {current.word.lookups[0]?.sentence ?? current.word.word}
-                  </Text>
-                  <Text style={[styles.kicker, { color: palette.muted }]}>Your lookup</Text>
-                  <Text style={noteBoxStyle}>{current.word.definition}</Text>
-                </View>
-              ) : (
-                <View style={styles.block}>
-                  {(() => {
-                    const sentence = current.word.lookups[0]?.sentence ?? current.word.word;
-                    const parts = clozeSentence(current.word.word, sentence);
-                    return (
-                      <Text style={[styles.prose, { color: palette.ink }]}>
-                        {parts ? `${parts.before}________${parts.after}` : sentence}
-                      </Text>
-                    );
-                  })()}
-                  <TextInput
-                    testID="review-cloze-input"
-                    value={clozeInput}
-                    onChangeText={setClozeInput}
-                    onSubmitEditing={() => handleCheckCloze(current)}
-                    placeholder="Type the missing word"
-                    placeholderTextColor={palette.muted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={inputStyle}
-                  />
-                  <Text style={[styles.caption, { color: palette.muted }]}>Your meaning: {current.word.definition}</Text>
-                  <View style={styles.actions}>
-                    <Pressable
-                      testID="review-check-word"
-                      style={primaryBtnStyle}
-                      onPress={() => handleCheckCloze(current)}
-                    >
-                      <Text style={primaryBtnTextStyle}>Check the word</Text>
-                    </Pressable>
-                    <Pressable style={secondaryBtnStyle} onPress={() => void applyGrade(current, 1)}>
-                      <Text style={secondaryBtnTextStyle}>I don&apos;t remember</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              )
+          <View style={styles.card}>
+            <View style={styles.context}>
+              <Text style={[styles.kicker, { color: palette.inkSecondary }]}>
+                {current.card.retry ? "Back to this one" : topic}
+              </Text>
+              <Text style={[typeRamp.meta, styles.source, { color: palette.muted }]}>{current.book.title}</Text>
+            </View>
+            {cue ? (
+              wordAnswer ?? wordPrompt
             ) : (
               <View style={styles.block}>
-                <Text style={[styles.prose, { color: palette.ink }]}>
-                  {typeof current.note?.extras.question === "string"
-                    ? current.note.extras.question
-                    : "What did you write about this line?"}
-                </Text>
                 {revealed ? (
                   <View style={styles.block}>
                     {recallInput.trim() ? (
-                      <View style={styles.block}>
+                      <View style={styles.answer}>
                         <Text style={[styles.kicker, { color: palette.muted }]}>You recalled</Text>
-                        <Text style={[styles.bodyText, { color: palette.ink }]}>{recallInput}</Text>
+                        <Text selectable style={[styles.bodyText, { color: palette.ink }]}>{recallInput}</Text>
                       </View>
                     ) : null}
-                    <Text style={[styles.kicker, { color: palette.muted }]}>Your original note</Text>
-                    <Text style={noteBoxStyle}>{current.note?.body ?? ""}</Text>
+                    <View style={styles.answer}>
+                      <Text style={[styles.kicker, { color: palette.muted }]}>Your original note</Text>
+                      <Text selectable style={noteBoxStyle}>{current.note?.body ?? ""}</Text>
+                    </View>
                     {confidence ? (
                       <Text style={[styles.caption, { color: palette.muted }]}>You chose “{confidence}” before looking.</Text>
+                    ) : null}
+                    {question || quote ? (
+                      <Text style={[question ? styles.bodyText : styles.prose, { color: palette.inkSecondary }]}>
+                        {question || "“" + quote + "”"}
+                      </Text>
                     ) : null}
                   </View>
                 ) : (
                   <View style={styles.block}>
+                    <Text accessibilityRole="header" style={[styles.prompt, { color: palette.ink }]}>
+                      {question || (quote ? "What did you write about this line?" : "What do you remember about this note?")}
+                    </Text>
+                    {!question && quote ? (
+                      <Text style={[styles.prose, { color: palette.ink }]}>“{quote}”</Text>
+                    ) : null}
                     <TextInput
                       testID="review-recall-input"
+                      ref={editor}
                       value={recallInput}
                       onChangeText={setRecallInput}
+                      accessibilityLabel="Your recall"
                       placeholder="Think it through or write a few words…"
                       placeholderTextColor={palette.muted}
                       multiline
-                      style={[inputStyle, styles.multiline]}
+                      style={[inputStyle, styles.multiline, { maxHeight: Math.max(88, Math.min(220, height * 0.31)) }]}
                     />
                     <View style={styles.confidenceRow}>
-                      <Text style={[styles.caption, { color: palette.muted }]}>How sure?</Text>
+                      <Text style={[styles.caption, { color: palette.muted }, !wide && styles.full]}>How sure?</Text>
                       {REVIEW_CONFIDENCE_OPTIONS.map((level) => {
                         const selected = confidence === level;
                         return (
                           <Pressable
                             key={level}
                             testID={`review-confidence-${level.toLowerCase()}`}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected }}
                             style={[
                               styles.chip,
+                              singleColumn && styles.stackedChip,
                               { borderColor: selected ? palette.ink : palette.line },
-                              selected ? { backgroundColor: palette.line } : null,
+                              selected ? { backgroundColor: palette.pill } : null,
                             ]}
-                            onPress={() => setConfidence(selected ? "" : level)}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setConfidence(selected ? "" : level);
+                            }}
                           >
                             <Text style={[styles.chipLabel, { color: palette.ink }, selected ? styles.chipLabelOn : null]}>
                               {level}
@@ -400,14 +542,14 @@ export function ReviewScreen({
                       })}
                     </View>
                     <View style={styles.actions}>
-                      <Pressable
+                      <Pressable accessibilityRole="button"
                         testID="review-reveal"
                         style={primaryBtnStyle}
-                        onPress={() => setRevealed(true)}
+                        onPress={reveal}
                       >
                         <Text style={primaryBtnTextStyle}>Reveal note</Text>
                       </Pressable>
-                      <Pressable style={secondaryBtnStyle} onPress={() => void applyGrade(current, 1)}>
+                      <Pressable accessibilityRole="button" style={secondaryBtnStyle} onPress={() => void applyGrade(current, 1)}>
                         <Text style={secondaryBtnTextStyle}>Forgot</Text>
                       </Pressable>
                     </View>
@@ -416,75 +558,45 @@ export function ReviewScreen({
               </View>
             )}
 
-            {revealed ? (
-              <View style={styles.block}>
-                <Text style={[styles.subheading, { color: palette.ink }]}>How did recall feel?</Text>
-                <View style={styles.gradeGrid}>
-                  {FSRS_GRADES.map(({ grade, label }) => {
-                    const preview = schedule(current.card, grade, nowSeconds, confidence);
-                    const sub = preview.retry
-                      ? "This session"
-                      : preview.dueAt - preview.lastReviewedAt <= DAY_SECONDS
-                        ? "Tomorrow"
-                        : intervalLabel(preview);
-                    return (
-                      <Pressable
-                        key={grade}
-                        testID={`review-grade-${label.toLowerCase()}`}
-                        style={[styles.gradeBtn, { borderColor: palette.line }]}
-                        onPress={() => void applyGrade(current, grade)}
-                      >
-                        <Text style={[styles.gradeLabel, { color: palette.ink }]}>{label}</Text>
-                        <Text style={[styles.caption, { color: palette.muted }]}>{sub}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-
-            <Pressable onPress={() => jumpToSource(current)}>
-              <Text style={[styles.link, { color: palette.accent }]}>View source line ↗</Text>
-            </Pressable>
-            {renderTiming(current.card)}
+            <View style={styles.controls}>
+              {sourceLink}
+              {renderTiming(current.card)}
+            </View>
           </View>
         )}
-        {receipt ? <Text style={[styles.receipt, { color: palette.muted }]}>{receipt}</Text> : null}
+        {receipt && !revealed ? <Text style={[styles.receipt, { color: palette.muted }]}>{receipt}</Text> : null}
+        {!pinGrades && grades}
       </ScrollView>
-    </View>
+      {pinGrades && grades ? (
+        <View style={[styles.footer, { borderTopColor: palette.line, backgroundColor: palette.paper, paddingBottom: Math.max(insets.bottom, 12) }]}>
+          {grades}
+        </View>
+      ) : null}
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-  },
-  back: { minWidth: tokens.touchTarget, minHeight: tokens.touchTarget, justifyContent: "center" },
-  backLabel: { fontSize: 18 },
-  headerTitle: { flex: 1, fontSize: 15, fontWeight: "600" },
-  captionLink: { fontSize: 13 },
-  content: { padding: 14, gap: 12 },
-  card: {
-    borderRadius: tokens.radius.card,
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
-  },
-  kicker: { fontSize: 11, fontWeight: "600", textTransform: "uppercase" },
-  heading: { fontSize: 21, fontWeight: "600" },
-  subheading: { fontSize: 14, fontWeight: "600" },
-  prose: { fontFamily: "serif", fontSize: 16, lineHeight: 24 },
-  bodyText: { fontSize: 15 },
+  content: { padding: 20, gap: 12, maxWidth: layout.maxWidth, width: "100%", alignSelf: "center" },
+  footer: { borderTopWidth: layout.hairline, paddingHorizontal: 14, paddingTop: 12 },
+  gradeSection: { alignSelf: "center", width: "100%", maxWidth: layout.maxWidth, gap: 8 },
+  gradeHint: { fontSize: 12, textAlign: "center" },
+  textButton: { minHeight: layout.target, justifyContent: "center", alignSelf: "flex-start" },
+  full: { width: "100%" },
+  prompt: typeRamp.title,
+  card: { gap: 12 },
+  kicker: typeRamp.kicker,
+  context: { flexDirection: "row", alignItems: "baseline", columnGap: 12, rowGap: 3, flexWrap: "wrap" },
+  source: { flexShrink: 1 },
+  controls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", columnGap: 12 },
+  answer: { gap: 4 },
+  heading: typeRamp.heading,
+  subheading: typeRamp.label,
+  prose: typeRamp.passage,
+  bodyText: typeRamp.body,
   noteBox: {
-    fontFamily: "serif",
-    fontSize: 15,
-    lineHeight: 22,
+    ...typeRamp.body,
     borderRadius: 8,
     padding: 12,
   },
@@ -499,44 +611,56 @@ const styles = StyleSheet.create({
   multiline: { minHeight: 88, textAlignVertical: "top" },
   confidenceRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
   chip: {
+    minHeight: layout.target,
+    alignItems: "center",
+    justifyContent: "center",
+    flex: 1,
     borderWidth: 1,
     borderRadius: tokens.radius.chip,
-    paddingHorizontal: 12,
+    paddingHorizontal: 3,
     paddingVertical: 6,
   },
-  chipLabel: { fontSize: 13 },
+  chipLabel: { fontSize: 14, textAlign: "center" },
+  stackedChip: { flexBasis: "100%" },
   chipLabelOn: { fontWeight: "600" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   primaryBtn: {
+    minHeight: layout.target,
+    justifyContent: "center",
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
   primaryBtnText: { fontSize: 14, fontWeight: "600" },
   secondaryBtn: {
+    minHeight: layout.target,
+    justifyContent: "center",
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
   secondaryBtnText: { fontSize: 14 },
-  gradeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  gradeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   gradeBtn: {
     flexGrow: 1,
-    minWidth: 72,
+    justifyContent: "center",
+    minHeight: 56,
     alignItems: "center",
     borderWidth: 1,
     borderRadius: 8,
     paddingVertical: 10,
-    paddingHorizontal: 6,
+    paddingHorizontal: 3,
     gap: 2,
   },
-  gradeLabel: { fontSize: 14, fontWeight: "600" },
+  stackedGrade: { paddingVertical: 4 },
+  gradeLabel: { ...typeRamp.label, textAlign: "center" },
   caption: { fontSize: 12 },
-  link: { fontSize: 13 },
-  timingBox: { borderTopWidth: 1, paddingTop: 10, gap: 6 },
-  timingToggle: { fontSize: 12, fontWeight: "600" },
+  link: typeRamp.label,
+  timingBox: { gap: 6 },
+  timingToggle: typeRamp.kicker,
   timingGrid: { gap: 2 },
   scheduledRow: { paddingVertical: 6, borderBottomWidth: 1, gap: 2 },
   receipt: { fontSize: 12, textAlign: "center" },
+  feedback: { ...typeRamp.meta, textAlign: "center", paddingHorizontal: 16, paddingVertical: 6 },
 });

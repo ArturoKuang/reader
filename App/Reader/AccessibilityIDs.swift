@@ -70,6 +70,10 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     case chapterWrapCheckGapsButton = "chapter-wrap-check-gaps-button"
     case chapterWrapSaveRecallButton = "chapter-wrap-save-recall-button"
     case chapterWrapPairButton = "chapter-wrap-pair-button"
+    case chapterWrapFirstNote = "chapter-wrap-first-note"
+    case chapterWrapSecondNote = "chapter-wrap-second-note"
+    case chapterWrapFirstDisclosure = "chapter-wrap-first-disclosure"
+    case chapterWrapSecondDisclosure = "chapter-wrap-second-disclosure"
     case chapterWrapSynthesisInput = "chapter-wrap-synthesis-input"
     case chapterWrapSaveSynthesisButton = "chapter-wrap-save-synthesis-button"
     case reentryBanner = "reentry-banner"
@@ -240,6 +244,10 @@ enum AccessibilityID: String, CaseIterable, Hashable, Sendable {
     case imageLightboxZoomReset = "image-lightbox-zoom-reset"
 
     // MARK: - Dynamic Identifiers
+    static func honestCheckClause(_ index: Int) -> DynamicAccessibilityID {
+        DynamicAccessibilityID(rawValue: "honest-check-clause-\(index)")
+    }
+
     static func highlightColor(_ index: Int) -> DynamicAccessibilityID {
         DynamicAccessibilityID(rawValue: "highlight-color-\(index)")
     }

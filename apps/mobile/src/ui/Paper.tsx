@@ -45,13 +45,13 @@ export function PaperAction({ label, accessibilityLabel, icon, iconOnly, filled,
   );
 }
 
-export function PaperHeader({ title, onBack, backLabel = "Back", backTestID, trailing }: {
-  title: string; onBack: () => void; backLabel?: string; backTestID?: string; trailing?: ReactNode;
+export function PaperHeader({ title, onBack, backLabel = "Back", backTestID, trailing, compact = false }: {
+  title?: string; onBack: () => void; backLabel?: string; backTestID?: string; trailing?: ReactNode; compact?: boolean;
 }) {
   const { palette } = useTheme();
   const { fontScale, width } = useWindowDimensions();
-  const stack = width / fontScale < 330;
-  const heading = <Text numberOfLines={2} accessibilityRole="header" style={[typeRamp.heading, styles.heading, { color: palette.ink }]}>{title}</Text>;
+  const stack = !compact && width / fontScale < 330;
+  const heading = title ? <Text numberOfLines={compact ? 1 : 2} accessibilityRole="header" style={[compact ? typeRamp.label : typeRamp.heading, styles.heading, { color: palette.ink }]}>{title}</Text> : null;
   return (
     <View style={[styles.header, { backgroundColor: palette.paper }]}>
       <View style={styles.row}>
@@ -69,9 +69,11 @@ export function PaperHeader({ title, onBack, backLabel = "Back", backTestID, tra
 /** The name of one of the app's places, with what can be done there. */
 export function PageTitle({ title, children }: { title: string; children?: ReactNode }) {
   const { palette } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 178;
   return (
     <View style={styles.pageTitle}>
-      <Text accessibilityRole="header" style={[typeRamp.display, { color: palette.ink }]}>{title}</Text>
+      <Text accessibilityRole="header" style={[compact ? typeRamp.heading : typeRamp.display, { color: palette.ink }]}>{title}</Text>
       <View style={styles.pageActions}>{children}</View>
     </View>
   );
@@ -108,7 +110,7 @@ export function PaperButton({ label, testID, onPress }: { label: string; testID:
 const styles = StyleSheet.create({
   pressed: { opacity: 0.75 },
   button: { minHeight: 48, borderRadius: 24, paddingHorizontal: 18, alignItems: "center", justifyContent: "center" },
-  pageTitle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48, marginBottom: 14 },
+  pageTitle: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", minHeight: 48, marginBottom: 14 },
   pageActions: { flexDirection: "row", alignItems: "center", marginRight: -8 },
   header: { paddingHorizontal: 10, paddingBottom: 4 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 52, gap: 4 },

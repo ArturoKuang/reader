@@ -8,7 +8,7 @@ struct HelpCardActions {
     var light: (Int?) -> Void = { _ in }
     var showSource: (String) -> Void = { _ in }
     var openNote: (EarlierNote) -> Void = { _ in }
-    var resized: (CGFloat) -> Void = { _ in }
+    var resized: (CGSize) -> Void = { _ in }
 }
 
 /// Help with one passage. It starts as the smallest offer, and grows only when the reader asks.
@@ -29,8 +29,9 @@ struct HelpCardView: View {
                 .lineSpacing(3)
                 .foregroundStyle(Color(nsColor: HelpInk.text))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: model.isBareOffer, vertical: false)
                 .padding(insets)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actions.resized($0) }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { actions.resized($0) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .overlay(alignment: .leading) {
@@ -51,7 +52,7 @@ struct HelpCardView: View {
 
     private var insets: EdgeInsets {
         model.phase == .offer && model.gloss == nil
-            ? EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+            ? EdgeInsets(top: 6, leading: 5, bottom: 6, trailing: 5)
             : EdgeInsets(top: 14, leading: 15, bottom: 12, trailing: 15)
     }
 
@@ -92,7 +93,7 @@ struct HelpCardView: View {
                         })
                     }
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 Button { model.start() } label: {
                     HStack(spacing: 8) {
                         Text(model.offerTitle)
@@ -101,9 +102,17 @@ struct HelpCardView: View {
                 }
                 .buttonStyle(HelpPrimaryButtonStyle())
                 .accessibilityIdentifier(AccessibilityID.helpStartButton)
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                Button { model.write() } label: {
+                    Text("Note").frame(minWidth: 46, minHeight: 32)
+                }
+                .buttonStyle(HelpQuietButtonStyle(padded: false))
+                .help("Write a note")
+                .accessibilityLabel("Write a note")
+                .accessibilityIdentifier(AccessibilityID.helpWriteButton)
+                .padding(.trailing, 4)
                 Button(action: actions.more) {
-                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).frame(width: 32, height: 32)
+                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).frame(width: 36, height: 32)
                 }
                 .buttonStyle(HelpQuietButtonStyle(padded: false))
                 .help("Highlight, write a note, listen, copy")

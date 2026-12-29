@@ -231,6 +231,39 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(span?.suffix.hasPrefix("of food") == true)
     }
 
+    func testRepeatedSelectionKeepsItsSentenceAndFindsTheSameLineOnAPage() throws {
+        let text = "🚤 At the harbour the tide is turning. At the bay the tide is turning. At sea the tide is turning."
+        let quote = "the tide is turning"
+        let offset = (text as NSString).range(of: " the tide is turning. At sea").location
+        let span = try XCTUnwrap(SentenceSpan.sentence(containing: quote, in: text, atUTF16Offset: offset))
+        XCTAssertEqual(span.sentence, "At the bay the tide is turning.")
+        XCTAssertTrue(span.prefix.hasSuffix("At the bay"))
+        XCTAssertTrue(span.suffix.hasPrefix(". At sea"))
+        let position = ReadingPosition(page: 1, quote: quote, prefix: span.prefix, suffix: span.suffix)
+        XCTAssertEqual(ReadingLine.find(position, in: text), NSRange(location: offset + 1, length: quote.utf16.count))
+        for badOffset in [1, -1, NSNotFound] {
+            let fallback = SentenceSpan.sentence(containing: quote, in: text, atUTF16Offset: badOffset)
+            XCTAssertEqual(fallback?.sentence, "🚤 At the harbour the tide is turning.")
+        }
+        let unanchored = ReadingPosition(page: 1, quote: quote)
+        XCTAssertEqual(ReadingLine.find(unanchored, in: text), (text as NSString).range(of: quote))
+        XCTAssertNil(ReadingLine.find(ReadingPosition(quote: " "), in: text))
+    }
+
+    func testRepeatedWholeSentenceHasContextOutsideTheSelection() throws {
+        let page = "First. The same words. Second. The same words. Last."
+        let quote = "The same words."
+        let offset = (page as NSString).range(of: quote, options: .backwards).location
+        let span = try XCTUnwrap(SentenceSpan.sentence(containing: quote, in: page, atUTF16Offset: offset))
+        XCTAssertEqual(span.sentence, quote)
+        XCTAssertTrue(span.prefix.hasSuffix("Second."))
+        XCTAssertTrue(span.suffix.hasPrefix("Last."))
+        let position = ReadingPosition(quote: quote, prefix: span.prefix, suffix: span.suffix)
+        XCTAssertEqual(ReadingLine.find(position, in: page), NSRange(location: offset, length: quote.utf16.count))
+        let wrapped = "First. The same words. Second. The same\nwords. Last."
+        XCTAssertEqual(ReadingLine.find(position, in: wrapped), (wrapped as NSString).range(of: "The same\nwords"))
+    }
+
     func testMarksRoundTripChordAndHistory() {
         var chord = MarkChord.idle
         var store = MarkStore()

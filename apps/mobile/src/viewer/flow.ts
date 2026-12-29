@@ -204,8 +204,11 @@ export class Flow {
     return range;
   }
 
-  /** One box per line, in window coordinates. Only text counts, never the blocks around it. */
-  lines(start: number, end: number): Box[] {
+  /** Text bounds in window coordinates. Painting a selection can need several boxes on one line. */
+  lines(start: number, end: number, purpose: "layout" | "selection" = "layout"): Box[] {
+    // A line can switch writing directions. Leave gaps for unselected words
+    // between the selected runs. PDF text layers position their own fragments.
+    const preserveGaps = purpose === "selection" && !this.page.pdf;
     const frame = frameOf(this.document);
     const lines: Box[] = [];
     const range = this.document.createRange();
@@ -215,16 +218,28 @@ export class Flow {
       for (const rect of range.getClientRects()) {
         if (rect.width < 0.5 || rect.height < 0.5) continue;
         const box = { left: rect.left + frame.left, right: rect.right + frame.left, top: rect.top + frame.top, bottom: rect.bottom + frame.top };
-        const line = lines[lines.length - 1];
-        const overlap = line ? Math.min(line.bottom, box.bottom) - Math.max(line.top, box.top) : 0;
-        if (line && overlap > 0.5 * Math.min(line.bottom - line.top, box.bottom - box.top) && box.left - line.right < 200) {
-          line.left = Math.min(line.left, box.left);
-          line.right = Math.max(line.right, box.right);
-          line.top = Math.min(line.top, box.top);
-          line.bottom = Math.max(line.bottom, box.bottom);
-        } else {
-          lines.push(box);
+        // Formatted runs can arrive out of screen order. Check the rest
+        // of this row before painting so adjacent runs share one overlay.
+        for (let i = lines.length - 1; i >= 0; i -= 1) {
+          const line = lines[i]!;
+          const overlap = Math.min(line.bottom, box.bottom) - Math.max(line.top, box.top);
+          if (overlap <= 0.5 * Math.min(line.bottom - line.top, box.bottom - box.top)) break;
+          const gap = box.left - line.right;
+          if (preserveGaps) {
+            // Each end of the painted box extends one pixel past the text.
+            if (Math.max(gap, line.left - box.right) >= 2) continue;
+            lines.splice(i, 1);
+          } else {
+            if (gap >= 200) break;
+            lines.pop();
+          }
+          box.left = Math.min(line.left, box.left);
+          box.right = Math.max(line.right, box.right);
+          box.top = Math.min(line.top, box.top);
+          box.bottom = Math.max(line.bottom, box.bottom);
+          if (!preserveGaps) break;
         }
+        lines.push(box);
       }
     }
     return lines;

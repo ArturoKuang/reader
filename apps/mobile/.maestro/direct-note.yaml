@@ -1,0 +1,51 @@
+# Write from a selection and recover the saved note after the app restarts.
+appId: ${APP_ID}
+tags:
+  - full
+  - annotations
+---
+- runFlow: common/launch-clean.yaml
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-gravity
+- runFlow:
+    file: common/select-quote.yaml
+    env:
+      QUOTE: "With%20each%20throw%20it%20lands%20a%20little%20farther%20away."
+- assertVisible: "Say it plainly"
+- assertVisible: "Note"
+- takeScreenshot: direct-offer
+- tapOn: "Note"
+- extendedWaitUntil:
+    visible: "In your own words"
+    timeout: 10000
+- assertNotVisible: ".*Connect it in Settings.*"
+- inputText: "A faster throw stays above the curve longer."
+- takeScreenshot: direct-writing
+- tapOn: "Keep"
+- assertNotVisible: "Keep"
+- waitForAnimationToEnd
+- runFlow: common/close-book.yaml
+- stopApp
+- launchApp
+- runFlow:
+    file: common/open-book.yaml
+    env:
+      BOOK_ID: library-gravity
+- runFlow: common/open-notebook.yaml
+- tapOn:
+    id: notebook-tab-notes
+- tapOn:
+    id: notebook-show-passages
+- assertVisible:
+    id: "notebook-item-n_.*"
+    text: ".*A faster throw stays above.*"
+- takeScreenshot: direct-reopened
+- tapOn:
+    id: "notebook-item-n_.*"
+- extendedWaitUntil:
+    visible: "A faster throw stays above the curve longer.*"
+    timeout: 10000
+- assertVisible: "Edit"
+- takeScreenshot: direct-saved

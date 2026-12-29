@@ -76,6 +76,31 @@ describe("help inside the page", () => {
     expect(cfi).toMatch(/^mdloc\(/);
   });
 
+  it.each(["forward", "reverse", "interleaved"])("leaves gaps between selected words clear in %s order", async (order) => {
+    const quote = "near the נחל קטן";
+    const text = "# Field notes\n\nseen near the נחל קטן היום";
+    await send({ type: "open-markdown", title: "Field notes", html: renderMarkdownArticle(parseMarkdown(text, "field.md")) });
+    // The last word in the paragraph is outside the quote but is physically
+    // between the Latin and Hebrew runs. The Latin fragments touch.
+    const runs = [[26, 72], [72, 118], [158, 201]] as const;
+    const boxes = runs.map(([left, right]) => ({ left, right, width: right - left, top: 110, bottom: 130, height: 20 }));
+    if (order === "reverse") boxes.reverse();
+    if (order === "interleaved") boxes.push(...boxes.splice(1, 1));
+    const rects = jest.spyOn(Range.prototype, "getClientRects").mockReturnValue(boxes as unknown as DOMRectList);
+    try {
+      await send({ type: "select-quote", quote });
+      expect(of("selection").at(-1)?.quote).toBe(quote);
+      const origin = document.querySelector("reader-help")!.getBoundingClientRect();
+      const shaded = Array.from(card().querySelectorAll<HTMLElement>(".box.sel"), (element) => {
+        const left = origin.left + parseFloat(element.style.left);
+        return [left, left + parseFloat(element.style.width)];
+      });
+      expect(shaded.sort((a, b) => a[0]! - b[0]!)).toEqual([[25, 119], [157, 202]]);
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("keeps the cursor in the words being written when a button is pressed", async () => {
     await send({ type: "select-quote", quote: "calm" });
     await show(of("selection")[0]!.id, [{ kind: "write", question: "", words: "" }, actions]);
@@ -85,6 +110,60 @@ describe("help inside the page", () => {
     expect([press(button), press(field)]).toEqual([false, true]);
     field.blur();
     expect(press(button)).toBe(true);
+  });
+
+  it.each([230, 510])("keeps a %i px offer clear of both columns of a selection", async (width) => {
+    resize(812);
+    await send({ type: "select-quote", quote: "calm" });
+    const spans = [
+      { left: 90, right: 350, top: 32, bottom: 62 },
+      { left: 90, right: 350, top: 65, bottom: 95 },
+      { left: 460, right: 705, top: 32, bottom: 62 },
+    ];
+    const rects = jest.spyOn(Range.prototype, "getClientRects").mockReturnValue(
+      spans.map((line) => ({ ...line, width: line.right - line.left, height: 30 })) as unknown as DOMRectList,
+    );
+    const height = jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(58);
+    const size = jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(width);
+    try {
+      await show(of("selection")[0]!.id, [actions], true);
+      const bubble = card().querySelector<HTMLElement>(".bub")!;
+      const origin = document.querySelector("reader-help")!.getBoundingClientRect();
+      const left = parseFloat(bubble.style.left) + origin.left;
+      const top = parseFloat(bubble.style.top) + origin.top;
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(804);
+      for (const line of spans) {
+        expect(top >= line.bottom || top + 58 <= line.top || left >= line.right || left + width <= line.left).toBe(true);
+      }
+    } finally {
+      size.mockRestore();
+      height.mockRestore();
+      rects.mockRestore();
+    }
+  });
+
+  it("keeps More open and focused when an earlier note arrives for the selection", async () => {
+    const offer: HelpBlock = {
+      kind: "actions", primary: { act: "start", label: "What it means here" },
+      quiet: [{ act: "write", label: "Note" }],
+      menu: { colors: [], rows: [{ act: "write", label: "Write a note" }] },
+    };
+    await send({ type: "select-quote", quote: "calm" });
+    const { id } = of("selection")[0]!;
+    await show(id, [offer], true);
+    const more = card().querySelector<HTMLButtonElement>(".more")!;
+    more.click();
+    const item = card().querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+    item.focus();
+    await show(id, [{ kind: "mine", id: "n1", reason: "Growth", text: "An earlier thought" }, offer], true);
+    expect(card().activeElement).toBe(item);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    more.click();
+    expect(card().querySelector(".menu")).toBeNull();
+    expect(card().querySelector(".mine")?.textContent).toContain("An earlier thought");
+    card().querySelector<HTMLButtonElement>('.bub [data-act="write"]')!.click();
+    expect(of("help-action")).toEqual([{ type: "help-action", id, act: "write" }]);
   });
 
   it("opens under the line, reports what is pressed, and leaves the text as it was", async () => {

@@ -380,11 +380,14 @@ export function BookReader({
     return null;
   }
 
-  function gotoReadingLocator(target: ReadingLocator, pushHistory = false) {
-    if (pushHistory) leavePlace();
+  function gotoReadingLocator(target: ReadingLocator, action: "jump" | "follow" | "return" = "jump") {
+    if (action === "follow") leavePlace();
     if (target.format === "pdf") send({ type: "goto", page: target.page });
     else if (target.format === "epub") send({ type: "goto", cfi: target.cfi });
-    else send({ type: "goto", anchor: target.anchor, progression: target.progression });
+    else send({
+      type: "goto", anchor: target.anchor, progression: target.progression,
+      restoreScroll: action === "return" || undefined,
+    });
   }
 
   /** Remembers this place before going to another one in the book, and offers the way back to it. */
@@ -397,14 +400,10 @@ export function BookReader({
       kind: "back", action: "Back to where you were",
       run: () => {
         const here = currentReadingLocator();
-        gotoReadingLocator(from);
+        gotoReadingLocator(from, "return");
         setHistory((prev) => stepBack(prev, here).history);
       },
     }, WAY_BACK_MS);
-  }
-
-  function gotoLocator(locator: Locator) {
-    gotoReadingLocator(locator, false);
   }
 
   /** The sync intent of going from `previous` to `next`, or null when nothing syncable changed. */
@@ -683,7 +682,7 @@ export function BookReader({
     if (note.book !== book.fingerprint) return onOpenNote?.(note.book, { highlightId: note.mark });
     const locator = passageLocator(book.format, note.page, note.cfi);
     if (!locator) return;
-    gotoReadingLocator(locator, true);
+    gotoReadingLocator(locator, "follow");
     send({ type: "glow", id: note.mark });
   }
 
@@ -691,7 +690,7 @@ export function BookReader({
   function openOwnNote(note: EarlierNote) {
     closeModal();
     const locator = passageLocator(book.format, note.page, note.cfi);
-    if (locator) gotoReadingLocator(locator, true);
+    if (locator) gotoReadingLocator(locator, "follow");
     if (note.quote) openSaved(note.mark);
   }
 
@@ -718,7 +717,7 @@ export function BookReader({
         if (!prior) return;
         landingRef.current = null;
         backLocatorRef.current = prior;
-        gotoLocator(prior);
+        gotoReadingLocator(prior, "return");
         if (prior.format === "pdf") {
           setLocation((current) => ({ ...current, page: prior.page }));
           void persistProgress({ page: prior.page }, prior);
@@ -745,8 +744,13 @@ export function BookReader({
     const saved = target.highlightId
       ? [...highlights, ...notes, ...words.flatMap((word) => word.lookups)].find((item) => item.id === target.highlightId) : undefined;
     const locator = (saved && passageLocator(book.format, saved.page, saved.cfi)) ?? target.locator;
-    if (locator) gotoLocator(locator);
-    if (saved) openSaved(saved.id);
+    if (locator) gotoReadingLocator(locator);
+    if (target.highlightId && target.sourceOnly) {
+      // Point out the line without giving away the answer. Keep Back in
+      // reach until the reader moves on or taps to hide the controls.
+      showChrome(true);
+      if (saved) send({ type: "glow", id: saved.id });
+    } else if (saved) openSaved(saved.id);
   }
 
   /** The line another device stopped at, in the text of the page or chapter it named. */
@@ -790,7 +794,7 @@ export function BookReader({
       if (offer?.line) landingRef.current = {};
       const line = offer?.line ? placeOfLine(planned.jump, offer.line, offer.before) : null;
       if (line) send({ type: "reveal", ...line });
-      else gotoLocator(planned.jump);
+      else gotoReadingLocator(planned.jump, offer?.locator ? "jump" : "return");
       if (offer) {
         if (planned.jump.format === "pdf") {
           void persistProgress({ page: planned.jump.page });
@@ -948,14 +952,14 @@ export function BookReader({
     if (!stepped.target) return;
     if (offer?.kind === "back") dropOffer();
     setHistory(stepped.history);
-    gotoReadingLocator(stepped.target, false);
+    gotoReadingLocator(stepped.target, "return");
   }
 
   function handleStepForward() {
     const stepped = stepForward(history, currentReadingLocator());
     if (!stepped.target) return;
     setHistory(stepped.history);
-    gotoReadingLocator(stepped.target, false);
+    gotoReadingLocator(stepped.target, "return");
   }
 
   function receivePosition(message: ViewerLocationMessage) {

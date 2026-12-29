@@ -19,86 +19,109 @@ struct HonestCheckView: View {
         return learning.honestCheckDraft.trimmingCharacters(in: .whitespacesAndNewlines) != result.draft
     }
 
+    private var hasPassage: Bool {
+        !(activeFocus?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    private enum Reading {
+        case passage, checklist, working, result
+    }
+
+    private var readingMode: Reading {
+        if learning.honestCheckPhase.isBusy { return .working }
+        if learning.localCompareOpen && hasPassage { return .checklist }
+        return activeResult == nil ? .passage : .result
+    }
+
+    private var compareTitle: String {
+        guard readingMode == .checklist else { return "Compare" }
+        return activeResult == nil ? "Passage" : "Feedback"
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                focusHeader
-                if case .pausedOffline(let message) = learning.honestCheckPhase {
-                    pausedBanner(message)
+        VStack(alignment: .leading, spacing: 10) {
+            editorSection
+            actionRow
+            Divider()
+            if hasPassage || learning.honestCheckRestoredFromDraft {
+                HStack {
+                    location
+                    if learning.honestCheckRestoredFromDraft {
+                        Spacer(minLength: 4)
+                        Text("Draft resumed")
+                            .font(AITheme.metaFont)
+                            .foregroundStyle(Paper.secondary)
+                            .fixedSize()
+                    }
                 }
-                if let result = activeResult {
-                    resultView(result)
-                }
-                if learning.localCompareOpen {
-                    localCompareChecklist
-                }
-                if let twist = activeResult?.twist {
-                    twistBlock(twist)
-                }
-                editorSection
-                if learning.honestCheckRestoredFromDraft && activeResult == nil {
-                    Text("Your unsaved draft from before.")
-                        .font(AITheme.metaFont)
-                        .foregroundStyle(AITheme.inkSecondary)
-                }
-                if learning.honestCheckPhase == .listingClaims {
-                    stageProgress("Listing what the passage says, before reading your draft…")
-                } else if learning.honestCheckPhase == .readingDraft {
-                    stageProgress("Reading your draft against that list…")
-                }
-                actionRow
             }
-            .padding(12)
+            reading
+        }
+        .padding(12)
+    }
+
+    @ViewBuilder
+    private var location: some View {
+        if let focus = activeFocus, hasPassage {
+            Button(session.locationLabel(focus)) { jump(quote: focus.text) }
+            .buttonStyle(.borderless)
+            .font(AITheme.metaFont)
+            .lineLimit(1)
+            .help("Show this passage in the book")
         }
     }
 
     @ViewBuilder
-    private var focusHeader: some View {
-        if let focus = activeFocus, !focus.text.isEmpty {
-            HStack(alignment: .top, spacing: 8) {
-                Rectangle()
-                    .fill(AITheme.ruleAccent)
-                    .frame(width: 2)
-                VStack(alignment: .leading, spacing: 3) {
-                    Button(session.locationLabel(focus)) {
-                        learning.jumpToEvidence(
-                            quote: focus.text,
-                            page: focus.page,
-                            kind: .honestCheck,
-                            label: "Back to my draft",
-                            onReturn: { session.show(tab: .study, forceOpen: true) }
-                        )
-                    }
-                    .font(AITheme.metaFont)
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(AITheme.inkSecondary)
-                    Text("“\(focus.text)”")
-                        .font(AITheme.quoteFont)
-                        .foregroundStyle(AITheme.inkPrimary.opacity(0.86))
-                        .lineLimit(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+    private var passage: some View {
+        if let focus = activeFocus, hasPassage {
+            Text("“\(focus.text)”")
+                .font(Paper.serif(15))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 9)
+                .overlay(alignment: .leading) { Rectangle().fill(Paper.secondary.opacity(0.35)).frame(width: 2) }
         } else {
-            Text("Select a passage in the book, then write what it says in your own words.")
+            Text("Select a passage to compare it with your words. You can still keep a note here.")
                 .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
+                .foregroundStyle(Paper.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func pausedBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Rectangle().fill(AITheme.statusWarn).frame(width: 2)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("AI Check paused")
-                    .font(.system(size: 12, weight: .semibold))
+    @ViewBuilder
+    private var details: some View {
+        switch readingMode {
+        case .passage:
+            passage
+        case .checklist:
+            if case .pausedOffline(let message) = learning.honestCheckPhase {
                 Text(message)
                     .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .foregroundStyle(Paper.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            localCompareChecklist
+        case .working:
+            stageProgress(learning.honestCheckPhase == .listingClaims
+                ? "Listing the claims in the passage…" : "Comparing your words to the claims…")
+        case .result:
+            if let result = activeResult {
+                resultView(result)
+                if let twist = result.twist { twistBlock(twist) }
+            }
         }
+    }
+
+    private var reading: some View {
+        StudyScrollView(focusOnOpen: readingMode == .checklist) {
+            VStack(alignment: .leading, spacing: 10) {
+                details
+            }
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .id(readingMode)
+        .id(learning.honestCheckFocusToken)
     }
 
     private func resultView(_ result: HonestCheckResult) -> some View {
@@ -211,46 +234,52 @@ struct HonestCheckView: View {
 
     private var localCompareChecklist: some View {
         let clauses = LearningTextAnalyzer.passageClauses(from: activeFocus?.text ?? "")
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("THE PASSAGE SAYS")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(AITheme.inkSecondary)
-            Text("Tick each phrase your words account for.")
-                .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Mark what your words explain")
+                Spacer(minLength: 2)
+                Text("\(learning.checkedLocalClauses.count) of \(clauses.count)")
+                    .monospacedDigit()
+                    .accessibilityLabel("\(learning.checkedLocalClauses.count) of \(clauses.count) parts marked")
+            }
+            .font(AITheme.metaFont)
+            .foregroundStyle(Paper.secondary)
             ForEach(Array(clauses.enumerated()), id: \.offset) { index, clause in
-                let checked = learning.checkedLocalClauses.contains(index)
-                Button {
-                    if checked {
-                        learning.checkedLocalClauses.remove(index)
-                    } else {
-                        learning.checkedLocalClauses.insert(index)
+                Toggle(isOn: Binding(
+                    get: { learning.checkedLocalClauses.contains(index) },
+                    set: { checked in
+                        if checked {
+                            learning.checkedLocalClauses.insert(index)
+                        } else {
+                            learning.checkedLocalClauses.remove(index)
+                        }
                     }
-                } label: {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: checked ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 12))
-                            .foregroundStyle(checked ? AITheme.ruleAccent : AITheme.inkSecondary)
-                        Text("“\(clause)”")
-                            .font(AITheme.quoteFont)
-                            .foregroundStyle(AITheme.inkPrimary)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                )) {
+                    Text(clause)
+                        .font(Paper.serif(15))
+                        .lineSpacing(1)
+                        .foregroundStyle(AITheme.inkPrimary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(.plain)
+                .toggleStyle(.checkbox)
+                .accessibilityIdentifier(AccessibilityID.honestCheckClause(index))
             }
         }
     }
 
     private var editorSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField("Your question, if you have one", text: $learning.honestCheckQuestion)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
-                .onChange(of: learning.honestCheckQuestion) { _, _ in
+            TextField("Question (optional)", text: Binding(
+                get: { learning.honestCheckQuestion },
+                set: {
+                    learning.honestCheckQuestion = $0
                     learning.stashHonestCheckDraft()
                 }
+            ))
+            .textFieldStyle(.roundedBorder)
+            .font(.system(size: 12))
             LearningTextView(
                 text: Binding(
                     get: { learning.honestCheckDraft },
@@ -263,10 +292,15 @@ struct HonestCheckView: View {
                 accessibilityID: AccessibilityID.honestCheckDraftInput,
                 accessibilityLabel: "In your own words",
                 isEditable: !learning.honestCheckPhase.isBusy,
-                focusToken: learning.honestCheckFocusToken
+                focusToken: learning.honestCheckFocusToken,
+                focusPosition: .end
             )
-            .frame(minHeight: activeResult == nil ? 96 : 74, maxHeight: 160)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(AITheme.hairline, lineWidth: 0.75))
+            .frame(height: 114)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(Color(nsColor: HelpInk.ownLine)).frame(width: 3)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(AITheme.hairline, lineWidth: 0.75))
         }
     }
 
@@ -274,26 +308,28 @@ struct HonestCheckView: View {
         let empty = learning.honestCheckDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let busy = learning.honestCheckPhase.isBusy
         return HStack(spacing: 8) {
-            Button(activeResult == nil ? "Keep" : "Keep my words") {
+            Button("Keep") {
                 learning.keepHonestCheckDraft()
             }
             .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .controlSize(.regular)
             .disabled(empty || busy)
             .accessibilityIdentifier(AccessibilityID.honestCheckKeepButton)
 
-            Button(activeResult == nil ? "Check" : "Check again") {
+            Button(activeResult == nil ? "Check with AI" : "Check again") {
                 learning.runHonestCheck()
             }
-            .controlSize(.small)
-            .disabled(empty || busy)
+            .controlSize(.regular)
+            .disabled(!hasPassage || empty || busy)
+            .help("Ask your AI provider to check your words against this passage")
             .accessibilityIdentifier(AccessibilityID.honestCheckRunButton)
 
-            Button("Compare") {
+            Button(compareTitle) {
                 learning.localCompareOpen.toggle()
             }
-            .controlSize(.small)
-            .disabled(busy)
+            .controlSize(.regular)
+            .disabled(!hasPassage || busy)
+            .help(readingMode == .checklist ? "Leave the checklist" : "Compare your words with the passage offline")
             .accessibilityIdentifier(AccessibilityID.honestCheckCompareButton)
             Spacer(minLength: 0)
         }
@@ -317,9 +353,10 @@ struct HonestCheckView: View {
     }
 
     private func jump(quote: String) {
+        let focus = activeFocus
         learning.jumpToEvidence(
-            quote: quote,
-            page: activeFocus?.page,
+            ReadingPosition(page: focus?.page, cfi: focus?.cfi, section: focus?.section, quote: quote,
+                            prefix: focus?.prefix, suffix: focus?.suffix),
             kind: .honestCheck,
             label: "Back to my draft",
             onReturn: { session.show(tab: .study, forceOpen: true) }

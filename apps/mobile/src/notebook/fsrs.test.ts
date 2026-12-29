@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { WordRecord } from "../contract/types";
 import {
   DAY_SECONDS,
   cardFromExtra,
   clozeMatches,
+  clozePrompt,
   clozeSentence,
   deferToTomorrow,
   dueCards,
@@ -11,6 +13,7 @@ import {
   intervalLabel,
   recallProbability,
   schedule,
+  wordReviewCue,
 } from "./fsrs";
 
 const BASE = 1_760_000_000;
@@ -84,4 +87,49 @@ test("clozeSentence and clozeMatches handle punctuation and inflection", () => {
   assert.equal(clozeMatches("Scarcity.", "scarcity"), true);
   assert.equal(clozeMatches("adapted", "adapt"), true);
   assert.equal(clozeMatches("abundance", "scarcity"), false);
+});
+
+test("word prompts keep the source, hide repeated answers, and use the meaning when needed", () => {
+  const other = { id: "l_other", page: 2, quote: "toss", sentence: "He tossed a ball.", date: "", prefix: "", suffix: "", extras: {} };
+  const line = { ...other, id: "l_2", page: 3, quote: "Throw", sentence: "Throw it, then throw it farther." };
+  const word: WordRecord = {
+    id: "w_throw", word: "throw", definition: "A throw sends a ball through the air.",
+    learned: false, lookups: [other, line], extras: {},
+  };
+  const cue = wordReviewCue(word);
+  assert.equal(cue.lookup, line);
+  assert.equal(cue.prompt, "________ it, then ________ it farther.");
+  assert.equal(cue.hint, "A ________ sends a ball through the air.");
+  assert.equal(cue.answer, line.sentence);
+  assert.equal(cue.meaning, word.definition);
+  const partial = { ...other, id: "l_part", quote: "throwing", sentence: "Try throwing it." };
+  assert.deepEqual(wordReviewCue({ ...word, lookups: [partial, other, line] }), cue);
+  const fallback = wordReviewCue({ ...word, lookups: [other] });
+  assert.equal(fallback.prompt, null);
+  assert.equal(fallback.lookup, undefined);
+  assert.equal(fallback.answer, word.word);
+  assert.equal(fallback.canRecall, true);
+  const noSource = { ...word, lookups: [{ ...line, sentence: "Throw." }], definition: "No dictionary entry." };
+  assert.equal(wordReviewCue(noSource).canRecall, false);
+  assert.equal(wordReviewCue({ ...noSource, definition: "Throw!" }).canRecall, false);
+  assert.equal(wordReviewCue({ ...noSource, explanation: "Send a ball through the air." }).hint, "Send a ball through the air.");
+});
+
+test("clozePrompt preserves spelling and masks all whole words", () => {
+  assert.equal(clozePrompt("art", "Part of the Art of art."), "Part of the ________ of ________.");
+  assert.equal(clozePrompt("a+b", "a+b, A+B."), "________, ________.");
+  assert.equal(clozePrompt("çay", "İstanbul’da ÇAY."), "İstanbul’da ________.");
+  assert.equal(clozePrompt("読書", "今日は読書日和だ"), "今日は________日和だ");
+  assert.equal(clozePrompt("", "a word"), null);
+  assert.equal(clozePrompt("else", "a word"), null);
+});
+
+test("clozeSentence prefers a whole word while keeping the original spelling and offsets", () => {
+  assert.deepEqual(clozeSentence("art", "Part of the Art of reading."), {
+    before: "Part of the ", match: "Art", after: " of reading.",
+  });
+  assert.deepEqual(clozeSentence("a+b", "aaab, a+b."), { before: "aaab, ", match: "a+b", after: "." });
+  assert.deepEqual(clozeSentence("çay", "İstanbul’da ÇAY."), { before: "İstanbul’da ", match: "ÇAY", after: "." });
+  // Like Reader on Mac, use the literal match when there are no word breaks.
+  assert.deepEqual(clozeSentence("読書", "今日は読書日和だ"), { before: "今日は", match: "読書", after: "日和だ" });
 });

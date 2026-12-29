@@ -98,6 +98,19 @@ public struct FSRSCard: Codable, Equatable, Sendable, Identifiable {
         (value * scale).rounded() / scale
     }
 
+    /// A Markdown comment stores numbers with 12 significant digits. At current
+    /// dates the same timestamp can differ by a few milliseconds in learning.json.
+    public func matchesReview(_ other: FSRSCard) -> Bool {
+        self == other || (id == other.id && toJSONValue().compactJSON() == other.toJSONValue().compactJSON())
+    }
+
+    public func isDue(at now: TimeInterval) -> Bool {
+        if dueAt <= now { return true }
+        // An immediate retry is dated at the millisecond the answer was graded.
+        // Compare the clock at that same precision, even on a fast reload.
+        return retry && dueAt == lastReviewedAt && dueAt <= Self.roundMetric(now, scale: 1_000)
+    }
+
     public func toJSONValue() -> JSONValue {
         var object: [String: JSONValue] = [
             "kind": .string(itemKind.rawValue),
@@ -223,7 +236,7 @@ public enum FSRSScheduler {
 
     public static func dueCards(_ cards: [FSRSCard], now: TimeInterval) -> [FSRSCard] {
         cards
-            .filter { $0.dueAt <= now }
+            .filter { $0.isDue(at: now) }
             .sorted { lhs, rhs in
                 if lhs.retry != rhs.retry { return !lhs.retry && rhs.retry }
                 if lhs.retry && rhs.retry { return lhs.lastReviewedAt < rhs.lastReviewedAt }

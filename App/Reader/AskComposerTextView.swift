@@ -65,10 +65,8 @@ struct AskComposerTextView: NSViewRepresentable {
         scroll.documentView = textView
         context.coordinator.textView = textView
         context.coordinator.lastFocusToken = focusToken
-        DispatchQueue.main.async {
-            context.coordinator.recomputeHeight()
-            if focusesOnAppear { textView.window?.makeFirstResponder(textView) }
-        }
+        DispatchQueue.main.async { context.coordinator.recomputeHeight() }
+        if focusesOnAppear { textView.requestFocus() }
         return scroll
     }
 
@@ -90,12 +88,7 @@ struct AskComposerTextView: NSViewRepresentable {
         }
         if focusToken != context.coordinator.lastFocusToken {
             context.coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async {
-                guard let window = textView.window else { return }
-                window.makeFirstResponder(textView)
-                let end = (textView.string as NSString).length
-                textView.setSelectedRange(NSRange(location: end, length: 0))
-            }
+            textView.requestFocus(at: .end)
         }
     }
 
@@ -175,7 +168,7 @@ struct AskComposerTextView: NSViewRepresentable {
     }
 }
 
-final class ComposerNSTextView: NSTextView {
+final class ComposerNSTextView: ReaderInputTextView {
     var placeholder = ""
     var placeholderColor = ReaderCardPalette.secondary
     weak var coordinator: AskComposerTextView.Coordinator?

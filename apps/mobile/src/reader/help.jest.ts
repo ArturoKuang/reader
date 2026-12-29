@@ -90,7 +90,7 @@ describe("the offer", () => {
     expect(view()).toMatchObject({ id: "s1", offer: true, size: "sentence" });
     expect(view().blocks.map((item) => item.kind)).toEqual(["mine", "actions"]);
     expect(block("mine")).toMatchObject({ text: "Hunger, again.", reason: "“a struggle” · Malthus" });
-    expect(buttons()).toEqual(["Say it plainly"]);
+    expect(buttons()).toEqual(["Say it plainly", "Note"]);
     expect(block("actions")!.menu!.rows.map((row) => row.label)).toEqual(["Select the whole paragraph", "Write a note", "Listen from here", "Copy", "Share"]);
     await press("peek", "n_old");
     expect(host.peek).toHaveBeenCalledWith(related.note);
@@ -98,10 +98,22 @@ describe("the offer", () => {
 
   it("names what it will do by how much was selected", () => {
     help.select(passage("dearth"));
-    expect(buttons()).toEqual(["What it means here"]);
+    expect(buttons()).toEqual(["What it means here", "Note"]);
     help.select(passage(`${sentence} It waits. It lives.`, { whole: true, offset: undefined }));
-    expect(buttons()).toEqual(["Show the steps"]);
+    expect(buttons()).toEqual(["Show the steps", "Note"]);
     expect(block("actions")!.menu!.rows.map((row) => row.label)).toEqual(["Write a note", "Copy", "Share"]);
+  });
+
+  it("can keep a note directly from an offline offer without asking for help", async () => {
+    tutor = false;
+    const selection = passage(sentence);
+    help.select(selection);
+    const note = block("actions")!.quiet.find((button) => button.label === "Note")!;
+    await press(note.act);
+    help.draft(selection.id, "", "The ground is falling away.");
+    await press("keep");
+    expect(host.keepNote).toHaveBeenCalledWith(selection, {}, "", "The ground is falling away.");
+    expect(asked).toEqual([]);
   });
 
   it("ignores a press on a card that has been replaced", async () => {

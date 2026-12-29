@@ -308,7 +308,7 @@ final class NoteOverlay: NSView {
     private var shownEchoes: [NoteEcho] = []
     private var cards: [String: MarginNoteCardView] = [:]
 
-    var visibleCardCount: Int { cards.count }
+    var visibleCardCount: Int { cards.values.filter { !$0.isHidden }.count }
     var visibleDotCount: Int { dots.count }
     var visibleEchoCount: Int { echoMarks.count }
 
@@ -395,12 +395,19 @@ final class NoteOverlay: NSView {
 
             if cardColumn != nil, !trimmedBody.isEmpty {
                 let card = cards[item.id] ?? makeCard(item)
+                card.isHidden = session.learning.concealsMarginNote(item)
                 cards[item.id] = card
                 let baseCue = Self.baseCue(for: item, twoPages: session.twoPages)
                 pendingCards.append(PendingCard(item: item, card: card, body: trimmedBody, topY: Double(passage.maxY), baseCue: baseCue))
                 placedCardIDs.insert(item.id)
             } else {
-                let dot = dots[item.id] ?? makeDot(item, label: trimmedBody.isEmpty ? "Your note" : "Your note: \(trimmedBody)")
+                let conceal = trimmedBody.isEmpty || session.learning.concealsMarginNote(item)
+                let label = conceal ? "Your note" : "Your note: \(trimmedBody)"
+                let dot = dots[item.id] ?? makeDot(item, label: label)
+                if dot.toolTip != label {
+                    dot.toolTip = label
+                    dot.setAccessibilityLabel(label)
+                }
                 dots[item.id] = dot
                 dot.quiet = !lines.isEmpty && (item.highlight != nil || HelpSize.of(item.quote) != .argument)
                 dotX[item.id] = max(passage.minX - 24, pageRect.minX + 2)

@@ -11,6 +11,7 @@ struct LearningTextView: NSViewRepresentable {
     var useSerif: Bool = true
     var isEditable: Bool = true
     var focusToken: Int = 0
+    var focusPosition: ReaderInputTextView.FocusPosition = .selection
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -65,9 +66,7 @@ struct LearningTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         if focusToken > 0 {
             context.coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
-            }
+            textView.requestFocus(at: focusPosition)
         }
         return scroll
     }
@@ -93,9 +92,7 @@ struct LearningTextView: NSViewRepresentable {
         }
         if focusToken > 0 && focusToken != context.coordinator.lastFocusToken {
             context.coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
-            }
+            textView.requestFocus(at: focusPosition)
         }
     }
 
@@ -134,17 +131,19 @@ final class WrappingScrollView: NSScrollView {
     }
 }
 
-final class PlaceholderLearningNSTextView: NSTextView {
+final class PlaceholderLearningNSTextView: ReaderInputTextView {
     var placeholder = ""
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.placeholderTextColor,
+            .foregroundColor: HelpInk.muted,
             .font: font ?? NSFont.systemFont(ofSize: 13),
         ]
         let pad = textContainer?.lineFragmentPadding ?? 3
-        placeholder.draw(at: NSPoint(x: textContainerOrigin.x + pad, y: textContainerOrigin.y), withAttributes: attrs)
+        let inset = textContainerOrigin.x + pad
+        let area = bounds.insetBy(dx: inset, dy: textContainerOrigin.y)
+        placeholder.draw(in: area, withAttributes: attrs)
     }
 }

@@ -1,7 +1,7 @@
 import { Icon } from "./Icon";
 import { useListPosition } from "./useListPosition";
-import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
@@ -9,9 +9,10 @@ import { buildNotebookItems, filterNotebook, notebookCounts, type NotebookItem, 
 import {
   cardKey,
   enrollInReview,
-  loadCardMap,
   removeFromReview,
-  type LearningCardMap,
+  reviewMembership,
+  setReviewPaused,
+  type ReviewMembership,
 } from "../notebook/learningStore";
 import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import { exportAnnotationsMarkdown } from "../shared/exportMarkdown";
@@ -50,12 +51,20 @@ export function NotebookScreen({
   const sync = useSync();
   const { palette, isDark } = useTheme();
   const insets = useSafeAreaInsets();
+  const { width, height, fontScale } = useWindowDimensions();
+  // At large text sizes the title and tabs can fill a short screen by
+  // themselves. Keep the book name and let the tabs use the full width.
+  const compact = height / fontScale < 490 || width / fontScale < 238;
+  const narrow = width / fontScale < 175;
   const { expanded, toggle } = useExpandedWords(view?.expanded);
   const [items, setItems] = useState<NotebookItem[]>([]);
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [words, setWords] = useState<WordRecord[]>([]);
-  const [reviewCards, setReviewCards] = useState<LearningCardMap>({});
+  const [reviewCards, setReviewCards] = useState<ReviewMembership | null>({});
+  const [failedReview, setFailedReview] = useState<string | null>(null);
+  const [changingReview, setChangingReview] = useState(false);
+  const reviewPending = useRef(false);
   const [tab, setTab] = useState<NotebookTab>(view?.tab ?? "highlights");
   const [query, setQuery] = useState(view?.query ?? "");
   const [colorFilter, setColorFilter] = useState<number | null>(view?.colorFilter ?? null);
@@ -69,13 +78,13 @@ export function NotebookScreen({
     let cancelled = false;
     void (async () => {
       const loaded = await readShelf(book.fingerprint);
-      const cards = await loadCardMap();
       const records = sync?.recordsFor(book.fingerprint) ?? [];
       const resolved = resolveBookAnnotations(
         loaded,
         records,
         sync ? (s) => sync.mergeShelf(s, book.fingerprint) : undefined,
       );
+      const cards = await reviewMembership({ book, notes: resolved.notes, words: resolved.words }).catch(() => null);
       const conflicts = (sync?.conflicts ?? []).filter((conflict) => conflict.bookId === book.fingerprint || conflict.bookId === book.id);
       const built = buildNotebookItems({
         bookId: book.fingerprint,
@@ -96,7 +105,7 @@ export function NotebookScreen({
     return () => {
       cancelled = true;
     };
-  }, [book.fingerprint, book.id, book.title, sync, sync?.isPaired, sync?.status.lastSyncedAt]);
+  }, [book, sync, sync?.isPaired, sync?.status.lastSyncedAt]);
 
   const counts = useMemo(() => notebookCounts(items), [items]);
   const chapters = useMemo(() => {
@@ -170,18 +179,67 @@ export function NotebookScreen({
   }
 
   async function handleToggleReview(itemId: string, itemKind: "note" | "word") {
+    if (!reviewCards || reviewPending.current) return;
     const key = cardKey(book.fingerprint, itemId);
-    if (reviewCards[key]) {
-      await removeFromReview(book.fingerprint, itemId);
-      setReviewCards((current) => {
-        const next = { ...current };
-        delete next[key];
-        return next;
-      });
-      return;
+    reviewPending.current = true;
+    setChangingReview(true);
+    setFailedReview(null);
+    try {
+      const status = reviewCards[key];
+      if (status === "book" || status === "paused") {
+        await setReviewPaused(key, status === "book");
+        setReviewCards(await reviewMembership({ book, notes, words }).catch(() => null));
+      } else if (status === "local") {
+        await removeFromReview(book.fingerprint, itemId);
+        setReviewCards((current) => {
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      } else {
+        await enrollInReview(book.fingerprint, itemId, itemKind);
+        setReviewCards((current) => ({ ...current, [key]: "local" }));
+      }
+    } catch {
+      setFailedReview(key);
+    } finally {
+      reviewPending.current = false;
+      setChangingReview(false);
     }
-    const card = await enrollInReview(book.fingerprint, itemId, itemKind);
-    setReviewCards((current) => ({ ...current, [key]: card }));
+  }
+
+  function reviewAction(itemId: string, kind: "note" | "word", text: string) {
+    if (!reviewCards) return null;
+    const key = cardKey(book.fingerprint, itemId);
+    const status = reviewCards[key];
+    const enrolled = status === "local" || status === "book";
+    const label = status === "book" ? "In review · Pause here"
+      : status === "paused" ? "Resume review here"
+      : status === "local" ? "In review · Take out"
+      : "Bring back in 3 days";
+    const item = text.trim().replace(/\s+/g, " ").slice(0, 70);
+    return (
+      <>
+        <Pressable
+          testID={`notebook-review-${kind}-${itemId}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}, ${kind}, ${item}`}
+          accessibilityHint={status === "book" || status === "paused" ? "Changes reviews only on this device" : undefined}
+          accessibilityState={{ selected: enrolled, disabled: changingReview }}
+          disabled={changingReview}
+          onPress={() => void handleToggleReview(itemId, kind)}
+          style={({ pressed }) => [styles.reviewToggle, { opacity: pressed ? 0.55 : 1 }]}
+        >
+          <Icon name={enrolled ? "check" : "add"} size={16} color={enrolled ? palette.rust : palette.muted} />
+          <Text style={[typeRamp.label, { flexShrink: 1, color: enrolled ? palette.ink : palette.muted }]}>{label}</Text>
+        </Pressable>
+        {failedReview === key ? (
+          <Text accessibilityRole="alert" style={[typeRamp.meta, { color: palette.statusError }]}>
+            Couldn’t save this change. Please try again.
+          </Text>
+        ) : null}
+      </>
+    );
   }
 
   const filtered = !!query.trim() || (tab === "highlights" && colorFilter !== null)
@@ -193,13 +251,14 @@ export function NotebookScreen({
       <View style={styles.column}>
         <PaperHeader
           title={book.title}
+          compact={compact}
           backTestID="notebook-back"
           onBack={onBack}
           trailing={items.length > 0 && (
             <PaperAction testID="notebook-export" label="Export as Markdown" icon="share" iconOnly onPress={handleExport} />
           )}
         />
-        <View style={styles.tabs} accessibilityRole="tablist">
+        <View style={[styles.tabs, narrow && { columnGap: 10 }]} accessibilityRole="tablist">
           {TABS.map((entry) => {
             const active = tab === entry.id;
             return (
@@ -212,14 +271,23 @@ export function NotebookScreen({
                 accessibilityState={{ selected: active }}
                 style={[styles.tab, { borderBottomColor: active ? palette.rust : "transparent" }]}
               >
-                <Text style={[styles.tabLabel, { color: active ? palette.ink : palette.muted }]}>
+                <Text style={[compact ? typeRamp.label : styles.tabLabel, { color: active ? palette.ink : palette.muted }]}>
                   {entry.label}
-                  {active ? <Text style={[typeRamp.folio, { color: palette.rust }]}> {counts[entry.id]}</Text> : null}
+                  {active && !narrow ? <Text style={[compact ? typeRamp.meta : typeRamp.folio, { color: palette.rust }]}> {counts[entry.id]}</Text> : null}
                 </Text>
               </Pressable>
             );
           })}
         </View>
+        {!reviewCards && tab !== "highlights" ? (
+          <View style={styles.entry}>
+            <Text accessibilityRole="alert" style={[typeRamp.meta, { color: palette.statusError }]}>
+              Couldn’t open your review.
+            </Text>
+            <PaperAction label="Try again" onPress={() => void reviewMembership({ book, notes, words })
+              .then(setReviewCards).catch(() => setReviewCards(null))} />
+          </View>
+        ) : null}
         <ScrollView
           {...position.scrollProps}
           testID="notebook-list"
@@ -234,7 +302,7 @@ export function NotebookScreen({
                 <PaperField
                   testID="notebook-search"
                   accessibilityLabel="Filter notebook entries"
-                  placeholder={`Search ${tab}`}
+                  placeholder={narrow ? `Search ${counts[tab]} ${counts[tab] === 1 ? tab.slice(0, -1) : tab}` : `Search ${tab}`}
                   value={query}
                   onChangeText={setQuery}
                 />
@@ -311,22 +379,13 @@ export function NotebookScreen({
                       book={book}
                       word={word}
                       inNotebook
+                      review={reviewAction(item.id, "word", word.word)}
                       expanded={expanded.has(item.id)}
                       onToggle={() => toggle(item.id)}
                       onLearn={() => void handleToggleLearned(item.id)}
                       onRemove={() => void handleDeleteWord(item.id)}
                       onJump={(locator) => jumpToSource({ locator })}
                     />
-                    <Pressable
-                      testID={`notebook-review-word-${item.id}`}
-                      accessibilityRole="button"
-                      onPress={() => void handleToggleReview(item.id, "word")}
-                      style={styles.reviewToggle}
-                    >
-                      <Text style={[typeRamp.meta, { color: reviewCards[cardKey(book.fingerprint, item.id)] ? palette.ink : palette.muted }]}>
-                        {reviewCards[cardKey(book.fingerprint, item.id)] ? "In review · Take out" : "Bring back in 3 days"}
-                      </Text>
-                    </Pressable>
                   </View>
                 );
               }
@@ -337,8 +396,9 @@ export function NotebookScreen({
               const caption = [item.locationLabel, swatch?.name].filter(Boolean).join(" · ") || "Page note";
               const excerpt = notesTab ? (showExcerpt ? item.quote : undefined) : item.note;
               const writing = notesTab ? item.note : item.quote;
+              const location = item.locationLabel !== chapter ? item.locationLabel : undefined;
               return (
-                <View key={`${item.tab}-${item.id}`} style={styles.entry}>
+                <View key={`${item.tab}-${item.id}`} style={[styles.entry, styles.divider, { borderBottomColor: palette.line }]}>
                   {chapterStart ? <View style={styles.chapter}><SectionLabel>{chapter}</SectionLabel></View> : null}
                   {item.conflict ? <ConflictCard conflict={item.conflict} /> : null}
                   <Pressable
@@ -350,12 +410,13 @@ export function NotebookScreen({
                       const locator = passageLocator(book.format, item.page, item.cfi);
                       jumpToSource(locator ? { highlightId: item.id, locator } : { highlightId: item.id });
                     }}
-                    style={({ pressed }) => [styles.row, { borderBottomColor: palette.line, opacity: pressed ? 0.64 : 1 }]}
+                    style={({ pressed }) => [styles.row, notesTab && { paddingBottom: 3 }, { opacity: pressed ? 0.64 : 1 }]}
                   >
                     {!notesTab && swatch ? (
                       <View style={[styles.swatch, { backgroundColor: swatch.hex, borderColor: palette.line }]} />
                     ) : null}
                     <View style={styles.writing}>
+                      {compact && location ? <Text style={[typeRamp.meta, { color: palette.muted }]}>{location}</Text> : null}
                       <Text style={[typeRamp.passage, { color: palette.ink }]}>{writing}</Text>
                       {excerpt ? (
                         <Text style={[styles.excerpt, { color: notesTab ? palette.inkSecondary : ownWords(isDark).muted }]}>
@@ -363,22 +424,11 @@ export function NotebookScreen({
                         </Text>
                       ) : null}
                     </View>
-                    {item.locationLabel && item.locationLabel !== chapter ? (
-                      <Text style={[styles.page, { color: palette.muted }]}>{item.locationLabel}</Text>
+                    {!compact && location ? (
+                      <Text style={[styles.page, { color: palette.muted }]}>{location}</Text>
                     ) : null}
                   </Pressable>
-                  {notesTab ? (
-                    <Pressable
-                      testID={`notebook-review-note-${item.id}`}
-                      accessibilityRole="button"
-                      onPress={() => void handleToggleReview(item.id, "note")}
-                      style={styles.reviewToggle}
-                    >
-                      <Text style={[typeRamp.meta, { color: reviewCards[cardKey(book.fingerprint, item.id)] ? palette.ink : palette.muted }]}>
-                        {reviewCards[cardKey(book.fingerprint, item.id)] ? "In review · Take out" : "Bring back in 3 days"}
-                      </Text>
-                    </Pressable>
-                  ) : null}
+                  {notesTab ? reviewAction(item.id, "note", writing ?? caption) : null}
                 </View>
               );
             })
@@ -396,7 +446,7 @@ const styles = StyleSheet.create({
     flexDirection: "row", flexWrap: "wrap", columnGap: 16, alignItems: "baseline",
     paddingHorizontal: layout.gutter, paddingBottom: layout.gap,
   },
-  tab: { minWidth: layout.target, minHeight: 46, justifyContent: "center", borderBottomWidth: 1.5 },
+  tab: { minWidth: layout.target, maxWidth: "100%", minHeight: 46, justifyContent: "center", borderBottomWidth: 1.5 },
   tabLabel: typeRamp.title,
   tools: { marginHorizontal: layout.gutter, marginBottom: 4, borderBottomWidth: layout.hairline },
   searchRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 12 },
@@ -407,14 +457,18 @@ const styles = StyleSheet.create({
   noteTools: { height: layout.gap },
   empty: { ...typeRamp.body, marginHorizontal: layout.gutter, marginTop: 20 },
   entry: { marginHorizontal: layout.gutter },
+  divider: { borderBottomWidth: layout.hairline },
   chapter: { marginTop: 20 },
   row: {
     flexDirection: "row", gap: 10, alignItems: "flex-start", paddingVertical: 13,
-    borderBottomWidth: layout.hairline, minHeight: layout.target,
+    minHeight: layout.target,
   },
   swatch: { width: 10, height: 10, borderRadius: 5, borderWidth: layout.hairline, marginTop: 8 },
   writing: { flex: 1, gap: 6 },
   page: { ...typeRamp.meta, textAlign: "right", maxWidth: "28%", marginTop: 4, fontVariant: ["tabular-nums"] },
   excerpt: typeRamp.body,
-  reviewToggle: { alignSelf: "flex-start", paddingVertical: 6, marginBottom: 4 },
+  reviewToggle: {
+    flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%",
+    alignSelf: "flex-start", minHeight: layout.target, paddingVertical: 6,
+  },
 });

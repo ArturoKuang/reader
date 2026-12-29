@@ -5,8 +5,9 @@ final class ReviewWindowController: NSWindowController {
     let store = ReviewStore()
 
     init() {
+        let size = NSSize(width: 760, height: 540)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -18,7 +19,10 @@ final class ReviewWindowController: NSWindowController {
         let host = NSHostingController(rootView: ReviewView(store: store, onClose: { [weak self] in
             self?.window?.close()
         }))
+        // Keep the reader's window size as the contents change between questions and answers.
+        host.sizingOptions = []
         window.contentViewController = host
+        window.setContentSize(size)
     }
 
     @available(*, unavailable)

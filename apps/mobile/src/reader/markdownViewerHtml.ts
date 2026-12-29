@@ -345,18 +345,21 @@ help.watch(document);
 function readingOffset(value) {
   return openings.reduce((sum, opening) => sum - Math.min(opening.height, Math.max(0, value - opening.top)), value);
 }
+function sectionAtScroll(y) {
+  const threshold = room.top + 80 + y - window.scrollY;
+  let active = sections[0];
+  for (const section of sections) {
+    if (section.element.getBoundingClientRect().top <= threshold) active = section;
+    else break;
+  }
+  return active;
+}
 function currentMarkdownSection() {
   if (sections.length === 0) return { index: 0, anchorID: "md-preamble", title: docTitle };
   // Near the end of a file scrollIntoView can leave the previous heading at the top.
   if (sectionJump && sectionJump.y === window.scrollY) return sectionJump.section;
   sectionJump = null;
-  let active = sections[0];
-  for (const section of sections) {
-    const rect = section.element.getBoundingClientRect();
-    if (rect.top <= room.top + 80) active = section;
-    else break;
-  }
-  return active;
+  return sectionAtScroll(window.scrollY);
 }
 function scrollProgression() {
   const max = Math.max(0, document.documentElement.scrollHeight - openings.reduce((sum, opening) => sum + opening.height, 0) - window.innerHeight);
@@ -388,7 +391,7 @@ function onScroll() {
     if (passage?.spotlight) updateSpotlightVeils(document, true, passage.range.getClientRects());
   });
 }
-function gotoMarkdown(anchor, progression) {
+function gotoMarkdown(anchor, progression, restoreScroll = false) {
   sectionJump = null;
   let targetEl = null;
   if (anchor) {
@@ -396,13 +399,16 @@ function gotoMarkdown(anchor, progression) {
     if (section) targetEl = section.element;
     else targetEl = document.getElementById(anchor);
   }
-  if (targetEl) {
+  // A section may be many screens long. Use this device's position only if
+  // layout changes haven't moved that fraction into another section.
+  const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const y = Number.isFinite(progression) ? Math.round(Math.min(1, Math.max(0, progression)) * max) : null;
+  if (y !== null && (!targetEl || (restoreScroll && sectionAtScroll(y)?.element === targetEl))) {
+    window.scrollTo(0, y);
+  } else if (targetEl) {
     targetEl.scrollIntoView();
     const section = sections.find((s) => s.element.contains(targetEl));
     if (section) sectionJump = { section, y: window.scrollY };
-  } else if (typeof progression === "number" && Number.isFinite(progression)) {
-    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-    window.scrollTo(0, Math.round(Math.min(1, Math.max(0, progression)) * max));
   }
   emitMarkdownLocation(true);
 }
@@ -761,6 +767,7 @@ window.__hostMessage = async (raw) => {
       gotoMarkdown(
         message.anchor || message.anchorId || message.cfi,
         typeof message.progression === "number" ? message.progression : message.scrollFraction,
+        message.restoreScroll === true,
       );
     }
     else if (message.type === "set-room") setRoom(message);
