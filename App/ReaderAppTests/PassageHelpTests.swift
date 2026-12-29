@@ -205,6 +205,36 @@ final class PassageHelpTests: XCTestCase {
         try staged?.hashGuard.verify()
     }
 
+    func testOpeningStudyRetiresTheSelectionOfferAndPreservesAnOpenEditor() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-study")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        let quote = try select(from: "brown", to: "lazy", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        XCTAssertTrue(try XCTUnwrap(wc.helpCard.model).isBareOffer)
+        wc.checkMyWords(nil)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { session.learning.honestCheckFocus?.text == quote })
+        XCTAssertFalse(wc.helpCard.isShowing)
+
+        _ = try select(from: "brown", to: "lazy", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        XCTAssertTrue(wc.helpCard.isShowing)
+        wc.wrapUpChapter(nil)
+        XCTAssertFalse(wc.helpCard.isShowing)
+
+        _ = try select(from: "brown", to: "lazy", page: 3, in: pdf)
+        wc.offerHelp(in: pdf)
+        let writing = try XCTUnwrap(wc.helpCard.model)
+        writing.write()
+        writing.words = "An unfinished thought"
+        wc.checkMyWords(nil)
+        AppTestHarness.drainRunLoop(cycles: 3)
+        XCTAssertTrue(wc.helpCard.model === writing)
+        XCTAssertEqual(writing.words, "An unfinished thought")
+        XCTAssertTrue(session.notes.isEmpty)
+        XCTAssertTrue(tutor.recordedInvocations.isEmpty)
+        try staged?.hashGuard.verify()
+    }
+
     func testTheMenuHighlightsWritesAndWidensTheSelection() throws {
         let (session, wc, pane) = try open("pdf-text-10p", named: "help-menu")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
