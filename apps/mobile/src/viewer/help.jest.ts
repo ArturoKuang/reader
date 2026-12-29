@@ -45,3 +45,37 @@ it("keeps an EPUB definition the width of the original column until the window c
   expect(card.style.width).toBe("304px");
   help.close();
 });
+
+it.each([
+  { quote: "clear water", first: 30, last: 139, from: 30, to: 150, mirror: [false, false] },
+  { quote: "שקט ליד", first: 139, last: 30, from: 150, to: 30, mirror: [true, true] },
+  { quote: "أوراق الشجرِ", first: 139, last: 30, from: 150, to: 30, mirror: [true, true] },
+  { quote: "near the נחל", first: 30, last: 97, from: 30, to: 97, mirror: [false, true] },
+  { quote: "מספר 12", first: 139, last: 41, from: 150, to: 52, mirror: [true, false] },
+])("draws each selection handle at its own end of “$quote”", ({ quote, first, last, from, to, mirror }) => {
+  stubLayout();
+  document.body.innerHTML = "<p></p>";
+  document.querySelector("p")!.textContent = quote;
+  const flow = new Flow(document.body);
+  const line = { left: 30, right: 150, top: 120, bottom: 148 };
+  // Each letter occupies 11 points. In a mixed line the last letter can
+  // be inside the highlighted area, on either side of the second handle.
+  jest.spyOn(flow, "lines").mockImplementation((start, end) => {
+    if (start === 0 && end === quote.length) return [line];
+    if (/^\p{M}+$/u.test(quote.slice(start, end))) return [];
+    const left = start === 0 ? first : last;
+    return [{ ...line, left, right: left + 11 }];
+  });
+  const help = new Help({
+    parent: document.body, scroller: document.documentElement, flowAt: () => flow,
+    find: () => null, search: () => null, place: () => ({}), open: () => null,
+    covered: () => ({ top: 0, bottom: 0 }), moved() {}, tap() {}, emit() {},
+  });
+  const host = document.querySelector("reader-help")!;
+  host.setAttribute("data-android", "");
+  help.select({ flow, start: 0, end: quote.length });
+  const handles = Array.from(host.shadowRoot!.querySelectorAll<HTMLElement>(".hnd"));
+  expect(handles.map((h) => parseFloat(h.style.left) + 1)).toEqual([from, to]);
+  expect(handles.map((h) => h.classList.contains("rtl"))).toEqual(mirror);
+  help.close();
+});

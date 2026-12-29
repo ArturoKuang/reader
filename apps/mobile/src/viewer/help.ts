@@ -18,6 +18,27 @@ export interface Passage extends TextRange {
   flow: Flow;
 }
 
+const rtlLetter = /(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+
+/** The logical start and end can both fall inside a line with two writing directions. */
+function handlePositions({ flow, start, end }: Passage, first: Box, last: Box) {
+  // A vowel mark belongs to the preceding letter. A number can run left to
+  // right inside Arabic or Hebrew, so measure the two ends independently.
+  let tail = end - 1;
+  while (tail > start && /\p{M}/u.test(flow.text[tail]!)) tail -= 1;
+  const startRTL = rtlLetter.test(flow.text[start] ?? "");
+  const endRTL = rtlLetter.test(flow.text[tail] ?? "");
+  if (!startRTL && !endRTL) return { startX: first.left, endX: last.right, startRTL, endRTL };
+
+  const leading = flow.lines(start, start + 1)[0] ?? first;
+  const trailing = flow.lines(tail, end).at(-1) ?? last;
+  return {
+    startX: startRTL ? leading.right : leading.left,
+    endX: endRTL ? trailing.left : trailing.right,
+    startRTL, endRTL,
+  };
+}
+
 export interface Host {
   /** Holds the cards. It must scroll with the text. */
   parent: HTMLElement;
@@ -839,22 +860,26 @@ export class Help {
     if (passage) {
       const lines = passage.flow.lines(passage.start, passage.end);
       const seen = this.seen(lines);
-      for (const line of seen) this.boxes.prepend(this.box(line, origin, "box sel"));
       const first = lines[0];
       const last = lines[lines.length - 1];
       if (first && last && this.handles.length) {
-        place(this.handles[0]!, first.left - 1, first.top, first.bottom - first.top);
-        place(this.handles[1]!, last.right - 1, last.top, last.bottom - last.top);
+        const { startX, endX, startRTL, endRTL } = handlePositions(passage, first, last);
+        place(this.handles[0]!, startX - 1, first.top, first.bottom - first.top);
+        place(this.handles[1]!, endX - 1, last.top, last.bottom - last.top);
         this.handles[0]!.hidden = !seen.includes(first);
         this.handles[1]!.hidden = !seen.includes(last);
         // Android normally puts both grips below the line. Move the first up if
         // it would cover the next selected line or touch the other grip.
         if (this.root.hasAttribute("data-android")) {
+          this.handles[0]!.classList.toggle("rtl", startRTL);
+          this.handles[1]!.classList.toggle("rtl", endRTL);
+          const left = startRTL ? startX : startX - 44;
           const overlaps = seen.some((line) => line.top >= first.bottom && line.top < first.bottom + 21 &&
-            line.left < first.left && line.right > first.left - 44);
+            line.left < left + 44 && line.right > left);
           this.handles[0]!.classList.toggle("above", overlaps && first.top >= this.host.covered().top + 22);
         }
       }
+      for (const line of seen) this.boxes.prepend(this.box(line, origin, "box sel"));
       if (this.lit) for (const line of this.seen(passage.flow.lines(this.lit.start, this.lit.end))) this.boxes.prepend(this.box(line, origin, "box lit"));
       this.placeNumbers(origin);
     }

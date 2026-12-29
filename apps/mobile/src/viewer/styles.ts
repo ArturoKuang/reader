@@ -106,6 +106,7 @@ button:disabled{opacity:.45;cursor:default}
 :host([data-android]) .hnd.a::before{left:-21px;border-radius:50% 0 50% 50%}:host([data-android]) .hnd::after{inset:0 -22px -30px}
 :host([data-android]) .hnd.a.above::before{top:-21px;bottom:auto;border-radius:50% 50% 0 50%}
 :host([data-android]) .hnd.a.above::after{inset:-30px -22px 0}
+:host([data-android]) .hnd.rtl{transform:scaleX(-1)}
 .busy .hnd{visibility:hidden}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important}}
 `;
