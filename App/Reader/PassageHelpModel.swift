@@ -67,6 +67,8 @@ final class PassageHelpModel: ObservableObject {
 
     var fingerprint: String { session?.fingerprint ?? "" }
 
+    var isBareOffer: Bool { phase == .offer && related.isEmpty && gloss == nil }
+
     var offerTitle: String {
         switch size {
         case .word: return "What it means here"

@@ -165,6 +165,46 @@ final class PassageHelpTests: XCTestCase {
         XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { abs(left() - before) < 1 })
     }
 
+    func testEveryOfferFitsItsButtonsAndOpensANoteWithoutCallingTheTutor() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-write")
+        let window = try XCTUnwrap(wc.window)
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "lazy", page: 3, in: pdf)
+        let selection = try XCTUnwrap(session.selection)
+        let walker = E2ETreeWalker.shared
+        func button(_ id: AccessibilityID, in node: E2EElementNode) -> String? {
+            if node.identifier == id.rawValue { return node.ref }
+            for child in node.children {
+                if let ref = button(id, in: child) { return ref }
+            }
+            return nil
+        }
+        for size in [HelpSize.word, .sentence, .argument] {
+            let help = PassageHelpModel(selection: selection, session: session, size: size)
+            wc.helpCard.open(help, in: pdf, window: wc)
+            // Let SwiftUI replace the initial 60pt frame with the measured single row.
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+                (wc.helpCard.cardFrame?.height ?? .infinity) < 60
+            })
+            AppTestHarness.drainRunLoop()
+            let tree = try XCTUnwrap(walker.buildTree(windowFilter: nil).windows.first(where: \.isKey))
+            let card = window.convertToScreen(try XCTUnwrap(wc.helpCard.cardFrame))
+            let refs = try [AccessibilityID.helpStartButton, .helpWriteButton, .helpMoreButton].map { id in
+                let ref = try XCTUnwrap(button(id, in: tree.root), id.rawValue)
+                let frame = try XCTUnwrap(walker.target(for: ref)?.screenFrame)
+                XCTAssertTrue(card.contains(frame), "\(size) clips \(id.rawValue) at \(frame) in \(card)")
+                return ref
+            }
+            _ = try E2EInputActions.press(ref: refs[1])
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { help.phase == .writing })
+            XCTAssertTrue(wc.helpCard.handleEscape())
+            XCTAssertEqual(help.phase, .offer)
+        }
+        wc.helpCard.close()
+        XCTAssertTrue(tutor.recordedInvocations.isEmpty)
+        try staged?.hashGuard.verify()
+    }
+
     func testTheMenuHighlightsWritesAndWidensTheSelection() throws {
         let (session, wc, pane) = try open("pdf-text-10p", named: "help-menu")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)

@@ -18,7 +18,7 @@ final class HelpCardController: NSObject {
     private var hosting: NSHostingView<HelpCardView>?
     private var place: HelpPlace?
     private var beside = false
-    private var naturalHeight: CGFloat = 0
+    private var naturalSize: CGSize = .zero
     private var watching = Set<AnyCancellable>()
     private var monitor: Any?
     private var roomRelease: DispatchWorkItem?
@@ -116,7 +116,7 @@ final class HelpCardController: NSObject {
         returnFocus()
         stage.setWire(from: nil, to: .zero, color: .clear, within: .zero, draw: false)
         place = nil
-        naturalHeight = 0
+        naturalSize = .zero
         beside = false
         hosting = nil
         guard let card else { return }
@@ -187,12 +187,12 @@ final class HelpCardController: NSObject {
             light: { [weak self] in self?.pane?.lightHelp($0) },
             showSource: { [weak self] in self?.showSource($0) },
             openNote: { [weak self] in if let self, let pane = self.pane { self.window?.openNote($0, from: pane) } },
-            resized: { [weak self, weak model] height in
+            resized: { [weak self, weak model] size in
                 // SwiftUI is still laying the card out, and would undo a new size given to it now.
                 DispatchQueue.main.async {
-                    guard let self, self.model === model, abs(self.naturalHeight - height) > 0.5 else { return }
-                    let first = self.naturalHeight == 0
-                    self.naturalHeight = height
+                    guard let self, self.model === model, self.naturalSize != size else { return }
+                    let first = self.naturalSize.height == 0
+                    self.naturalSize = size
                     self.layoutCard(animated: !first)
                 }
             }
@@ -226,7 +226,7 @@ final class HelpCardController: NSObject {
     }
 
     private func layoutCard(animated: Bool, phase: PassageHelpModel.Phase? = nil) {
-        guard let model, let pane, let card, let window = stage.window, naturalHeight > 0 else { return }
+        guard let model, let pane, let card, let window = stage.window, naturalSize.height > 0 else { return }
         let phase = phase ?? model.phase
         let view = viewport(of: pane, in: window)
         guard view.width > 80, view.height > 80 else { return card.isHidden = true }
@@ -240,7 +240,7 @@ final class HelpCardController: NSObject {
 
         let frame: NSRect
         if beside {
-            let height = min(naturalHeight, view.height - 28)
+            let height = min(naturalSize.height, view.height - 28)
             let x = edge.map { $0 + 26 } ?? card.frame.minX
             let wanted = line.map { $0.minY - 8 } ?? card.frame.minY
             let y = max(view.minY + 14, min(wanted, view.maxY - height - 14))
@@ -252,9 +252,9 @@ final class HelpCardController: NSObject {
                 card.isHidden = true
                 return
             }
-            // With nothing but its two buttons, the offer covers as little of the page as it can.
-            let bare = phase == .offer && model.related.isEmpty && model.gloss == nil
-            frame = Self.under(passage?.intersection(view), in: view, width: bare ? 228 : phase == .offer ? Self.width : 380, height: naturalHeight, small: phase == .offer)
+            // Fit the actual row of buttons. Wider cards also make room for reading and writing.
+            let offerWidth = model.isBareOffer ? ceil(naturalSize.width) : Self.width
+            frame = Self.under(passage?.intersection(view), in: view, width: phase == .offer ? offerWidth : 380, height: naturalSize.height, small: phase == .offer)
         }
         let arriving = card.isHidden || card.alphaValue == 0
         card.isHidden = false
