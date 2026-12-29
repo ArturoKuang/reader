@@ -19,6 +19,46 @@ final class LearningIntegrationTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testReviewKeepsThePromptWhenAnAlternativeArrivesDuringRecall() throws {
+        let env = AppEnvironment.current
+        let fake = try XCTUnwrap(env.fakeHTTPTransport)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
+        var settings = env.settings.load()
+        settings.defaultProvider = .openai
+        env.settings.save(settings)
+        let note = NoteEntry(id: "n_review", quote: "The Moon is falling.", body: "It keeps missing the Earth.")
+        let store = ReviewStore()
+        store.dueItems = [DueReviewEntry(
+            bookFingerprint: "sample", bookTitle: "Gravity", bookPath: "", sidecarPath: "",
+            vaultBookFolder: nil, card: .initial(id: note.id, itemKind: .note, now: 0), note: note
+        )]
+        fake.reset()
+        fake.enqueueOpenAI(text: #"{"prompt":"What would happen in a vacuum?"}"#)
+        store.requestAnotherSetting()
+        XCTAssertTrue(store.scenarioLoading)
+        // Start writing before the reply can be applied on the main thread.
+        store.recallInput = "Sideways motion matters."
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { !store.scenarioLoading })
+        XCTAssertNil(store.dynamicScenario)
+        XCTAssertNil(store.scenarioPausedMessage)
+        XCTAssertEqual(store.recallInput, "Sideways motion matters.")
+        XCTAssertEqual(fake.recordedRequests.count, 1)
+
+        store.recallInput = ""
+        fake.enqueueOpenAI(text: #"{"prompt":"What would happen on Mars?"}"#)
+        store.requestAnotherSetting()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { !store.scenarioLoading })
+        XCTAssertEqual(store.dynamicScenario?.prompt, "What would happen on Mars?")
+
+        fake.enqueue(status: 503, body: "offline")
+        store.requestAnotherSetting()
+        store.confidence = .shaky
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { !store.scenarioLoading })
+        XCTAssertNil(store.scenarioPausedMessage)
+        XCTAssertFalse(store.lockedLocal)
+        XCTAssertEqual(store.dynamicScenario?.prompt, "What would happen on Mars?")
+    }
+
     func testHonestCheckBlindRubricOwnWordsAndOfflineDraftPreservation() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
         let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)

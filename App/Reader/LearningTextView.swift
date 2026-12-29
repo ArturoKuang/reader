@@ -141,10 +141,12 @@ final class PlaceholderLearningNSTextView: NSTextView {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.placeholderTextColor,
+            .foregroundColor: HelpInk.muted,
             .font: font ?? NSFont.systemFont(ofSize: 13),
         ]
         let pad = textContainer?.lineFragmentPadding ?? 3
-        placeholder.draw(at: NSPoint(x: textContainerOrigin.x + pad, y: textContainerOrigin.y), withAttributes: attrs)
+        let inset = textContainerOrigin.x + pad
+        let area = bounds.insetBy(dx: inset, dy: textContainerOrigin.y)
+        placeholder.draw(in: area, withAttributes: attrs)
     }
 }

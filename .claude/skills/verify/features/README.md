@@ -46,6 +46,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Library, notes from every book, and search](./library-and-notes.md) covers the Library window: the book to continue, covers, removing a book, notes by idea and by book, search, and the sync state.
 - [Reading, navigation, layout, appearance, and split panes](./reading-navigation-and-layout.md) covers sidebar modes, page layouts, zoom and PDF rotation, Find, page/chapter/history navigation, EPUB/Markdown/HTML appearance themes and typography, and split panes.
 - [Help beside a passage](./passage-help.md) covers the card offered for a selection: meanings, sentences, arguments, follow-up questions, earlier notes, and notes in the reader's own words.
+- [Study and Daily Review](./study.md) covers original questions, recall and reveal, word recovery, and grading a long answer in a short window.
 - [Highlights, notes, and annotation browser](./highlights-and-notes.md) covers six highlight colors, note popover editing and persistence, the annotation browser, margin notes, and Markdown export.
 - [Vim marks and bookmarks](./vim-marks-and-bookmarks.md) covers local and cross-book global vim marks, jump-back history, Marks and Bookmarks sidebars, `marks.md`, `global-marks.md`, and `state.json` bookmarks.
 

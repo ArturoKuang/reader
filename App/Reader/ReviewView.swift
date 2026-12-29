@@ -26,6 +26,11 @@ final class ReviewStore: ObservableObject {
 
     var currentEntry: DueReviewEntry? { dueItems.first }
 
+    var canChangeSetting: Bool {
+        !revealed && recoveryCard == nil && confidence == .none
+            && recallInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     func reload() {
         let env = AppEnvironment.current
         let index = LibraryIndexRepository.shared.load()
@@ -39,11 +44,13 @@ final class ReviewStore: ObservableObject {
 
     private func syncActiveItem() {
         guard let item = currentEntry else {
+            cancelScenario()
             activeKey = ""
             return
         }
         let key = "\(item.id)#\(item.card.turn)"
         if key != activeKey {
+            cancelScenario()
             activeKey = key
             clozeInput = ""
             recallInput = ""
@@ -122,13 +129,19 @@ final class ReviewStore: ObservableObject {
         revealed = true
     }
 
+    private func cancelScenario() {
+        scenarioTask?.cancel()
+        scenarioTask = nil
+        scenarioLoading = false
+    }
+
     func requestAnotherSetting() {
-        guard let item = currentEntry, let note = item.note else { return }
-        guard recallInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard canChangeSetting, !scenarioLoading, let item = currentEntry, let note = item.note else { return }
         if item.scenarios.count > 1 {
             scenarioIndex = (scenarioIndex + 1) % item.scenarios.count
             dynamicScenario = item.scenarios[scenarioIndex]
             scenarioPausedMessage = nil
+            lockedLocal = false
             return
         }
         let env = AppEnvironment.current
@@ -144,7 +157,6 @@ final class ReviewStore: ObservableObject {
         let previousPrompts = item.scenarios.map(\.prompt)
         let bookText = BookTextCache.load(caches: env.paths.caches, fingerprint: item.bookFingerprint, fs: env.fs)
             ?? BookText(title: item.bookTitle, pages: [BookPage(marker: "p. \(note.page ?? 1)", text: note.quote, page: note.page)])
-        scenarioTask?.cancel()
         scenarioTask = Task.detached(priority: .userInitiated) { [weak self] in
             let router = AIRouter(
                 settings: settings,
@@ -156,25 +168,26 @@ final class ReviewStore: ObservableObject {
             let runner = LearningAIRunner(router: router)
             let dir = Paths.join(NSTemporaryDirectory(), "reader-transfer-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(atPath: dir) }
-            do {
-                let scenario = try await runner.generateTransferScenario(
-                    book: bookText,
-                    note: note,
-                    previousPrompts: previousPrompts,
-                    provider: provider,
-                    cliDirectory: dir,
-                    originalBookPath: item.bookPath,
-                    fs: env.fs
-                )
-                await MainActor.run {
-                    self?.dynamicScenario = scenario
-                    self?.scenarioLoading = false
-                }
-            } catch {
-                await MainActor.run {
-                    self?.scenarioPausedMessage = "New scenarios paused. Using your saved question."
-                    self?.lockedLocal = true
-                    self?.scenarioLoading = false
+            let scenario = try? await runner.generateTransferScenario(
+                book: bookText,
+                note: note,
+                previousPrompts: previousPrompts,
+                provider: provider,
+                cliDirectory: dir,
+                originalBookPath: item.bookPath,
+                fs: env.fs
+            )
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                self.scenarioLoading = false
+                // A late reply or failure must leave an answer in progress paired with its question.
+                guard self.canChangeSetting, self.currentEntry?.id == item.id,
+                      self.currentEntry?.card.turn == item.card.turn else { return }
+                self.lockedLocal = scenario == nil
+                if let scenario {
+                    self.dynamicScenario = scenario
+                } else {
+                    self.scenarioPausedMessage = "New scenarios paused. Using your saved question."
                 }
             }
         }
@@ -230,17 +243,47 @@ struct ReviewView: View {
     var onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let recovery = store.recoveryCard, let entry = store.recoveryEntry {
-                recoveryView(entry: entry, card: recovery)
+        VStack(alignment: .leading, spacing: 0) {
+            if let card = store.recoveryCard, let entry = store.recoveryEntry {
+                header(entry)
+                ReviewPage { recovery(entry, card: card) }
+                footer { recoveryActions }
             } else if let entry = store.currentEntry {
-                activeReviewSpread(entry)
+                header(entry)
+                ReviewPage {
+                    if let receipt = store.receipt {
+                        Text(receipt).font(AITheme.metaFont).foregroundStyle(Paper.secondary)
+                    }
+                    if entry.card.retry || entry.isWord {
+                        Text(entry.card.retry ? "Back to this one" : "A word in context")
+                            .font(.system(size: 22, weight: .semibold, design: .serif))
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    if let word = entry.word, entry.isWord {
+                        wordBody(word)
+                    } else if let note = entry.note {
+                        noteBody(note)
+                    }
+                    memoryDisclosure(entry.card)
+                }
+                // Each new prompt or reveal begins at the top, even after reading a long answer.
+                .id("\(entry.id)/\(entry.card.turn)/\(store.revealed)")
+                footer {
+                    if store.revealed {
+                        gradeRow(entry)
+                    } else {
+                        attemptActions(entry)
+                    }
+                }
             } else {
                 finishedView
             }
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .font(.system(size: 14))
+        .foregroundStyle(Paper.ink)
+        .frame(maxWidth: 800, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity)
+        .background(Paper.sheet)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.reviewWindow)
         .onAppear { store.reload() }
@@ -249,149 +292,171 @@ struct ReviewView: View {
         }
     }
 
-    private func activeReviewSpread(_ entry: DueReviewEntry) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("\(store.dueItems.count) due")
-                    .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.inkSecondary)
-                Spacer()
-                Button("Finish later", action: onClose)
-                    .buttonStyle(.borderless)
-                    .font(AITheme.metaFont)
-            }
-            HStack(alignment: .top, spacing: 28) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("\(entry.bookTitle)\(entry.isWord ? " · Word" : " · Note")")
-                        .font(AITheme.metaFont)
-                        .foregroundStyle(AITheme.inkSecondary)
-                    Text(entry.card.retry ? "Back to this one" : (entry.isWord ? "A word in context" : "From your notes"))
-                        .font(.system(size: 22, weight: .semibold, design: .serif))
-                    if entry.isWord, let word = entry.word {
-                        wordBody(entry: entry, word: word)
-                    } else if let note = entry.note {
-                        noteBody(entry: entry, note: note)
-                    }
+    private func header(_ entry: DueReviewEntry) -> some View {
+        HStack(spacing: 12) {
+            Text("\(store.dueItems.count) due").font(.system(size: 13, weight: .semibold))
+            Text("\(entry.bookTitle) · \(entry.isWord ? "Word" : "Note")")
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .foregroundStyle(Paper.secondary)
+                .help(entry.bookTitle)
+            Spacer(minLength: 0)
+            Button { store.openSource(for: entry) } label: {
+                HStack(spacing: 4) {
+                    Text("View source line")
+                    Image(systemName: "arrow.up.right").font(.system(size: 12)).accessibilityHidden(true)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Button("View source line ↗") { store.openSource(for: entry) }
-                        .buttonStyle(.borderless)
-                        .font(AITheme.metaFont)
-                    memoryDisclosure(entry.card)
-                }
-                .frame(width: 190, alignment: .leading)
             }
-            if let receipt = store.receipt {
-                Text(receipt)
-                    .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.inkSecondary)
-            }
+            Button("Finish later", action: onClose)
         }
+        .buttonStyle(HelpQuietButtonStyle())
+        .padding(.leading, 28).padding(.trailing, 18).padding(.vertical, 10)
+        .overlay(alignment: .bottom) { Paper.line.frame(height: 1) }
+    }
+
+    private func footer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 28).padding(.vertical, 16)
+            .overlay(alignment: .top) { Paper.line.frame(height: 1) }
     }
 
     @ViewBuilder
-    private func wordBody(entry: DueReviewEntry, word: WordEntry) -> some View {
-        let sentence = word.lookups.first?.sentence ?? word.word
+    private func wordBody(_ word: WordEntry) -> some View {
+        let sentence = word.lookups.first?.sentence ?? ""
         let cloze = LearningTextAnalyzer.clozeSentence(word: word.word, sentence: sentence)
         if store.revealed {
-            Text(sentence).font(AITheme.proseFont)
-            if !store.clozeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               store.clozeInput.lowercased() != word.word.lowercased() {
-                Text("“\(store.clozeInput)” fits the sense. The book's word is “\(word.word).”")
-                    .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.inkSecondary)
+            Text(cloze == nil ? word.word : sentence).font(Paper.serif(19)).lineSpacing(5)
+            let typed = store.clozeInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !typed.isEmpty, typed.lowercased() != word.word.lowercased() {
+                Text("You answered “\(typed)”. The book’s word is “\(word.word)”.")
+                    .foregroundStyle(Paper.secondary)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("YOUR LOOKUP").font(.system(size: 10, weight: .semibold)).foregroundStyle(AITheme.inkSecondary)
-                Text(WordStore.effectiveDefinition(for: word)).font(AITheme.proseFont)
-            }
-            gradeRow(entry)
+            answer("Your lookup", text: WordStore.effectiveDefinition(for: word), original: true)
         } else {
             if let cloze {
-                Text("\(cloze.before)________\(cloze.after)").font(AITheme.proseFont)
+                Text("\(cloze.before)________\(cloze.after)").font(Paper.serif(19)).lineSpacing(5)
             } else {
-                Text(sentence).font(AITheme.proseFont)
+                Text("Which word goes with this meaning?")
             }
-            TextField("Type the missing word", text: $store.clozeInput)
+            let hint = cloze == nil ? "Type the word" : "Type the missing word"
+            TextField(hint, text: $store.clozeInput, prompt: Text(hint).foregroundColor(Paper.secondary))
                 .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 260)
+                .controlSize(.large)
+                .frame(maxWidth: 320)
                 .onSubmit { store.checkCloze() }
                 .accessibilityIdentifier(AccessibilityID.reviewClozeInput)
             Text("Your meaning: \(WordStore.effectiveDefinition(for: word))")
-                .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
-            HStack(spacing: 10) {
-                Button("Check the word") { store.checkCloze() }
-                    .buttonStyle(.borderedProminent)
-                Button("I don't remember") { store.grade(entry, grade: .forgot) }
-            }
+                .foregroundStyle(Paper.secondary)
         }
     }
 
     @ViewBuilder
-    private func noteBody(entry: DueReviewEntry, note: NoteEntry) -> some View {
-        let prompt = (!store.lockedLocal ? store.dynamicScenario?.prompt : nil)
-            ?? note.extras["question"]?.string
-            ?? "What did you write about this line?"
-        Text(prompt).font(AITheme.proseFont)
+    private func noteBody(_ note: NoteEntry) -> some View {
+        let scenario = store.lockedLocal ? nil : store.dynamicScenario
+        let question = (scenario?.prompt ?? note.extras["question"]?.string ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let quote = note.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !question.isEmpty {
+            Text(question).font(.system(size: 18, weight: .medium)).lineSpacing(4)
+                .accessibilityAddTraits(.isHeader)
+        } else if !quote.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What did you write about this line?")
+                    .font(.system(size: 19, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("“\(quote)”").font(Paper.serif(19)).lineSpacing(5)
+            }
+        } else {
+            Text("What do you remember about this note?")
+                .font(.system(size: 19, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+        }
         if let paused = store.scenarioPausedMessage {
             Text(paused).font(AITheme.metaFont).foregroundStyle(AITheme.statusWarn)
         }
         if store.revealed {
-            if !store.recallInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("YOU RECALLED").font(.system(size: 10, weight: .semibold)).foregroundStyle(AITheme.inkSecondary)
-                    Text(store.recallInput).font(.system(size: 13))
+            if store.recallInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                answer("Your original note", text: note.body, original: true)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    answer("You recalled", text: store.recallInput)
+                    answer("Your original note", text: note.body, original: true)
                 }
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("YOUR ORIGINAL NOTE").font(.system(size: 10, weight: .semibold)).foregroundStyle(AITheme.inkSecondary)
-                Text(note.body).font(AITheme.proseFont)
-            }
-            if let guidance = store.dynamicScenario?.guidance, !store.lockedLocal {
-                Text(guidance).font(AITheme.metaFont).foregroundStyle(AITheme.inkSecondary)
+            if let guidance = scenario?.guidance {
+                Text(guidance).font(AITheme.metaFont).foregroundStyle(Paper.secondary)
             }
             if store.confidence != .none {
                 Text("You chose “\(store.confidence.rawValue)” before looking.")
-                    .font(AITheme.metaFont)
-                    .foregroundStyle(AITheme.inkSecondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Paper.secondary)
             }
-            gradeRow(entry)
         } else {
-            if store.recallInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && store.confidence == .none {
-                Button(store.scenarioLoading ? "Loading…" : "Another setting") {
-                    store.requestAnotherSetting()
-                }
-                .buttonStyle(.borderless)
-                .font(AITheme.metaFont)
-                .disabled(store.scenarioLoading)
-            }
             LearningTextView(
                 text: $store.recallInput,
                 placeholder: "Think it through or write a few words…",
                 accessibilityID: AccessibilityID.reviewRecallInput,
                 accessibilityLabel: "Your recall"
             )
-            .frame(minHeight: 88, maxHeight: 140)
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(AITheme.hairline, lineWidth: 0.75))
+            .containerRelativeFrame(.vertical) { height, _ in
+                min(170, max(96, height * 0.36))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Paper.secondary, lineWidth: 1))
             HStack(spacing: 8) {
-                Text("How sure?").font(AITheme.metaFont).foregroundStyle(AITheme.inkSecondary)
+                Text("How sure?").foregroundStyle(Paper.secondary)
                 ForEach(ReviewConfidence.selectableCases) { level in
-                    Button(level.rawValue) {
-                        store.confidence = store.confidence == level ? .none : level
+                    let selected = store.confidence == level
+                    Button {
+                        store.confidence = selected ? .none : level
+                    } label: {
+                        Text(level.rawValue)
+                            .foregroundStyle(selected ? Paper.sheet : Paper.ink)
+                            .padding(.horizontal, 14).frame(height: 30)
+                            .background(selected ? Paper.ink : Paper.subtle, in: Capsule())
                     }
-                    .controlSize(.small)
-                    .buttonStyle(.bordered)
-                    .tint(store.confidence == level ? AITheme.ruleAccent : .secondary)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                Spacer()
+                if store.canChangeSetting {
+                    Button(store.scenarioLoading ? "Loading…" : "Another setting") {
+                        store.requestAnotherSetting()
+                    }
+                    .buttonStyle(HelpQuietButtonStyle())
+                    .disabled(store.scenarioLoading)
                 }
             }
-            HStack(spacing: 10) {
+            .frame(height: 32)
+        }
+    }
+
+    private func answer(_ title: String, text: String, original: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(original ? Color(nsColor: HelpInk.ownMuted) : Paper.secondary)
+            Text(text).font(Paper.serif(16)).lineSpacing(4).textSelection(.enabled)
+        }
+        .foregroundStyle(original ? Color(nsColor: HelpInk.ownText) : Paper.ink)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(original ? Color(nsColor: HelpInk.ownFill) : Paper.canvas, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func attemptActions(_ entry: DueReviewEntry) -> some View {
+        HStack(spacing: 12) {
+            if entry.isWord {
+                Button("Check the word") { store.checkCloze() }
+                    .buttonStyle(HelpPrimaryButtonStyle())
+                Button("I don't remember") { store.grade(entry, grade: .forgot) }
+                    .buttonStyle(HelpQuietButtonStyle())
+            } else {
                 Button("Reveal note") { store.revealed = true }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(HelpPrimaryButtonStyle())
                     .accessibilityIdentifier(AccessibilityID.reviewRevealButton)
                 Button("Forgot") { store.grade(entry, grade: .forgot) }
+                    .buttonStyle(HelpQuietButtonStyle())
             }
         }
     }
@@ -406,13 +471,13 @@ struct ReviewView: View {
                     Button {
                         store.grade(entry, grade: grade)
                     } label: {
-                        VStack(spacing: 2) {
-                            Text(grade.label).font(.system(size: 12.5, weight: .medium))
+                        VStack(spacing: 3) {
+                            Text(grade.label).font(.system(size: 14, weight: .medium))
                             Text(FSRSScheduler.intervalLabel(for: preview))
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Paper.ink)
                         }
-                        .frame(minWidth: 82, minHeight: 38)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .accessibilityIdentifier(gradeID(grade))
                 }
@@ -420,67 +485,62 @@ struct ReviewView: View {
         }
     }
 
-    private func recoveryView(entry: DueReviewEntry, card: FSRSCard) -> some View {
-        let prevS = store.recoveryPrevious?.stability
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("Review · \(entry.bookTitle)")
-                .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
-            Text(store.recoveryWrongTyped != nil ? "Your answer and your note say different things" : "A shorter interval")
-                .font(.system(size: 22, weight: .semibold, design: .serif))
-            Text(prevS.map {
-                String(format: "Stability adjusts from %.2f to %.2f days. This will come back once at the end of this session.", $0, card.stability)
-            } ?? String(format: "Stability is now %.2f days. This will come back once at the end of this session.", card.stability))
-                .font(AITheme.metaFont)
-                .foregroundStyle(AITheme.inkSecondary)
+    private func recovery(_ entry: DueReviewEntry, card: FSRSCard) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(store.recoveryWrongTyped != nil ? "The book used a different word" : "A shorter interval")
+                .font(.system(size: 24, weight: .semibold, design: .serif))
+            Text("You’ll see this once more at the end of this session.")
             if let typed = store.recoveryWrongTyped, !typed.isEmpty {
-                Text("You answered: \(typed)").font(.system(size: 13))
+                answer("You answered", text: typed)
             }
             if let note = entry.note {
-                Text(note.body).font(AITheme.proseFont)
-                Text("“\(note.quote)”").font(AITheme.quoteFont).foregroundStyle(AITheme.inkSecondary)
+                answer("Your original note", text: note.body, original: true)
+                if !note.quote.isEmpty { Text("“\(note.quote)”").font(Paper.serif(17)) }
             } else if let word = entry.word {
-                Text(WordStore.effectiveDefinition(for: word)).font(AITheme.proseFont)
+                answer(word.word, text: WordStore.effectiveDefinition(for: word), original: true)
                 if let sentence = word.lookups.first?.sentence {
-                    Text("“\(sentence)”").font(AITheme.quoteFont).foregroundStyle(AITheme.inkSecondary)
+                    Text("“\(sentence)”").font(Paper.serif(17))
                 }
             }
-            Button("View source line ↗") { store.openSource(for: entry) }
-                .buttonStyle(.borderless)
-                .font(AITheme.metaFont)
-            HStack(spacing: 10) {
-                Button(store.dueItems.count > 1 ? "Continue" : "Try again") { store.continueFromRecovery() }
-                    .buttonStyle(.borderedProminent)
-                Button("Leave for tomorrow") { store.deferRecoveryToTomorrow() }
-                if store.recoveryWrongTyped != nil {
-                    Button("I meant the same thing") { store.overrideSameMeaning() }
-                        .accessibilityIdentifier(AccessibilityID.reviewOverrideSameButton)
-                }
+            if let previous = store.recoveryPrevious {
+                Text(String(format: "Stability adjusted from %.2f to %.2f days.", previous.stability, card.stability))
+                    .font(AITheme.metaFont)
+                    .foregroundStyle(Paper.secondary)
             }
             memoryDisclosure(card)
         }
     }
 
+    private var recoveryActions: some View {
+        HStack(spacing: 8) {
+            Button(store.dueItems.count > 1 ? "Continue" : "Try again") { store.continueFromRecovery() }
+                .buttonStyle(HelpPrimaryButtonStyle())
+            Button("Leave for tomorrow") { store.deferRecoveryToTomorrow() }
+                .buttonStyle(HelpQuietButtonStyle())
+            if store.recoveryWrongTyped != nil {
+                Button("I meant the same thing") { store.overrideSameMeaning() }
+                    .buttonStyle(HelpQuietButtonStyle())
+                    .accessibilityIdentifier(AccessibilityID.reviewOverrideSameButton)
+            }
+        }
+    }
+
     private var finishedView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Review").font(AITheme.metaFont).foregroundStyle(AITheme.inkSecondary)
-            Text("Nothing else due today")
-                .font(.system(size: 24, weight: .semibold, design: .serif))
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(store.scheduledItems) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.word?.word ?? String((item.note?.body ?? "").prefix(64)))
-                                .font(.system(size: 13, weight: .medium))
-                            Text("\(item.card.lastGrade?.label ?? "Scheduled") · Returns \(ReviewStore.shortDate(item.card.dueAt))")
-                                .font(AITheme.metaFont)
-                                .foregroundStyle(AITheme.inkSecondary)
-                        }
+        VStack(alignment: .leading, spacing: 0) {
+            ReviewPage {
+                Text("Nothing else due today")
+                    .font(.system(size: 24, weight: .semibold, design: .serif))
+                ForEach(store.scheduledItems) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.word?.word ?? String((item.note?.body ?? "").prefix(64)))
+                            .font(.system(size: 14, weight: .medium))
+                        Text("\(item.bookTitle) · \(item.card.lastGrade?.label ?? "Scheduled") · Returns \(ReviewStore.shortDate(item.card.dueAt))")
+                            .font(AITheme.metaFont)
+                            .foregroundStyle(Paper.secondary)
                     }
                 }
             }
-            Button("Close", action: onClose)
-                .buttonStyle(.borderedProminent)
+            footer { Button("Close", action: onClose).buttonStyle(HelpPrimaryButtonStyle()) }
         }
     }
 
@@ -507,6 +567,48 @@ struct ReviewView: View {
         case .hard: return AccessibilityID.reviewGradeHard
         case .good: return AccessibilityID.reviewGradeGood
         case .easy: return AccessibilityID.reviewGradeEasy
+        }
+    }
+}
+
+/// Scroll the text independently of the actions. Page keys leave one line of context.
+private struct ReviewPage<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var geometry: ScrollGeometry?
+    @FocusState private var reading: Bool
+
+    private var scrollable: Bool {
+        guard let geometry else { return false }
+        return geometry.contentSize.height > geometry.containerSize.height
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 28).padding(.vertical, 14)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollPosition($position)
+        .focusable(scrollable)
+        .focused($reading)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, current in
+            let initial = geometry == nil
+            geometry = current
+            if initial && scrollable { reading = true }
+        }
+        .onKeyPress(keys: [.home, .end, .pageUp, .pageDown]) { press in
+            guard reading, let visible = geometry?.visibleRect else { return .ignored }
+            let page = max(1, visible.height - 22)
+            switch press.key {
+            case .home: position.scrollTo(edge: .top)
+            case .end: position.scrollTo(edge: .bottom)
+            case .pageDown: position.scrollTo(y: visible.minY + page)
+            case .pageUp: position.scrollTo(y: max(0, visible.minY - page))
+            default: return .ignored
+            }
+            return .handled
         }
     }
 }
