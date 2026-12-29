@@ -205,6 +205,48 @@ final class PassageHelpTests: XCTestCase {
         try staged?.hashGuard.verify()
     }
 
+    func testCompactOfferFollowsTheColumnAsTheAvailableMarginChanges() throws {
+        let (session, wc, pane) = try open("markdown-journal", named: "help-compact-margin")
+        let web = try XCTUnwrap(pane as? WebDocumentContainerViewController)
+        let webView = try XCTUnwrap(web.webView)
+        let passage = "Compute drift velocity across the channel narrows."
+        let selection = SelectionContext(text: passage, page: nil, cfi: nil, section: nil, prefix: "", suffix: "",
+                                         sentence: passage, rects: [], ttsStart: nil)
+        let help = PassageHelpModel(selection: selection, session: session, size: .sentence)
+        wc.helpCard.open(help, in: web, window: wc)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) {
+            (wc.helpCard.cardFrame?.height ?? .infinity) < 60
+        })
+        let before = try AppTestHarness.evaluateJS("[scrollX, scrollY, innerWidth]", in: webView) as? [Double]
+        let move = try XCTUnwrap(web.onHelpMove)
+        let bounds = webView.convert(web.view.visibleRect, from: web.view)
+        let line = NSRect(x: bounds.midX - 100, y: bounds.midY, width: 180, height: 20)
+        for margin in [288.0, 215.0, 360.0, 288.0] {
+            let edge = bounds.maxX - margin
+            move(HelpPlace(line: line, passage: line, edge: edge))
+            AppTestHarness.drainRunLoop()
+            let card = webView.convert(try XCTUnwrap(wc.helpCard.cardFrame), from: nil)
+            XCTAssertEqual(wc.helpCard.isBeside, margin > 215, "Available margin \(margin)")
+            XCTAssertTrue(bounds.contains(card))
+            XCTAssertFalse(line.intersects(card))
+            if wc.helpCard.isBeside {
+                XCTAssertGreaterThan(card.minX, edge)
+                XCTAssertLessThan(card.width, HelpCardController.width)
+            }
+        }
+        let after = try AppTestHarness.evaluateJS("[scrollX, scrollY, innerWidth]", in: webView) as? [Double]
+        XCTAssertNotNil(before)
+        XCTAssertEqual(before, after)
+        XCTAssertTrue(help.isBareOffer)
+        let away = line.offsetBy(dx: 0, dy: bounds.height * 2)
+        move(HelpPlace(line: away, passage: away, edge: bounds.maxX - 288))
+        XCTAssertFalse(wc.helpCard.handleReturn(), "An offscreen offer must not ask the tutor")
+        move(HelpPlace(line: line, passage: line, edge: bounds.maxX - 288))
+        XCTAssertTrue(help.isBareOffer)
+        XCTAssertTrue(tutor.recordedInvocations.isEmpty)
+        wc.helpCard.close()
+    }
+
     func testOpeningStudyRetiresTheSelectionOfferAndPreservesAnOpenEditor() throws {
         let (session, wc, pane) = try open("pdf-text-10p", named: "help-study")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)

@@ -29,7 +29,7 @@ struct HelpCardView: View {
                 .lineSpacing(3)
                 .foregroundStyle(Color(nsColor: HelpInk.text))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: model.isBareOffer && !beside, vertical: false)
+                .fixedSize(horizontal: model.isBareOffer, vertical: false)
                 .padding(insets)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { actions.resized($0) }
         }
@@ -52,7 +52,7 @@ struct HelpCardView: View {
 
     private var insets: EdgeInsets {
         model.phase == .offer && model.gloss == nil
-            ? EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+            ? EdgeInsets(top: 6, leading: 5, bottom: 6, trailing: 5)
             : EdgeInsets(top: 14, leading: 15, bottom: 12, trailing: 15)
     }
 
@@ -104,14 +104,14 @@ struct HelpCardView: View {
                 .accessibilityIdentifier(AccessibilityID.helpStartButton)
                 Spacer(minLength: 0)
                 Button { model.write() } label: {
-                    Text("Note").frame(minWidth: 42, minHeight: 32)
+                    Text("Note").frame(minWidth: 44, minHeight: 32)
                 }
                 .buttonStyle(HelpQuietButtonStyle(padded: false))
                 .help("Write a note")
                 .accessibilityLabel("Write a note")
                 .accessibilityIdentifier(AccessibilityID.helpWriteButton)
                 Button(action: actions.more) {
-                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).frame(width: 32, height: 32)
+                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).frame(width: 34, height: 32)
                 }
                 .buttonStyle(HelpQuietButtonStyle(padded: false))
                 .help("Highlight, write a note, listen, copy")

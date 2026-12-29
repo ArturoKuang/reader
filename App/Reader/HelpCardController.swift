@@ -7,8 +7,10 @@ import SwiftUI
 /// otherwise under the passage. Selecting text never moves the page. Asking for help may.
 final class HelpCardController: NSObject {
     static let width: CGFloat = 300
+    private static let writingGap: CGFloat = 26
+    private static let outsideInset: CGFloat = 12
     /// From the page's edge: a gap for the line, the card, and the window's edge.
-    static let lane: CGFloat = 26 + width + 12
+    static let lane: CGFloat = writingGap + width + outsideInset
 
     private(set) var model: PassageHelpModel?
     private weak var window: ReaderWindowController?
@@ -138,7 +140,7 @@ final class HelpCardController: NSObject {
 
     /// Return asks for the help on offer.
     func handleReturn() -> Bool {
-        guard let model, model.phase == .offer else { return false }
+        guard let model, model.phase == .offer, card?.isHidden == false else { return false }
         model.start()
         return true
     }
@@ -232,29 +234,34 @@ final class HelpCardController: NSObject {
         guard view.width > 80, view.height > 80 else { return card.isHidden = true }
         let line = place.map { stage.convert($0.line, from: pane.helpHost) }
         let edge = place.map { stage.convert(NSPoint(x: $0.edge, y: 0), from: pane.helpHost).x }
-        let fits = edge.map { $0 + Self.lane <= view.maxX + 1 } ?? beside
+        // A one-row offer often fits beside the column even before the
+        // reader asks for the wider card. Selecting text never moves the page.
+        let bare = phase == .offer && model.isBareOffer
+        let width = bare ? ceil(naturalSize.width) : Self.width
+        let offset: CGFloat = bare ? 14 : Self.writingGap
+        let fits = edge.map { $0 + offset + width + Self.outsideInset <= view.maxX + 1 } ?? beside
         if fits != beside {
             beside = fits
             hosting?.rootView = self.view(for: model)
         }
 
+        // The offer follows its passage offscreen in either position. An open
+        // editor in the margin stays available while the reader checks a line.
+        let passage = place.map { stage.convert($0.passage, from: pane.helpHost) }
+        if (bare || !beside), let passage, !passage.intersects(view) {
+            card.isHidden = true
+            stage.setWire(from: nil, to: .zero, color: .clear, within: .zero, draw: false)
+            return
+        }
         let frame: NSRect
         if beside {
             let height = min(naturalSize.height, view.height - 28)
-            let x = edge.map { $0 + 26 } ?? card.frame.minX
+            let x = edge.map { $0 + offset } ?? card.frame.minX
             let wanted = line.map { $0.minY - 8 } ?? card.frame.minY
             let y = max(view.minY + 14, min(wanted, view.maxY - height - 14))
-            frame = NSRect(x: x, y: y, width: Self.width, height: height)
+            frame = NSRect(x: x, y: y, width: width, height: height)
         } else {
-            let passage = place.map { stage.convert($0.passage, from: pane.helpHost) }
-            // Hidden with its passage while the reader scrolls past, and back again with it.
-            if let passage, !passage.intersects(view) {
-                card.isHidden = true
-                return
-            }
-            // Fit the actual row of buttons. Wider cards also make room for reading and writing.
-            let offerWidth = model.isBareOffer ? ceil(naturalSize.width) : Self.width
-            frame = Self.under(passage?.intersection(view), in: view, width: phase == .offer ? offerWidth : 380, height: naturalSize.height, small: phase == .offer)
+            frame = Self.under(passage?.intersection(view), in: view, width: phase == .offer ? width : 380, height: naturalSize.height, small: phase == .offer)
         }
         let arriving = card.isHidden || card.alphaValue == 0
         card.isHidden = false

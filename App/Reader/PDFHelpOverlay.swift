@@ -107,7 +107,8 @@ extension PDFContainerViewController {
                 for index in 0..<current.numberOfTextRanges(on: page) { spans.append((page, current.range(at: index, on: page))) }
             }
         } else if let page = selection.page.flatMap({ pdfView.document?.page(at: $0 - 1) }),
-                  let range = LooseText.range(of: selection.text, in: page.string ?? "") {
+                  let range = LooseText.range(of: selection.text, in: page.string ?? "",
+                                              before: selection.prefix, after: selection.suffix) {
             // Help can also open from a menu or a note, with nothing selected on the page.
             spans = [(page, range)]
         }
