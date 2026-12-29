@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import type { Locator, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { locationLabel } from "../notebook/items";
@@ -43,12 +43,13 @@ export function Quotation({ sentence, word, mark, ink }: { sentence: string; wor
 
 /** A word always expands in its original list. Each saved occurrence has its own passage destination. */
 export function WordBubble({
-  book, word, expanded, inNotebook = false, onToggle, onLearn, onRemove, onJump,
+  book, word, expanded, inNotebook = false, review, onToggle, onLearn, onRemove, onJump,
 }: {
   book: LibraryBook;
   word: WordRecord;
   expanded: boolean;
   inNotebook?: boolean;
+  review?: ReactNode;
   onToggle: () => void;
   onLearn: () => void;
   onRemove: () => void;
@@ -57,6 +58,8 @@ export function WordBubble({
   const { palette, isDark } = useTheme();
   const own = ownWords(isDark);
   const first = word.lookups[0];
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width / fontScale < 238;
   const where = word.lookups.length > 1 ? `${word.lookups.length} passages` : first ? locationLabel(first) : "";
   return (
     <View
@@ -79,9 +82,10 @@ export function WordBubble({
             {word.partOfSpeech ? <Text style={[typeRamp.folio, { color: palette.muted }]}>{word.partOfSpeech}</Text> : null}
           </View>
           {word.learned ? <Text accessibilityLabel="Learned" style={[typeRamp.label, { color: palette.ink }]}>✓</Text> : null}
-          {where ? <Text style={[styles.where, { color: palette.muted }]} numberOfLines={1}>{where}</Text> : null}
+          {where && !stacked ? <Text style={[styles.where, { color: palette.muted }]} numberOfLines={1}>{where}</Text> : null}
           <Icon name={expanded ? "up" : "down"} size={16} color={palette.ink} />
         </View>
+        {where && stacked ? <Text style={[typeRamp.meta, { color: palette.muted }]}>{where}</Text> : null}
         {word.definition ? (
           <Text style={[styles.definition, { color: palette.inkSecondary }]} numberOfLines={expanded ? undefined : 2}>
             {word.definition}
@@ -89,6 +93,7 @@ export function WordBubble({
         ) : null}
         {!inNotebook ? <Text style={[typeRamp.folio, { color: palette.muted }]} numberOfLines={1}>{book.title}</Text> : null}
       </Pressable>
+      {review ? <View style={styles.review}>{review}</View> : null}
       <Unfold open={expanded} animateOnMount={false}>
         {expanded ? (
           <View style={styles.body}>
@@ -185,6 +190,7 @@ export function WordFilters({ filter, onChange, inNotebook }: {
 
 const styles = StyleSheet.create({
   bubble: { marginHorizontal: layout.gutter - 6, marginTop: 8, borderRadius: 16, borderWidth: 1 },
+  review: { paddingHorizontal: 14, paddingBottom: 3 },
   trigger: { paddingHorizontal: 14, paddingVertical: 10, gap: 3, minHeight: layout.target },
   heading: { flexDirection: "row", alignItems: "center", gap: 6 },
   term: { flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: 8 },

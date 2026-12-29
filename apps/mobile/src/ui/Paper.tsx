@@ -45,13 +45,13 @@ export function PaperAction({ label, accessibilityLabel, icon, iconOnly, filled,
   );
 }
 
-export function PaperHeader({ title, onBack, backLabel = "Back", backTestID, trailing }: {
-  title?: string; onBack: () => void; backLabel?: string; backTestID?: string; trailing?: ReactNode;
+export function PaperHeader({ title, onBack, backLabel = "Back", backTestID, trailing, compact = false }: {
+  title?: string; onBack: () => void; backLabel?: string; backTestID?: string; trailing?: ReactNode; compact?: boolean;
 }) {
   const { palette } = useTheme();
   const { fontScale, width } = useWindowDimensions();
-  const stack = width / fontScale < 330;
-  const heading = title ? <Text numberOfLines={2} accessibilityRole="header" style={[typeRamp.heading, styles.heading, { color: palette.ink }]}>{title}</Text> : null;
+  const stack = !compact && width / fontScale < 330;
+  const heading = title ? <Text numberOfLines={compact ? 1 : 2} accessibilityRole="header" style={[compact ? typeRamp.label : typeRamp.heading, styles.heading, { color: palette.ink }]}>{title}</Text> : null;
   return (
     <View style={[styles.header, { backgroundColor: palette.paper }]}>
       <View style={styles.row}>

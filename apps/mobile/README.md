@@ -30,7 +30,9 @@ If you wrote about something similar before, in this book or another, your own n
 
 A hollow yellow square in the margin means the page has come back to something you wrote elsewhere. Tap it to read that note. Reader compares words on the phone and sends nothing. The squares are hidden while help is open or the book is being read aloud.
 
-Open **Notes in this book → Highlights and notebook** for the full notebook. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. **Words** at the top of Notes holds the words from every book.
+Open **Notes in this book → Notebook** for this book’s highlights, notes and words. **All notes** opens your writing across books. Both destinations stay below the scrolling list. **Show passages** reveals the source text. In **Words**, tap a word to expand it and choose **Open in book** to jump to a source. Back restores the expanded row and filters. **Words** at the top of Notes holds the words from every book.
+
+In Notebook, tap **Bring back in 3 days** under a note or word to add it to review. When it’s due, choose **Review** in Library. Give an answer or think it through, reveal the saved note or word, then rate how well you remembered it. To stop reviewing an item you added on this device, choose **In review · Take out**. The original note or word stays in the book.
 
 A book has the whole screen. Its controls show for a moment when it opens and leave when you read on. Tap the center of the page to bring them back. With a screen reader on they stay.
 

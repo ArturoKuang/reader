@@ -196,7 +196,7 @@ For a word, Reader looks for a saved sentence containing the word and blanks out
 
 On the Mac, returning from a passage keeps your current card and draft even if another item has become due. If a grade fails to save, your answer stays visible in the review window. Choose the grade again to retry, or choose **Reload list** to read the latest schedule without saving that answer.
 
-On the phone, use **Bring back in 3 days** in the book’s **Notes** or **Words** tab. The Library review count includes due words saved on this device. A note without a question uses the selected line as a prompt. Choose **View source line** to read the passage without opening the saved answer. **Back to review** returns to your response, confidence choice or recovery step. **Reveal note** keeps your response next to the saved note. On a small screen or with larger text, choose **Grades** to jump to the ratings. On iPhone, **Done** hides the keyboard without grading your answer.
+On the phone, open **Notes in this book → Notebook**, choose **Notes** or **Words**, and tap **Bring back in 3 days** under an entry. The Library review count includes due words saved on this device. A note without a question uses the selected line as a prompt. Choose **View source line** to read the passage without opening the saved answer. **Back to review** returns to your response, confidence choice or recovery step. **Reveal note** keeps your response next to the saved note. On a small screen or with larger text, choose **Grades** to jump to the ratings. On iPhone, **Done** hides the keyboard without grading your answer.
 
 ### Keyboard
 

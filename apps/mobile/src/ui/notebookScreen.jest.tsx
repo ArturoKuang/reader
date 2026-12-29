@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
@@ -9,6 +9,7 @@ import { cardKey } from "../notebook/learningStore";
 import * as Speech from "expo-speech";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { NotebookScreen } from "./NotebookScreen";
+import { BookNotesSheet } from "./reader/BookNotesSheet";
 
 jest.mock("expo-speech", () => ({
   getAvailableVoicesAsync: jest.fn(async () => [{ name: "Voice" }]),
@@ -130,6 +131,40 @@ function wrap(node: ReactElement) {
 }
 
 describe("notebook rows", () => {
+  it("keeps both destinations outside the scrolling list of saved notes", async () => {
+    const onNotebook = jest.fn();
+    const onAllNotes = jest.fn();
+    const onOpen = jest.fn();
+    const notes = Array.from({ length: 18 }, (_, i) => ({
+      id: String(i), mark: String(i), book: "fp", bookTitle: "Book A", path: "a.pdf",
+      quote: "Call me Ishmael.", body: "The narrator.", updated: "", page: i + 1,
+    }));
+    await render(wrap(<BookNotesSheet notes={notes} onOpen={onOpen} onNotebook={onNotebook}
+      onAllNotes={onAllNotes} onWrite={() => undefined} onClose={() => undefined} />));
+    const list = within(await screen.findByTestId("notes-sheet-content"));
+    expect(list.getByTestId("reader-note-17")).toBeTruthy();
+    expect(list.queryByTestId("reader-notebook")).toBeNull();
+    expect(list.queryByTestId("reader-all-notes")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: /Notebook, highlights/ }));
+    await fireEvent.press(screen.getByRole("button", { name: "All notes across books" }));
+    expect(onNotebook).toHaveBeenCalledTimes(1);
+    expect(onAllNotes).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("keeps a review action attached to the right entry and announces its state", async () => {
+    const jump = jest.fn();
+    await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={jump} />));
+    await screen.findByText("The narrator.");
+    await fireEvent.press(screen.getByTestId("notebook-tab-notes"));
+    const action = screen.getByRole("button", { name: "Bring back in 3 days, note, The narrator.", selected: false });
+    await fireEvent.press(action);
+    expect(await screen.findByRole("button", { name: "In review · Take out, note, The narrator.", selected: true })).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("notebook-tab-words"));
+    expect(screen.getByRole("button", { name: "Bring back in 3 days, word, stone", selected: false })).toBeTruthy();
+    expect(jump).not.toHaveBeenCalled();
+  });
+
   it("keeps notebook entries available while a review history read is retried", async () => {
     const read = jest.mocked(AsyncStorage.getItem);
     const original = read.getMockImplementation()!;

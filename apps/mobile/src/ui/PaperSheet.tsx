@@ -185,7 +185,7 @@ function Sheet({ name, title, busy = false, onClose, actions, head, footer, half
           </View>
         </View>
         {head ? <View style={styles.head}>{head}</View> : null}
-        <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={styles.scroll}
+        <ScrollView ref={scrollRef} testID={`${name}-sheet-content`} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={styles.scroll}
           contentContainerStyle={[styles.content, { paddingBottom: footer ? 12 : (beside ? 0 : insets.bottom) + 22 }]}>
           {children}
         </ScrollView>

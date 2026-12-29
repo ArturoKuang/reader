@@ -78,7 +78,9 @@ Draw [cloth covers](src/ui/BookCover.tsx) for books not opened yet. A PDF then s
 
 ## Reviewing a note or word
 
-In Notebook, a reader can put a note or word in review. Keep the review action separate from the tap that opens the source. In Library, present the due count and books together so a book stays under the reader’s finger as the shelf loads. With nothing due, leave that space to the books.
+Keep **Notebook** and **All notes** visible below the scrolling notes. Allow a second row when the labels need it. In Notebook use a shorter book heading at large text sizes so the reader can still scroll the entries. Keep the review action inside the note’s divider or word’s border and separate from the tap that opens the source. Give the action a spoken name that identifies the entry.
+
+In Library, present the due count and books together so a book stays under the reader’s finger as the shelf loads. With nothing due, leave that space to the books.
 
 Use the saved question, or the source line when a question is missing. Keep the answer hidden until requested. The draft, confidence and current step stay put on a trip to the book and back. After reveal, keep the two answers distinct. Keep all four ratings and their next intervals together. Pin them only with room to read the answer. On short screens or at large type sizes, **Grades** moves to them in one tap. The largest text sizes can use a single column.
 
