@@ -18,6 +18,11 @@ export async function loadReviewListsForBooks(
   nowSeconds = Date.now() / 1_000,
 ) {
   const sources: BookReviewSource[] = [];
-  for (const book of books) sources.push(await reviewSource(book, sync));
+  // Keep native storage requests bounded. Promise.all preserves library order.
+  const batchSize = 48;
+  for (let start = 0; start < books.length; start += batchSize) {
+    const batch = books.slice(start, start + batchSize);
+    sources.push(...await Promise.all(batch.map((book) => reviewSource(book, sync))));
+  }
   return buildReviewLists(sources, nowSeconds);
 }

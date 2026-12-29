@@ -7,6 +7,7 @@ import type { LibraryBook } from "../library/catalog";
 import { DAY_SECONDS, initialCard } from "../notebook/fsrs";
 import { cardKey, enrollInReview, loadCardMap, saveCardMap, setReviewPaused } from "../notebook/learningStore";
 import { readShelf } from "../reader/shelfWrites";
+import { loadReviewListsForBooks } from "./loadReviewLists";
 import { ReviewScreen } from "./ReviewScreen";
 import { ThemeProvider } from "./ThemeProvider";
 
@@ -61,6 +62,37 @@ function wrap(node: ReactElement) {
     </SafeAreaProvider>
   );
 }
+
+describe("Loading the review list", () => {
+  it("reads shelves in bounded groups without changing the schedule or due order", async () => {
+    await AsyncStorage.clear();
+    const now = 1_780_000_000;
+    const books = Array.from({ length: 110 }, (_, i) => ({
+      ...BOOK, id: "book-" + i, fingerprint: "sha256:" + i, title: "Book " + i,
+    }));
+    const note = {
+      id: "n1", quote: "A moving stone.", body: "It travels sideways.",
+      prefix: "", suffix: "", page: 1, ai: false, scope: "passage" as const, extras: {},
+    };
+    const card = initialCard(note.id, "note", now - 5 * DAY_SECONDS);
+    await saveCardMap(Object.fromEntries(books.map((book) => [cardKey(book.fingerprint, note.id), card])));
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => { release = resolve; });
+    const read = jest.mocked(readShelf).mockClear().mockImplementation(async (id) => {
+      if (id === books[0].fingerprint) await first;
+      return { lastColor: 1, highlights: [], notes: [note] };
+    });
+    const pending = loadReviewListsForBooks(books, null, now);
+    const started = read.mock.calls.length;
+    release();
+    const { scheduled, due } = await pending;
+    expect(started).toBeGreaterThan(1);
+    expect(started).toBeLessThan(books.length);
+    expect(read).toHaveBeenCalledTimes(books.length);
+    expect(scheduled.map((item) => item.book)).toEqual(books);
+    expect(due.map((item) => item.key)).toEqual(books.map((book) => cardKey(book.fingerprint, note.id)).sort());
+  });
+});
 
 describe("ReviewScreen", () => {
   async function beginAnswer() {
