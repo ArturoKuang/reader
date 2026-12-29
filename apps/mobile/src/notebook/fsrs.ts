@@ -190,14 +190,18 @@ export function clozeSentence(
 ): { before: string; match: string; after: string } | null {
   const trimmed = word.trim();
   if (!trimmed || !sentence) return null;
-  const lowerSentence = sentence.toLowerCase();
-  const lowerWord = trimmed.toLowerCase();
-  const idx = lowerSentence.indexOf(lowerWord);
-  if (idx < 0) return null;
+  // Match the Mac's whole-word preference, falling back to a literal match
+  // for scripts without word breaks. Find offsets in the original sentence.
+  const literal = trimmed.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&");
+  const whole = new RegExp("(^|[^\\p{L}\\p{N}])(" + literal + ")(?![\\p{L}\\p{N}])", "iu").exec(sentence);
+  const found = whole ?? new RegExp(literal, "iu").exec(sentence);
+  if (!found) return null;
+  const idx = found.index + (whole?.[1]?.length ?? 0);
+  const match = whole?.[2] ?? found[0];
   return {
     before: sentence.slice(0, idx),
-    match: sentence.slice(idx, idx + trimmed.length),
-    after: sentence.slice(idx + trimmed.length),
+    match,
+    after: sentence.slice(idx + match.length),
   };
 }
 

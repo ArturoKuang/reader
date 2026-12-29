@@ -85,3 +85,13 @@ test("clozeSentence and clozeMatches handle punctuation and inflection", () => {
   assert.equal(clozeMatches("adapted", "adapt"), true);
   assert.equal(clozeMatches("abundance", "scarcity"), false);
 });
+
+test("clozeSentence prefers a whole word while keeping the original spelling and offsets", () => {
+  assert.deepEqual(clozeSentence("art", "Part of the Art of reading."), {
+    before: "Part of the ", match: "Art", after: " of reading.",
+  });
+  assert.deepEqual(clozeSentence("a+b", "aaab, a+b."), { before: "aaab, ", match: "a+b", after: "." });
+  assert.deepEqual(clozeSentence("çay", "İstanbul’da ÇAY."), { before: "İstanbul’da ", match: "ÇAY", after: "." });
+  // Like Reader on Mac, use the literal match when there are no word breaks.
+  assert.deepEqual(clozeSentence("読書", "今日は読書日和だ"), { before: "今日は", match: "読書", after: "日和だ" });
+});
