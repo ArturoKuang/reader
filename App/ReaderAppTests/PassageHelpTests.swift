@@ -235,6 +235,53 @@ final class PassageHelpTests: XCTestCase {
         try staged?.hashGuard.verify()
     }
 
+    func testEditorFocusWaitsForItsWindowAndRunsOnce() throws {
+        let frame = NSRect(x: 0, y: 0, width: 320, height: 180)
+        let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        let other = NSTextView(frame: frame)
+        host.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(other))
+        for editor: ReaderInputTextView in [ComposerNSTextView(frame: frame), PlaceholderLearningNSTextView(frame: frame)] {
+            editor.string = "A draft 📚"
+            editor.requestFocus(at: .end)
+            AppTestHarness.drainRunLoop()
+            XCTAssertTrue(window.firstResponder === other)
+            host.addSubview(editor)
+            XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { window.firstResponder === editor })
+            XCTAssertEqual(editor.selectedRange().location, editor.string.utf16.count)
+            XCTAssertTrue(window.makeFirstResponder(other))
+            editor.removeFromSuperview()
+            host.addSubview(editor)
+            AppTestHarness.drainRunLoop()
+            XCTAssertTrue(window.firstResponder === other)
+        }
+    }
+
+    func testChapterConnectionReceivesKeyboardInputOnEntry() throws {
+        let (session, wc, pane) = try open("pdf-text-10p", named: "help-connect")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        for word in ["brown", "lazy"] {
+            _ = try select(from: word, to: word, page: 3, in: pdf)
+            let focus = try XCTUnwrap(session.selection)
+            session.addNote(to: focus, body: "About \(word)", ai: false, provider: nil)
+        }
+        wc.wrapUpChapter(nil)
+        AppTestHarness.drainRunLoop(cycles: 8)
+        session.learning.wrapStep = .connect
+        let window = try XCTUnwrap(wc.window)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+            let editor = window.firstResponder as? NSTextView
+            return editor?.accessibilityIdentifier() == AccessibilityID.chapterWrapSynthesisInput.rawValue
+        })
+        _ = E2EInputActions.insertText("These are both descriptions.")
+        AppTestHarness.drainRunLoop()
+        XCTAssertEqual(session.learning.wrapSynthesisDraft, "These are both descriptions.")
+        try staged?.hashGuard.verify()
+    }
+
     func testTheMenuHighlightsWritesAndWidensTheSelection() throws {
         let (session, wc, pane) = try open("pdf-text-10p", named: "help-menu")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)

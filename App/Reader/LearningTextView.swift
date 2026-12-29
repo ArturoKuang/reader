@@ -65,9 +65,7 @@ struct LearningTextView: NSViewRepresentable {
         context.coordinator.textView = textView
         if focusToken > 0 {
             context.coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
-            }
+            textView.requestFocus()
         }
         return scroll
     }
@@ -93,9 +91,7 @@ struct LearningTextView: NSViewRepresentable {
         }
         if focusToken > 0 && focusToken != context.coordinator.lastFocusToken {
             context.coordinator.lastFocusToken = focusToken
-            DispatchQueue.main.async {
-                textView.window?.makeFirstResponder(textView)
-            }
+            textView.requestFocus()
         }
     }
 
@@ -134,7 +130,7 @@ final class WrappingScrollView: NSScrollView {
     }
 }
 
-final class PlaceholderLearningNSTextView: NSTextView {
+final class PlaceholderLearningNSTextView: ReaderInputTextView {
     var placeholder = ""
 
     override func draw(_ dirtyRect: NSRect) {
