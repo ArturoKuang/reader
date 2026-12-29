@@ -5,8 +5,11 @@ import SwiftUI
 
 final class ReviewStore: ObservableObject {
     struct SaveNotice {
+        enum Kind { case retry, updated, sourceChanged }
+
         let message: String
-        let canRetry: Bool
+        let kind: Kind
+        var canRetry: Bool { kind == .retry }
     }
 
     @Published var dueItems: [DueReviewEntry] = []
@@ -29,27 +32,43 @@ final class ReviewStore: ObservableObject {
 
     private var activeKey = ""
     private var scenarioTask: Task<Void, Never>?
+    private var recoveryDraft: String?
 
     var currentEntry: DueReviewEntry? { dueItems.first }
+    var needsNewAnswer: Bool { saveNotice?.kind == .sourceChanged }
+    var answerDraft: String {
+        recoveryDraft ?? (currentEntry?.isWord == true ? clozeInput : recallInput)
+    }
 
     var canChangeSetting: Bool {
-        !revealed && recoveryCard == nil && confidence == .none
+        !needsNewAnswer && !revealed && recoveryCard == nil && confidence == .none
             && recallInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func reload() {
         // A temporary read failure must not discard an answer on return from the book.
-        guard saveNotice?.canRetry != true else { return }
+        guard !needsNewAnswer, saveNotice?.canRetry != true else { return }
         reload(keeping: recoveryEntry == nil ? currentEntry : nil)
     }
 
     func refreshAfterFailure() {
+        let changed = needsNewAnswer
         let shouldReload = saveNotice?.canRetry == true
         saveNotice = nil
-        if shouldReload {
+        if changed {
+            clearRecovery()
+            activeKey = ""
+            reload(keeping: nil)
+        } else if shouldReload {
             clearRecovery()
             reload()
         }
+    }
+
+    private func markSourceChanged(_ entry: DueReviewEntry) {
+        cancelScenario()
+        receipt = nil
+        saveNotice = SaveNotice(message: entry.isWord ? "This lookup changed" : "This note changed", kind: .sourceChanged)
     }
 
     private func reload(keeping active: DueReviewEntry?) {
@@ -58,13 +77,29 @@ final class ReviewStore: ObservableObject {
         let now = env.clock.now().timeIntervalSince1970
         let all = LibraryLearningIndex.loadAllScheduledCards(index: index, fs: env.fs)
         var due = LibraryLearningIndex.dueItems(in: all, now: now)
+        if let recoveryEntry, let recoveryCard,
+           let latest = all.first(where: { $0.id == recoveryEntry.id && $0.card.matchesReview(recoveryCard) }),
+           !recoveryEntry.matchesSource(note: latest.note, word: latest.word) {
+            markSourceChanged(recoveryEntry)
+            return
+        }
         // Newly due cards can change the order while the reader is at the source.
         // Keep only the same review turn at the front until it has been graded.
         if let active, let position = due.firstIndex(where: {
             $0.id == active.id && $0.card.matchesReview(active.card)
-        }), position != 0 {
-            let continuing = due.remove(at: position)
-            due.insert(continuing, at: 0)
+        }) {
+            let latest = due[position]
+            if !active.matchesSource(note: latest.note, word: latest.word) {
+                if revealed || !recallInput.isEmpty || !clozeInput.isEmpty || confidence != .none {
+                    markSourceChanged(active)
+                    return
+                }
+                activeKey = ""
+            }
+            if position != 0 {
+                due.remove(at: position)
+                due.insert(latest, at: 0)
+            }
         }
         dueItems = due
         scheduledItems = all
@@ -93,7 +128,7 @@ final class ReviewStore: ObservableObject {
     }
 
     func checkCloze() {
-        guard let item = currentEntry, let word = item.word else { return }
+        guard !needsNewAnswer, let item = currentEntry, let word = item.word else { return }
         let typed = clozeInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if typed.isEmpty || LearningTextAnalyzer.clozeMatches(typed: typed, expected: word.word) || item.card.retry {
             saveNotice = nil
@@ -109,12 +144,14 @@ final class ReviewStore: ObservableObject {
         let prev = item.card
         let next = FSRSScheduler.schedule(prev, grade: grade, now: now, confidence: confidence)
         let action = revealed ? "“\(grade.label)”" : "this answer"
+        let draft = wrongTyped ?? answerDraft
         guard persist(next, replacing: prev, for: item, action: action) else { return }
         if next.retry {
             recoveryEntry = item
             recoveryCard = next
             recoveryPrevious = prev
             recoveryWrongTyped = wrongTyped
+            recoveryDraft = draft
             receipt = nil
         } else {
             clearRecovery()
@@ -129,6 +166,7 @@ final class ReviewStore: ObservableObject {
         recoveryCard = nil
         recoveryPrevious = nil
         recoveryWrongTyped = nil
+        recoveryDraft = nil
     }
 
     func continueFromRecovery() {
@@ -245,29 +283,33 @@ final class ReviewStore: ObservableObject {
     private func persist(
         _ card: FSRSCard, replacing previous: FSRSCard, for item: DueReviewEntry, action: String
     ) -> Bool {
+        guard !needsNewAnswer else { return false }
         receipt = nil
         saveNotice = nil
         do {
+            let index = LibraryIndexRepository.shared.load()
+            guard let book = index.documents.first(where: { $0.fingerprint == item.bookFingerprint }) else {
+                throw LearningStore.ReviewError.missingSource
+            }
             let openSessions = NSDocumentController.shared.documents
                 .compactMap { ($0 as? ReaderDocument)?.session }
             if let open = openSessions.first(where: { $0.fingerprint == item.bookFingerprint }) {
-                try open.learning.applyReviewedCard(card, replacing: previous)
+                let latest = try LibraryLearningIndex.validatedSource(item, in: book, fs: AppEnvironment.current.fs)
+                try open.learning.applyReviewedCard(card, replacing: previous, source: latest)
             } else {
-                let index = LibraryIndexRepository.shared.load()
-                guard let book = index.documents.first(where: { $0.fingerprint == item.bookFingerprint }) else {
-                    throw LearningStore.ReviewError.missingSource
-                }
                 try LibraryLearningIndex.saveCardUpdate(
-                    card, replacing: previous, bookEntry: book, fs: AppEnvironment.current.fs
+                    card, replacing: previous, source: item, bookEntry: book, fs: AppEnvironment.current.fs
                 )
                 NotificationCenter.default.post(name: .readerLearningDidChange, object: nil)
             }
             return true
+        } catch LearningStore.ReviewError.sourceChanged {
+            markSourceChanged(item)
         } catch LearningStore.ReviewError.changed {
             clearRecovery()
             activeKey = ""
             reload(keeping: nil)
-            saveNotice = SaveNotice(message: "Review updated elsewhere. The latest schedule is shown.", canRetry: false)
+            saveNotice = SaveNotice(message: "Review updated elsewhere. The latest schedule is shown.", kind: .updated)
         } catch {
             let detail: String
             switch error {
@@ -275,7 +317,7 @@ final class ReviewStore: ObservableObject {
             case LearningStore.ReviewError.missingSource: detail = "The original item is unavailable."
             default: detail = "Check access to the book folder and try again."
             }
-            saveNotice = SaveNotice(message: "Couldn’t save \(action). \(detail)", canRetry: true)
+            saveNotice = SaveNotice(message: "Couldn’t save \(action). \(detail)", kind: .retry)
         }
         return false
     }
@@ -294,7 +336,30 @@ struct ReviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let card = store.recoveryCard, let entry = store.recoveryEntry {
+            if let notice = store.saveNotice, notice.kind == .sourceChanged,
+               let entry = store.recoveryEntry ?? store.currentEntry {
+                let draft = store.answerDraft
+                header(entry, cue: entry.word.map(WordReviewCue.init))
+                ReviewPage {
+                    Text(notice.message)
+                        .font(.system(size: 24, weight: .semibold, design: .serif))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Your review schedule is unchanged. Reload to see the latest version.")
+                        .foregroundStyle(Paper.secondary)
+                    if !draft.isEmpty { answer("Your answer", text: draft) }
+                }
+                footer {
+                    HStack(spacing: 14) {
+                        Button("Reload review") { store.refreshAfterFailure() }
+                            .buttonStyle(HelpPrimaryButtonStyle())
+                        if !draft.isEmpty {
+                            Text("Copy your answer first if you want to keep it.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Paper.secondary)
+                        }
+                    }
+                }
+            } else if let card = store.recoveryCard, let entry = store.recoveryEntry {
                 let cue = entry.word.map(WordReviewCue.init)
                 header(entry, cue: cue)
                 ReviewPage { recovery(entry, card: card, cue: cue) }
@@ -384,7 +449,7 @@ struct ReviewView: View {
 
     private func footer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let notice = store.saveNotice {
+            if let notice = store.saveNotice, !store.needsNewAnswer {
                 noticeLine(notice)
             }
             content()

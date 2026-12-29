@@ -25,6 +25,58 @@ final class ReviewPersistenceTests: XCTestCase {
         }
     }
 
+    func testAnEditedAnswerWithAnUnchangedScheduleCannotReceiveTheOldGrade() throws {
+        let fs = MemoryFileSystem()
+        let card = FSRSCard.initial(id: "n_stone", itemKind: .note, now: now - 400_000)
+        let note = NoteEntry(id: card.id, quote: "a stone", body: "A stone falls.")
+        let source = DueReviewEntry(bookFingerprint: book.fingerprint, bookTitle: book.title,
+                                    bookPath: book.bookPath, sidecarPath: book.sidecarPath,
+                                    vaultBookFolder: nil, card: card, note: note)
+        let graded = FSRSScheduler.schedule(card, grade: .good, now: now)
+        let front = FrontMatter(kind: "notes", document: "Gravity.md", fingerprint: book.fingerprint)
+        var package = SidecarPackage.empty(identity: front)
+        var revised = note
+        revised.body = "It keeps moving sideways."
+        revised.extras["fsrs"] = card.toJSONValue()
+        package.notes.notes = [revised]
+        try package.write(to: book.sidecarPath, fs: fs)
+        let file = Paths.join(book.sidecarPath, "notes.md")
+        let before = try fs.read(file)
+        XCTAssertThrowsError(try LibraryLearningIndex.saveCardUpdate(
+            graded, replacing: card, source: source, bookEntry: book, fs: fs
+        )) { error in
+            XCTAssertEqual(error as? LearningStore.ReviewError, .sourceChanged)
+        }
+        XCTAssertFalse(fs.exists(path))
+        XCTAssertEqual(try fs.read(file), before)
+        revised = note
+        revised.extras["question"] = .string("Where did it land?")
+        XCTAssertFalse(source.matchesSource(note: revised, word: nil))
+        revised = note
+        revised.quote = "a falling stone"
+        XCTAssertFalse(source.matchesSource(note: revised, word: nil))
+        revised = note
+        revised.extras["color"] = .number(2)
+        XCTAssertTrue(source.matchesSource(note: revised, word: nil))
+    }
+
+    func testWordReviewChecksTheVisibleSentenceAndMeaning() {
+        let card = FSRSCard.initial(id: "w_stone", itemKind: .word, now: now)
+        let lookup = LookupEntry(id: "l_stone", quote: "stone", sentence: "The stone falls.", date: "")
+        let word = WordEntry(id: card.id, word: "stone", definition: "A rock.", lookups: [lookup])
+        let source = DueReviewEntry(bookFingerprint: book.fingerprint, bookTitle: book.title,
+                                    bookPath: book.bookPath, sidecarPath: book.sidecarPath,
+                                    vaultBookFolder: nil, card: card, word: word)
+        var fresh = word
+        fresh.lookups.append(LookupEntry(id: "l_other", quote: "stone", sentence: "A second stone.", date: ""))
+        XCTAssertTrue(source.matchesSource(note: nil, word: fresh))
+        fresh.lookups[0].sentence = "The stone rises."
+        XCTAssertFalse(source.matchesSource(note: nil, word: fresh))
+        fresh = word
+        fresh.definition = "A unit of weight."
+        XCTAssertFalse(source.matchesSource(note: nil, word: fresh))
+    }
+
     func testClosedBookUpdatesOnlyTheChosenCommentEvenWithNoLearningFile() throws {
         let fs = MemoryFileSystem()
         let front = FrontMatter(kind: "notes", document: "Gravity.md", fingerprint: book.fingerprint)
@@ -104,5 +156,34 @@ final class ReviewPersistenceTests: XCTestCase {
             XCTAssertEqual(try fs.readString(notes), text)
             XCTAssertFalse(fs.exists(path))
         }
+    }
+
+    func testDuplicatingAnEntryDuringReviewDoesNotPickAnArbitraryAnswer() throws {
+        let fs = MemoryFileSystem()
+        let card = FSRSCard.initial(id: "n_fall", itemKind: .note, now: now - 400_000)
+        let other = FSRSCard.initial(id: "n_other", itemKind: .note, now: now - 500_000)
+        let front = FrontMatter(kind: "notes", document: "Gravity.md", fingerprint: book.fingerprint)
+        var package = SidecarPackage.empty(identity: front)
+        var note = NoteEntry(id: card.id, quote: "fall", body: "The stone falls.")
+        note.extras["fsrs"] = card.toJSONValue()
+        var next = NoteEntry(id: other.id, quote: "also", body: "The Moon also falls.")
+        next.extras["fsrs"] = other.toJSONValue()
+        var copy = note
+        copy.body = "An alternative answer."
+        package.notes.notes = [note, copy, next]
+        try package.write(to: book.sidecarPath, fs: fs)
+        let path = Paths.join(book.sidecarPath, "notes.md")
+        let before = try fs.read(path)
+        let entry = DueReviewEntry(bookFingerprint: book.fingerprint, bookTitle: book.title,
+                                   bookPath: book.bookPath, sidecarPath: book.sidecarPath,
+                                   vaultBookFolder: nil, card: card, note: note)
+        do {
+            _ = try LibraryLearningIndex.validatedSource(entry, in: book, fs: fs)
+            return XCTFail("The source needs to be unique before grading.")
+        } catch LearningStore.ReviewError.missingSource {}
+        let due = LibraryLearningIndex.loadAllDueItems(index: LibraryIndex(documents: [book]), now: now, fs: fs)
+        XCTAssertEqual(due.map(\.card.id), [other.id])
+        XCTAssertEqual(try fs.read(path), before)
+        XCTAssertFalse(fs.exists(self.path))
     }
 }

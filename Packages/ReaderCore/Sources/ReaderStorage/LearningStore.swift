@@ -6,6 +6,7 @@ public enum LearningStore {
     public enum ReviewError: Error {
         case missingSource
         case changed
+        case sourceChanged
     }
 
     public static func filePath(directory: String, usesVault: Bool, bookFolder: String?) -> String {
@@ -68,18 +69,21 @@ public enum LearningStore {
     /// Merges newer `extras["fsrs"]` cards from synced notes/words into `state`,
     /// and prunes cards whose backing note or word no longer exists.
     public static func reconcile(_ state: inout LearningState, notes: [NoteEntry], words: [WordEntry]) {
-        let notesByID = Dictionary(uniqueKeysWithValues: notes.map { ($0.id, $0) })
-        let wordsByID = Dictionary(uniqueKeysWithValues: words.map { ($0.id, $0) })
+        reconcile(&state, notesByID: Dictionary(grouping: notes, by: \.id), wordsByID: Dictionary(grouping: words, by: \.id))
+    }
 
-        for note in notes {
-            guard let extra = note.extras["fsrs"],
+    fileprivate static func reconcile(
+        _ state: inout LearningState, notesByID: [String: [NoteEntry]], wordsByID: [String: [WordEntry]]
+    ) {
+        for group in notesByID.values where group.count == 1 {
+            guard let note = group.first, let extra = note.extras["fsrs"],
                   let remote = FSRSCard.fromJSONValue(extra, id: note.id, itemKind: .note) else { continue }
             if shouldPrefer(candidate: remote, over: state.cards[note.id]) {
                 state.cards[note.id] = remote
             }
         }
-        for word in words {
-            guard let extra = word.extras["fsrs"],
+        for group in wordsByID.values where group.count == 1 {
+            guard let word = group.first, let extra = word.extras["fsrs"],
                   let remote = FSRSCard.fromJSONValue(extra, id: word.id, itemKind: .word) else { continue }
             if shouldPrefer(candidate: remote, over: state.cards[word.id]) {
                 state.cards[word.id] = remote
@@ -127,6 +131,22 @@ public enum LearningStore {
     }
 }
 
+public extension DueReviewEntry {
+    /// Compare what the reader saw. Formatting, sync metadata and a new
+    /// unrelated lookup must not invalidate an answer.
+    func matchesSource(note latestNote: NoteEntry?, word latestWord: WordEntry?) -> Bool {
+        if isWord {
+            guard let word, let latestWord, latestWord.id == card.id, word.word == latestWord.word else { return false }
+            let before = WordReviewCue(word)
+            let after = WordReviewCue(latestWord)
+            return before.prompt == after.prompt && before.answer == after.answer && before.meaning == after.meaning
+        }
+        guard let note, let latestNote, latestNote.id == card.id else { return false }
+        return note.body == latestNote.body && note.quote == latestNote.quote
+            && note.extras["question"]?.string == latestNote.extras["question"]?.string
+    }
+}
+
 public enum LibraryLearningIndex {
     public static func loadAllDueItems(
         index: LibraryIndex,
@@ -162,10 +182,14 @@ public enum LibraryLearningIndex {
             )
             var state = LearningStore.load(from: path, fs: fs)
             let loaded = loadNotesAndWords(for: book, fs: fs)
-            LearningStore.reconcile(&state, notes: loaded.notes, words: loaded.words)
-            let notesByID = Dictionary(uniqueKeysWithValues: loaded.notes.map { ($0.id, $0) })
-            let wordsByID = Dictionary(uniqueKeysWithValues: loaded.words.map { ($0.id, $0) })
+            // A copied Markdown block can repeat an ID. Leave its schedule
+            // intact but don't offer either answer until the ID is unique.
+            let notesByID = Dictionary(grouping: loaded.notes, by: \.id)
+            let wordsByID = Dictionary(grouping: loaded.words, by: \.id)
+            LearningStore.reconcile(&state, notesByID: notesByID, wordsByID: wordsByID)
             for card in state.cards.values {
+                let matches = card.itemKind == .note ? notesByID[card.id]?.count : wordsByID[card.id]?.count
+                guard matches == 1 else { continue }
                 entries.append(DueReviewEntry(
                     bookFingerprint: book.fingerprint,
                     bookTitle: book.title,
@@ -173,8 +197,8 @@ public enum LibraryLearningIndex {
                     sidecarPath: book.sidecarPath,
                     vaultBookFolder: book.vaultBookFolder,
                     card: card,
-                    note: card.itemKind == .note ? notesByID[card.id] : nil,
-                    word: card.itemKind == .word ? wordsByID[card.id] : nil,
+                    note: card.itemKind == .note ? notesByID[card.id]?.first : nil,
+                    word: card.itemKind == .word ? wordsByID[card.id]?.first : nil,
                     scenarios: state.cachedScenarios[card.id] ?? []
                 ))
             }
@@ -204,12 +228,52 @@ public enum LibraryLearningIndex {
         return result
     }
 
+    /// A note or word can change without a new scheduling turn. When saving a
+    /// closed book, compare against the exact Markdown about to be updated.
+    public static func validatedSource(
+        _ entry: DueReviewEntry, in book: LibraryEntry, fs: FileSystem
+    ) throws -> DueReviewEntry {
+        guard book.fingerprint == entry.bookFingerprint else { throw LearningStore.ReviewError.missingSource }
+        if book.vaultBookFolder != nil {
+            let loaded = loadNotesAndWords(for: book, fs: fs)
+            return try validatedSource(entry, notes: loaded.notes, words: loaded.words)
+        } else {
+            let path = Paths.join(book.sidecarPath, entry.isWord ? "words.md" : "notes.md")
+            return try validatedSource(entry, markdown: fs.readString(path))
+        }
+    }
+
+    private static func validatedSource(_ entry: DueReviewEntry, markdown: String) throws -> DueReviewEntry {
+        if entry.isWord {
+            return try validatedSource(entry, notes: [], words: WordsDocument.parse(markdown).words)
+        }
+        return try validatedSource(entry, notes: NotesDocument.parse(markdown).notes, words: [])
+    }
+
+    private static func validatedSource(
+        _ entry: DueReviewEntry, notes: [NoteEntry], words: [WordEntry]
+    ) throws -> DueReviewEntry {
+        var latest = entry
+        let matchedNotes = entry.isWord ? [] : notes.filter { $0.id == entry.card.id }
+        let matchedWords = entry.isWord ? words.filter { $0.id == entry.card.id } : []
+        guard matchedNotes.count + matchedWords.count == 1 else { throw LearningStore.ReviewError.missingSource }
+        latest.note = matchedNotes.first
+        latest.word = matchedWords.first
+        guard entry.matchesSource(note: latest.note, word: latest.word) else { throw LearningStore.ReviewError.sourceChanged }
+        return latest
+    }
+
     public static func saveCardUpdate(
         _ card: FSRSCard,
         replacing expected: FSRSCard? = nil,
+        source: DueReviewEntry? = nil,
         bookEntry: LibraryEntry,
         fs: FileSystem
     ) throws {
+        if let source, source.card.id != card.id || source.card.itemKind != card.itemKind
+            || source.bookFingerprint != bookEntry.fingerprint {
+            throw LearningStore.ReviewError.missingSource
+        }
         let usesVault = bookEntry.vaultBookFolder != nil
         let learningPath = LearningStore.filePath(
             directory: bookEntry.sidecarPath,
@@ -217,6 +281,7 @@ public enum LibraryLearningIndex {
             bookFolder: bookEntry.vaultBookFolder
         )
         if usesVault {
+            if let source { _ = try validatedSource(source, in: bookEntry, fs: fs) }
             try LearningStore.saveReview(card, replacing: expected, mirrored: nil, to: learningPath, fs: fs)
             return
         }
@@ -225,6 +290,7 @@ public enum LibraryLearningIndex {
         // here could drop unrelated cards found only in Markdown or rewrite edits.
         let path = Paths.join(bookEntry.sidecarPath, card.itemKind == .note ? "notes.md" : "words.md")
         let text = try fs.readString(path)
+        if let source { _ = try validatedSource(source, markdown: text) }
         var lines = MarkdownText.rawLines(text)
         var match: (index: Int, metadata: [String: JSONValue])?
         for (i, line) in lines.enumerated() {

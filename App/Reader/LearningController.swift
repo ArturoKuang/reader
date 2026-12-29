@@ -556,8 +556,14 @@ final class LearningController: ObservableObject {
         session.showToast("Removed from review")
     }
 
-    func applyReviewedCard(_ card: FSRSCard, replacing previous: FSRSCard) throws {
+    func applyReviewedCard(_ card: FSRSCard, replacing previous: FSRSCard, source: DueReviewEntry? = nil) throws {
         guard let session, let path = statePath else { throw LearningStore.ReviewError.missingSource }
+        if let source, !session.writesToVault {
+            guard source.card.id == card.id, source.bookFingerprint == session.fingerprint else {
+                throw LearningStore.ReviewError.missingSource
+            }
+            try refreshReviewSource(source, in: session)
+        }
         let mirrored = card.itemKind == .note
             ? session.notes.first { $0.id == card.id }?.extras["fsrs"]
             : session.words.first { $0.id == card.id }?.extras["fsrs"]
@@ -569,6 +575,46 @@ final class LearningController: ObservableObject {
             session.markSidecarChanged()
         }
         postLearningChanged()
+    }
+
+    /// A grade changes an entry's metadata. Rebase that single clean entry on
+    /// the validated disk version first, or the next save will see two edits
+    /// and restore the old answer as a conflicting copy.
+    private func refreshReviewSource(_ source: DueReviewEntry, in session: ReaderSession) throws {
+        let id = source.card.id
+        if !source.isWord { session.flushNoteBodies() }
+        if let note = source.note {
+            let local = session.notes.first { $0.id == id }
+            let base = session.lastSyncedSidecarPackage.notes.notes.first { $0.id == id }
+            guard local == base else {
+                guard source.matchesSource(note: local, word: nil) else { throw LearningStore.ReviewError.sourceChanged }
+                return
+            }
+            guard note != local else { return }
+            replace(note, in: &session.package.notes.notes, id: \.id)
+            replace(note, in: &session.lastSyncedSidecarPackage.notes.notes, id: \.id)
+            session.revokeStaleNoteEdits()
+        } else if let word = source.word {
+            let local = session.words.first { $0.id == id }
+            let base = session.lastSyncedSidecarPackage.words.words.first { $0.id == id }
+            guard local == base else {
+                guard source.matchesSource(note: nil, word: local) else { throw LearningStore.ReviewError.sourceChanged }
+                return
+            }
+            guard word != local else { return }
+            replace(word, in: &session.package.words.words, id: \.id)
+            replace(word, in: &session.lastSyncedSidecarPackage.words.words, id: \.id)
+        }
+        session.annotationRevision += 1
+        session.publishAnnotationsChanged()
+    }
+
+    private func replace<T>(_ entry: T, in entries: inout [T], id: KeyPath<T, String>) {
+        if let i = entries.firstIndex(where: { $0[keyPath: id] == entry[keyPath: id] }) {
+            entries[i] = entry
+        } else {
+            entries.append(entry)
+        }
     }
 
     // MARK: - Evidence Return Pill

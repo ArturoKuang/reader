@@ -115,6 +115,154 @@ final class LearningIntegrationTests: XCTestCase {
         XCTAssertEqual(LearningStore.load(from: path, fs: fs).cards[card.id]?.turn, 1)
     }
 
+    func testAnEditedAnswerCannotReceiveThePreviousGrade() throws {
+        let (store, path, card) = try stageReview(.note)
+        let fs = AppEnvironment.current.fs
+        let entry = try XCTUnwrap(store.currentEntry)
+        store.recallInput = "It falls."
+        store.confidence = .shaky
+        store.revealed = true
+        let notes = Paths.join(Paths.parent(path), "notes.md")
+        let revised = try fs.readString(notes).replacingOccurrences(of: "Gravity pulls down.", with: "The stone falls sideways.")
+        try fs.writeString(notes, revised)
+        let before = try fs.read(path)
+        store.grade(entry, grade: .good)
+        XCTAssertEqual(try fs.read(path), before)
+        XCTAssertEqual(try fs.readString(notes), revised)
+        XCTAssertNil(store.receipt)
+        XCTAssertNotNil(store.saveNotice)
+        store.reload()
+        XCTAssertEqual(store.recallInput, "It falls.")
+        XCTAssertEqual(store.confidence, .shaky)
+        store.refreshAfterFailure()
+        XCTAssertEqual(store.currentEntry?.note?.body, "The stone falls sideways.")
+        XCTAssertEqual(store.currentEntry?.card, card)
+        XCTAssertTrue(store.recallInput.isEmpty)
+        XCTAssertFalse(store.revealed)
+        XCTAssertEqual(store.confidence, .none)
+    }
+
+    func testReviewRefreshKeepsTheAttemptSeparateFromAChangedQuestion() throws {
+        let (store, path, _) = try stageReview(.note)
+        let fs = AppEnvironment.current.fs
+        let folder = Paths.parent(path)
+        var package = try SidecarPackage.read(from: folder, fs: fs)
+        package.notes.notes[0].extras["question"] = .string("Where did it land?")
+        store.recallInput = "It falls."
+        try package.write(to: folder, fs: fs)
+        store.reload()
+        XCTAssertNotNil(store.saveNotice)
+        XCTAssertEqual(store.recallInput, "It falls.")
+        store.refreshAfterFailure()
+        XCTAssertEqual(store.currentEntry?.note?.extras["question"]?.string, "Where did it land?")
+        XCTAssertTrue(store.recallInput.isEmpty)
+        XCTAssertNil(store.saveNotice)
+    }
+
+    func testAChangedMeaningPreventsOverridingTheOldRecovery() throws {
+        let (store, path, _) = try stageReview(.word)
+        let fs = AppEnvironment.current.fs
+        store.clozeInput = "peak"
+        store.checkCloze()
+        XCTAssertNotNil(store.recoveryCard)
+        let before = try fs.read(path)
+        let words = Paths.join(Paths.parent(path), "words.md")
+        let edited = try fs.readString(words).replacingOccurrences(of: "The highest point.", with: "A meeting of leaders.")
+        try fs.writeString(words, edited)
+        store.overrideSameMeaning()
+        XCTAssertNotNil(store.saveNotice)
+        XCTAssertNil(store.receipt)
+        XCTAssertEqual(store.recoveryWrongTyped, "peak")
+        XCTAssertEqual(try fs.read(path), before)
+        XCTAssertEqual(try fs.readString(words), edited)
+    }
+
+    func testGradingTheRevisedNoteDoesNotBringBackAnOldCopyOnSave() throws {
+        try exerciseOpenNoteEdit(pending: false)
+    }
+
+    func testAnEditOnReturnFromRecoveryKeepsTheAnswerWithItsQuestion() throws {
+        let (store, path, _) = try stageReview(.note)
+        let fs = AppEnvironment.current.fs
+        store.recallInput = "Almost remembered"
+        store.revealed = true
+        store.grade(try XCTUnwrap(store.currentEntry), grade: .forgot)
+        let schedule = try fs.read(path)
+        let notes = Paths.join(Paths.parent(path), "notes.md")
+        let revised = try fs.readString(notes).replacingOccurrences(of: "Gravity pulls down.", with: "Revised note")
+        try fs.writeString(notes, revised)
+        store.reload()
+        XCTAssertTrue(store.needsNewAnswer)
+        XCTAssertEqual(store.answerDraft, "Almost remembered")
+        store.deferRecoveryToTomorrow()
+        XCTAssertEqual(try fs.read(path), schedule)
+        store.refreshAfterFailure()
+        XCTAssertNil(store.recoveryEntry)
+        XCTAssertTrue(store.answerDraft.isEmpty)
+        XCTAssertEqual(store.currentEntry?.note?.body, "Revised note")
+    }
+
+    func testAPendingNoteEditCannotReceiveAGradeForTheOldAnswer() throws {
+        try exerciseOpenNoteEdit(pending: true)
+    }
+
+    private func exerciseOpenNoteEdit(pending: Bool) throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .markdown, tier: .small, platform: .mac, opens: true).first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "review-edited-\(pending)")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+        let (doc, _) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        let fs = AppEnvironment.current.fs
+        let id = "n_before_edit"
+        session.package.notes.notes.append(NoteEntry(id: id, quote: "Falls", body: "Original answer"))
+        session.learning.addToReview(noteID: id)
+        let enrolled = try XCTUnwrap(session.learning.reviewCard(id: id))
+        var due = enrolled
+        due.dueAt = 1
+        try session.learning.applyReviewedCard(due, replacing: enrolled)
+        try session.saveNow()
+
+        let store = ReviewStore()
+        store.reload()
+        let first = try XCTUnwrap(store.currentEntry)
+        XCTAssertEqual(first.card.id, id)
+        store.recallInput = "My first answer"
+        store.revealed = true
+        if pending {
+            let token = try XCTUnwrap(session.beginNoteEdit(id: id))
+            session.queueNoteBody(token, body: "Revised answer")
+        } else {
+            let file = Paths.join(session.directory, "notes.md")
+            let update = try fs.readString(file).replacingOccurrences(of: "Original answer", with: "Revised answer")
+            try fs.writeString(file, update)
+        }
+        store.grade(first, grade: .easy)
+        XCTAssertNil(store.receipt)
+        XCTAssertEqual(store.recallInput, "My first answer")
+        XCTAssertEqual(session.learning.reviewCard(id: id), due)
+        if pending { try session.saveNow() }
+        store.refreshAfterFailure()
+        let fresh = try XCTUnwrap(store.currentEntry)
+        XCTAssertEqual(fresh.note?.body, "Revised answer")
+        XCTAssertTrue(store.recallInput.isEmpty)
+        store.revealed = true
+        store.grade(fresh, grade: .good)
+        XCTAssertNotNil(store.receipt)
+        try session.saveNow()
+        let saved = try SidecarPackage.read(from: session.directory, fs: fs)
+        XCTAssertFalse(saved.notes.notes.contains { $0.body == "Original answer" })
+        let target = try XCTUnwrap(saved.notes.notes.first { $0.id == id })
+        XCTAssertEqual(target.body, "Revised answer")
+        let mirror = try XCTUnwrap(FSRSCard.fromJSONValue(try XCTUnwrap(target.extras["fsrs"]), id: id, itemKind: .note))
+        XCTAssertTrue(mirror.matchesReview(try XCTUnwrap(session.learning.reviewCard(id: id))))
+        XCTAssertEqual(mirror.lastGrade, .good)
+        try staged.hashGuard.verify()
+    }
+
     func testReviewKeepsThePromptWhenAnAlternativeArrivesDuringRecall() throws {
         let env = AppEnvironment.current
         let fake = try XCTUnwrap(env.fakeHTTPTransport)
