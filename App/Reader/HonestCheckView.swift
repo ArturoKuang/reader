@@ -63,15 +63,7 @@ struct HonestCheckView: View {
     @ViewBuilder
     private var location: some View {
         if let focus = activeFocus, hasPassage {
-            Button(session.locationLabel(focus)) {
-                learning.jumpToEvidence(
-                    quote: focus.text,
-                    page: focus.page,
-                    kind: .honestCheck,
-                    label: "Back to my draft",
-                    onReturn: { session.show(tab: .study, forceOpen: true) }
-                )
-            }
+            Button(session.locationLabel(focus)) { jump(quote: focus.text) }
             .buttonStyle(.borderless)
             .font(AITheme.metaFont)
             .lineLimit(1)
@@ -361,9 +353,10 @@ struct HonestCheckView: View {
     }
 
     private func jump(quote: String) {
+        let focus = activeFocus
         learning.jumpToEvidence(
-            quote: quote,
-            page: activeFocus?.page,
+            ReadingPosition(page: focus?.page, cfi: focus?.cfi, section: focus?.section, quote: quote,
+                            prefix: focus?.prefix, suffix: focus?.suffix),
             kind: .honestCheck,
             label: "Back to my draft",
             onReturn: { session.show(tab: .study, forceOpen: true) }

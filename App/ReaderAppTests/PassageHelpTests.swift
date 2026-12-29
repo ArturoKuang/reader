@@ -403,6 +403,42 @@ final class PassageHelpTests: XCTestCase {
         XCTAssertEqual(study.honestCheckDraft, "The first occurrence.")
     }
 
+    func testTwoPassageDraftsWithTheSameWordsOnOnePageResumeIndependently() throws {
+        let (session, _, pane) = try open("pdf-text-10p", named: "study-repeated-draft")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "fox", page: 3, in: pdf)
+        let study = session.learning
+        let first = try XCTUnwrap(session.selection)
+        var second = first
+        second.prefix = "An entirely different"
+        second.suffix = "came around the corner."
+        // The first draft predates the context fields.
+        let oldKey = "passage:\(SHA256.hex(Data("3\n\(first.text)".utf8)).prefix(16))"
+        study.state.drafts[oldKey] = UnfinishedDraft(
+            id: oldKey, kind: .passage, quote: first.text, body: "First.", page: 3, updatedAt: 1
+        )
+        study.openHonestCheck(focus: first)
+        XCTAssertEqual(study.honestCheckDraft, "First.")
+        study.honestCheckDraft = "Still the first."
+        study.stashHonestCheckDraft()
+        study.openHonestCheck(focus: second)
+        XCTAssertTrue(study.honestCheckDraft.isEmpty)
+        study.honestCheckDraft = "The other one."
+        study.stashHonestCheckDraft()
+        study.loadState()
+        XCTAssertEqual(study.unfinishedPassageDrafts.count, 2)
+        let saved = try XCTUnwrap(study.unfinishedPassageDrafts.first { $0.body == "The other one." })
+        study.resumeUnfinishedDraft(saved)
+        XCTAssertEqual(study.honestCheckFocus?.prefix, second.prefix)
+        XCTAssertEqual(study.honestCheckFocus?.suffix, second.suffix)
+        study.keepHonestCheckDraft()
+        XCTAssertEqual(session.notes.first?.prefix, second.prefix)
+        XCTAssertEqual(session.notes.first?.suffix, second.suffix)
+        study.openHonestCheck(focus: first)
+        XCTAssertEqual(study.honestCheckDraft, "Still the first.")
+        XCTAssertEqual(study.unfinishedPassageDrafts.map(\.id), [oldKey])
+    }
+
     func testRewritingATravelingGuessKeepsTheWordsEvenBeforeAnotherKeystroke() throws {
         let (session, _, pane) = try open("pdf-text-10p", named: "study-guess-draft")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)

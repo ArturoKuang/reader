@@ -39,6 +39,29 @@ public enum ReadingLine {
 
     private static func letters(_ text: String) -> String { text.filter { !$0.isWhitespace && $0 != "-" } }
 
+    /// Resolve a saved selection on a printed page. A page number and a repeated
+    /// quote alone cannot tell us which instance the reader was looking at.
+    public static func find(_ position: ReadingPosition, in text: String) -> NSRange? {
+        guard let quote = position.quote?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty else { return nil }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        let before = position.prefix ?? "", after = position.suffix ?? ""
+        if !before.isEmpty || !after.isEmpty,
+           let found = LooseText.range(of: quote, in: text, before: before, after: after) {
+            // One copy can span two printed lines even when another fits on
+            // one. Rank the surroundings first, then restore edge punctuation.
+            let page = text as NSString
+            let start = max(0, found.location - quote.utf16.count)
+            let end = min(page.length, NSMaxRange(found) + quote.utf16.count)
+            let nearby = NSRange(location: start, length: end - start)
+            let literal = page.range(of: quote, options: options, range: nearby)
+            if literal.location != NSNotFound, NSIntersectionRange(literal, found) == found {
+                return literal
+            }
+            return found
+        }
+        return text.range(of: quote, options: options).map { NSRange($0, in: text) } ?? find(quote, in: text)
+    }
+
     /// Where a line that another device remembers is in this text. Two devices agree on the letters of a page
     /// but not on its spaces, hyphens and ligatures. The start of a long line is enough.
     public static func find(_ line: String, in text: String) -> NSRange? {

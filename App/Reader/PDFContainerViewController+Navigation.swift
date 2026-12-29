@@ -356,16 +356,15 @@ extension PDFContainerViewController {
         // the page where it is when that corner is already barely on screen.
         let destination = PDFDestination(page: page, at: NSPoint(x: position.pdfX ?? bounds.minX, y: y))
         pdfView.go(to: destination)
-        if position.pdfY == nil, position.scrollY == nil, let quote = position.quote?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty, let pageText = page.string {
-            let range = pageText.range(of: quote, options: [.caseInsensitive, .diacriticInsensitive]).map { NSRange($0, in: pageText) }
-            if let range = range ?? ReadingLine.find(quote, in: pageText), let selection = page.selection(for: range) {
-                if position.readsOn {
-                    let line = (selection.selectionsByLine().first ?? selection).bounds(for: page)
-                    pdfView.go(to: PDFDestination(page: page, at: NSPoint(x: bounds.minX, y: line.maxY + 10)))
-                } else {
-                    pdfView.go(to: selection)
-                    flashRect(selection.bounds(for: page), on: page)
-                }
+        if position.pdfY == nil, position.scrollY == nil, position.quote != nil,
+           let pageText = page.string, let range = ReadingLine.find(position, in: pageText),
+           let selection = page.selection(for: range) {
+            if position.readsOn {
+                let line = (selection.selectionsByLine().first ?? selection).bounds(for: page)
+                pdfView.go(to: PDFDestination(page: page, at: NSPoint(x: bounds.minX, y: line.maxY + 10)))
+            } else {
+                pdfView.go(to: selection)
+                flashRect(selection.bounds(for: page), on: page)
             }
         }
         pinPageFromMark(position)
@@ -376,7 +375,8 @@ extension PDFContainerViewController {
     func showInPane(_ position: ReadingPosition) {
         reveal(position)
         guard let document = pdfView.document, let pageNumber = position.page, let page = document.page(at: pageNumber - 1) else { return }
-        guard let quote = position.quote, let string = page.string, let range = string.range(of: quote), let selection = page.selection(for: NSRange(range, in: string)) else { return }
+        guard let string = page.string, let range = ReadingLine.find(position, in: string),
+              let selection = page.selection(for: range) else { return }
         pdfView.setCurrentSelection(selection, animate: true)
         flashRect(selection.bounds(for: page), on: page, duration: 1.0)
     }

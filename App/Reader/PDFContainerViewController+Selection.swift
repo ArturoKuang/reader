@@ -15,7 +15,8 @@ extension PDFContainerViewController {
         let page = selection.pages.first
         let pageNumber = page.flatMap { pdfView.document?.index(for: $0) }.map { $0 + 1 }
         let pageText = (page?.string ?? "").nativeUTF8Copy
-        let span = SentenceSpan.sentence(containing: text, in: pageText)
+        let start = ttsPosition(of: selection)
+        let span = SentenceSpan.sentence(containing: text, in: pageText, atUTF16Offset: start?.utf16Offset)
         var rects: [[Double]] = []
         if let page {
             for line in selection.selectionsByLine() {
@@ -31,7 +32,7 @@ extension PDFContainerViewController {
             suffix: span?.suffix ?? "",
             sentence: span?.sentence ?? text,
             rects: rects,
-            ttsStart: ttsPosition(of: selection)
+            ttsStart: start
         )
         if showBar { (view.window?.windowController as? ReaderWindowController)?.offerHelp(in: self) }
     }

@@ -38,12 +38,22 @@ final class LearningModelsTests: XCTestCase {
             quote: "Struggle for existence",
             body: "My partial draft",
             page: 2,
+            prefix: "One chapter on",
+            suffix: "is still to come.",
             updatedAt: baseTime
         )
         let path = LearningStore.filePath(directory: sidecarDir, usesVault: false, bookFolder: nil)
         try LearningStore.save(state, to: path, fs: fs)
         let reloaded = LearningStore.load(from: path, fs: fs)
         XCTAssertEqual(reloaded, state)
+    }
+
+    func testPassageDraftFromBeforeSelectionContextStillDecodes() throws {
+        let json = #"{"id":"p","kind":"passage","quote":"these words","question":"","body":"My draft","page":3,"updatedAt":1}"#
+        let draft = try JSONDecoder().decode(UnfinishedDraft.self, from: Data(json.utf8))
+        XCTAssertEqual(draft.body, "My draft")
+        XCTAssertNil(draft.prefix)
+        XCTAssertNil(draft.suffix)
     }
 
     func testReconcileMergesNewerExtrasAndPrunesDeletedItems() {

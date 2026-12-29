@@ -8,6 +8,7 @@ Use the isolated launch and cleanup instructions in the verification skill. Star
 - Click `honest-check-compare-button` and mark `honest-check-clause-0`. Check the count and checkbox state after switching to **Passage** and back. Press End. The final part should appear while the editor and **Keep** stay in place.
 - Use `honest-check-run-button` only in the isolated test host. With no provider, check for the reason and the offline checklist. With a fake result, switch between **Compare** and **Feedback**. A new passage must start with an independent question and checklist.
 - Use `honest-check-keep-button`, then save. Verify the question, body and location in `notes.md` and the removal of only that draft from `learning.json`. Repeated lines on other pages should keep their drafts.
+- Test a repeated phrase on a single PDF page and within one Markdown or EPUB section. Select each copy in turn with `select-quote` and `--occurrence`. Write different drafts and reopen the book. Check the draft text and use the location beside it to jump to the exact copy. Check the flash in the book and return with **Back to my draft**. Repeat the jump from a saved note in Daily Review.
 
 ## Wrap Up Chapter
 

@@ -88,6 +88,9 @@ public struct UnfinishedDraft: Codable, Equatable, Sendable, Identifiable {
     public var page: Int?
     public var cfi: String?
     public var section: String?
+    /// Older passage drafts recorded only the page or CFI and the selected text.
+    public var prefix: String?
+    public var suffix: String?
     public var noteID: String?
     public var updatedAt: TimeInterval
 
@@ -100,6 +103,8 @@ public struct UnfinishedDraft: Codable, Equatable, Sendable, Identifiable {
         page: Int? = nil,
         cfi: String? = nil,
         section: String? = nil,
+        prefix: String? = nil,
+        suffix: String? = nil,
         noteID: String? = nil,
         updatedAt: TimeInterval
     ) {
@@ -111,6 +116,8 @@ public struct UnfinishedDraft: Codable, Equatable, Sendable, Identifiable {
         self.page = page
         self.cfi = cfi
         self.section = section
+        self.prefix = prefix
+        self.suffix = suffix
         self.noteID = noteID
         self.updatedAt = updatedAt
     }

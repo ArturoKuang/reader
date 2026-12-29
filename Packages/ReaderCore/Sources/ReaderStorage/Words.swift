@@ -265,16 +265,28 @@ public enum WordExport {
 }
 
 public enum SentenceSpan {
-    public static func sentence(containing quote: String, in text: String) -> (sentence: String, prefix: String, suffix: String)? {
-        guard !quote.isEmpty, let range = text.range(of: quote) else { return nil }
+    public static func sentence(
+        containing quote: String, in text: String, atUTF16Offset offset: Int? = nil
+    ) -> (sentence: String, prefix: String, suffix: String)? {
+        guard !quote.isEmpty, let first = text.range(of: quote) else { return nil }
+        var range = first
+        if let offset, offset >= 0, offset < text.utf16.count,
+           let index = Range(NSRange(location: offset, length: 0), in: text)?.lowerBound {
+            // PDFKit can include leading white space in a selection.
+            let position = text[index...].drop(while: \.isWhitespace).startIndex
+            range = text.range(of: quote, options: .anchored, range: position..<text.endIndex) ?? first
+        }
         let start = boundaryStart(text, before: range.lowerBound)
-        let end = boundaryEnd(text, after: range.upperBound)
+        let endsSentence = quote.last.map { ".?!".contains($0) } ?? false
+        let end = endsSentence ? range.upperBound : boundaryEnd(text, after: range.upperBound)
         let sentence = String(text[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = String(text[start..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = String(text[range.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPrefix = prefix.count > 80 ? String(prefix.suffix(80)) : prefix
-        let trimmedSuffix = suffix.count > 80 ? String(suffix.prefix(80)) : suffix
-        return (sentence, trimmedPrefix, trimmedSuffix)
+        // A repeated sentence can be distinguished only by words outside it.
+        let repeated = range != first || text[range.upperBound...].contains(quote)
+        let before = repeated ? text.startIndex : start
+        let after = repeated ? text.endIndex : end
+        let prefix = String(text[before..<range.lowerBound].suffix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = String(text[range.upperBound..<after].prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (sentence, prefix, suffix)
     }
 
     private static func boundaryStart(_ text: String, before index: String.Index) -> String.Index {

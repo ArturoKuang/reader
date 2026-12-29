@@ -239,16 +239,20 @@ final class LearningController: ObservableObject {
             "passage:\(SHA256.hex(Data(value.utf8)).prefix(16))"
         }
         guard let focus = honestCheckFocus else { return key("") }
-        // Older drafts used the quote alone. Keep that key for its original
-        // location while allowing the same words to occur on another page.
-        let legacy = key(focus.text)
-        if let prior = state.drafts[legacy], prior.cfi == focus.cfi,
-           prior.cfi != nil || prior.page == focus.page {
-            return legacy
+        let location = focus.cfi ?? focus.page.map(String.init)
+        let passage = (location.map { $0 + "\n" } ?? "") + focus.text
+        // A page can contain the same line twice. Keep old quote and page keys
+        // at their saved location, and let a new selection use its own context.
+        let exact = key("\(passage)\n\(focus.prefix.utf8.count):\(focus.prefix)\(focus.suffix)")
+        if state.drafts[exact] != nil { return exact }
+        for older in [key(passage), key(focus.text)] {
+            guard let prior = state.drafts[older], prior.cfi == focus.cfi,
+                  prior.cfi != nil || prior.page == focus.page,
+                  prior.prefix == nil || prior.prefix == focus.prefix,
+                  prior.suffix == nil || prior.suffix == focus.suffix else { continue }
+            return older
         }
-        if let cfi = focus.cfi { return key("\(cfi)\n\(focus.text)") }
-        if let page = focus.page { return key("\(page)\n\(focus.text)") }
-        return legacy
+        return exact
     }
 
     func stashHonestCheckDraft() {
@@ -271,6 +275,8 @@ final class LearningController: ObservableObject {
                 page: honestCheckFocus?.page ?? session.page,
                 cfi: honestCheckFocus?.cfi,
                 section: honestCheckFocus?.section ?? session.sectionTitle,
+                prefix: honestCheckFocus?.prefix,
+                suffix: honestCheckFocus?.suffix,
                 noteID: honestCheckNoteID,
                 updatedAt: AppEnvironment.current.clock.now().timeIntervalSince1970
             )
@@ -284,8 +290,8 @@ final class LearningController: ObservableObject {
             page: draft.page,
             cfi: draft.cfi,
             section: draft.section,
-            prefix: "",
-            suffix: "",
+            prefix: draft.prefix ?? "",
+            suffix: draft.suffix ?? "",
             sentence: draft.quote,
             rects: [],
             ttsStart: nil
@@ -567,10 +573,10 @@ final class LearningController: ObservableObject {
 
     // MARK: - Evidence Return Pill
 
-    func jumpToEvidence(quote: String, page: Int?, cfi: String? = nil, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
+    func jumpToEvidence(_ position: ReadingPosition, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
         guard let session, let wc = ReaderWindowController.controller(for: session) else { return }
         evidenceReturn = EvidenceReturnTarget(kind: kind, label: label, onReturn: onReturn)
-        wc.reveal(ReadingPosition(page: page, cfi: cfi, section: nil, quote: quote.isEmpty ? nil : quote))
+        wc.reveal(position)
     }
 
     func clearEvidenceReturn(kind: EvidenceReturnTarget.Kind? = nil) {

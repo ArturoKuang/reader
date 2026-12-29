@@ -223,16 +223,16 @@ final class ReviewStore: ObservableObject {
 
     func openSource(for item: DueReviewEntry) {
         let lookup = item.word.flatMap { WordReviewCue($0).lookup }
-        let quote = item.note?.quote ?? lookup?.quote
-        let page = item.note?.page ?? lookup?.page
-        let cfi = item.note?.cfi ?? lookup?.cfi
+        let position = ReadingPosition(
+            page: item.note?.page ?? lookup?.page, cfi: item.note?.cfi ?? lookup?.cfi,
+            section: item.note?.section ?? lookup?.section, quote: item.note?.quote ?? lookup?.quote,
+            prefix: item.note?.prefix ?? lookup?.prefix, suffix: item.note?.suffix ?? lookup?.suffix
+        )
         let url = URL(fileURLWithPath: item.bookPath)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { document, _, _ in
             guard let readerDoc = document as? ReaderDocument, let session = readerDoc.session else { return }
             session.learning.jumpToEvidence(
-                quote: quote ?? "",
-                page: page,
-                cfi: cfi,
+                position,
                 kind: .review,
                 label: "Back to review",
                 onReturn: {

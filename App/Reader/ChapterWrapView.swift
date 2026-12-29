@@ -159,7 +159,7 @@ struct ChapterWrapView: View {
                         }
                         Text(gap.explanation).font(.system(size: 11.5))
                         if !gap.quote.isEmpty {
-                            Button("“\(gap.quote)” ↗") { jump(quote: gap.quote, page: gap.page) }
+                            Button("“\(gap.quote)” ↗") { jump(ReadingPosition(page: gap.page, quote: gap.quote)) }
                                 .font(AITheme.quoteFont)
                                 .buttonStyle(.borderless)
                         }
@@ -172,7 +172,7 @@ struct ChapterWrapView: View {
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(AITheme.inkSecondary)
                         Button("“\(String(highlight.quote.prefix(110)))” ↗") {
-                            jump(quote: highlight.quote, page: highlight.page)
+                            jump(Annotation(highlight: highlight).readingPosition)
                         }
                         .font(AITheme.quoteFont)
                         .buttonStyle(.borderless)
@@ -205,7 +205,7 @@ struct ChapterWrapView: View {
             }
             ForEach(notes) { note in
                 Button {
-                    jump(quote: note.quote, page: note.page, cfi: note.cfi)
+                    jump(Annotation(orphanNote: note).readingPosition)
                 } label: {
                     Text(note.body)
                         .font(.system(size: 13))
@@ -219,7 +219,7 @@ struct ChapterWrapView: View {
             }
             ForEach(highlights) { highlight in
                 Button {
-                    jump(quote: highlight.quote, page: highlight.page, cfi: highlight.cfi)
+                    jump(Annotation(highlight: highlight).readingPosition)
                 } label: {
                     Text("“\(highlight.quote)”")
                         .font(Paper.serif(15))
@@ -339,11 +339,9 @@ struct ChapterWrapView: View {
         }
     }
 
-    private func jump(quote: String, page: Int?, cfi: String? = nil) {
+    private func jump(_ position: ReadingPosition) {
         learning.jumpToEvidence(
-            quote: quote,
-            page: page,
-            cfi: cfi,
+            position,
             kind: .chapterWrap,
             label: "Back to chapter wrap",
             onReturn: {
