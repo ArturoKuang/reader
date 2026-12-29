@@ -5,12 +5,26 @@ import { FOLLOW_UP_LIMIT } from "../shared/passageHelp";
 
 type Child = Node | string | null | undefined | false;
 
+// The system UI face in some iOS web views draws boxes in place of
+// non-Latin letters. Ask for script fallback only on the affected text.
+const otherScript = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
+
+function prepareField(field: HTMLInputElement | HTMLTextAreaElement, value = ""): void {
+  field.value = value;
+  const update = () => field.toggleAttribute("data-script", otherScript.test(field.value));
+  update();
+  field.addEventListener("input", update);
+}
+
 export function h(tag: string, props: Record<string, unknown> = {}, ...children: Child[]): HTMLElement {
   const element = document.createElement(tag);
   for (const [name, value] of Object.entries(props)) {
     if (value === undefined || value === null || value === false) continue;
     if (typeof value === "function") element.addEventListener(name, value as EventListener);
     else element.setAttribute(name, value === true ? "" : String(value));
+  }
+  if (children.some((child) => typeof child === "string" && otherScript.test(child))) {
+    element.setAttribute("data-script", "");
   }
   element.append(...children.filter((child): child is Node | string => Boolean(child)));
   return element;
@@ -78,6 +92,7 @@ function draw(block: HelpBlock, hands: Hands): HTMLElement {
         } }, "Show the line"));
     case "ask": {
       const input = h("input", { "aria-label": "Ask about this passage", placeholder: "Ask about this", maxlength: FOLLOW_UP_LIMIT, enterkeyhint: "send", autocomplete: "off" }) as HTMLInputElement;
+      prepareField(input);
       const send = () => input.value.trim() && hands.act("send", input.value.trim());
       input.addEventListener("keydown", (event) => {
         if (event.key === "Enter" && !event.isComposing) {
@@ -90,8 +105,8 @@ function draw(block: HelpBlock, hands: Hands): HTMLElement {
     case "write": {
       const question = h("input", { "aria-label": "Your question", placeholder: "Your question, if you have one", autocomplete: "off" }) as HTMLInputElement;
       const words = h("textarea", { rows: 3, "aria-label": "In your own words", placeholder: "In your own words" }) as HTMLTextAreaElement;
-      question.value = block.question;
-      words.value = block.words;
+      prepareField(question, block.question);
+      prepareField(words, block.words);
       const grow = () => {
         words.style.height = "auto";
         words.style.height = `${words.scrollHeight}px`;

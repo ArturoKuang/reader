@@ -12,6 +12,7 @@ export const helpStyles = `
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 .ui{pointer-events:auto;font:15px/1.5 -apple-system,BlinkMacSystemFont,Roboto,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:none;overflow-wrap:anywhere;-webkit-user-select:none;user-select:none}
 button,input,textarea{font:inherit;color:inherit;border-radius:0;-webkit-appearance:none;appearance:none}
+:host(:not([data-android])) [data-script]{font-family:sans-serif}
 input,textarea{user-select:text;-webkit-user-select:text}
 button{background:none;border:0;padding:0;text-align:left;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
