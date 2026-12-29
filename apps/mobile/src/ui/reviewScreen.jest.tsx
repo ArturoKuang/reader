@@ -159,6 +159,58 @@ describe("ReviewScreen", () => {
     expect((await loadCardMap())[key]).toMatchObject({ turn: 1, lastGrade: 3, lastConfidence: "Shaky" });
   });
 
+  it("uses the lookup that contains the word for the question, reveal and source", async () => {
+    await AsyncStorage.clear();
+    const sentence = "Throw it, then throw it farther.";
+    const lookup = { id: "l_other", quote: "toss", sentence: "He tossed a ball.", page: 2, prefix: "", suffix: "", date: "", extras: {} };
+    jest.mocked(readShelf).mockResolvedValue({
+      lastColor: 1, highlights: [], notes: [],
+      words: [{
+        id: "w_throw", word: "throw", definition: "A throw sends a ball through the air.", learned: false, extras: {},
+        lookups: [lookup, { ...lookup, id: "l_match", quote: "throw", page: 5, sentence }],
+      }],
+    });
+    const key = cardKey(BOOK.fingerprint, "w_throw");
+    const before = initialCard("w_throw", "word", Date.now() / 1_000 - 5 * DAY_SECONDS);
+    await saveCardMap({ [key]: before });
+    const open = jest.fn();
+    await render(wrap(<ReviewScreen books={[BOOK]} onBack={() => undefined} onOpenSource={open} />));
+    expect(await screen.findByText("________ it, then ________ it farther.")).toBeTruthy();
+    expect(screen.getByLabelText("blank it, then blank it farther.")).toBeTruthy();
+    expect(screen.getByLabelText("Your meaning: A blank sends a ball through the air.")).toBeTruthy();
+    expect(screen.getByLabelText("Type the missing word")).toBeTruthy();
+    expect(screen.queryByText(/\bthrow\b/i)).toBeNull();
+    await fireEvent.press(screen.getByText(/View source line/));
+    expect(open).toHaveBeenCalledWith(BOOK, { highlightId: "l_match", sourceOnly: true, locator: { format: "pdf", page: 5 } });
+    await fireEvent.press(screen.getByTestId("review-check-word"));
+    expect(await screen.findByTestId("review-word-answer")).toHaveTextContent("throw");
+    expect(screen.getByText(sentence)).toBeTruthy();
+    expect(screen.getByText("A throw sends a ball through the air.")).toBeTruthy();
+    expect((await loadCardMap())[key]).toEqual(before);
+  });
+
+  it("offers a reveal without guessing or grading when a word has no usable hint", async () => {
+    await AsyncStorage.clear();
+    jest.mocked(readShelf).mockResolvedValue({
+      lastColor: 1, highlights: [], notes: [],
+      words: [{ id: "w_tide", word: "tide", definition: "No dictionary entry.", learned: false, extras: {}, lookups: [] }],
+    });
+    const key = cardKey(BOOK.fingerprint, "w_tide");
+    const before = initialCard("w_tide", "word", Date.now() / 1_000 - 5 * DAY_SECONDS);
+    await saveCardMap({ [key]: before });
+    const open = jest.fn();
+    await render(wrap(<ReviewScreen books={[BOOK]} onBack={() => undefined} onOpenSource={open} />));
+    expect(await screen.findByText("Show word")).toBeTruthy();
+    expect(screen.queryByTestId("review-cloze-input")).toBeNull();
+    expect(screen.queryByText(/No dictionary entry|View source line|tide/)).toBeNull();
+    await fireEvent.press(screen.getByText(/Open book/));
+    expect(open).toHaveBeenCalledWith(BOOK);
+    await fireEvent.press(screen.getByTestId("review-reveal"));
+    expect(await screen.findByTestId("review-word-answer")).toHaveTextContent("tide");
+    expect(screen.getByTestId("review-grade-good")).toBeTruthy();
+    expect((await loadCardMap())[key]).toEqual(before);
+  });
+
   it("reviews an offline word in its sentence and restores its schedule after a near miss", async () => {
     await AsyncStorage.clear();
     const mockReadShelf = readShelf as jest.MockedFunction<typeof readShelf>;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
@@ -7,12 +7,12 @@ import {
   FSRS_GRADES,
   REVIEW_CONFIDENCE_OPTIONS,
   clozeMatches,
-  clozeSentence,
   deferToTomorrow,
   elapsedDays,
   intervalLabel,
   recallProbability,
   schedule,
+  wordReviewCue,
   type FSRSCard,
   type FSRSGrade,
   type ReviewConfidence,
@@ -112,8 +112,12 @@ export function ReviewScreen({
 
   const current = (revealedKey && due.find((item) => item.key === revealedKey)) || due[0] || null;
   const revealed = !!current && current.key === revealedKey;
+  const displayed = recovery?.item ?? current;
+  const word = displayed?.word;
+  const cue = useMemo(() => word && wordReviewCue(word), [word]);
   const question = typeof current?.note?.extras.question === "string" ? current.note.extras.question.trim() : "";
   const quote = current?.note?.quote.trim();
+  const topic = cue?.prompt ? "A word in context" : cue ? "From your words" : "From your notes";
   const availableWidth = Math.min(layout.maxWidth, width - insets.left - insets.right);
   const wide = availableWidth / fontScale >= 340;
   // Allow 48 points for the inset and gaps, then at least 66 per grade.
@@ -178,7 +182,7 @@ export function ReviewScreen({
 
   function jumpToSource(item: DueReviewItem) {
     Keyboard.dismiss();
-    const anchor = item.note ?? item.word?.lookups[0];
+    const anchor = item.note ?? cue?.lookup;
     const locator = passageLocator(item.book.format, anchor?.page, anchor?.cfi);
     if (anchor?.id) onOpenSource(item.book, { highlightId: anchor.id, sourceOnly: true, ...(locator && { locator }) });
     else if (locator) onOpenSource(item.book, { locator });
@@ -209,14 +213,83 @@ export function ReviewScreen({
     );
   }
 
-
   const inputStyle = [styles.input, { borderColor: palette.line, color: palette.ink, backgroundColor: palette.paper }];
   const primaryBtnStyle = [styles.primaryBtn, { backgroundColor: palette.ink }];
   const primaryBtnTextStyle = [styles.primaryBtnText, { color: palette.paper }];
   const secondaryBtnStyle = [styles.secondaryBtn, { borderColor: palette.line }];
   const secondaryBtnTextStyle = [styles.secondaryBtnText, { color: palette.ink }];
   const noteBoxStyle = [styles.noteBox, { color: own.ink, backgroundColor: own.fill }];
-  const wordBoxStyle = [styles.noteBox, { color: palette.ink, borderWidth: 1.5, borderColor: own.line }];
+  const sourceLink = displayed && (
+    <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => jumpToSource(displayed)}>
+      <Text style={[styles.link, { color: palette.accent }]}>{word && !cue?.lookup ? "Open book ↗" : "View source line ↗"}</Text>
+    </Pressable>
+  );
+  const wordAnswer = word && cue && (recovery || revealed) ? (
+    <View style={styles.block}>
+      <Text testID="review-word-answer" accessibilityRole="header" style={[styles.heading, { color: palette.ink }]}>
+        {word.word}
+      </Text>
+      {cue.prompt ? <Text style={[styles.prose, { color: palette.ink }]}>{cue.answer}</Text> : null}
+      {cue.meaning ? (
+        <View style={styles.answer}>
+          <Text style={[styles.kicker, { color: palette.muted }]}>Your lookup</Text>
+          <Text style={[styles.noteBox, { color: palette.ink, borderWidth: 1.5, borderColor: own.line }]}>{cue.meaning}</Text>
+        </View>
+      ) : null}
+    </View>
+  ) : null;
+
+  const spoken = (text: string) => text.replace(/________/g, "blank");
+  const placeholder = cue?.prompt ? "Type the missing word" : "Type the word";
+  const wordPrompt = !current || !cue || wordAnswer ? null : !cue.canRecall ? (
+    <View style={styles.block}>
+      <Text style={[styles.bodyText, { color: palette.ink }]}>
+        This word has no saved sentence or meaning to use as a clue.
+      </Text>
+      <Pressable accessibilityRole="button" testID="review-reveal" style={primaryBtnStyle} onPress={reveal}>
+        <Text style={primaryBtnTextStyle}>Show word</Text>
+      </Pressable>
+    </View>
+  ) : (
+    <View style={styles.block}>
+      <Text accessibilityLabel={cue.prompt ? spoken(cue.prompt) : undefined} style={[styles.prose, { color: palette.ink }]}>
+        {cue.prompt ?? "Which word did you save for this meaning?"}
+      </Text>
+      {!cue.prompt && cue.hint ? (
+        <Text accessibilityLabel={spoken(cue.hint)} style={[styles.bodyText, { color: palette.ink }]}>{cue.hint}</Text>
+      ) : null}
+      <TextInput
+        testID="review-cloze-input"
+        ref={editor}
+        value={clozeInput}
+        onChangeText={setClozeInput}
+        onSubmitEditing={() => handleCheckCloze(current)}
+        accessibilityLabel={placeholder}
+        placeholder={placeholder}
+        placeholderTextColor={palette.muted}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={inputStyle}
+      />
+      {cue.prompt && cue.hint ? (
+        <Text accessibilityLabel={"Your meaning: " + spoken(cue.hint)} style={[styles.caption, { color: palette.muted }]}>
+          Your meaning: {cue.hint}
+        </Text>
+      ) : null}
+      <View style={styles.actions}>
+        <Pressable accessibilityRole="button"
+          testID="review-check-word"
+          style={primaryBtnStyle}
+          onPress={() => handleCheckCloze(current)}
+        >
+          <Text style={primaryBtnTextStyle}>Check the word</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={secondaryBtnStyle} onPress={() => void applyGrade(current, 1)}>
+          <Text style={secondaryBtnTextStyle}>I don&apos;t remember</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
 
   const grades = current && revealed && !recovery && phase !== "loading" && phase !== "loadFailed" ? (
     <View testID="review-grades" style={styles.gradeSection}>
@@ -298,17 +371,8 @@ export function ReviewScreen({
             {recovery.wrongTyped ? (
               <Text style={[styles.bodyText, { color: palette.ink }]}>You answered: {recovery.wrongTyped}</Text>
             ) : null}
-            {recovery.item.word ? (
-              <Text style={[styles.prose, { color: palette.ink }]}>
-                {recovery.item.word.lookups[0]?.sentence || recovery.item.word.word}
-              </Text>
-            ) : null}
-            <Text style={recovery.item.word ? wordBoxStyle : noteBoxStyle}>
-              {recovery.item.word?.definition ?? recovery.item.note?.body ?? ""}
-            </Text>
-            <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => jumpToSource(recovery.item)}>
-              <Text style={[styles.link, { color: palette.accent }]}>View source line ↗</Text>
-            </Pressable>
+            {wordAnswer ?? <Text style={noteBoxStyle}>{recovery.item.note?.body}</Text>}
+            {sourceLink}
             <View style={styles.actions}>
               <Pressable accessibilityRole="button" style={primaryBtnStyle} disabled={saving} onPress={() => setRecovery(null)}>
                 <Text style={primaryBtnTextStyle}>
@@ -367,57 +431,12 @@ export function ReviewScreen({
           <View style={styles.card}>
             <View style={styles.context}>
               <Text style={[styles.kicker, { color: palette.inkSecondary }]}>
-                {current.card.retry ? "Back to this one" : current.word ? "A word in context" : "From your notes"}
+                {current.card.retry ? "Back to this one" : topic}
               </Text>
               <Text style={[typeRamp.meta, styles.source, { color: palette.muted }]}>{current.book.title}</Text>
             </View>
-            {current.word ? (
-              revealed ? (
-                <View style={styles.block}>
-                  <Text style={[styles.prose, { color: palette.ink }]}>
-                    {current.word.lookups[0]?.sentence || current.word.word}
-                  </Text>
-                  <Text style={[styles.kicker, { color: palette.muted }]}>Your lookup</Text>
-                  <Text style={wordBoxStyle}>{current.word.definition}</Text>
-                </View>
-              ) : (
-                <View style={styles.block}>
-                  {(() => {
-                    const sentence = current.word.lookups[0]?.sentence ?? "";
-                    const parts = clozeSentence(current.word.word, sentence);
-                    return (
-                      <Text style={[styles.prose, { color: palette.ink }]}>
-                        {parts ? `${parts.before}________${parts.after}` : "Which word did you save for this meaning?"}
-                      </Text>
-                    );
-                  })()}
-                  <TextInput
-                    testID="review-cloze-input"
-                    ref={editor}
-                    value={clozeInput}
-                    onChangeText={setClozeInput}
-                    onSubmitEditing={() => handleCheckCloze(current)}
-                    placeholder="Type the missing word"
-                    placeholderTextColor={palette.muted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={inputStyle}
-                  />
-                  <Text style={[styles.caption, { color: palette.muted }]}>Your meaning: {current.word.definition}</Text>
-                  <View style={styles.actions}>
-                    <Pressable accessibilityRole="button"
-                      testID="review-check-word"
-                      style={primaryBtnStyle}
-                      onPress={() => handleCheckCloze(current)}
-                    >
-                      <Text style={primaryBtnTextStyle}>Check the word</Text>
-                    </Pressable>
-                    <Pressable accessibilityRole="button" style={secondaryBtnStyle} onPress={() => void applyGrade(current, 1)}>
-                      <Text style={secondaryBtnTextStyle}>I don&apos;t remember</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              )
+            {cue ? (
+              wordAnswer ?? wordPrompt
             ) : (
               <View style={styles.block}>
                 {revealed ? (
@@ -506,9 +525,7 @@ export function ReviewScreen({
             )}
 
             <View style={styles.controls}>
-              <Pressable accessibilityRole="button" style={styles.textButton} onPress={() => jumpToSource(current)}>
-                <Text style={[styles.link, { color: palette.accent }]}>View source line ↗</Text>
-              </Pressable>
+              {sourceLink}
               {renderTiming(current.card)}
             </View>
           </View>

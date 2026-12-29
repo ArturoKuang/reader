@@ -353,15 +353,34 @@ public enum LearningTextAnalyzer {
         return parts.isEmpty ? [collapsed] : parts
     }
 
+    private static func wholeWord(_ word: String) -> NSRegularExpression? {
+        let escaped = NSRegularExpression.escapedPattern(for: word)
+        return try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])\(escaped)(?![\\p{L}\\p{N}])", options: [.caseInsensitive])
+    }
+
+    /// Hide every occurrence in a review hint. Prefer complete words, with a
+    /// literal fallback for sentences that don't use word boundaries.
+    public static func clozePrompt(word: String, text: String, allowEmbedded: Bool = true) -> String? {
+        let term = word.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty, !text.isEmpty else { return nil }
+        let blank = "________"
+        if let masked = wholeWord(term)?.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: blank
+        ), masked != text {
+            return masked
+        }
+        guard allowEmbedded else { return nil }
+        let fallback = text.replacingOccurrences(of: term, with: blank, options: .caseInsensitive)
+        return fallback == text ? nil : fallback
+    }
+
     public static func clozeSentence(
         word: String,
         sentence: String
     ) -> (before: String, match: String, after: String)? {
         let trimmedWord = word.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedWord.isEmpty, !sentence.isEmpty else { return nil }
-        let escaped = NSRegularExpression.escapedPattern(for: trimmedWord)
-        let pattern = "(?<![\\p{L}\\p{N}])\(escaped)(?![\\p{L}\\p{N}])"
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        if let regex = wholeWord(trimmedWord),
            let match = regex.firstMatch(in: sentence, range: NSRange(sentence.startIndex..., in: sentence)),
            let range = Range(match.range, in: sentence) {
             return (

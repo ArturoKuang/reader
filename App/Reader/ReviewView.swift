@@ -194,25 +194,23 @@ final class ReviewStore: ObservableObject {
     }
 
     func openSource(for item: DueReviewEntry) {
-        let quote = item.note?.quote ?? item.word?.lookups.first?.quote ?? item.word?.word
-        let page = item.note?.page ?? item.word?.lookups.first?.page
-        let cfi = item.note?.cfi ?? item.word?.lookups.first?.cfi
-        let position = ReadingPosition(page: page, cfi: cfi, section: nil, quote: quote)
+        let lookup = item.word.flatMap { WordReviewCue($0).lookup }
+        let quote = item.note?.quote ?? lookup?.quote
+        let page = item.note?.page ?? lookup?.page
+        let cfi = item.note?.cfi ?? lookup?.cfi
         let url = URL(fileURLWithPath: item.bookPath)
         NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { document, _, _ in
             guard let readerDoc = document as? ReaderDocument, let session = readerDoc.session else { return }
             session.learning.jumpToEvidence(
                 quote: quote ?? "",
                 page: page,
+                cfi: cfi,
                 kind: .review,
                 label: "Back to review",
                 onReturn: {
                     (NSApp.delegate as? AppDelegate)?.showReview(nil)
                 }
             )
-            if let wc = ReaderWindowController.controller(for: session) {
-                wc.reveal(position)
-            }
         }
     }
 
@@ -241,26 +239,29 @@ final class ReviewStore: ObservableObject {
 struct ReviewView: View {
     @ObservedObject var store: ReviewStore
     var onClose: () -> Void
+    @FocusState private var enteringWord: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let card = store.recoveryCard, let entry = store.recoveryEntry {
-                header(entry)
-                ReviewPage { recovery(entry, card: card) }
+                let cue = entry.word.map(WordReviewCue.init)
+                header(entry, cue: cue)
+                ReviewPage { recovery(entry, card: card, cue: cue) }
                 footer { recoveryActions }
             } else if let entry = store.currentEntry {
-                header(entry)
-                ReviewPage {
+                let cue = entry.word.map(WordReviewCue.init)
+                header(entry, cue: cue)
+                ReviewPage(focusOnOpen: store.revealed || cue?.canRecall != true) {
                     if let receipt = store.receipt {
                         Text(receipt).font(AITheme.metaFont).foregroundStyle(Paper.secondary)
                     }
-                    if entry.card.retry || entry.isWord {
-                        Text(entry.card.retry ? "Back to this one" : "A word in context")
+                    if entry.card.retry && !store.revealed {
+                        Text("Back to this one")
                             .font(.system(size: 22, weight: .semibold, design: .serif))
                             .accessibilityAddTraits(.isHeader)
                     }
-                    if let word = entry.word, entry.isWord {
-                        wordBody(word)
+                    if let word = entry.word, let cue {
+                        wordBody(word, cue: cue, retry: entry.card.retry)
                     } else if let note = entry.note {
                         noteBody(note)
                     }
@@ -272,7 +273,7 @@ struct ReviewView: View {
                     if store.revealed {
                         gradeRow(entry)
                     } else {
-                        attemptActions(entry)
+                        attemptActions(entry, cue: cue)
                     }
                 }
             } else {
@@ -292,7 +293,7 @@ struct ReviewView: View {
         }
     }
 
-    private func header(_ entry: DueReviewEntry) -> some View {
+    private func header(_ entry: DueReviewEntry, cue: WordReviewCue?) -> some View {
         HStack(spacing: 12) {
             Text("\(store.dueItems.count) due").font(.system(size: 13, weight: .semibold))
             Text("\(entry.bookTitle) · \(entry.isWord ? "Word" : "Note")")
@@ -303,7 +304,7 @@ struct ReviewView: View {
             Spacer(minLength: 0)
             Button { store.openSource(for: entry) } label: {
                 HStack(spacing: 4) {
-                    Text("View source line")
+                    Text(entry.isWord && cue?.lookup == nil ? "Open book" : "View source line")
                     Image(systemName: "arrow.up.right").font(.system(size: 12)).accessibilityHidden(true)
                 }
             }
@@ -322,32 +323,55 @@ struct ReviewView: View {
     }
 
     @ViewBuilder
-    private func wordBody(_ word: WordEntry) -> some View {
-        let sentence = word.lookups.first?.sentence ?? ""
-        let cloze = LearningTextAnalyzer.clozeSentence(word: word.word, sentence: sentence)
+    private func wordAnswer(_ word: WordEntry, cue: WordReviewCue) -> some View {
+        Text(word.word)
+            .font(.system(size: 24, weight: .semibold, design: .serif))
+            .accessibilityAddTraits(.isHeader)
+        if cue.prompt != nil {
+            Text(cue.answer).font(Paper.serif(19)).lineSpacing(5)
+        }
+        if !cue.meaning.isEmpty {
+            answer("Your lookup", text: cue.meaning)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(nsColor: HelpInk.ownLine)))
+        }
+    }
+
+    @ViewBuilder
+    private func wordBody(_ word: WordEntry, cue: WordReviewCue, retry: Bool) -> some View {
         if store.revealed {
-            Text(cloze == nil ? word.word : sentence).font(Paper.serif(19)).lineSpacing(5)
+            wordAnswer(word, cue: cue)
             let typed = store.clozeInput.trimmingCharacters(in: .whitespacesAndNewlines)
             if !typed.isEmpty, typed.lowercased() != word.word.lowercased() {
-                Text("You answered “\(typed)”. The book’s word is “\(word.word)”.")
-                    .foregroundStyle(Paper.secondary)
+                Text("You answered “\(typed)”.").foregroundStyle(Paper.secondary)
             }
-            answer("Your lookup", text: WordStore.effectiveDefinition(for: word), original: true)
-        } else {
-            if let cloze {
-                Text("\(cloze.before)________\(cloze.after)").font(Paper.serif(19)).lineSpacing(5)
-            } else {
-                Text("Which word goes with this meaning?")
+        } else if cue.canRecall {
+            if !retry {
+                Text(cue.prompt == nil ? "Which word goes with this meaning?" : "A word in context")
+                    .font(.system(size: 22, weight: .semibold, design: .serif))
+                    .accessibilityAddTraits(.isHeader)
             }
-            let hint = cloze == nil ? "Type the word" : "Type the missing word"
+            if let clue = cue.prompt ?? cue.hint {
+                Text(clue).font(Paper.serif(19)).lineSpacing(5)
+                    .accessibilityLabel(Text(clue.replacingOccurrences(of: "________", with: "blank")))
+            }
+            let hint = cue.prompt == nil ? "Type the word" : "Type the missing word"
             TextField(hint, text: $store.clozeInput, prompt: Text(hint).foregroundColor(Paper.secondary))
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
                 .frame(maxWidth: 320)
                 .onSubmit { store.checkCloze() }
+                .focused($enteringWord)
+                .task {
+                    await Task.yield()
+                    if !Task.isCancelled { enteringWord = true }
+                }
                 .accessibilityIdentifier(AccessibilityID.reviewClozeInput)
-            Text("Your meaning: \(WordStore.effectiveDefinition(for: word))")
-                .foregroundStyle(Paper.secondary)
+            if cue.prompt != nil, let meaning = cue.hint {
+                Text("Your meaning: \(meaning)").foregroundStyle(Paper.secondary)
+                    .accessibilityLabel(Text("Your meaning: \(meaning.replacingOccurrences(of: "________", with: "blank"))"))
+            }
+        } else {
+            Text("This word has no saved sentence or meaning to use as a clue.")
         }
     }
 
@@ -444,9 +468,13 @@ struct ReviewView: View {
         .background(original ? Color(nsColor: HelpInk.ownFill) : Paper.canvas, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private func attemptActions(_ entry: DueReviewEntry) -> some View {
+    private func attemptActions(_ entry: DueReviewEntry, cue: WordReviewCue?) -> some View {
         HStack(spacing: 12) {
-            if entry.isWord {
+            if let cue, !cue.canRecall {
+                Button("Show word") { store.revealed = true }
+                    .buttonStyle(HelpPrimaryButtonStyle())
+                    .accessibilityIdentifier(AccessibilityID.reviewRevealButton)
+            } else if entry.isWord {
                 Button("Check the word") { store.checkCloze() }
                     .buttonStyle(HelpPrimaryButtonStyle())
                 Button("I don't remember") { store.grade(entry, grade: .forgot) }
@@ -485,7 +513,7 @@ struct ReviewView: View {
         }
     }
 
-    private func recovery(_ entry: DueReviewEntry, card: FSRSCard) -> some View {
+    private func recovery(_ entry: DueReviewEntry, card: FSRSCard, cue: WordReviewCue?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(store.recoveryWrongTyped != nil ? "The book used a different word" : "A shorter interval")
                 .font(.system(size: 24, weight: .semibold, design: .serif))
@@ -496,11 +524,8 @@ struct ReviewView: View {
             if let note = entry.note {
                 answer("Your original note", text: note.body, original: true)
                 if !note.quote.isEmpty { Text("“\(note.quote)”").font(Paper.serif(17)) }
-            } else if let word = entry.word {
-                answer(word.word, text: WordStore.effectiveDefinition(for: word), original: true)
-                if let sentence = word.lookups.first?.sentence {
-                    Text("“\(sentence)”").font(Paper.serif(17))
-                }
+            } else if let word = entry.word, let cue {
+                wordAnswer(word, cue: cue)
             }
             if let previous = store.recoveryPrevious {
                 Text(String(format: "Stability adjusted from %.2f to %.2f days.", previous.stability, card.stability))
@@ -572,10 +597,11 @@ struct ReviewView: View {
 }
 
 private struct ReviewPage<Content: View>: View {
+    var focusOnOpen = true
     @ViewBuilder let content: Content
 
     var body: some View {
-        StudyScrollView {
+        StudyScrollView(focusOnOpen: focusOnOpen) {
             VStack(alignment: .leading, spacing: 14) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 28).padding(.vertical, 14)

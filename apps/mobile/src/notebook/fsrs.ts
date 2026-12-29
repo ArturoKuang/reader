@@ -1,3 +1,5 @@
+import type { WordRecord } from "../contract/types";
+
 /**
  * FSRS-6 DSR scheduler matching `Packages/ReaderCore/Sources/ReaderCore/FSRS.swift`
  * and `docs/redesign/final/review.js`.
@@ -184,6 +186,14 @@ export function cardFromExtra(
   };
 }
 
+function wordPatterns(word: string) {
+  const literal = word.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&");
+  return {
+    whole: new RegExp("(^|[^\\p{L}\\p{N}])(" + literal + ")(?![\\p{L}\\p{N}])", "giu"),
+    exact: new RegExp(literal, "giu"),
+  };
+}
+
 export function clozeSentence(
   word: string,
   sentence: string,
@@ -192,9 +202,9 @@ export function clozeSentence(
   if (!trimmed || !sentence) return null;
   // Match the Mac's whole-word preference, falling back to a literal match
   // for scripts without word breaks. Find offsets in the original sentence.
-  const literal = trimmed.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&");
-  const whole = new RegExp("(^|[^\\p{L}\\p{N}])(" + literal + ")(?![\\p{L}\\p{N}])", "iu").exec(sentence);
-  const found = whole ?? new RegExp(literal, "iu").exec(sentence);
+  const patterns = wordPatterns(trimmed);
+  const whole = patterns.whole.exec(sentence);
+  const found = whole ?? patterns.exact.exec(sentence);
   if (!found) return null;
   const idx = found.index + (whole?.[1]?.length ?? 0);
   const match = whole?.[2] ?? found[0];
@@ -203,6 +213,36 @@ export function clozeSentence(
     match,
     after: sentence.slice(idx + match.length),
   };
+}
+
+/** A second occurrence in the sentence or the definition would give away the answer. */
+export function clozePrompt(word: string, text: string, allowEmbedded = true): string | null {
+  const term = word.trim();
+  if (!term || !text) return null;
+  const { whole, exact } = wordPatterns(term);
+  const masked = text.replace(whole, "$1________");
+  if (masked !== text) return masked;
+  if (!allowEmbedded) return null;
+  const fallback = text.replace(exact, "________");
+  return fallback === text ? null : fallback;
+}
+
+/** Keep the prompt, the answer and the book link on the same lookup as the Mac. */
+export function wordReviewCue(word: WordRecord) {
+  const useful = (text: string) => /[\p{L}\p{N}]/u.test(text);
+  const definition = word.definition.trim();
+  const meaning = definition && definition !== "No dictionary entry." ? definition : word.explanation?.trim() ?? "";
+  const masked = clozePrompt(word.word, meaning) ?? meaning;
+  const hint = useful(masked) ? masked : null;
+  // Prefer a complete word in a later lookup to a partial match in the first.
+  for (const allowEmbedded of [false, true]) {
+    for (const lookup of word.lookups) {
+      const prompt = clozePrompt(word.word, lookup.sentence, allowEmbedded);
+      if (prompt && useful(prompt)) return { lookup, prompt, answer: lookup.sentence, meaning, hint, canRecall: true };
+    }
+  }
+  const lookup = word.lookups.find((entry) => entry.quote.toLowerCase().includes(word.word.toLowerCase()));
+  return { lookup, prompt: null, answer: word.word, meaning, hint, canRecall: !!hint };
 }
 
 function normalizeWord(value: string): string {

@@ -29,7 +29,8 @@ Use the isolated launch and cleanup instructions in the verification skill. Star
 - An ordinary note without a question should show its source line. A saved question or a cached scenario takes precedence. The original answer should stay hidden.
 - Click `review-recall-input`, type a few words and select **Shaky**. The choice should be visible in light and dark appearance. Check that **Another setting** disappears while answering. **View source line** and **Back to review** should preserve the response.
 - Click `review-reveal-button`. Both texts should be readable. With a long answer, use `$RV key end`, `$RV key home` and `$RV key pagedown` in the focused reading area. The window size and the four grade positions should stay put.
-- For a word, use `review-cloze-input` and Return. A wrong word should offer **I meant the same thing**. Try it and grade the word. Check that the false lapse did not add an extra turn.
+- For a word, type directly into `review-cloze-input` and press Return. A wrong word should offer **I meant the same thing**. Try it and grade the word. Check that the false lapse did not add an extra turn.
+- Include a word with an unrelated first lookup and a repeated word in a later sentence. The cue should blank both occurrences. In the accessibility tree, each blank reads “blank”. Check that **View source line** uses the matching lookup. With no usable sentence, look for a saved meaning or explanation. If both are missing, choose **Show word** and verify that the schedule stays unchanged until grading.
 - Try `review-grade-forgot` followed by **Leave for tomorrow**. Check the card in the scratch package's `learning.json` for the new date and retry flag. With `review-grade-good`, check the chosen grade and next date. Finish with `$RV verify-books` and cleanup.
 
 ## Automated examples

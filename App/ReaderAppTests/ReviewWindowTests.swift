@@ -12,6 +12,45 @@ final class ReviewWindowTests: XCTestCase {
         return tree.windows.flatMap { collect($0.root) }
     }
 
+    func testWordReviewFocusesTheAnswerAndUsesTheMatchingSource() throws {
+        let controller = ReviewWindowController()
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        controller.present()
+        window.setFrame(NSRect(origin: window.frame.origin, size: window.minSize), display: true)
+        AppTestHarness.drainRunLoop()
+        let sentence = "Throw it, then throw it farther."
+        let word = WordEntry(
+            id: "w_throw", word: "throw", definition: "A throw sends a ball through the air.",
+            lookups: [
+                LookupEntry(id: "l_other", page: 2, quote: "toss", sentence: "He tossed it.", date: ""),
+                LookupEntry(id: "l_2", page: 3, quote: "Throw", sentence: sentence, date: ""),
+            ]
+        )
+        let store = controller.store
+        let card = FSRSCard.initial(id: word.id, itemKind: .word, now: 0)
+        store.dueItems = [DueReviewEntry(
+            bookFingerprint: "sample", bookTitle: "Gravity", bookPath: "", sidecarPath: "",
+            vaultBookFolder: nil, card: card, word: word
+        )]
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+            self.elements(in: window).contains { $0.identifier == AccessibilityID.reviewClozeInput.rawValue && $0.focused }
+        })
+        let prompt = elements(in: window)
+        XCTAssertTrue(prompt.contains { $0.value == "blank it, then blank it farther." })
+        XCTAssertFalse(prompt.contains { "\($0.value ?? "") \($0.label ?? "")".localizedCaseInsensitiveContains("throw") })
+        store.clozeInput = "Throw"
+        store.checkCloze()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+            self.elements(in: window).contains { $0.value == sentence }
+        })
+        let result = elements(in: window)
+        XCTAssertTrue(result.contains { $0.role == "AXHeading" && $0.label == word.word })
+        XCTAssertTrue(result.contains { $0.value == word.definition })
+        XCTAssertTrue(result.contains { $0.identifier == AccessibilityID.reviewGradeGood.rawValue && $0.enabled })
+        XCTAssertEqual(store.currentEntry?.card, card)
+    }
+
     func testLongAnswersScrollAboveAllFourGradesAtMinimumSize() throws {
         let controller = ReviewWindowController()
         let window = try XCTUnwrap(controller.window)

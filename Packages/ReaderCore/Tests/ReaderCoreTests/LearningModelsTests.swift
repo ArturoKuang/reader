@@ -85,6 +85,54 @@ final class LearningModelsTests: XCTestCase {
         XCTAssertFalse(reentry.shouldOfferReentry(now: baseTime, hasNotes: true))
     }
 
+    func testWordReviewUsesTheSentenceThatSuppliedTheBlankAndHidesEveryOccurrence() {
+        let unrelated = LookupEntry(id: "l_other", page: 2, quote: "toss", sentence: "He tossed a ball.", date: "")
+        let line = LookupEntry(id: "l_2", page: 3, quote: "Throw", sentence: "Throw it, then throw it farther.", date: "")
+        var word = WordEntry(id: "w_throw", word: "throw", definition: "A throw sends a ball through the air.",
+                             lookups: [unrelated, line])
+        let cue = WordReviewCue(word)
+        XCTAssertEqual(cue.lookup?.page, 3)
+        XCTAssertEqual(cue.prompt, "________ it, then ________ it farther.")
+        XCTAssertEqual(cue.hint, "A ________ sends a ball through the air.")
+        XCTAssertEqual(cue.answer, line.sentence)
+        XCTAssertEqual(cue.meaning, word.definition)
+        let partial = LookupEntry(id: "l_part", page: 1, quote: "throwing", sentence: "Try throwing it.", date: "")
+        word.lookups = [partial, unrelated, line]
+        XCTAssertEqual(WordReviewCue(word), cue)
+        word.lookups = [unrelated]
+        let fallback = WordReviewCue(word)
+        XCTAssertNil(fallback.prompt)
+        XCTAssertNil(fallback.lookup)
+        XCTAssertEqual(fallback.answer, "throw")
+        XCTAssertTrue(fallback.canRecall)
+    }
+
+    func testWordReviewHandlesMissingContextAndUsesASavedExplanation() {
+        let line = LookupEntry(id: "l_1", quote: "throw", sentence: "Throw.", date: "")
+        var word = WordEntry(id: "w_throw", word: "throw", definition: "No dictionary entry.",
+                             explanation: "Send a ball through the air.", lookups: [line])
+        let cue = WordReviewCue(word)
+        XCTAssertNil(cue.prompt)
+        XCTAssertEqual(cue.hint, word.explanation)
+        XCTAssertEqual(cue.answer, word.word)
+        XCTAssertEqual(cue.lookup?.id, line.id)
+        word.explanation = nil
+        XCTAssertFalse(WordReviewCue(word).canRecall)
+        word.definition = "Throw!"
+        XCTAssertFalse(WordReviewCue(word).canRecall)
+        word.lookups[0].sentence = "Throw the ball."
+        XCTAssertTrue(WordReviewCue(word).canRecall)
+    }
+
+    func testClozePromptPreservesSpellingAndMasksRepeatedWholeWords() {
+        XCTAssertEqual(LearningTextAnalyzer.clozePrompt(word: "art", text: "Part of the Art of art."), "Part of the ________ of ________.")
+        XCTAssertEqual(LearningTextAnalyzer.clozePrompt(word: "a+b", text: "a+b, A+B."), "________, ________.")
+        XCTAssertEqual(LearningTextAnalyzer.clozePrompt(word: "çay", text: "İstanbul’da ÇAY."), "İstanbul’da ________.")
+        XCTAssertEqual(LearningTextAnalyzer.clozePrompt(word: "読書", text: "今日は読書日和だ"), "今日は________日和だ")
+        XCTAssertNil(LearningTextAnalyzer.clozePrompt(word: "", text: "a word"))
+        XCTAssertNil(LearningTextAnalyzer.clozePrompt(word: "else", text: "a word"))
+    }
+
     func testTextAnalyzerHelpers() {
         let clauses = LearningTextAnalyzer.passageClauses(
             from: "Variation arises independently of need. Selection filters which variants survive; drift shifts small populations."

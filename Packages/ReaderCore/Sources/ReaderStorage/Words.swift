@@ -12,6 +12,40 @@ public struct WordUndo: Equatable, Sendable {
     }
 }
 
+/// Use the same lookup for the question, the answer and the return to the book.
+public struct WordReviewCue: Equatable, Sendable {
+    public let lookup: LookupEntry?
+    public let prompt: String?
+    public let answer: String
+    public let meaning: String
+    public let hint: String?
+
+    public var canRecall: Bool { prompt != nil || hint != nil }
+
+    public init(_ word: WordEntry) {
+        func useful(_ text: String) -> Bool { text.rangeOfCharacter(from: .alphanumerics) != nil }
+        meaning = WordStore.effectiveDefinition(for: word)
+        let masked = LearningTextAnalyzer.clozePrompt(word: word.word, text: meaning) ?? meaning
+        hint = useful(masked) ? masked : nil
+        // A later sentence with “art” makes a clearer cue than an early “part”.
+        // Preserve the literal fallback for scripts without word breaks.
+        for allowEmbedded in [false, true] {
+            for entry in word.lookups {
+                guard let line = LearningTextAnalyzer.clozePrompt(
+                    word: word.word, text: entry.sentence, allowEmbedded: allowEmbedded
+                ), useful(line) else { continue }
+                lookup = entry
+                prompt = line
+                answer = entry.sentence
+                return
+            }
+        }
+        lookup = word.lookups.first { $0.quote.localizedCaseInsensitiveContains(word.word) }
+        prompt = nil
+        answer = word.word
+    }
+}
+
 public enum WordStore {
     public static func record(
         words: inout [WordEntry],
