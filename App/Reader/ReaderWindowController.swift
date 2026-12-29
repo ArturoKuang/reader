@@ -95,6 +95,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
     var toastBottom: NSLayoutConstraint?
     let tts = TTSEngine()
     lazy var ttsPlayer = TTSPlayerHost(pane: paneHost.view)
+    var learningOverlay: LearningOverlayHost?
     /// Where playback last started, so selecting somewhere else jumps instead of closing.
     var ttsStartKey: TTSStartKey?
     var appearanceObservation: NSKeyValueObservation?
@@ -129,6 +130,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         installToast()
         installMonitor()
         configureReadAloud()
+        configureLearningOverlay()
         applyChrome()
         // Last: setting `contentViewController` in configureSplit resizes the window to the
         // split view's own size, so a frame applied before it is lost.
@@ -152,6 +154,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         readingPanes[0].document = doc
         if let target = doc.session ?? session {
             bind(target)
+            target.learning.recordOpenAndEvaluateReentry()
         }
     }
 
@@ -445,6 +448,7 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
             if let window { restoreWindowFrame(window) }
             offerVaultSave()
             showTipStrip()
+            session.learning.recordOpenAndEvaluateReentry()
         }
         if otherWindowShows(session) { activateCurrentPane() }
     }
@@ -480,6 +484,8 @@ final class ReaderWindowController: NSWindowController, NSToolbarDelegate, NSWin
         tts.onToast = nil
         tts.onStateChange = nil
         tts.bridge = nil
+        learningOverlay?.tearDown()
+        learningOverlay = nil
         closeHelp()
         dismissImageLightbox()
         hideMarkOverlay()

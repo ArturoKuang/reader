@@ -27,8 +27,9 @@ type NotebookRoute = {
 /** Where a book was opened from. A related note can lead from one book to another. */
 export type PassageOrigin = HomeRoute | NotebookRoute | WordsRoute | ReaderRoute;
 type ReaderRoute = { name: "reader"; book: LibraryBook; jumpTo?: JumpTo; origin?: PassageOrigin };
+type ReviewRoute = { name: "review"; books: readonly LibraryBook[] };
 type SettingsRoute = { name: "settings"; books: readonly LibraryBook[]; origin?: ReaderRoute };
-export type AppRoute = PassageOrigin | SettingsRoute;
+export type AppRoute = PassageOrigin | ReviewRoute | SettingsRoute;
 
 export function homeRoute(name: HomeTab): HomeRoute {
   return { name };
@@ -55,6 +56,10 @@ export function wordsRoute(books: readonly LibraryBook[]): WordsRoute {
 
 export function settingsRoute(books: readonly LibraryBook[], origin?: ReaderRoute): SettingsRoute {
   return { name: "settings", books, ...(origin && { origin }) };
+}
+
+export function reviewRoute(books: readonly LibraryBook[]): ReviewRoute {
+  return { name: "review", books };
 }
 
 /** What the reader's back button says. */

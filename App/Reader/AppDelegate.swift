@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var home: HomeWindowController?
     private var settingsWindow: NSWindow?
     private var wordsWindow: NSWindow?
+    private var reviewWindow: ReviewWindowController?
     private var shortcutsWindow: NSWindow?
     private var updateWindow: NSWindow?
     private var updateMenuItem: NSMenuItem?
@@ -258,6 +259,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    @objc func showReview(_ sender: Any?) {
+        if reviewWindow == nil {
+            reviewWindow = ReviewWindowController()
+        }
+        reviewWindow?.present()
+    }
+
     @objc func showShortcuts(_ sender: Any?) {
         if shortcutsWindow == nil {
             let host = NSHostingController(rootView: ShortcutsView())
@@ -428,6 +436,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shortcut(.showWordsWindow, title: "Words", #selector(showWords(_:))),
         ])
         main.addItem(menu("Tools", items: toolItems))
+        main.addItem(menu("Study", items: [
+            item("Daily Review…", #selector(showReview(_:)), "r", [.control, .shift]),
+            item("Check My Words", #selector(ReaderWindowController.checkMyWords(_:)), "k", [.command, .shift]),
+            item("Wrap Up Chapter", #selector(ReaderWindowController.wrapUpChapter(_:)), "l", [.command, .shift]),
+            separator(),
+            item("Show Re-entry Cue", #selector(ReaderWindowController.showReentryCue(_:))),
+        ]))
         main.addItem(menu("Window", items: [
             shortcut(.minimizeWindow, #selector(NSWindow.performMiniaturize(_:))),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
@@ -494,6 +509,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func item(_ title: String, _ action: Selector?) -> NSMenuItem {
         NSMenuItem(title: title, action: action, keyEquivalent: "")
+    }
+
+    private func item(_ title: String, _ action: Selector?, _ key: String, _ modifiers: NSEvent.ModifierFlags) -> NSMenuItem {
+        let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        entry.keyEquivalentModifierMask = modifiers
+        return entry
     }
 
     private func separator() -> NSMenuItem { .separator() }

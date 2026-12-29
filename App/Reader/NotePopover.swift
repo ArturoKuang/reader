@@ -704,6 +704,9 @@ final class NotePopoverController: NSObject, NSTextViewDelegate, NSTextFieldDele
         if session?.usesVault == true {
             menu.addItem(item("Reveal in Obsidian", #selector(reveal)))
         }
+        if let id = annotationID, let session {
+            LearningMenuHelpers.appendNoteMenuItems(to: menu, annotationID: id, session: session, onCheck: { [weak self] in self?.closeIfShown() })
+        }
         if annotation?.highlight == nil {
             // A standalone note: removing it is the only removal.
             if annotation?.hasNote == true { menu.addItem(item("Remove Note", #selector(removeBoth))) }

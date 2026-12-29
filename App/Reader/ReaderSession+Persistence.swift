@@ -141,6 +141,7 @@ extension ReaderSession {
     func saveNow() throws {
         let docPath = bookURL.path
         flushNoteBodies()
+        learning.saveState()
         if writesToVault {
             try vaultBridge?.flushVaultNow(for: self, force: true)
         } else {
@@ -162,6 +163,7 @@ extension ReaderSession {
     func flushAllPendingEdits() {
         endAllNoteEdits()
         saveViewNow()
+        learning.recordClose()
         do {
             if writesToVault {
                 try vaultBridge?.flushVaultNow(for: self, force: false)

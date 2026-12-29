@@ -148,6 +148,14 @@ struct WordList: View {
                         }
                         Button("Copy with Sentence") { copy("\(word.word) — \(word.lookups.first?.sentence ?? "")") }
                         Button(word.learned ? "Mark Learning" : "Mark Learned") { session.setLearned(id: word.id, learned: !word.learned) }
+                        let inReview = session.learning.isInReview(id: word.id)
+                        Button(inReview ? "Remove from Review" : "Bring Back in 3 Days") {
+                            if inReview {
+                                session.learning.removeFromReview(id: word.id)
+                            } else {
+                                session.learning.addToReview(wordID: word.id)
+                            }
+                        }
                         Divider()
                         Button("Remove", role: .destructive) { session.deleteWord(id: word.id) }
                     }
@@ -193,6 +201,7 @@ struct WordList: View {
                 if word.learned {
                     Image(systemName: "checkmark.circle.fill").accessibilityLabel("Learned")
                 }
+                WordReviewBadge(learning: session.learning, wordID: word.id)
                 Spacer(minLength: 0)
                 if !location.isEmpty {
                     Text(location).font(.caption.monospacedDigit()).lineLimit(1).foregroundStyle(Paper.secondary)
@@ -241,6 +250,7 @@ struct WordList: View {
                             session.setLearned(id: word.id, learned: !word.learned)
                         }
                         .help(word.learned ? "Mark as still learning" : "Mark as learned")
+                        WordReviewToggleButton(learning: session.learning, wordID: word.id)
                         Button("Copy") {
                             copy(definition.isEmpty ? word.word : "\(word.word): \(definition)")
                         }
@@ -324,6 +334,36 @@ struct WordList: View {
     private func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+private struct WordReviewBadge: View {
+    @ObservedObject var learning: LearningController
+    let wordID: String
+
+    var body: some View {
+        if learning.isInReview(id: wordID) {
+            Text("In Review")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(AITheme.ruleAccent)
+        }
+    }
+}
+
+private struct WordReviewToggleButton: View {
+    @ObservedObject var learning: LearningController
+    let wordID: String
+
+    var body: some View {
+        let inReview = learning.isInReview(id: wordID)
+        Button(inReview ? "Remove Review" : "Review in 3d") {
+            if inReview {
+                learning.removeFromReview(id: wordID)
+            } else {
+                learning.addToReview(wordID: wordID)
+            }
+        }
+        .help(inReview ? "Remove this word from spaced review" : "Bring this word back in 3 days")
     }
 }
 

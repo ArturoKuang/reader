@@ -17,6 +17,9 @@ struct HomeLibraryPage: View {
                 if updater.shouldShowBanner, let release = updater.state.availableRelease {
                     HomeUpdateBanner(updater: updater, release: release)
                 }
+                if model.dueReviewCount > 0 {
+                    HomeReviewBanner(dueCount: model.dueReviewCount)
+                }
                 if let book = model.books.first { ContinueBook(book: book) } else if model.loaded { welcome }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 136, maximum: 190), spacing: 26, alignment: .top)], alignment: .leading, spacing: 28) {
                     ForEach(model.books.dropFirst(), id: \.fingerprint) { book in
@@ -44,6 +47,40 @@ struct HomeLibraryPage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct HomeReviewBanner: View {
+    let dueCount: Int
+
+    var body: some View {
+        Button {
+            (NSApp.delegate as? AppDelegate)?.showReview(nil)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Color(nsColor: HelpInk.tutor))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Review · \(dueCount) due")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Open your focused FSRS-6 recall session.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(Color(nsColor: HelpInk.muted))
+                }
+                Spacer()
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(nsColor: HelpInk.muted))
+            }
+            .padding(14)
+            .background(Color(nsColor: HelpInk.page), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: HelpInk.line), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 760, alignment: .leading)
+        .accessibilityIdentifier(AccessibilityID.homeReviewBanner)
     }
 }
 

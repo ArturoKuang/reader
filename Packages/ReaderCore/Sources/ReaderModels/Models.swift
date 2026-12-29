@@ -92,6 +92,7 @@ public enum PanelTab: String, Codable, Equatable, Sendable, CaseIterable {
     case words
     case highlights
     case askAI
+    case study
 }
 
 public enum FitMode: String, Codable, Equatable, Sendable {

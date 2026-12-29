@@ -14,6 +14,10 @@ struct RightPanelView: View {
                 NotebookTabButton(title: "Words", selected: session.panelTab == .words,
                                   count: session.words.count) { session.panelTab = .words }
                     .accessibilityIdentifier(AccessibilityID.inspectorTabWords)
+                NotebookTabButton(title: "Study", selected: session.panelTab == .study) {
+                    session.panelTab = .study
+                }
+                .accessibilityIdentifier(AccessibilityID.inspectorTabStudy)
                 Spacer(minLength: 0)
                 NotebookTabButton(title: "Ask AI", selected: session.panelTab == .askAI) {
                     session.panelTab = .askAI
@@ -35,6 +39,9 @@ struct RightPanelView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .askAI:
                 AskAIView(session: session)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            case .study:
+                StudyPanelView(session: session, learning: session.learning)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
