@@ -76,6 +76,31 @@ describe("help inside the page", () => {
     expect(cfi).toMatch(/^mdloc\(/);
   });
 
+  it.each(["forward", "reverse", "interleaved"])("leaves gaps between selected words clear in %s order", async (order) => {
+    const quote = "near the נחל קטן";
+    const text = "# Field notes\n\nseen near the נחל קטן היום";
+    await send({ type: "open-markdown", title: "Field notes", html: renderMarkdownArticle(parseMarkdown(text, "field.md")) });
+    // The last word in the paragraph is outside the quote but is physically
+    // between the Latin and Hebrew runs. The Latin fragments touch.
+    const runs = [[26, 72], [72, 118], [158, 201]] as const;
+    const boxes = runs.map(([left, right]) => ({ left, right, width: right - left, top: 110, bottom: 130, height: 20 }));
+    if (order === "reverse") boxes.reverse();
+    if (order === "interleaved") boxes.push(...boxes.splice(1, 1));
+    const rects = jest.spyOn(Range.prototype, "getClientRects").mockReturnValue(boxes as unknown as DOMRectList);
+    try {
+      await send({ type: "select-quote", quote });
+      expect(of("selection").at(-1)?.quote).toBe(quote);
+      const origin = document.querySelector("reader-help")!.getBoundingClientRect();
+      const shaded = Array.from(card().querySelectorAll<HTMLElement>(".box.sel"), (element) => {
+        const left = origin.left + parseFloat(element.style.left);
+        return [left, left + parseFloat(element.style.width)];
+      });
+      expect(shaded.sort((a, b) => a[0]! - b[0]!)).toEqual([[25, 119], [157, 202]]);
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("keeps the cursor in the words being written when a button is pressed", async () => {
     await send({ type: "select-quote", quote: "calm" });
     await show(of("selection")[0]!.id, [{ kind: "write", question: "", words: "" }, actions]);

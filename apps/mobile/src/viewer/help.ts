@@ -241,7 +241,7 @@ export class Help {
 
   private shine(passage: Passage): void {
     const origin = this.root.getBoundingClientRect();
-    for (const line of passage.flow.lines(passage.start, passage.end)) {
+    for (const line of passage.flow.lines(passage.start, passage.end, "selection")) {
       const box = this.box(line, origin, "fresh");
       this.boxes.append(box);
       box.addEventListener("animationend", () => box.remove());
@@ -858,7 +858,7 @@ export class Help {
     for (const box of this.boxes.querySelectorAll(".box")) box.remove();
     const { passage } = this;
     if (passage) {
-      const lines = passage.flow.lines(passage.start, passage.end);
+      const lines = passage.flow.lines(passage.start, passage.end, "selection");
       const seen = this.seen(lines);
       const first = lines[0];
       const last = lines[lines.length - 1];
@@ -880,7 +880,7 @@ export class Help {
         }
       }
       for (const line of seen) this.boxes.prepend(this.box(line, origin, "box sel"));
-      if (this.lit) for (const line of this.seen(passage.flow.lines(this.lit.start, this.lit.end))) this.boxes.prepend(this.box(line, origin, "box lit"));
+      if (this.lit) for (const line of this.seen(passage.flow.lines(this.lit.start, this.lit.end, "selection"))) this.boxes.prepend(this.box(line, origin, "box lit"));
       this.placeNumbers(origin);
     }
     let bottom = 0;
