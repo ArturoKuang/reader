@@ -1,0 +1,191 @@
+import AppKit
+import Foundation
+import ReaderCore
+import ReaderSync
+import ReaderTestSupport
+import XCTest
+@testable import Reader
+
+final class LearningIntegrationTests: XCTestCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        AppTestHarness.closeAllOpenDocuments()
+        AppTestHarness.resetIsolatedAppState()
+    }
+
+    override func tearDownWithError() throws {
+        AppTestHarness.closeAllOpenDocuments()
+        AppTestHarness.resetIsolatedAppState()
+        try super.tearDownWithError()
+    }
+
+    func testHonestCheckBlindRubricOwnWordsAndOfflineDraftPreservation() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let quote = try XCTUnwrap(book.expect.quotes?.first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "learning-honest-check")
+        let originalSHA = SHA256.hex(try Data(contentsOf: staged.bookFileURL))
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let env = AppEnvironment.current
+        let fakeHTTP = try XCTUnwrap(env.fakeHTTPTransport)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
+        var settings = env.settings.load()
+        settings.defaultProvider = .openai
+        settings.openAIModel = "gpt-4o-mini"
+        env.settings.save(settings)
+
+        let seq = env.signals.latestSeq
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.pageFirstDrawn, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+        if session.bookText == nil {
+            XCTAssertNotNil(AppTestHarness.waitForSignal(ReaderSignals.bookTextReady, since: seq, documentPath: staged.bookFileURL.path, timeout: 20))
+        }
+
+        let selection = SelectionContext(
+            text: quote.quote,
+            page: quote.page,
+            cfi: nil,
+            section: "Chapter 1",
+            prefix: quote.prefix,
+            suffix: quote.suffix,
+            sentence: quote.sentence,
+            rects: [],
+            ttsStart: nil
+        )
+
+        // 1. Two-stage blind rubric check
+        fakeHTTP.reset()
+        fakeHTTP.enqueueOpenAI(text: """
+        {"claims":[{"id":"c1","claim":"Key point from the passage","quote":"\(quote.quote.prefix(20))","trap":"Overstatement"}],"twist":{"prompt":"Change one thing: reverse the premise.","quote":"\(quote.quote.prefix(20))"}}
+        """)
+        fakeHTTP.enqueueOpenAI(text: """
+        {"evaluations":[{"id":"c1","status":"inverted","readerPhrase":"DRAFT_SENTINEL_FLAWED","explanation":"Turns the premise around."}]}
+        """)
+        session.learning.openHonestCheck(focus: selection)
+        session.learning.honestCheckDraft = "DRAFT_SENTINEL_FLAWED paraphrase in my own words"
+        session.learning.runHonestCheck()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            if case .done = session.learning.honestCheckPhase { return true }
+            return false
+        }, "Honest check timed out")
+        XCTAssertEqual(fakeHTTP.recordedRequests.count, 2)
+        let req1 = String(decoding: fakeHTTP.recordedRequests[0].body, as: UTF8.self)
+        let req2 = String(decoding: fakeHTTP.recordedRequests[1].body, as: UTF8.self)
+        XCTAssertFalse(req1.contains("DRAFT_SENTINEL_FLAWED"))
+        XCTAssertTrue(req2.contains("DRAFT_SENTINEL_FLAWED"))
+
+        // 2. Keep saves only the reader's own words (ai == false)
+        session.learning.keepHonestCheckDraft()
+        try session.saveNow()
+        let savedNote = try XCTUnwrap(session.notes.first)
+        XCTAssertEqual(savedNote.body, "DRAFT_SENTINEL_FLAWED paraphrase in my own words")
+        XCTAssertFalse(savedNote.ai)
+        XCTAssertTrue(session.learning.unfinishedPassageDrafts.isEmpty)
+
+        // 3. Offline failure pauses cleanly and keeps draft in learning.json
+        fakeHTTP.reset()
+        fakeHTTP.enqueue(status: 503, body: "offline")
+        session.learning.openHonestCheck(focus: selection, noteID: nil, initialDraft: "Offline partial thought")
+        session.learning.runHonestCheck()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) {
+            if case .pausedOffline = session.learning.honestCheckPhase { return true }
+            return false
+        })
+        XCTAssertTrue(session.learning.localCompareOpen)
+        XCTAssertEqual(session.learning.unfinishedPassageDrafts.count, 1)
+        let learningPath = try XCTUnwrap(session.learning.statePath)
+        let diskState = LearningStore.load(from: learningPath, fs: env.fs)
+        XCTAssertEqual(diskState.drafts.count, 1)
+
+        // 4. Re-entry cue + traveling guess
+        session.learning.state.reentry.lastClosedAt = Date().timeIntervalSince1970 - 4 * FSRSScheduler.daySeconds
+        session.learning.showReentryCue(force: false)
+        XCTAssertTrue(session.learning.reentryVisible)
+        XCTAssertNotNil(session.learning.reentryNote)
+        session.learning.reentryGuessDraft = "My pre-read guess"
+        session.learning.commitTravelingGuess()
+        XCTAssertNotNil(LearningStore.load(from: learningPath, fs: env.fs).reentry.travelingGuess)
+
+        // 5. Chapter wrap recall + 2-note synthesis
+        let secondSelection = SelectionContext(
+            text: "A second distinct passage for synthesis.",
+            page: (quote.page ?? 1) + 1,
+            cfi: nil,
+            section: "Chapter 2",
+            prefix: "",
+            suffix: "",
+            sentence: "A second distinct passage for synthesis.",
+            rects: [],
+            ttsStart: nil
+        )
+        session.addNote(to: secondSelection, body: "Second note in this book", ai: false, provider: nil)
+        session.learning.startChapterWrap()
+        session.learning.updateWrapRecall("What I remember from this chapter.")
+        session.learning.saveChapterRecall()
+        XCTAssertTrue(session.notes.contains { $0.scope == "chapter" && !$0.ai })
+        session.learning.wrapSynthesisDraft = "Both notes point to the same constraint."
+        session.learning.saveSynthesisConnection()
+        XCTAssertTrue(session.notes.contains { $0.scope == "synthesis" && $0.extras["learningKind"]?.string == "synthesis" })
+
+        // 6. Explicit FSRS-6 opt-in + ReviewStore grading + false-lapse override
+        let noteID = savedNote.id
+        session.learning.addToReview(noteID: noteID)
+        XCTAssertTrue(session.learning.isInReview(id: noteID))
+        var card = try XCTUnwrap(session.learning.reviewCard(id: noteID))
+        card.dueAt = Date().timeIntervalSince1970 - 3600
+        card.lastReviewedAt = Date().timeIntervalSince1970 - 4 * FSRSScheduler.daySeconds
+        session.learning.applyReviewedCard(card)
+        try session.saveNow()
+
+        let store = ReviewStore()
+        store.reload()
+        let dueItem = try XCTUnwrap(store.dueItems.first(where: { $0.card.id == noteID }))
+        store.grade(dueItem, grade: .forgot, wrongTyped: "near miss")
+        XCTAssertNotNil(store.recoveryCard)
+        store.overrideSameMeaning()
+        XCTAssertNil(store.recoveryCard)
+        let restored = try XCTUnwrap(session.learning.reviewCard(id: noteID))
+        XCTAssertEqual(restored.turn, 0)
+        store.reload()
+        let retryItem = try XCTUnwrap(store.dueItems.first(where: { $0.card.id == noteID }))
+        store.grade(retryItem, grade: .good)
+        let graded = try XCTUnwrap(session.learning.reviewCard(id: noteID))
+        XCTAssertEqual(graded.turn, 1)
+        XCTAssertEqual(graded.lastGrade, .good)
+
+        try session.saveNow()
+        let notesText = try String(contentsOfFile: Paths.join(session.directory, "notes.md"), encoding: .utf8)
+        XCTAssertTrue(notesText.contains("DRAFT_SENTINEL_FLAWED"))
+        XCTAssertTrue(notesText.contains("fsrs"))
+
+        let afterSHA = SHA256.hex(try Data(contentsOf: staged.bookFileURL))
+        XCTAssertEqual(afterSHA, originalSHA, "Reader must never modify book bytes")
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+
+    func testVaultModeStoresLearningFileInBookFolder() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .markdown, tier: .small, platform: .mac, opens: true).first)
+        let staged = try AppTestHarness.stageBook(book, mode: .vault, paths: paths, caseName: "learning-vault")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+
+        let (doc, wc) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertTrue(session.usesVault)
+        let path = try XCTUnwrap(session.learning.statePath)
+        XCTAssertTrue(path.hasSuffix(".reader-learning.json"), "Unexpected vault learning path: \(path)")
+        session.learning.state.reentry.recallDraft = "Vault recall draft"
+        session.learning.saveState()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(LearningStore.load(from: path, fs: AppEnvironment.current.fs).reentry.recallDraft, "Vault recall draft")
+        AppTestHarness.closeDocument(doc, windowController: wc)
+    }
+}

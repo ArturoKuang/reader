@@ -121,6 +121,7 @@ extension ReaderWindowController: ReaderSessionPresenting {
             updateFolio(activeSession)
             sidebarHost.rootView = SidebarView(session: activeSession)
             panelHost.rootView = RightPanelView(session: activeSession)
+            learningOverlay?.bind(session: activeSession)
         }
         adoptActiveDocument()
         pointReadAloudAtActivePane()

@@ -20,6 +20,7 @@ import { HomeTabs } from "./HomeTabs";
 import { NotesScreen } from "./NotesScreen";
 import { SearchScreen } from "./SearchScreen";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
+import { ReviewScreen } from "./ReviewScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import {
   backFrom,
@@ -29,6 +30,7 @@ import {
   libraryRoute,
   notebookRoute,
   readerRoute,
+  reviewRoute,
   settingsRoute,
   wordsRoute,
   type AppRoute,
@@ -149,7 +151,7 @@ export function AppShell() {
   /** Opens the book an earlier note is in, at its own line. */
   function openNote(note: EarlierNote) {
     const target = books.find((book) => book.fingerprint === note.book);
-    if (target) void openBook(target, { highlightId: note.mark }, route.name === "settings" ? undefined : route);
+    if (target) void openBook(target, { highlightId: note.mark }, route.name === "settings" || route.name === "review" ? undefined : route);
   }
 
   function showTab(tab: HomeTab) {
@@ -200,6 +202,10 @@ export function AppShell() {
               setDownloadError(null);
               setRoute(settingsRoute(shelf));
             }}
+            onOpenReview={(shelf) => {
+              setDownloadError(null);
+              setRoute(reviewRoute(shelf));
+            }}
           />
         </View>
         <View style={page("notes")}>
@@ -245,6 +251,15 @@ export function AppShell() {
         <SettingsScreen
           books={route.books}
           onBack={() => setRoute(backFrom(route))}
+        />
+      ) : null}
+      {route.name === "review" ? (
+        <ReviewScreen
+          books={route.books}
+          onBack={() => setRoute(backFrom(route))}
+          onOpenSource={(book, jumpTo) => {
+            void openBook(book, jumpTo, libraryRoute);
+          }}
         />
       ) : null}
       {route.name === "reader" ? (

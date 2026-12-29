@@ -69,6 +69,7 @@ final class VaultCoordinator: VaultSessionBridge {
         session.vaultBridge = self
         restoreFallback(into: session)
         installWatcher(session)
+        session.learning.loadState()
     }
 
     // MARK: - VaultSessionBridge

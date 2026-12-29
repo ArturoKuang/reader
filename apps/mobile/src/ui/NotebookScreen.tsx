@@ -6,6 +6,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { HighlightRecord, NoteRecord, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
 import { buildNotebookItems, filterNotebook, notebookCounts, type NotebookItem, type NotebookTab } from "../notebook/items";
+import {
+  cardKey,
+  enrollInReview,
+  loadCardMap,
+  removeFromReview,
+  type LearningCardMap,
+} from "../notebook/learningStore";
 import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import { exportAnnotationsMarkdown } from "../shared/exportMarkdown";
 import { serializeShelf } from "../shared/shelf";
@@ -48,6 +55,7 @@ export function NotebookScreen({
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [words, setWords] = useState<WordRecord[]>([]);
+  const [reviewCards, setReviewCards] = useState<LearningCardMap>({});
   const [tab, setTab] = useState<NotebookTab>(view?.tab ?? "highlights");
   const [query, setQuery] = useState(view?.query ?? "");
   const [colorFilter, setColorFilter] = useState<number | null>(view?.colorFilter ?? null);
@@ -61,6 +69,7 @@ export function NotebookScreen({
     let cancelled = false;
     void (async () => {
       const loaded = await readShelf(book.fingerprint);
+      const cards = await loadCardMap();
       const records = sync?.recordsFor(book.fingerprint) ?? [];
       const resolved = resolveBookAnnotations(
         loaded,
@@ -81,6 +90,7 @@ export function NotebookScreen({
         setNotes(resolved.notes);
         setWords(resolved.words);
         setItems(built);
+        setReviewCards(cards);
       }
     })();
     return () => {
@@ -157,6 +167,21 @@ export function NotebookScreen({
     void sync?.deleteWord?.(book.fingerprint, wordId);
     setWords((current) => removeWord(current, wordId));
     setItems((prev) => prev.filter((item) => !(item.tab === "words" && item.id === wordId)));
+  }
+
+  async function handleToggleReview(itemId: string, itemKind: "note" | "word") {
+    const key = cardKey(book.fingerprint, itemId);
+    if (reviewCards[key]) {
+      await removeFromReview(book.fingerprint, itemId);
+      setReviewCards((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    const card = await enrollInReview(book.fingerprint, itemId, itemKind);
+    setReviewCards((current) => ({ ...current, [key]: card }));
   }
 
   const filtered = !!query.trim() || (tab === "highlights" && colorFilter !== null)
@@ -292,6 +317,16 @@ export function NotebookScreen({
                       onRemove={() => void handleDeleteWord(item.id)}
                       onJump={(locator) => jumpToSource({ locator })}
                     />
+                    <Pressable
+                      testID={`notebook-review-word-${item.id}`}
+                      accessibilityRole="button"
+                      onPress={() => void handleToggleReview(item.id, "word")}
+                      style={styles.reviewToggle}
+                    >
+                      <Text style={[typeRamp.meta, { color: reviewCards[cardKey(book.fingerprint, item.id)] ? palette.ink : palette.muted }]}>
+                        {reviewCards[cardKey(book.fingerprint, item.id)] ? "In review · Take out" : "Bring back in 3 days"}
+                      </Text>
+                    </Pressable>
                   </View>
                 );
               }
@@ -332,6 +367,18 @@ export function NotebookScreen({
                       <Text style={[styles.page, { color: palette.muted }]}>{item.locationLabel}</Text>
                     ) : null}
                   </Pressable>
+                  {notesTab ? (
+                    <Pressable
+                      testID={`notebook-review-note-${item.id}`}
+                      accessibilityRole="button"
+                      onPress={() => void handleToggleReview(item.id, "note")}
+                      style={styles.reviewToggle}
+                    >
+                      <Text style={[typeRamp.meta, { color: reviewCards[cardKey(book.fingerprint, item.id)] ? palette.ink : palette.muted }]}>
+                        {reviewCards[cardKey(book.fingerprint, item.id)] ? "In review · Take out" : "Bring back in 3 days"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               );
             })
@@ -369,4 +416,5 @@ const styles = StyleSheet.create({
   writing: { flex: 1, gap: 6 },
   page: { ...typeRamp.meta, textAlign: "right", maxWidth: "28%", marginTop: 4, fontVariant: ["tabular-nums"] },
   excerpt: typeRamp.body,
+  reviewToggle: { alignSelf: "flex-start", paddingVertical: 6, marginBottom: 4 },
 });

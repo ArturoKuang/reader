@@ -33,6 +33,7 @@ struct AnnotationBrowser: View {
             if session.annotationSelection.count > 1 {
                 selectionStrip
             }
+            UnfinishedDraftsStrip(learning: session.learning)
             Paper.line.frame(height: 0.5).padding(.horizontal, 14)
             if listed.isEmpty {
                 Group {
@@ -245,6 +246,14 @@ struct AnnotationBrowser: View {
             VStack(alignment: .trailing, spacing: 4) {
                 if item.section != nil, let page = item.page { Text("p. \(page)") }
                 if item.ai { Text("AI") }
+                if item.note?.extras["learningKind"]?.string == "synthesis" {
+                    Text("Connection").foregroundStyle(AITheme.ruleAccent)
+                } else if item.note?.extras["learningKind"]?.string == "chapter_recall" {
+                    Text("Chapter Recall").foregroundStyle(AITheme.ruleAccent)
+                }
+                if let noteID = item.note?.id, session.learning.isInReview(id: noteID) {
+                    Text("In Review")
+                }
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -287,6 +296,33 @@ struct AnnotationBrowser: View {
             Button("Copy Link") {
                 let link = ReaderLink(path: session.bookURL.path, location: item.cfi ?? item.page.map { "page=\($0)" }, id: item.id)
                 paste(link.url)
+            }
+            if let note = item.note {
+                Divider()
+                Button("Check My Words") {
+                    let focus = SelectionContext(
+                        text: item.quote,
+                        page: item.page,
+                        cfi: item.cfi,
+                        section: item.section,
+                        prefix: note.prefix,
+                        suffix: note.suffix,
+                        sentence: item.quote,
+                        rects: [],
+                        ttsStart: nil
+                    )
+                    session.learning.openHonestCheck(focus: focus, noteID: note.id)
+                }
+                if !note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let inReview = session.learning.isInReview(id: note.id)
+                    Button(inReview ? "Remove from Review" : "Bring Back in 3 Days") {
+                        if inReview {
+                            session.learning.removeFromReview(id: note.id)
+                        } else {
+                            session.learning.addToReview(noteID: note.id)
+                        }
+                    }
+                }
             }
             if session.usesVault {
                 Button("Reveal in Obsidian") { session.revealInObsidian(id: item.id) }
@@ -337,6 +373,34 @@ struct AnnotationBrowser: View {
     private func paste(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+private struct UnfinishedDraftsStrip: View {
+    @ObservedObject var learning: LearningController
+
+    var body: some View {
+        let drafts = learning.unfinishedPassageDrafts
+        if !drafts.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("UNFINISHED")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(drafts.prefix(3)) { draft in
+                    Button {
+                        learning.resumeUnfinishedDraft(draft)
+                    } label: {
+                        Text(String(draft.body.prefix(80)))
+                            .font(.caption)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
     }
 }
 

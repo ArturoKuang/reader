@@ -10,16 +10,19 @@ import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
 import { coverUri } from "../reader/bookText";
 import { readShelf } from "../reader/shelfWrites";
+import { loadReviewCountForBooks } from "../notebook/learningStore";
+import type { WordRecord } from "../contract/types";
 import { ownWords } from "../shared/ownWords";
 import { useSync } from "./sync/SyncProvider";
 import { SyncSheet, SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
-import { highlightFromPayload, noteFromPayload } from "../sync/payload";
+import { highlightFromPayload, noteFromPayload, wordFromPayload } from "../sync/payload";
 import type { ReadElsewhere } from "../sync/engine";
 import type { OpenConflict } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
 import { availableReleaseOf } from "../updater/controller";
 import { useUpdater } from "../updater/UpdaterProvider";
+import { ReviewBanner } from "./ReviewBanner";
 import { UpdateBanner } from "./UpdateBanner";
 import { UpdateSheet } from "./UpdateSheet";
 import { BookCover } from "./BookCover";
@@ -39,6 +42,7 @@ export function LibraryScreen({
   onBooksChange,
   onOpenConflict,
   onOpenSettings,
+  onOpenReview,
   downloadingId,
   incoming,
   onIncomingHandled,
@@ -50,6 +54,7 @@ export function LibraryScreen({
   onBooksChange?: (books: readonly LibraryBook[]) => void;
   onOpenConflict?: (conflict: OpenConflict, book: LibraryBook) => void;
   onOpenSettings?: (books: readonly LibraryBook[]) => void;
+  onOpenReview?: (books: readonly LibraryBook[]) => void;
   downloadingId?: string | null;
   /** A file shared to Reader or opened in it. It is added, then opened. */
   incoming?: IncomingBook | null;
@@ -62,6 +67,7 @@ export function LibraryScreen({
   const insets = useSafeAreaInsets();
   const status = sync?.status ?? unpairedStatus;
   const [books, setBooks] = useState<LibraryBook[]>([]);
+  const [dueReviewCount, setDueReviewCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -129,6 +135,38 @@ export function LibraryScreen({
       cancelled = true;
     };
   }, [computeBooks, reading]);
+
+  useEffect(() => {
+    if (!onOpenReview || !reading) return;
+    let cancelled = false;
+    const hasMerge = typeof sync?.mergeShelf === "function";
+    const hasRecords = typeof sync?.recordsFor === "function";
+    void computeBooks().then(async (next) => {
+      const count = await loadReviewCountForBooks(
+        next,
+        (book, localNotes) => (
+          hasMerge && sync
+            ? sync.mergeShelf({ lastColor: 1, highlights: [], notes: localNotes }, book.fingerprint).notes
+            : localNotes
+        ),
+        (book) => {
+          if (!hasRecords || !sync) return [];
+          const words = new Map<string, WordRecord>();
+          for (const record of sync.recordsFor(book.fingerprint)) {
+            if (record.kind !== "word" || record.deleted) continue;
+            const word = wordFromPayload(record.id, record.payload);
+            if (word) words.set(word.id, word);
+          }
+          return [...words.values()];
+        },
+        Date.now() / 1_000,
+      );
+      if (!cancelled) setDueReviewCount(count);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [computeBooks, onOpenReview, reading, sync]);
 
   const addBook = useCallback(
     async (file: IncomingBook, openAfter: boolean) => {
@@ -244,6 +282,9 @@ export function LibraryScreen({
             </PageTitle>
             {updater?.shouldShowBanner ? (
               <UpdateBanner state={updater.state} onOpen={() => setUpdatesOpen(true)} onDismiss={() => updater.dismissBanner()} />
+            ) : null}
+            {onOpenReview && dueReviewCount > 0 ? (
+              <ReviewBanner dueCount={dueReviewCount} onPress={() => onOpenReview(books)} />
             ) : null}
             {attention ? chip : null}
             {error ? <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: palette.statusError }]}>{error}</Text> : null}

@@ -177,6 +177,7 @@ final class ReaderSession: ObservableObject {
     var toastTimer: Timer?
     var viewStateTimer: Timer?
     var isClosed = false
+    let learning = LearningController()
     let globalObserver = UUID()
     let globalHub = GlobalMarkHub.shared
 
@@ -284,9 +285,11 @@ final class ReaderSession: ObservableObject {
         case .html: loadedDocument = .html
         }
         prepareBookText()
+        learning.attach(to: self)
     }
 
     deinit {
+        learning.cancelAll()
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
         globalHub.unobserve(globalObserver)
         echoRefresh?.cancel()

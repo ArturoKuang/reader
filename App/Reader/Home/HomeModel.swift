@@ -23,6 +23,7 @@ final class HomeModel: ObservableObject {
     @Published private(set) var notes: [EarlierNote] = []
     @Published private(set) var ideas: [NoteIdea] = []
     @Published private(set) var found = Found()
+    @Published private(set) var dueReviewCount = 0
     /// Nothing is said about an empty library until it has been looked at.
     @Published private(set) var loaded = false
     /// Raised by Find.
@@ -51,8 +52,12 @@ final class HomeModel: ObservableObject {
         let index = await Task.detached(priority: .userInitiated) { LibraryIndexRepository.shared.load() }.value
         let elsewhere = SyncController.shared.placesElsewhere(in: index.documents.map(\.fingerprint))
         let shelf = await Task.detached(priority: .userInitiated) { index.shelf(fs: AppEnvironment.current.fs, elsewhere: elsewhere) }.value
+        let due = await Task.detached(priority: .userInitiated) {
+            LibraryLearningIndex.loadAllDueItems(index: index, now: Date().timeIntervalSince1970, fs: AppEnvironment.current.fs).count
+        }.value
         guard !Task.isCancelled else { return }
         if shelf != books { books = shelf }
+        dueReviewCount = due
         loaded = true
     }
 

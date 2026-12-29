@@ -201,6 +201,9 @@ struct AskAIView: View {
                 quickActionButton("Define Terms", id: AccessibilityID.askAIDefineButton, help: "Define unfamiliar terms in this passage") {
                     session.withSelection { session.askUsingActiveTarget(purpose: .ask("Define the difficult terms in this passage.")) }
                 }
+                quickActionButton("Check Words", help: "Write in your own words and run an honest check") {
+                    session.withSelection { session.learning.openHonestCheck(focus: session.askFocusState.activeFocus ?? session.selection) }
+                }
             }
             Spacer(minLength: 0)
         }

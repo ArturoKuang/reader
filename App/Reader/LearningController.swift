@@ -1,0 +1,517 @@
+import AppKit
+import Foundation
+import ReaderCore
+
+extension Notification.Name {
+    static let readerLearningDidChange = Notification.Name("ReaderLearningDidChange")
+}
+
+enum StudyMode: String, CaseIterable, Identifiable {
+    case honestCheck
+    case chapterWrap
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .honestCheck: return "Honest Check"
+        case .chapterWrap: return "Chapter Wrap"
+        }
+    }
+}
+
+enum ReentryStep: Equatable {
+    case offer
+    case recall
+    case shown
+    case guess
+}
+
+enum HonestCheckPhase: Equatable {
+    case idle
+    case listingClaims
+    case readingDraft
+    case done(HonestCheckResult)
+    case pausedOffline(String)
+
+    var isBusy: Bool {
+        if case .listingClaims = self { return true }
+        if case .readingDraft = self { return true }
+        return false
+    }
+}
+
+enum WrapStep: Int, CaseIterable {
+    case recall = 0
+    case check = 1
+    case localCompare = 2
+    case connect = 3
+}
+
+enum WrapPhase: Equatable {
+    case idle
+    case listingClaims
+    case readingRecall
+    case done
+    case pausedOffline(String)
+
+    var isBusy: Bool {
+        if case .listingClaims = self { return true }
+        if case .readingRecall = self { return true }
+        return false
+    }
+}
+
+struct EvidenceReturnTarget: Identifiable {
+    enum Kind {
+        case honestCheck
+        case chapterWrap
+        case review
+    }
+
+    let id = UUID()
+    let kind: Kind
+    let label: String
+    let onReturn: () -> Void
+}
+
+final class LearningController: ObservableObject {
+    weak var session: ReaderSession?
+
+    @Published var state: LearningState = .empty
+    @Published var studyMode: StudyMode = .honestCheck
+
+    // Moment 1: Re-entry
+    @Published var reentryVisible = false
+    @Published var reentryStep: ReentryStep = .offer
+    @Published var reentryNote: NoteEntry?
+    @Published var reentryEchoes: [CrossBookNote] = []
+    @Published var reentryCrossExpanded = false
+    @Published var reentryRecallDraft = ""
+    @Published var reentryGuessDraft = ""
+    @Published var preReadQuestion = ""
+    @Published var reentryPreReadOffline = false
+    @Published var reentryPreReadLoading = false
+
+    // Moment 2: Honest Check
+    @Published var honestCheckFocus: SelectionContext?
+    @Published var honestCheckNoteID: String?
+    @Published var honestCheckDraft = ""
+    @Published var honestCheckQuestion = ""
+    @Published var honestCheckPhase: HonestCheckPhase = .idle
+    @Published var localCompareOpen = false
+    @Published var checkedLocalClauses: Set<Int> = []
+    @Published var honestCheckRestoredFromDraft = false
+    @Published var honestCheckFocusToken = 0
+
+    // Moment 3: Chapter Wrap
+    @Published var wrapChapterKey = ""
+    @Published var wrapChapterTitle = ""
+    @Published var wrapStep: WrapStep = .recall
+    @Published var wrapRecallDraft = ""
+    @Published var wrapFocusToken = 0
+    @Published var wrapPhase: WrapPhase = .idle
+    @Published var wrapGaps: [ChapterWrapGap] = []
+    @Published var wrapOmittedHighlights: [HighlightEntry] = []
+    @Published var wrapLastCheckedDraft: String?
+    @Published var wrapSavedNoteID: String?
+    @Published var wrapSelectedChapterNoteID: String?
+    @Published var wrapSelectedOtherNoteID: String?
+    @Published var wrapSynthesisDraft = ""
+    @Published var wrapSavedSynthesisID: String?
+    @Published var crossBookNotes: [CrossBookNote] = []
+
+    // Persistent evidence-jump return pill
+    @Published var evidenceReturn: EvidenceReturnTarget?
+
+    var checkTask: Task<Void, Never>?
+    var wrapTask: Task<Void, Never>?
+    var preReadTask: Task<Void, Never>?
+    var checkRunner: CommandRunning?
+    var wrapRunner: CommandRunning?
+    var checkGeneration = 0
+    var wrapGeneration = 0
+    var loadedFromDisk = false
+    var evaluatedOpen = false
+
+    func attach(to session: ReaderSession) {
+        self.session = session
+        loadState()
+    }
+
+    func cancelAll() {
+        checkGeneration += 1
+        wrapGeneration += 1
+        checkTask?.cancel()
+        wrapTask?.cancel()
+        preReadTask?.cancel()
+        checkRunner?.cancel()
+        wrapRunner?.cancel()
+    }
+
+    var statePath: String? {
+        guard let session else { return nil }
+        return LearningStore.filePath(
+            directory: session.directory,
+            usesVault: session.usesVault,
+            bookFolder: session.bookFolder
+        )
+    }
+
+    func loadState() {
+        guard let session, let path = statePath else { return }
+        let env = AppEnvironment.current
+        var loaded = LearningStore.load(from: path, fs: env.fs)
+        LearningStore.reconcile(&loaded, notes: session.notes, words: session.words)
+        state = loaded
+        reentryRecallDraft = loaded.reentry.recallDraft
+        loadedFromDisk = true
+        refreshCrossBookNotes()
+    }
+
+    func saveState() {
+        guard let session, let path = statePath else { return }
+        if !loadedFromDisk { loadState() }
+        let env = AppEnvironment.current
+        try? LearningStore.save(state, to: path, fs: env.fs)
+        if !session.writesToVault {
+            if LearningStore.applyExtras(from: state, to: &session.package) {
+                session.markSidecarChanged()
+            }
+        }
+        postLearningChanged()
+    }
+
+    func recordOpenAndEvaluateReentry() {
+        guard let session, !evaluatedOpen else { return }
+        evaluatedOpen = true
+        if !loadedFromDisk { loadState() }
+        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
+        let hasNotes = !session.notes.filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.isEmpty
+        if AppEnvironment.current.showsFirstRunTips,
+           state.reentry.shouldOfferReentry(now: now, hasNotes: hasNotes) {
+            showReentryCue(force: false)
+        }
+        state.reentry.lastOpenedAt = now
+        state.reentry.lastPage = session.page
+        state.reentry.lastSection = session.sectionTitle
+        saveState()
+    }
+
+    func recordClose() {
+        guard let session else { return }
+        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
+        state.reentry.lastClosedAt = now
+        state.reentry.lastPage = session.page
+        state.reentry.lastSection = session.sectionTitle
+        saveState()
+    }
+
+    func refreshCrossBookNotes() {
+        guard let session else { return }
+        let index = LibraryIndexRepository.shared.load()
+        crossBookNotes = LibraryLearningIndex.loadCrossBookNotes(
+            excludingFingerprint: session.fingerprint,
+            index: index,
+            fs: AppEnvironment.current.fs
+        )
+    }
+
+    // MARK: - Unfinished Drafts
+
+    var unfinishedPassageDrafts: [UnfinishedDraft] {
+        state.drafts.values
+            .filter { $0.kind == .passage && !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    var currentDraftKey: String {
+        if let noteID = honestCheckNoteID { return "note:\(noteID)" }
+        let quote = honestCheckFocus?.text ?? ""
+        return "passage:\(SHA256.hex(Data(quote.utf8)).prefix(16))"
+    }
+
+    func stashHonestCheckDraft() {
+        guard let session else { return }
+        let key = currentDraftKey
+        let trimmed = honestCheckDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = honestCheckNoteID.flatMap { id in session.notes.first(where: { $0.id == id })?.body }
+        if trimmed.isEmpty || (original != nil && trimmed == original?.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            state.drafts.removeValue(forKey: key)
+        } else {
+            state.drafts[key] = UnfinishedDraft(
+                id: key,
+                kind: .passage,
+                quote: honestCheckFocus?.text ?? "",
+                question: honestCheckQuestion,
+                body: honestCheckDraft,
+                page: honestCheckFocus?.page ?? session.page,
+                cfi: honestCheckFocus?.cfi,
+                section: honestCheckFocus?.section ?? session.sectionTitle,
+                noteID: honestCheckNoteID,
+                updatedAt: AppEnvironment.current.clock.now().timeIntervalSince1970
+            )
+        }
+        saveState()
+    }
+
+    func resumeUnfinishedDraft(_ draft: UnfinishedDraft) {
+        guard let session else { return }
+        honestCheckNoteID = draft.noteID
+        honestCheckFocus = SelectionContext(
+            text: draft.quote,
+            page: draft.page,
+            cfi: draft.cfi,
+            section: draft.section,
+            prefix: "",
+            suffix: "",
+            sentence: draft.quote,
+            rects: [],
+            ttsStart: nil
+        )
+        honestCheckDraft = draft.body
+        honestCheckQuestion = draft.question
+        honestCheckPhase = .idle
+        honestCheckRestoredFromDraft = true
+        honestCheckFocusToken &+= 1
+        studyMode = .honestCheck
+        session.show(tab: .study, forceOpen: true)
+    }
+
+    // MARK: - Moment 1: Re-entry
+
+    var reentryDaysAway: Int {
+        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
+        return state.reentry.daysAway(now: now) ?? 1
+    }
+
+    func showReentryCue(force: Bool = true) {
+        guard let session else { return }
+        refreshCrossBookNotes()
+        let candidates = session.notes.filter {
+            !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.scope != "synthesis"
+        }
+        reentryNote = candidates.last(where: { $0.page == session.page }) ?? candidates.last
+        let contextText = [reentryNote?.quote, reentryNote?.body, session.sectionTitle]
+            .compactMap { $0 }
+            .joined(separator: " ")
+        reentryEchoes = LearningTextAnalyzer.overlappingNotes(
+            currentText: contextText,
+            candidates: crossBookNotes,
+            limit: 2
+        )
+        reentryStep = .offer
+        reentryCrossExpanded = false
+        reentryPreReadOffline = false
+        reentryVisible = force || reentryNote != nil || !reentryEchoes.isEmpty
+    }
+
+    func dismissReentry() {
+        reentryVisible = false
+        reentryStep = .offer
+        state.reentry.lastDismissedAt = AppEnvironment.current.clock.now().timeIntervalSince1970
+        saveState()
+    }
+
+    func startReentryRecall() {
+        reentryStep = .recall
+    }
+
+    func updateReentryRecall(_ text: String) {
+        reentryRecallDraft = text
+        state.reentry.recallDraft = text
+        saveState()
+    }
+
+    func revealReentryNote() {
+        reentryStep = .shown
+    }
+
+    func openReentryInMyWords() {
+        guard let session else { return }
+        let note = reentryNote
+        let focus = note.map {
+            SelectionContext(
+                text: $0.quote,
+                page: $0.page,
+                cfi: $0.cfi,
+                section: $0.section,
+                prefix: $0.prefix,
+                suffix: $0.suffix,
+                sentence: $0.quote,
+                rects: [],
+                ttsStart: nil
+            )
+        } ?? session.selection
+        let recalled = reentryRecallDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        reentryVisible = false
+        openHonestCheck(focus: focus, noteID: note?.id, initialDraft: recalled.isEmpty ? nil : recalled)
+    }
+
+    func startReentryGuess() {
+        guard let session else { return }
+        reentryStep = .guess
+        reentryPreReadOffline = false
+        let fallback = "Before reading further in \(session.sectionTitle.isEmpty ? "this section" : session.sectionTitle), what claim or mechanism do you expect next?"
+        preReadQuestion = fallback
+        guard let bookText = session.bookText else { return }
+        let pageText = bookText.pages.first(where: { $0.page == session.page })?.text ?? bookText.pages.first?.text ?? ""
+        guard !pageText.isEmpty else { return }
+        let settings = ReaderSession.withResolvedCLIs(AppEnvironment.current.settings.load())
+        let provider = ReaderSession.resolveUsableProvider(requested: session.effectiveAskProvider, settings: settings)
+        guard ReaderSession.isProviderUsable(provider, settings: settings) else {
+            reentryPreReadOffline = true
+            return
+        }
+        reentryPreReadLoading = true
+        let env = AppEnvironment.current
+        let bookPath = session.bookURL.path
+        let section = session.sectionTitle.isEmpty ? nil : session.sectionTitle
+        preReadTask?.cancel()
+        preReadTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let router = AIRouter(
+                settings: settings,
+                openAIKey: ReaderSession.apiKey(for: .openai, chosen: provider),
+                anthropicKey: ReaderSession.apiKey(for: .anthropic, chosen: provider),
+                transport: env.http,
+                runner: env.makeCommandRunner()
+            )
+            let runner = LearningAIRunner(router: router)
+            let dir = Paths.join(NSTemporaryDirectory(), "reader-preread-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(atPath: dir) }
+            do {
+                let result = try await runner.generatePreReadQuestion(
+                    book: bookText,
+                    section: section,
+                    excerpt: pageText,
+                    provider: provider,
+                    cliDirectory: dir,
+                    originalBookPath: bookPath,
+                    fs: env.fs
+                )
+                await MainActor.run {
+                    self?.preReadQuestion = result.question
+                    self?.reentryPreReadLoading = false
+                }
+            } catch {
+                await MainActor.run {
+                    self?.reentryPreReadOffline = true
+                    self?.reentryPreReadLoading = false
+                }
+            }
+        }
+    }
+
+    func commitTravelingGuess() {
+        guard let session else { return }
+        let text = reentryGuessDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        state.reentry.travelingGuess = TravelingGuess(
+            id: IDs.make("g"),
+            question: preReadQuestion,
+            guess: text,
+            page: session.page,
+            section: session.sectionTitle.isEmpty ? nil : session.sectionTitle,
+            quote: session.selection?.text,
+            createdAt: AppEnvironment.current.clock.now().timeIntervalSince1970
+        )
+        reentryGuessDraft = ""
+        reentryVisible = false
+        reentryStep = .offer
+        saveState()
+        session.showToast("Holding your guess beside this section")
+    }
+
+    func dismissTravelingGuess() {
+        state.reentry.travelingGuess = nil
+        saveState()
+    }
+
+    func rewriteGuessAsNote() {
+        guard let session, let guess = state.reentry.travelingGuess else { return }
+        let focus = SelectionContext(
+            text: guess.quote ?? (guess.section ?? "Page \(guess.page ?? session.page)"),
+            page: guess.page ?? session.page,
+            cfi: nil,
+            section: guess.section ?? session.sectionTitle,
+            prefix: "",
+            suffix: "",
+            sentence: guess.quote ?? "",
+            rects: [],
+            ttsStart: nil
+        )
+        let text = guess.guess
+        let q = guess.question
+        state.reentry.travelingGuess = nil
+        saveState()
+        openHonestCheck(focus: focus, noteID: nil, initialDraft: text, initialQuestion: q)
+    }
+
+    // MARK: - Moment 4: Explicit FSRS-6 Opt-in
+
+    func isInReview(id: String) -> Bool {
+        state.cards[id] != nil
+    }
+
+    func reviewCard(id: String) -> FSRSCard? {
+        state.cards[id]
+    }
+
+    func addToReview(noteID: String) {
+        guard let session,
+              let note = session.notes.first(where: { $0.id == noteID }),
+              !note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
+        state.cards[noteID] = FSRSCard.initial(id: noteID, itemKind: .note, now: now)
+        saveState()
+        session.showToast("Added to review in 3 days")
+    }
+
+    func addToReview(wordID: String) {
+        guard let session, session.words.contains(where: { $0.id == wordID }) else { return }
+        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
+        state.cards[wordID] = FSRSCard.initial(id: wordID, itemKind: .word, now: now)
+        saveState()
+        session.showToast("Added to review in 3 days")
+    }
+
+    func removeFromReview(id: String) {
+        guard let session else { return }
+        state.cards.removeValue(forKey: id)
+        saveState()
+        session.showToast("Removed from review")
+    }
+
+    func applyReviewedCard(_ card: FSRSCard) {
+        state.cards[card.id] = card
+        saveState()
+    }
+
+    // MARK: - Evidence Return Pill
+
+    func jumpToEvidence(quote: String, page: Int?, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
+        guard let session, let wc = ReaderWindowController.controller(for: session) else { return }
+        evidenceReturn = EvidenceReturnTarget(kind: kind, label: label, onReturn: onReturn)
+        wc.reveal(ReadingPosition(page: page, cfi: nil, section: nil, quote: quote.isEmpty ? nil : quote))
+    }
+
+    func clearEvidenceReturn(kind: EvidenceReturnTarget.Kind? = nil) {
+        if let kind, evidenceReturn?.kind != kind { return }
+        evidenceReturn = nil
+    }
+
+    func triggerEvidenceReturn() {
+        guard let target = evidenceReturn else { return }
+        evidenceReturn = nil
+        target.onReturn()
+    }
+
+    private func postLearningChanged() {
+        if Thread.isMainThread {
+            NotificationCenter.default.post(name: .readerLearningDidChange, object: nil)
+        } else {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .readerLearningDidChange, object: nil)
+            }
+        }
+    }
+}
