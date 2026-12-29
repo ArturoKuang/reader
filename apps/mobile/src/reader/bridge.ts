@@ -52,7 +52,8 @@ export type HostToViewer =
   | { type: "goto"; href: string }
   | { type: "goto"; anchorId: string }
   | { type: "goto"; scrollFraction: number }
-  | { type: "goto"; anchor: string; progression?: number }
+  /** On a local return, prefer the saved scroll position if it's still within this section. */
+  | { type: "goto"; anchor: string; progression?: number; restoreScroll?: boolean }
   | { type: "set-appearance"; appearance: ReadingAppearance }
   /** What lies over the page: the status bar, the home bar, and the controls above its first line. */
   | { type: "set-room"; top: number; bottom: number; start: number }

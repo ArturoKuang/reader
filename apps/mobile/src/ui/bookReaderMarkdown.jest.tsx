@@ -189,11 +189,12 @@ describe("BookReader Markdown support", () => {
   });
 
   it.each([
-    ["this phone left off", null, { type: "goto", anchor: "mdloc(s=1,a=light)", progression: 0.6 }],
+    ["this phone left off", null, { type: "goto", anchor: "mdloc(s=1,a=light)", progression: 0.6, restoreScroll: true }],
+    ["another device left a section", "", { type: "goto", anchor: "mdloc(s=1,a=light)", progression: 0.85 }],
     ["another device left off", "Light falls evenly.", { type: "reveal", markdownSection: 1, start: 6, end: 25 }],
   ])("opens a Markdown book where %s", async (_where, line, message) => {
     mockStorage.set(`reader.progress.${markdownBook.fingerprint}`, JSON.stringify({ anchor: "mdloc(s=1,a=light)", progression: 0.6, updatedAt: 5 }));
-    if (line) mockSync.openBook.mockResolvedValue({ locator: { format: "markdown", anchor: "mdloc(s=1,a=light)" }, line });
+    if (line !== null) mockSync.openBook.mockResolvedValue({ locator: { format: "markdown", anchor: "mdloc(s=1,a=light)", progression: 0.85 }, line });
     await render(wrap(
       <BookReader book={markdownBook} loadBase64={async () => SAMPLE_MD_BASE64} onBack={() => undefined} onOpenNotebook={() => undefined} />,
     ));

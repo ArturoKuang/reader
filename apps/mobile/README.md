@@ -45,6 +45,8 @@ A book has the whole screen. Its controls show for a moment when it opens and le
 
 Pull a sheet down to close it. After a jump, **Back to where you were** stays for 12 seconds.
 
+When you reopen a Markdown book on this phone or go Back, Reader returns to your scroll position within the section. If the layout has changed enough to put that position in another section, Reader returns to the saved heading.
+
 To connect the optional tutor, follow the [Mac Studio setup](../../Scripts/studio/README.md). In **Library → Settings → Mac Studio tutor**, enter your Mac’s full Tailscale name and choose **Check & save**. Taking help on a passage shares the title, location, passage, nearby text, question and any preceding exchange with the Studio and its provider. Selecting text shares nothing. Closing help ends your wait, though the Mac may finish the request. The dictionary, notes and reading work with the tutor disconnected.
 
 ## Features
