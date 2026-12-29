@@ -98,6 +98,12 @@ public struct FSRSCard: Codable, Equatable, Sendable, Identifiable {
         (value * scale).rounded() / scale
     }
 
+    /// A Markdown comment stores numbers with 12 significant digits. At current
+    /// dates the same timestamp can differ by a few milliseconds in learning.json.
+    public func matchesReview(_ other: FSRSCard) -> Bool {
+        self == other || (id == other.id && toJSONValue().compactJSON() == other.toJSONValue().compactJSON())
+    }
+
     public func toJSONValue() -> JSONValue {
         var object: [String: JSONValue] = [
             "kind": .string(itemKind.rawValue),

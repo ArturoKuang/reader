@@ -4,6 +4,11 @@ import ReaderCore
 import SwiftUI
 
 final class ReviewStore: ObservableObject {
+    struct SaveNotice {
+        let message: String
+        let canRetry: Bool
+    }
+
     @Published var dueItems: [DueReviewEntry] = []
     @Published var scheduledItems: [DueReviewEntry] = []
     @Published var clozeInput = ""
@@ -19,6 +24,7 @@ final class ReviewStore: ObservableObject {
     @Published var recoveryPrevious: FSRSCard?
     @Published var recoveryWrongTyped: String?
     @Published var receipt: String?
+    @Published private(set) var saveNotice: SaveNotice?
     @Published var lockedLocal = false
 
     private var activeKey = ""
@@ -32,11 +38,34 @@ final class ReviewStore: ObservableObject {
     }
 
     func reload() {
+        // A temporary read failure must not discard an answer on return from the book.
+        guard saveNotice?.canRetry != true else { return }
+        reload(keeping: recoveryEntry == nil ? currentEntry : nil)
+    }
+
+    func refreshAfterFailure() {
+        let shouldReload = saveNotice?.canRetry == true
+        saveNotice = nil
+        if shouldReload {
+            clearRecovery()
+            reload()
+        }
+    }
+
+    private func reload(keeping active: DueReviewEntry?) {
         let env = AppEnvironment.current
         let index = LibraryIndexRepository.shared.load()
         let now = env.clock.now().timeIntervalSince1970
-        let due = LibraryLearningIndex.loadAllDueItems(index: index, now: now, fs: env.fs)
         let all = LibraryLearningIndex.loadAllScheduledCards(index: index, fs: env.fs)
+        var due = LibraryLearningIndex.dueItems(in: all, now: now)
+        // Newly due cards can change the order while the reader is at the source.
+        // Keep only the same review turn at the front until it has been graded.
+        if let active, let position = due.firstIndex(where: {
+            $0.id == active.id && $0.card.matchesReview(active.card)
+        }), position != 0 {
+            let continuing = due.remove(at: position)
+            due.insert(continuing, at: 0)
+        }
         dueItems = due
         scheduledItems = all
         syncActiveItem()
@@ -66,11 +95,8 @@ final class ReviewStore: ObservableObject {
     func checkCloze() {
         guard let item = currentEntry, let word = item.word else { return }
         let typed = clozeInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if typed.isEmpty {
-            revealed = true
-            return
-        }
-        if LearningTextAnalyzer.clozeMatches(typed: typed, expected: word.word) || item.card.retry {
+        if typed.isEmpty || LearningTextAnalyzer.clozeMatches(typed: typed, expected: word.word) || item.card.retry {
+            saveNotice = nil
             revealed = true
         } else {
             grade(item, grade: .forgot, wrongTyped: typed)
@@ -78,10 +104,12 @@ final class ReviewStore: ObservableObject {
     }
 
     func grade(_ item: DueReviewEntry, grade: FSRSGrade, wrongTyped: String? = nil) {
+        guard recoveryCard == nil, currentEntry == item else { return }
         let now = AppEnvironment.current.clock.now().timeIntervalSince1970
         let prev = item.card
         let next = FSRSScheduler.schedule(prev, grade: grade, now: now, confidence: confidence)
-        persist(card: next, for: item)
+        let action = revealed ? "“\(grade.label)”" : "this answer"
+        guard persist(next, replacing: prev, for: item, action: action) else { return }
         if next.retry {
             recoveryEntry = item
             recoveryCard = next
@@ -89,42 +117,42 @@ final class ReviewStore: ObservableObject {
             recoveryWrongTyped = wrongTyped
             receipt = nil
         } else {
-            recoveryEntry = nil
-            recoveryCard = nil
-            recoveryPrevious = nil
-            recoveryWrongTyped = nil
+            clearRecovery()
             receipt = "\(item.bookTitle) · \(grade.label) · Returns \(Self.shortDate(next.dueAt))"
         }
         activeKey = ""
-        reload()
+        reload(keeping: nil)
     }
 
-    func continueFromRecovery() {
+    private func clearRecovery() {
         recoveryEntry = nil
         recoveryCard = nil
         recoveryPrevious = nil
         recoveryWrongTyped = nil
-        reload()
+    }
+
+    func continueFromRecovery() {
+        clearRecovery()
+        saveNotice = nil
+        reload(keeping: nil)
     }
 
     func deferRecoveryToTomorrow() {
         guard let item = recoveryEntry, let card = recoveryCard else { return }
         let now = AppEnvironment.current.clock.now().timeIntervalSince1970
         let deferred = FSRSScheduler.deferToTomorrow(card, now: now)
-        persist(card: deferred, for: item)
+        guard persist(deferred, replacing: card, for: item, action: "the new date") else { return }
         continueFromRecovery()
     }
 
     func overrideSameMeaning() {
-        guard let item = recoveryEntry, let previous = recoveryPrevious else { return }
+        guard let item = recoveryEntry, let previous = recoveryPrevious, let card = recoveryCard else { return }
         let typed = recoveryWrongTyped ?? ""
-        persist(card: previous, for: item)
-        recoveryEntry = nil
-        recoveryCard = nil
-        recoveryPrevious = nil
-        recoveryWrongTyped = nil
-        reload()
-        activeKey = "\(item.id)#\(previous.turn)"
+        guard persist(previous, replacing: card, for: item, action: "the correction") else { return }
+        clearRecovery()
+        reload(keeping: item)
+        guard let restored = currentEntry, restored.id == item.id,
+              restored.card.matchesReview(previous) else { return }
         clozeInput = typed
         revealed = true
     }
@@ -214,19 +242,42 @@ final class ReviewStore: ObservableObject {
         }
     }
 
-    private func persist(card: FSRSCard, for item: DueReviewEntry) {
-        let openSessions = NSDocumentController.shared.documents
-            .compactMap { ($0 as? ReaderDocument)?.session }
-        if let open = openSessions.first(where: { $0.fingerprint == item.bookFingerprint }) {
-            open.learning.applyReviewedCard(card)
-            return
+    private func persist(
+        _ card: FSRSCard, replacing previous: FSRSCard, for item: DueReviewEntry, action: String
+    ) -> Bool {
+        receipt = nil
+        saveNotice = nil
+        do {
+            let openSessions = NSDocumentController.shared.documents
+                .compactMap { ($0 as? ReaderDocument)?.session }
+            if let open = openSessions.first(where: { $0.fingerprint == item.bookFingerprint }) {
+                try open.learning.applyReviewedCard(card, replacing: previous)
+            } else {
+                let index = LibraryIndexRepository.shared.load()
+                guard let book = index.documents.first(where: { $0.fingerprint == item.bookFingerprint }) else {
+                    throw LearningStore.ReviewError.missingSource
+                }
+                try LibraryLearningIndex.saveCardUpdate(
+                    card, replacing: previous, bookEntry: book, fs: AppEnvironment.current.fs
+                )
+                NotificationCenter.default.post(name: .readerLearningDidChange, object: nil)
+            }
+            return true
+        } catch LearningStore.ReviewError.changed {
+            clearRecovery()
+            activeKey = ""
+            reload(keeping: nil)
+            saveNotice = SaveNotice(message: "Review updated elsewhere. The latest schedule is shown.", canRetry: false)
+        } catch {
+            let detail: String
+            switch error {
+            case is DecodingError: detail = "This book’s review history is unreadable."
+            case LearningStore.ReviewError.missingSource: detail = "The original item is unavailable."
+            default: detail = "Check access to the book folder and try again."
+            }
+            saveNotice = SaveNotice(message: "Couldn’t save \(action). \(detail)", canRetry: true)
         }
-        let env = AppEnvironment.current
-        let index = LibraryIndexRepository.shared.load()
-        if let bookEntry = index.documents.first(where: { $0.fingerprint == item.bookFingerprint }) {
-            try? LibraryLearningIndex.saveCardUpdate(card, bookEntry: bookEntry, fs: env.fs)
-            NotificationCenter.default.post(name: .readerLearningDidChange, object: nil)
-        }
+        return false
     }
 
     static func shortDate(_ timestamp: TimeInterval) -> String {
@@ -315,11 +366,32 @@ struct ReviewView: View {
         .overlay(alignment: .bottom) { Paper.line.frame(height: 1) }
     }
 
+    private func noticeLine(_ notice: ReviewStore.SaveNotice) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: notice.canRetry ? "exclamationmark.triangle" : "arrow.clockwise")
+                .accessibilityHidden(true)
+            Text(notice.message)
+                .font(.system(size: 13, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 2)
+            Button(notice.canRetry ? "Reload list" : "Dismiss") { store.refreshAfterFailure() }
+                .buttonStyle(HelpQuietButtonStyle())
+                .fixedSize()
+                .help(notice.canRetry ? "Reload from disk without saving this answer" : "Dismiss this message")
+                .accessibilityHint(notice.canRetry ? "Reloads the list without saving this answer." : "")
+        }
+    }
+
     private func footer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 28).padding(.vertical, 16)
-            .overlay(alignment: .top) { Paper.line.frame(height: 1) }
+        VStack(alignment: .leading, spacing: 8) {
+            if let notice = store.saveNotice {
+                noticeLine(notice)
+            }
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 28).padding(.vertical, 16)
+        .overlay(alignment: .top) { Paper.line.frame(height: 1) }
     }
 
     @ViewBuilder
@@ -492,7 +564,9 @@ struct ReviewView: View {
     private func gradeRow(_ entry: DueReviewEntry) -> some View {
         let now = AppEnvironment.current.clock.now().timeIntervalSince1970
         return VStack(alignment: .leading, spacing: 8) {
-            Text("How did recall feel?").font(.system(size: 13, weight: .semibold))
+            if store.saveNotice == nil {
+                Text("How did recall feel?").font(.system(size: 13, weight: .semibold))
+            }
             HStack(spacing: 8) {
                 ForEach(FSRSGrade.allCases) { grade in
                     let preview = FSRSScheduler.schedule(entry.card, grade: grade, now: now, confidence: store.confidence)
@@ -537,8 +611,9 @@ struct ReviewView: View {
     }
 
     private var recoveryActions: some View {
-        HStack(spacing: 8) {
-            Button(store.dueItems.count > 1 ? "Continue" : "Try again") { store.continueFromRecovery() }
+        let retry = store.saveNotice == nil ? "Try again" : "Review again"
+        return HStack(spacing: 8) {
+            Button(store.dueItems.count > 1 ? "Continue" : retry) { store.continueFromRecovery() }
                 .buttonStyle(HelpPrimaryButtonStyle())
             Button("Leave for tomorrow") { store.deferRecoveryToTomorrow() }
                 .buttonStyle(HelpQuietButtonStyle())

@@ -19,6 +19,102 @@ final class LearningIntegrationTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    private func stageReview(_ kind: ReviewItemKind) throws -> (store: ReviewStore, path: String, card: FSRSCard) {
+        let env = AppEnvironment.current
+        let folder = try AppTestHarness.scratchRoot().appendingPathComponent(UUID().uuidString).path
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: folder) }
+        let book = LibraryEntry(fingerprint: "review", pdfID: nil, epubID: nil, title: "Gravity",
+                                bookPath: folder + "/Gravity.md", sidecarPath: folder + "/Gravity.reader",
+                                placement: .sibling, updated: "")
+        let front = FrontMatter(kind: "notes", document: "Gravity.md", fingerprint: book.fingerprint)
+        var package = SidecarPackage.empty(identity: front)
+        package.notes.notes = [
+            NoteEntry(id: "n_fall", quote: "A stone", body: "Gravity pulls down."),
+            NoteEntry(id: "n_next", quote: "A second stone", body: "Keep the next answer hidden.")
+        ]
+        package.words.words = [WordEntry(id: "w_summit", word: "summit", definition: "The highest point.")]
+        try package.write(to: book.sidecarPath, fs: env.fs)
+        let path = book.sidecarPath + "/learning.json"
+        let card = FSRSCard.initial(id: kind == .word ? "w_summit" : "n_fall", itemKind: kind, now: 1_000_000)
+        var state = LearningState.empty
+        state.cards[card.id] = card
+        try LearningStore.save(state, to: path, fs: env.fs)
+        LibraryIndexRepository.shared.mutate { index, _ in index.documents = [book] }
+        let store = ReviewStore()
+        store.reload()
+        XCTAssertEqual(store.currentEntry?.card, card)
+        return (store, path, card)
+    }
+
+    private func addEarlierCard(to path: String) throws {
+        let fs = AppEnvironment.current.fs
+        var state = LearningStore.load(from: path, fs: fs)
+        state.cards["n_next"] = .initial(id: "n_next", itemKind: .note, now: 0)
+        try LearningStore.save(state, to: path, fs: fs)
+    }
+
+    func testReviewKeepsTheSameDraftWhenAnEarlierCardArrives() throws {
+        let (store, path, card) = try stageReview(.note)
+        let current = try XCTUnwrap(store.currentEntry)
+        store.recallInput = "I remember the stone."
+        store.confidence = .shaky
+        try addEarlierCard(to: path)
+        store.reload()
+        XCTAssertEqual(store.dueItems.map(\.card.id), [card.id, "n_next"])
+        XCTAssertEqual(store.recallInput, "I remember the stone.")
+        XCTAssertEqual(store.confidence, .shaky)
+        store.revealed = true
+        store.grade(current, grade: .good)
+        store.grade(current, grade: .easy)
+        XCTAssertEqual(store.currentEntry?.card.id, "n_next")
+        XCTAssertFalse(store.revealed)
+        XCTAssertTrue(store.recallInput.isEmpty)
+        let saved = LearningStore.load(from: path, fs: AppEnvironment.current.fs)
+        XCTAssertEqual(saved.cards[card.id]?.lastGrade, .good)
+        XCTAssertEqual(saved.cards[card.id]?.lastConfidence, .shaky)
+        XCTAssertEqual(saved.cards["n_next"]?.turn, 0)
+    }
+
+    func testOverridingAWordNeverRevealsTheNextNote() throws {
+        let (store, path, card) = try stageReview(.word)
+        store.clozeInput = "peak"
+        store.checkCloze()
+        XCTAssertNotNil(store.recoveryCard)
+        try addEarlierCard(to: path)
+        store.overrideSameMeaning()
+        XCTAssertEqual(store.currentEntry?.card, card)
+        XCTAssertEqual(store.clozeInput, "peak")
+        XCTAssertTrue(store.revealed)
+        store.grade(try XCTUnwrap(store.currentEntry), grade: .good)
+        XCTAssertEqual(store.currentEntry?.card.id, "n_next")
+        XCTAssertFalse(store.revealed)
+        XCTAssertEqual(LearningStore.load(from: path, fs: AppEnvironment.current.fs).cards[card.id]?.turn, 1)
+    }
+
+    func testReviewKeepsAnUnsaveableAnswerUntilRetry() throws {
+        let (store, path, card) = try stageReview(.note)
+        let fs = AppEnvironment.current.fs
+        let original = try fs.read(path)
+        let partial = Data("{".utf8)
+        try fs.write(path, partial)
+        let entry = try XCTUnwrap(store.currentEntry)
+        store.recallInput = "What I remember"
+        store.revealed = true
+        store.grade(entry, grade: .good)
+        XCTAssertEqual(try fs.read(path), partial)
+        XCTAssertNil(store.receipt)
+        XCTAssertNotNil(store.saveNotice)
+        store.reload()
+        XCTAssertEqual(store.currentEntry, entry)
+        XCTAssertTrue(store.revealed)
+        XCTAssertEqual(store.recallInput, "What I remember")
+        try fs.write(path, original)
+        store.grade(entry, grade: .good)
+        XCTAssertNotNil(store.receipt)
+        XCTAssertNil(store.saveNotice)
+        XCTAssertEqual(LearningStore.load(from: path, fs: fs).cards[card.id]?.turn, 1)
+    }
+
     func testReviewKeepsThePromptWhenAnAlternativeArrivesDuringRecall() throws {
         let env = AppEnvironment.current
         let fake = try XCTUnwrap(env.fakeHTTPTransport)
@@ -286,16 +382,20 @@ final class LearningIntegrationTests: XCTestCase {
         let noteID = savedNote.id
         session.learning.addToReview(noteID: noteID)
         XCTAssertTrue(session.learning.isInReview(id: noteID))
-        var card = try XCTUnwrap(session.learning.reviewCard(id: noteID))
+        let enrolled = try XCTUnwrap(session.learning.reviewCard(id: noteID))
+        var card = enrolled
         card.dueAt = Date().timeIntervalSince1970 - 3600
         card.lastReviewedAt = Date().timeIntervalSince1970 - 4 * FSRSScheduler.daySeconds
-        session.learning.applyReviewedCard(card)
+        try session.learning.applyReviewedCard(card, replacing: enrolled)
         try session.saveNow()
 
         let store = ReviewStore()
         store.reload()
         let dueItem = try XCTUnwrap(store.dueItems.first(where: { $0.card.id == noteID }))
+        XCTAssertEqual(store.currentEntry?.id, dueItem.id)
+        XCTAssertTrue(dueItem.card.matchesReview(card))
         store.grade(dueItem, grade: .forgot, wrongTyped: "near miss")
+        XCTAssertNil(store.saveNotice)
         XCTAssertNotNil(store.recoveryCard)
         store.overrideSameMeaning()
         XCTAssertNil(store.recoveryCard)

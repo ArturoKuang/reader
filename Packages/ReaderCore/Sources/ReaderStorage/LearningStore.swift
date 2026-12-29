@@ -3,6 +3,11 @@ import ReaderFormats
 import ReaderModels
 
 public enum LearningStore {
+    public enum ReviewError: Error {
+        case missingSource
+        case changed
+    }
+
     public static func filePath(directory: String, usesVault: Bool, bookFolder: String?) -> String {
         if usesVault, let bookFolder, !bookFolder.isEmpty {
             return Paths.join(bookFolder, ".reader-learning.json")
@@ -21,9 +26,43 @@ public enum LearningStore {
 
     public static func save(_ state: LearningState, to path: String, fs: FileSystem) throws {
         try fs.createDirectory(Paths.parent(path))
+        try fs.write(path, try encode(state))
+    }
+
+    private static func encode(_ state: LearningState) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try fs.write(path, try encoder.encode(state))
+        return try encoder.encode(state)
+    }
+
+    /// A failed read must never turn a grade into an empty replacement schedule.
+    /// Compare at the precision stored in Markdown, including when undoing a lapse.
+    public static func saveReview(
+        _ card: FSRSCard, replacing expected: FSRSCard?, mirrored: JSONValue?,
+        to path: String, fs: FileSystem, updateMetadata: () throws -> Void = {}
+    ) throws {
+        let original = fs.exists(path) ? try fs.read(path) : nil
+        var state = try original.map { try JSONDecoder().decode(LearningState.self, from: $0) } ?? .empty
+        var current = state.cards[card.id]
+        if let mirrored, let remote = FSRSCard.fromJSONValue(mirrored, id: card.id, itemKind: card.itemKind),
+           shouldPrefer(candidate: remote, over: current) {
+            current = remote
+        }
+        if let expected, current?.matchesReview(expected) != true || expected.id != card.id {
+            throw ReviewError.changed
+        }
+        state.cards[card.id] = card
+        let updated = try encode(state)
+        try fs.write(path, updated)
+        do {
+            try updateMetadata()
+        } catch {
+            // A closed book needs both writes. Leave a concurrent edit alone.
+            if try fs.read(path) == updated {
+                if let original { try fs.write(path, original) } else { try fs.remove(path) }
+            }
+            throw error
+        }
     }
 
     /// Merges newer `extras["fsrs"]` cards from synced notes/words into `state`,
@@ -58,10 +97,11 @@ public enum LearningStore {
     /// Mirrors active FSRS-6 cards back onto `NoteEntry.extras["fsrs"]` / `WordEntry.extras["fsrs"]`
     /// so TailDrive sync carries review state automatically without changing wire schemas.
     @discardableResult
-    public static func applyExtras(from state: LearningState, to package: inout SidecarPackage) -> Bool {
+    public static func applyExtras(from state: LearningState, to package: inout SidecarPackage, only item: String? = nil) -> Bool {
         var changed = false
         for index in package.notes.notes.indices {
             let id = package.notes.notes[index].id
+            if let item, item != id { continue }
             let next = state.cards[id].flatMap { $0.itemKind == .note ? $0.toJSONValue() : nil }
             if package.notes.notes[index].extras["fsrs"] != next {
                 package.notes.notes[index].extras["fsrs"] = next
@@ -70,6 +110,7 @@ public enum LearningStore {
         }
         for index in package.words.words.indices {
             let id = package.words.words[index].id
+            if let item, item != id { continue }
             let next = state.cards[id].flatMap { $0.itemKind == .word ? $0.toJSONValue() : nil }
             if package.words.words[index].extras["fsrs"] != next {
                 package.words.words[index].extras["fsrs"] = next
@@ -92,36 +133,16 @@ public enum LibraryLearningIndex {
         now: TimeInterval,
         fs: FileSystem
     ) -> [DueReviewEntry] {
-        var entries: [DueReviewEntry] = []
-        for book in index.documents {
-            let usesVault = book.vaultBookFolder != nil
-            let path = LearningStore.filePath(
-                directory: book.sidecarPath,
-                usesVault: usesVault,
-                bookFolder: book.vaultBookFolder
-            )
-            var state = LearningStore.load(from: path, fs: fs)
-            let loaded = loadNotesAndWords(for: book, fs: fs)
-            LearningStore.reconcile(&state, notes: loaded.notes, words: loaded.words)
-            let notesByID = Dictionary(uniqueKeysWithValues: loaded.notes.map { ($0.id, $0) })
-            let wordsByID = Dictionary(uniqueKeysWithValues: loaded.words.map { ($0.id, $0) })
-            for card in FSRSScheduler.dueCards(Array(state.cards.values), now: now) {
-                entries.append(DueReviewEntry(
-                    bookFingerprint: book.fingerprint,
-                    bookTitle: book.title,
-                    bookPath: book.bookPath,
-                    sidecarPath: book.sidecarPath,
-                    vaultBookFolder: book.vaultBookFolder,
-                    card: card,
-                    note: card.itemKind == .note ? notesByID[card.id] : nil,
-                    word: card.itemKind == .word ? wordsByID[card.id] : nil,
-                    scenarios: state.cachedScenarios[card.id] ?? []
-                ))
-            }
-        }
-        return entries.sorted { lhs, rhs in
+        dueItems(in: loadAllScheduledCards(index: index, fs: fs), now: now)
+    }
+
+    /// Take the due count, active prompt and upcoming dates from one library snapshot.
+    public static func dueItems(in entries: [DueReviewEntry], now: TimeInterval) -> [DueReviewEntry] {
+        entries.filter { $0.card.dueAt <= now }.sorted { lhs, rhs in
             if lhs.card.retry != rhs.card.retry { return !lhs.card.retry && rhs.card.retry }
-            if lhs.card.retry && rhs.card.retry { return lhs.card.lastReviewedAt < rhs.card.lastReviewedAt }
+            if lhs.card.retry && lhs.card.lastReviewedAt != rhs.card.lastReviewedAt {
+                return lhs.card.lastReviewedAt < rhs.card.lastReviewedAt
+            }
             if lhs.card.dueAt != rhs.card.dueAt { return lhs.card.dueAt < rhs.card.dueAt }
             return lhs.id < rhs.id
         }
@@ -185,6 +206,7 @@ public enum LibraryLearningIndex {
 
     public static func saveCardUpdate(
         _ card: FSRSCard,
+        replacing expected: FSRSCard? = nil,
         bookEntry: LibraryEntry,
         fs: FileSystem
     ) throws {
@@ -194,14 +216,35 @@ public enum LibraryLearningIndex {
             usesVault: usesVault,
             bookFolder: bookEntry.vaultBookFolder
         )
-        var state = LearningStore.load(from: learningPath, fs: fs)
-        state.cards[card.id] = card
-        try LearningStore.save(state, to: learningPath, fs: fs)
+        if usesVault {
+            try LearningStore.saveReview(card, replacing: expected, mirrored: nil, to: learningPath, fs: fs)
+            return
+        }
 
-        guard !usesVault, fs.isDirectory(bookEntry.sidecarPath) else { return }
-        var package = try SidecarPackage.read(from: bookEntry.sidecarPath, fs: fs)
-        if LearningStore.applyExtras(from: state, to: &package) {
-            try package.write(to: bookEntry.sidecarPath, fs: fs)
+        // Only the reviewed item's comment changes. Re-rendering the whole package
+        // here could drop unrelated cards found only in Markdown or rewrite edits.
+        let path = Paths.join(bookEntry.sidecarPath, card.itemKind == .note ? "notes.md" : "words.md")
+        let text = try fs.readString(path)
+        var lines = MarkdownText.rawLines(text)
+        var match: (index: Int, metadata: [String: JSONValue])?
+        for (i, line) in lines.enumerated() {
+            guard let metadata = ReaderComment.parse(line: line.text)?.object,
+                  metadata["id"]?.string == card.id, metadata["lookup"] == nil else { continue }
+            guard match == nil else { throw LearningStore.ReviewError.missingSource }
+            match = (i, metadata)
+        }
+        guard let match else { throw LearningStore.ReviewError.missingSource }
+        try LearningStore.saveReview(
+            card, replacing: expected, mirrored: match.metadata["fsrs"], to: learningPath, fs: fs
+        ) {
+            var metadata = match.metadata
+            metadata["fsrs"] = card.toJSONValue()
+            let line = lines[match.index]
+            let comment = line.text.trimmingCharacters(in: .whitespaces)
+            let updated = line.text.replacingOccurrences(of: comment, with: ReaderComment.render(.object(metadata)))
+            lines[match.index] = .init(text: updated, lineEnding: line.lineEnding)
+            guard try fs.read(path) == Data(text.utf8) else { throw LearningStore.ReviewError.changed }
+            try fs.writeString(path, MarkdownText.joinRawVerbatim(lines))
         }
     }
 

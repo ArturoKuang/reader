@@ -88,6 +88,22 @@ final class ReviewWindowTests: XCTestCase {
             XCTAssertLessThanOrEqual(rect.y + rect.height, page.y)
             XCTAssertTrue(frame.contains(NSRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)))
         }
+        // This synthetic card has no library entry. A failed grade keeps both
+        // answers in the window and the same four buttons in reach.
+        store.grade(try XCTUnwrap(store.currentEntry), grade: .good)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) {
+            self.elements(in: window).contains { $0.value?.contains("Couldn’t save “Good”") == true }
+        })
+        XCTAssertTrue(store.revealed)
+        XCTAssertNil(store.receipt)
+        let failed = elements(in: window)
+        XCTAssertTrue(failed.contains { $0.value == body })
+        for grade in grades {
+            let original = try XCTUnwrap(nodes.first { $0.identifier == grade.rawValue })
+            let retry = try XCTUnwrap(failed.first { $0.identifier == grade.rawValue })
+            XCTAssertTrue(retry.enabled)
+            XCTAssertEqual(retry.frame.y, original.frame.y, accuracy: 1)
+        }
         XCTAssertEqual(window.frame, frame)
     }
 }

@@ -32,6 +32,7 @@ Use the isolated launch and cleanup instructions in the verification skill. Star
 - For a word, type directly into `review-cloze-input` and press Return. A wrong word should offer **I meant the same thing**. Try it and grade the word. Check that the false lapse did not add an extra turn.
 - Include a word with an unrelated first lookup and a repeated word in a later sentence. The cue should blank both occurrences. In the accessibility tree, each blank reads “blank”. Check that **View source line** uses the matching lookup. With no usable sentence, look for a saved meaning or explanation. If both are missing, choose **Show word** and verify that the schedule stays unchanged until grading.
 - Try `review-grade-forgot` followed by **Leave for tomorrow**. Check the card in the scratch package's `learning.json` for the new date and retry flag. With `review-grade-good`, check the chosen grade and next date. Finish with `$RV verify-books` and cleanup.
+- Exercise queue changes and interrupted grades with the isolated tests in `LearningIntegrationTests`, `ReviewWindowTests`, and `ReviewPersistenceTests`. A new due item must wait for the current answer. A failed grade should leave the answer and grade buttons available without a return date. **Reload list** reads the latest schedule without committing the failed grade.
 
 ## Automated examples
 

@@ -550,9 +550,19 @@ final class LearningController: ObservableObject {
         session.showToast("Removed from review")
     }
 
-    func applyReviewedCard(_ card: FSRSCard) {
+    func applyReviewedCard(_ card: FSRSCard, replacing previous: FSRSCard) throws {
+        guard let session, let path = statePath else { throw LearningStore.ReviewError.missingSource }
+        let mirrored = card.itemKind == .note
+            ? session.notes.first { $0.id == card.id }?.extras["fsrs"]
+            : session.words.first { $0.id == card.id }?.extras["fsrs"]
+        try LearningStore.saveReview(
+            card, replacing: previous, mirrored: mirrored, to: path, fs: AppEnvironment.current.fs
+        )
         state.cards[card.id] = card
-        saveState()
+        if !session.writesToVault, LearningStore.applyExtras(from: state, to: &session.package, only: card.id) {
+            session.markSidecarChanged()
+        }
+        postLearningChanged()
     }
 
     // MARK: - Evidence Return Pill
