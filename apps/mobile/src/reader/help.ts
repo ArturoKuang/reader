@@ -531,7 +531,12 @@ export class PassageHelp {
       case "offer":
         return [
           ...this.related.slice(0, 1).map(({ note, reason }) => this.mine(note, `${reason} · ${placeOf(note, this.host.book)}`)),
-          { kind: "actions", primary: { act: "start", label: offers[this.size] }, quiet: [], menu: this.menu() },
+          {
+            kind: "actions",
+            primary: { act: "start", label: offers[this.size] },
+            quiet: [{ act: "write", label: "Note" }],
+            menu: this.menu(),
+          },
         ];
       case "thinking":
         return [...this.glossBlocks(), { kind: "think", text: thoughts[this.size] }];

@@ -74,6 +74,8 @@ Draw [cloth covers](src/ui/BookCover.tsx) for books not opened yet. A PDF then s
 4. **Give Back a destination.** Only **Open in book** navigates from a word. Restore the originating list, query, filters, expansion and scroll position on return. Collapse with the row or **Close**. Back from a source in Search or Notebook also restores the originating view. Android system Back follows the visible navigation.
 5. **Wait for the reader to ask.** A selection offers help and sends nothing. The reader’s own earlier note comes before the tutor. Never start with a question or a quiz, and never judge what the reader wrote: **Compare** only lists what the passage says. Say when an answer goes beyond the book. Keep unfinished words however the card is left. Keep the dictionary, notes and saved words working offline or without a tutor.
 
+**Selecting text** keeps the passage in place. **Note** opens the editor without a tutor request. The ⋯ menu keeps its writing action and all six colors. If an earlier note arrives while the menu is open, show it when the reader closes the menu so the action under their finger stays put.
+
 ## Motion and regression checks
 
 | Transition | Enter / exit | Behavior |

@@ -64,6 +64,7 @@ interface Opening {
   inner: HTMLElement;
   gap: Gap | null;
   beside: boolean;
+  viewport?: number;
   height: number;
   from: number;
   goal: number;
@@ -175,6 +176,9 @@ export class Help {
     if (view.id !== this.id) return;
     if (!this.view) this.held = this.host.scroller.scrollTop;
     this.view = view;
+    // An earlier note can arrive while the reader is picking a color. Leave the menu
+    // and its focus in place until they return to this offer.
+    if (view.offer && this.menu && this.bubble) return;
     this.render();
   }
 
@@ -449,9 +453,16 @@ export class Help {
     this.handles = (["a", "z"] as const).map((end) => {
       const handle = h("div", { class: `ui hnd ${end}`, "aria-hidden": "true" });
       let range: Passage | null = null;
+      let grabX = 0;
+      let grabY = 0;
       handle.addEventListener("pointerdown", (event) => {
         event.preventDefault();
         handle.setPointerCapture(event.pointerId);
+        // Keep the same distance from the text as the finger had when it grabbed
+        // the handle, whichever side of the line the handle is on.
+        const line = handle.getBoundingClientRect();
+        grabX = event.clientX - (line.left + 1);
+        grabY = event.clientY - (line.top + line.bottom) / 2;
         range = this.passage && { ...this.passage };
         this.dragging = true;
         this.boxes.classList.add("busy");
@@ -460,7 +471,7 @@ export class Help {
       handle.addEventListener("pointermove", (event) => {
         if (!range) return;
         const frame = frameOf(range.flow.document);
-        const word = this.wordAt(range.flow.document, event.clientX - frame.left, event.clientY - frame.top - (end === "z" ? 16 : -12), range.flow);
+        const word = this.wordAt(range.flow.document, event.clientX - frame.left - grabX, event.clientY - frame.top - grabY, range.flow);
         if (!word) return;
         if (end === "a") range.start = Math.min(word.start, range.flow.words(range.start, range.end).at(-1)?.start ?? word.start);
         else range.end = Math.max(word.end, range.flow.words(range.start, range.end)[0]?.end ?? word.end);
@@ -736,6 +747,13 @@ export class Help {
       if (column) Object.assign(opening.card.style, { width: `${CARD}px`, left: `${left}px` });
       return;
     }
+    // Opening room in a paginated paragraph moves the lines after the
+    // selection. Measuring those lines again can change the card width
+    // and send them back, alternating layouts on every frame.
+    if (this.host.paged && opening.gap) {
+      if (opening.viewport === window.innerWidth) return;
+      opening.viewport = window.innerWidth;
+    }
     let width = window.innerWidth - 16;
     let left = 8;
     if (this.passage && (this.host.paged || window.innerWidth > 720)) {
@@ -829,6 +847,13 @@ export class Help {
         place(this.handles[1]!, last.right - 1, last.top, last.bottom - last.top);
         this.handles[0]!.hidden = !seen.includes(first);
         this.handles[1]!.hidden = !seen.includes(last);
+        // Android normally puts both grips below the line. Move the first up if
+        // it would cover the next selected line or touch the other grip.
+        if (this.root.hasAttribute("data-android")) {
+          const overlaps = seen.some((line) => line.top >= first.bottom && line.top < first.bottom + 21 &&
+            line.left < first.left && line.right > first.left - 44);
+          this.handles[0]!.classList.toggle("above", overlaps && first.top >= this.host.covered().top + 22);
+        }
       }
       if (this.lit) for (const line of this.seen(passage.flow.lines(this.lit.start, this.lit.end))) this.boxes.prepend(this.box(line, origin, "box lit"));
       this.placeNumbers(origin);
@@ -933,23 +958,52 @@ export class Help {
 
   // MARK: - The offer
 
+  /** A wide document or the previous position of an overlay can inflate innerWidth. */
+  private overlayBounds() {
+    const { top, bottom } = this.host.covered();
+    return {
+      top: top + 8,
+      bottom: (document.documentElement.clientHeight || window.innerHeight) - bottom - 8,
+      right: (document.documentElement.clientWidth || window.innerWidth) - 8,
+    };
+  }
+
   private showBubble(blocks: readonly HelpBlock[]): void {
     this.closeMenu();
     this.bubble ??= this.ui.appendChild(h("div", { class: "ui bub" }));
+    this.bubble.style.left = "0px";
+    this.bubble.classList.remove("brief", "tight");
     fill(this.bubble, blocks, this.hands);
     if (!this.handles.length && this.passage) this.showHandles();
     const origin = this.root.getBoundingClientRect();
     const lines = this.passageLines();
+    const bounds = this.overlayBounds();
+    // In a two-page spread the next line in reading order can be above
+    // the previous one. Clear the entire selection, even for a wide offer.
+    let topLine: Box | undefined;
+    let bottomLine: Box | undefined;
+    for (const line of lines) {
+      if (!topLine || line.top < topLine.top) topLine = line;
+      if (!bottomLine || line.bottom > bottomLine.bottom) bottomLine = line;
+    }
+    const first = topLine?.top ?? window.innerHeight / 2;
+    const last = bottomLine?.bottom ?? first;
+    const above = first - 22 - bounds.top;
+    const below = bounds.bottom - last - 26;
+    // Keep the full preview when it fits. In a short window, try one line
+    // and then put that line beside the actions to leave the passage clear.
+    if (this.bubble.querySelector(".mine")) {
+      const space = Math.max(above, below);
+      if (this.bubble.offsetHeight > space) this.bubble.classList.add("brief");
+      if (this.bubble.offsetHeight > space) this.bubble.classList.add("tight");
+    }
     const { offsetHeight: tall, offsetWidth: wide } = this.bubble;
-    const first = lines[0]?.top ?? window.innerHeight / 2;
-    const last = lines[lines.length - 1]?.bottom ?? first;
-    const left = lines.length ? Math.min(...lines.map((line) => line.left)) - 8 : 8;
-    const above = first - tall - 22;
-    const { top, bottom } = this.host.covered();
-    const below = Math.min(last + 26, window.innerHeight - bottom - tall - 12);
+    const useTop = above >= tall || (below < tall && above >= below);
+    const left = ((useTop ? topLine : bottomLine)?.left ?? 16) - 8;
+    const y = useTop ? first - 22 - tall : last + 26;
     Object.assign(this.bubble.style, {
-      top: `${(above > top + 8 ? above : below) - origin.top}px`,
-      left: `${Math.max(8, Math.min(left, window.innerWidth - wide - 8)) - origin.left}px`,
+      top: `${Math.max(bounds.top, Math.min(y, bounds.bottom - tall)) - origin.top}px`,
+      left: `${Math.max(8, Math.min(left, bounds.right - wide)) - origin.left}px`,
     });
   }
 
@@ -960,7 +1014,11 @@ export class Help {
   }
 
   private toggleMenu(button: HTMLElement): void {
-    if (this.menu) return this.closeMenu();
+    if (this.menu) {
+      this.closeMenu();
+      if (this.view?.offer) this.showBubble(this.view.blocks);
+      return;
+    }
     const actions = this.view?.blocks.find((block) => block.kind === "actions");
     const content: HelpMenu | undefined = actions?.kind === "actions" ? actions.menu : undefined;
     if (!content) return;
@@ -973,10 +1031,14 @@ export class Help {
     this.ui.append(this.menu);
     const origin = this.root.getBoundingClientRect();
     const at = button.getBoundingClientRect();
+    const bounds = this.overlayBounds();
+    const above = at.top - 8 - bounds.top;
+    const below = bounds.bottom - at.bottom - 8;
+    // Leave More reachable to dismiss the menu, even when the menu needs to scroll.
+    this.menu.style.maxHeight = Math.floor(Math.max(44, above, below)) + "px";
     const tall = this.menu.offsetHeight;
-    const covered = this.host.covered();
-    const top = at.bottom + 8 + tall < window.innerHeight - covered.bottom ? at.bottom + 8 : Math.max(covered.top + 8, at.top - tall - 8);
-    const left = Math.max(8, Math.min(at.right - this.menu.offsetWidth, window.innerWidth - this.menu.offsetWidth - 8));
+    const top = below >= tall ? at.bottom + 8 : Math.max(bounds.top, at.top - tall - 8);
+    const left = Math.max(8, Math.min(at.right - this.menu.offsetWidth, bounds.right - this.menu.offsetWidth));
     Object.assign(this.menu.style, { top: `${top - origin.top}px`, left: `${left - origin.left}px` });
   }
 
