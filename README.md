@@ -198,6 +198,8 @@ On the Mac, returning from a passage keeps your current card and draft even if a
 
 On the phone, open **Notes in this book → Notebook**, choose **Notes** or **Words**, and tap **Bring back in 3 days** under an entry. The Library review count includes due words saved on this device. A note without a question uses the selected line as a prompt. Choose **View source line** to read the passage without opening the saved answer. **Back to review** returns to your response, confidence choice or recovery step. **Reveal note** keeps your response next to the saved note. On a small screen or with larger text, choose **Grades** to jump to the ratings. On iPhone, **Done** hides the keyboard without grading your answer.
 
+If the item or its schedule changes while you check the book, Reader keeps the newer version. You can copy your answer before choosing **Reload review**. If a grade fails to save, tap it again to retry.
+
 ### Keyboard
 
 Preview’s viewing shortcuts win where the design draft overlapped them. ⌘1, ⌘2, and ⌘3 are Continuous Scroll, Single Page, and Two Pages. The inspector tabs are ⌃1–⌃3 (with ⌃4 kept as a compatibility alias for Ask AI). Fit Width (⌘8) is extra; Zoom to Fit is ⌘9, as in Preview. Split panes use ⌘\ (side by side) and ⌘− (horizontally); Zoom In is ⌘+ (or ⌘=) and Zoom Out is ⌥⌘−. Help → Keyboard Shortcuts (and Settings → Shortcuts) list the unified set.

@@ -18,10 +18,10 @@ import {
   type ReviewConfidence,
 } from "../notebook/fsrs";
 import {
-  updateReviewCard,
+  saveReviewIfCurrent,
   type DueReviewItem,
 } from "../notebook/learningStore";
-import { loadReviewListsForBooks } from "./loadReviewLists";
+import { loadReviewListsForBooks, reviewSource } from "./loadReviewLists";
 import { passageLocator } from "../shared/navigation";
 import { useSync } from "./sync/SyncProvider";
 import { useTheme } from "./ThemeProvider";
@@ -68,7 +68,7 @@ export function ReviewScreen({
     return () => { listener.remove(); hide.remove(); };
   }, []);
   const own = ownWords(palette.mode === "dark");
-  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "saveFailed" | "loadFailed">("loading");
+  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "saveFailed" | "loadFailed" | "changed">("loading");
   const saving = phase === "saving";
   const savingRef = useRef(false);
   const [due, setDue] = useState<DueReviewItem[]>([]);
@@ -127,7 +127,19 @@ export function ReviewScreen({
   const singleColumn = (availableWidth - 48) / fontScale < (Platform.OS === "android" ? 134 : 154);
   // Leave room to compare both answers in a short window.
   const pinGrades = !singleColumn && height - insets.top - insets.bottom >= (fourAcross ? 260 : 310) + fontScale * 125;
-  const title = recovery ? "Recovery" : current ? "Review · " + due.length + " due" : "Review";
+  const title = phase === "changed" ? "Review" : recovery ? "Recovery" : current ? "Review · " + due.length + " due" : "Review";
+  const draft = recovery?.wrongTyped || clozeInput || recallInput;
+
+  function reloadReview() {
+    setClozeInput("");
+    setRecallInput("");
+    setConfidence("");
+    setRevealedKey(null);
+    setTimingOpen(false);
+    setReceipt(null);
+    setRecovery(null);
+    setPhase("loading");
+  }
 
   function reveal() {
     Keyboard.dismiss();
@@ -135,11 +147,17 @@ export function ReviewScreen({
   }
 
   const saveChange = useCallback(async (item: DueReviewItem, next: FSRSCard, onSaved: () => void) => {
-    if (savingRef.current || phase === "loading") return;
+    if (savingRef.current || (phase !== "ready" && phase !== "saveFailed")) return;
     savingRef.current = true;
     setPhase("saving");
     try {
-      await updateReviewCard(item.book.fingerprint, next);
+      const source = await reviewSource(item.book, sync);
+      // During recovery the first grade has already been saved.
+      const shown = recovery ? { ...item, card: recovery.next } : item;
+      if (!await saveReviewIfCurrent(source, shown, next)) {
+        setPhase("changed");
+        return;
+      }
       onSaved();
       setPhase("loading");
     } catch {
@@ -147,7 +165,7 @@ export function ReviewScreen({
     } finally {
       savingRef.current = false;
     }
-  }, [phase]);
+  }, [phase, recovery, sync]);
 
   const applyGrade = useCallback((item: DueReviewItem, grade: FSRSGrade, wrongTyped?: string) => {
     const now = Date.now() / 1_000;
@@ -291,7 +309,7 @@ export function ReviewScreen({
     </View>
   );
 
-  const grades = current && revealed && !recovery && phase !== "loading" && phase !== "loadFailed" ? (
+  const grades = current && revealed && !recovery && (saving || phase === "ready" || phase === "saveFailed") ? (
     <View testID="review-grades" style={styles.gradeSection}>
       <Text style={[styles.subheading, { color: palette.ink }]}>How did recall feel?</Text>
       <View style={styles.gradeGrid}>
@@ -338,14 +356,14 @@ export function ReviewScreen({
     <KeyboardAvoidingView testID="review-screen" behavior="padding" keyboardVerticalOffset={insets.top}
       style={[styles.screen, { backgroundColor: palette.paper }]}>
       <PaperHeader title={singleColumn ? undefined : title}
-        backTestID="review-back" onBack={onBack} trailing={trailing} />
+        backTestID="review-back" onBack={onBack} trailing={phase === "changed" ? null : trailing} />
       {phase === "saveFailed" ? (
         <Text accessibilityRole="alert" style={[styles.feedback, { color: palette.statusError }]}>
           Couldn’t save this change. Please try again.
         </Text>
       ) : null}
       <ScrollView ref={scroll} testID="review-scroll" style={styles.screen}
-        key={recovery ? "recovery" : (current?.key ?? "done") + String(revealed)}
+        key={phase === "changed" ? "changed" : recovery ? "recovery" : (current?.key ?? "done") + String(revealed)}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={[styles.content, { paddingBottom: pinGrades && grades ? 16 : insets.bottom + 20 }]}>
         {singleColumn ? <Text accessibilityRole="header" style={[styles.heading, { color: palette.ink }]}>{title}</Text> : null}
@@ -355,6 +373,22 @@ export function ReviewScreen({
             <Pressable accessibilityRole="button" style={primaryBtnStyle} onPress={() => setPhase("loading")}>
               <Text style={primaryBtnTextStyle}>Try again</Text>
             </Pressable>
+          </View>
+        ) : phase === "changed" ? (
+          <View style={styles.card}>
+            <Text accessibilityRole="alert" style={[styles.heading, { color: palette.ink }]}>This review changed</Text>
+            <Text style={[styles.bodyText, { color: palette.inkSecondary }]}>
+              Your grade wasn’t saved. Reload to see what’s due.
+            </Text>
+            <Pressable testID="review-reload" accessibilityRole="button" style={primaryBtnStyle} onPress={reloadReview}>
+              <Text style={primaryBtnTextStyle}>Reload review</Text>
+            </Pressable>
+            {draft.trim() ? (
+              <View style={styles.answer}>
+                <Text style={[styles.kicker, { color: palette.muted }]}>Your answer</Text>
+                <Text selectable style={[styles.bodyText, { color: palette.ink }]}>{draft}</Text>
+              </View>
+            ) : null}
           </View>
         ) : recovery ? (
           <View style={styles.card}>
