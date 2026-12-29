@@ -9,7 +9,7 @@ Selecting text in a PDF, EPUB, Markdown, or HTML book offers help with it. The o
 - `help-argument` lists the steps of a longer passage and numbers them in the margin.
 - `help-ask` answers a typed question. **Show the line** goes to the line the answer rests on.
 - `help-own-words` hides the explanation while the reader writes. **Compare** shows what the passage says. **Keep** saves the note.
-- `help-related` shows up to two earlier notes about the same subject, from this book or another.
+- `help-related` shows up to two earlier notes about the same subject, from this book or another. Open one with several screens of text. Page Down, End and Home should move the preview without a click. Its title and source button stay in view. Follow a connected note and use Back to return to the top of the first note.
 
 ## How to get to it (user POV)
 

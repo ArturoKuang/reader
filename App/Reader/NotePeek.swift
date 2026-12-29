@@ -73,29 +73,18 @@ struct NotePeek: View {
                         .accessibilityLabel("Back")
                 }
                 Text(shown.bookTitle).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                if let question = shown.question {
-                    Text(question).font(.system(size: 13)).foregroundStyle(Color(nsColor: HelpInk.ownMuted))
-                }
-                NoteWords(note: shown)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .modifier(OwnWordsSurface(word: shown.word != nil))
-            if let spot { Text(spot).font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.muted)).lineLimit(1) }
-            if !shown.quote.isEmpty, shown.quote != shown.word {
-                Text(shown.quote).font(Paper.serif(15)).lineSpacing(4).lineLimit(8)
-                    .foregroundStyle(Color(nsColor: HelpInk.muted))
-            }
-            if !connected.isEmpty {
-                Text("Connected").font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.muted))
-                ForEach(connected.prefix(4), id: \.address) { other in
-                    Button { trail.append(other) } label: { OwnNoteRow(note: other, detail: other.place(from: here)) }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(AccessibilityID.notePeekConnected)
+                if let spot {
+                    Spacer(minLength: 6)
+                    Text(spot).font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.muted))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
                 }
             }
+            StudyScrollView(inPopover: true) {
+                contents
+            }
+            .frame(maxHeight: 384)
+            .id(shown.address)
             HStack(spacing: 6) {
                 if let open {
                     Button(shown.fingerprint == here ? "Go to this line" : "Open the book here") { open(shown) }
@@ -113,10 +102,41 @@ struct NotePeek: View {
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
         .padding(16)
-        .frame(width: 320)
-        .task(id: shown.address) { connected = await NoteShelf.shared.connected(to: shown) }
+        .frame(width: 360)
+        .task(id: shown.address) {
+            connected = []
+            let notes = await NoteShelf.shared.connected(to: shown)
+            if !Task.isCancelled { connected = notes }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.notePeek)
+    }
+
+    private var contents: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let question = shown.question {
+                    Text(question).font(.system(size: 13)).foregroundStyle(Color(nsColor: HelpInk.ownMuted))
+                }
+                NoteWords(note: shown).lineSpacing(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .modifier(OwnWordsSurface(word: shown.word != nil))
+            if !shown.quote.isEmpty, shown.quote != shown.word {
+                Text(shown.quote).font(Paper.serif(15)).lineSpacing(4).lineLimit(8)
+                    .foregroundStyle(Color(nsColor: HelpInk.muted))
+            }
+            if !connected.isEmpty {
+                Text("Connected").font(.system(size: 12.5)).foregroundStyle(Color(nsColor: HelpInk.muted))
+                ForEach(connected.prefix(4), id: \.address) { other in
+                    Button { trail.append(other) } label: { OwnNoteRow(note: other, detail: other.place(from: here)) }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(AccessibilityID.notePeekConnected)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var spot: String? {

@@ -76,6 +76,63 @@ final class NotesOnThePageTests: XCTestCase {
 
     private func body(of id: String, in session: ReaderSession) -> String { session.notes.first { $0.id == id }?.body ?? "" }
 
+    func testAnEarlierNoteFitsThePopoverEvenWithAFullPageOfText() {
+        func measured(_ body: String, word: String? = nil) -> CGSize {
+            let note = EarlierNote(id: "n_earlier", bookTitle: "Struggle", bookPath: "/Struggle.md",
+                                   fingerprint: "test", quote: Self.sentence, body: body, word: word)
+            let view = NSHostingView(rootView: NotePeek(note: note, here: "test", open: { _ in }))
+            return view.fittingSize
+        }
+        let short = measured("A single idea.")
+        XCTAssertGreaterThan(short.height, 100)
+        XCTAssertLessThan(short.height, 330)
+        for large in [measured(Self.filler), measured(Self.filler, word: "dearth")] {
+            XCTAssertGreaterThan(large.height, short.height)
+            XCTAssertLessThanOrEqual(large.height, 550)
+            XCTAssertLessThanOrEqual(large.width, 400)
+        }
+    }
+
+    func testPageKeysReadALongPreviewWithoutClickingOrMovingTheBook() throws {
+        let (session, wc, web) = try open("Struggle.md", Self.book)
+        let book = try XCTUnwrap(web.webView)
+        let note = EarlierNote(id: "n_long", bookTitle: "Struggle", bookPath: "/Struggle.md",
+                               fingerprint: session.fingerprint, quote: Self.sentence, body: Self.filler)
+        wc.peek(note, in: web, relativeTo: NSRect(x: 400, y: 250, width: 30, height: 18), of: book)
+        defer { wc.notePeek?.close() }
+        let host = try XCTUnwrap(wc.notePeek?.contentViewController?.view)
+        func scroller(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            for child in view.subviews {
+                if let found = scroller(child) { return found }
+            }
+            return nil
+        }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) {
+            guard let responder = host.window?.firstResponder as? NSView else { return false }
+            return responder.isDescendant(of: host) && scroller(host) != nil
+        })
+        let window = try XCTUnwrap(host.window)
+        let scroll = try XCTUnwrap(scroller(host))
+        func send(_ key: Int, code: UInt16) throws {
+            let value = String(try XCTUnwrap(UnicodeScalar(key)))
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: value,
+                charactersIgnoringModifiers: value, isARepeat: false, keyCode: code))
+            window.sendEvent(event)
+        }
+        let initial = try XCTUnwrap(AppTestHarness.evaluateJS("scrollY", in: book) as? Double)
+        let top = scroll.documentVisibleRect.minY
+        try send(NSPageDownFunctionKey, code: 121)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { abs(scroll.documentVisibleRect.minY - top) > 100 })
+        try send(NSEndFunctionKey, code: 119)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { abs(scroll.documentVisibleRect.minY - top) > 600 })
+        try send(NSHomeFunctionKey, code: 115)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { abs(scroll.documentVisibleRect.minY - top) < 1 })
+        XCTAssertEqual(try AppTestHarness.evaluateJS("scrollY", in: book) as? Double, initial)
+    }
+
     func testReentryKeepsTheAnswerOutOfTheMarginButLeavesOtherNotesInPlace() throws {
         let (session, _, web) = try open("Recall.md", Self.book)
         let webView = try XCTUnwrap(web.webView)

@@ -134,7 +134,9 @@ Select a passage and choose **Note** to write without asking the tutor. If you a
 
 Your notes are yellow. A thin yellow line runs under the words a note is about, and the note itself sits in the margin beside them. A note on a whole paragraph has no line. If the margin notes are hidden, a small square marks it instead. A word you kept has the same line: click it to see its meaning again, or to remove it. **View → Show Notes in Margin** (⌥⌘E) hides the margin notes, and the lines stay.
 
-When a line touches something you wrote earlier, in another book or well before this page, a small hollow square appears beside it. Point at it to see which sentence it means. Click it to read your note, then **Go to this line** or **Open the book here**. Each note comes back at most once in a book, where it fits best. Reader finds these lines by comparing words on your Mac. No AI is involved. The squares step aside while help or Read Aloud is open.
+When a line touches something you wrote earlier, in another book or well before this page, a small hollow square appears beside it. Point at it to see which sentence it means. Click it to read your note, then **Go to this line** or **Open the book here**. In a long preview, scroll or use Page Up, Page Down, Home and End. The book title and the button stay in sight. Follow a connected note in the same preview and use the back arrow to return.
+
+Each note comes back at most once in a book, where it fits best. Reader finds these lines by comparing words on your Mac. No AI is involved. The squares step aside while help or Read Aloud is open.
 
 **Connect** on a note lists your other notes, with other books first. Choose one to connect the two, or choose it again to disconnect. To remove a connection that was written in another book’s note, open that book.
 

@@ -752,6 +752,7 @@ private struct ReviewPage<Content: View>: View {
 /// Scroll a comparison independently of its actions. Page keys leave one line of context.
 struct StudyScrollView<Content: View>: View {
     var focusOnOpen = true
+    var inPopover = false
     @ViewBuilder let content: Content
     @State private var position = ScrollPosition(edge: .top)
     @State private var geometry: ScrollGeometry?
@@ -767,26 +768,71 @@ struct StudyScrollView<Content: View>: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollPosition($position)
         .focusable(scrollable)
+        .background {
+            if inPopover && scrollable {
+                PreviewPageKeys(move: move).allowsHitTesting(false)
+            }
+        }
         .focused($reading)
         .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, current in
             geometry = current
         }
         .task(id: scrollable) {
-            guard scrollable, focusOnOpen else { return }
+            guard scrollable, focusOnOpen, !inPopover else { return }
             await Task.yield()
             if !Task.isCancelled { reading = true }
         }
         .onKeyPress(keys: [.home, .end, .pageUp, .pageDown]) { press in
-            guard reading, let visible = geometry?.visibleRect else { return .ignored }
-            let page = max(1, visible.height - 22)
-            switch press.key {
-            case .home: position.scrollTo(edge: .top)
-            case .end: position.scrollTo(edge: .bottom)
-            case .pageDown: position.scrollTo(y: visible.minY + page)
-            case .pageUp: position.scrollTo(y: max(0, visible.minY - page))
-            default: return .ignored
-            }
-            return .handled
+            reading && move(press.key) ? .handled : .ignored
         }
+    }
+
+    private func move(_ key: KeyEquivalent) -> Bool {
+        guard let visible = geometry?.visibleRect else { return false }
+        let page = max(1, visible.height - 22)
+        switch key {
+        case .home: position.scrollTo(edge: .top)
+        case .end: position.scrollTo(edge: .bottom)
+        case .pageDown: position.scrollTo(y: visible.minY + page)
+        case .pageUp: position.scrollTo(y: max(0, visible.minY - page))
+        default: return false
+        }
+        return true
+    }
+}
+
+/// A transient popover otherwise leaves page keys with the underlying book
+/// until a click in the text. Give only a scrollable preview a responder.
+private struct PreviewPageKeys: NSViewRepresentable {
+    let move: (KeyEquivalent) -> Bool
+
+    final class Receiver: NSView {
+        var move: ((KeyEquivalent) -> Bool)?
+        override var acceptsFirstResponder: Bool { true }
+        override var needsPanelToBecomeKey: Bool { true }
+
+        override func keyDown(with event: NSEvent) {
+            guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  let c = event.charactersIgnoringModifiers?.first,
+                  move?(KeyEquivalent(c)) == true else { return super.keyDown(with: event) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Receiver {
+        let receiver = Receiver()
+        DispatchQueue.main.async { [weak receiver] in
+            guard let receiver, receiver.move != nil, let window = receiver.window, window.isVisible,
+                  window.parent != nil, !(window.firstResponder is NSTextView) else { return }
+            window.makeFirstResponder(receiver)
+        }
+        return receiver
+    }
+
+    func updateNSView(_ receiver: Receiver, context: Context) {
+        receiver.move = move
+    }
+
+    static func dismantleNSView(_ receiver: Receiver, coordinator: ()) {
+        receiver.move = nil
     }
 }
