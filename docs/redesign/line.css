@@ -1,0 +1,60 @@
+/* Round two: design 1 only. Loaded after style.css. */
+a.plain{text-decoration:none}
+.unfold{margin:0 -22px}
+.unfold .inner{margin:7px 0 9px}
+.strip .inner{padding:0 14px;margin:1px 0 4px}
+.phone .strip .inner{padding:0 6px}
+.strip .step{padding:6px 8px;margin:0;width:100%}
+.pad{display:inline-block;height:0}
+.num{left:-11px;top:-10px;width:16px;height:16px;line-height:16px;pointer-events:auto;cursor:pointer;padding:0;border:0;transition:scale .2s var(--ease)}
+.num::after{content:"";position:absolute;inset:-9px}
+.num:hover{scale:1.2}
+.num[aria-expanded=false]{background:var(--bg);color:var(--tutor);box-shadow:inset 0 0 0 1.5px var(--tutor)}
+
+/* Markdown */
+.page h2{font:600 22px/1.3 var(--serif);margin:1.4em 0 .55em}
+.phone .page h2{font-size:20px}
+.li{padding-left:1.25em;position:relative;margin-bottom:.5em}
+.li::before{content:"";position:absolute;left:.3em;top:.74em;width:5px;height:5px;border-radius:50%;background:var(--mut)}
+.li .unfold{margin-left:calc(-22px - 1.25em)}.phone .li .unfold{margin-left:calc(-14px - 1.25em)}
+.code{font:14.5px/1.75 ui-monospace,"SF Mono",Menlo,monospace;background:var(--soft);border-radius:10px;padding:14px 18px;overflow:visible;white-space:normal}
+.phone .code{font:13px/1.75 ui-monospace,Menlo,monospace;padding:12px 14px}
+.code .s{display:block}
+.code .unfold{margin:0 -4px}.code .unfold .inner{background:var(--bg);box-shadow:var(--rest)}
+.code .strip .inner{background:none;box-shadow:none}.code .strip .step{background:var(--bg)}
+.w.b{font-weight:600}
+
+/* EPUB on the phone: one screen at a time */
+.leafed .scroll{touch-action:pan-y}
+.leafed .leaf{overflow:hidden;margin:52px 0 58px}
+.leafed .page{padding:0;animation:none}
+.leafno{position:absolute;z-index:3;left:0;right:0;bottom:0;height:46px;display:grid;place-items:center;color:var(--mut);font-size:12.5px;background:linear-gradient(transparent,var(--bg) 40%);pointer-events:none}
+
+/* PDF: paper on a desk, cut into strips when help opens */
+.win.pdf .scroll,.win.pdf .status{background:var(--desk)}
+.win.pdf{background:var(--desk)}
+.pdf .scroll{user-select:none;-webkit-user-select:none;cursor:text}
+.pdf .page{width:min(640px,100% - 64px);padding:16px 0 46vh}
+.phone.pdf .page{width:calc(100% - 12px);padding-top:50px}
+.sheetbox{position:relative;margin:0 auto 16px;transition:height .34s var(--ease)}
+.slice{position:absolute;left:0;right:0;z-index:1;background:#fff;box-shadow:0 0 0 1px rgba(30,28,24,.07),0 1px 5px rgba(30,28,24,.1);
+  --sel:rgba(35,120,226,.2);--selsoft:rgba(35,120,226,.08);--lit:rgba(201,61,40,.13);--youline:#efc441;--tutor:#c93d28;--bg:#fff}
+.slice canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.pw{position:absolute;color:transparent;font-size:1px;line-height:1;white-space:nowrap}
+.pw.sel-end,.pw.lit-end,.pw.kept-end:not(.sel,.lit){width:var(--own)!important}
+.lip{position:absolute;left:0;right:0;height:7.6px;box-shadow:0 0 0 1px rgba(30,28,24,.07),0 1px 5px rgba(30,28,24,.1);pointer-events:none}
+.lip.up{bottom:calc(100% - .6px);transform-origin:50% 100%;clip-path:inset(-8px -8px 0 -8px)}.lip.down{top:calc(100% - .6px);transform-origin:50% 0;clip-path:inset(0 -8px -8px -8px)}
+.scroll{overflow-anchor:none}
+.unfold .inner,.pcut .inner{container-type:inline-size}
+.sizes{white-space:nowrap}
+@container (max-width:310px){.foot:has(.fold){gap:4px 4px}.foot:has(.fold) .primary{padding-inline:10px}.foot .fold{padding-inline:6px}.foot:has(.fold) .sizes{margin-left:-7px}.foot:has(.fold) .sizes>span{display:none}}
+@container (min-width:400px) and (max-width:560px){.foot:has(.fold) .sizes>span{display:none}}
+.pw.kept{text-decoration:none;box-shadow:0 2.5px 0 var(--youline)}
+.pcut{position:absolute;z-index:0;transition:top .34s var(--ease)}
+.pcut .inner{display:block;position:relative;padding:4px 0}
+.pcut .think .ribbon{top:-9px;position:relative}
+.pcut.strip .inner{padding:0}.pcut.strip .step{background:none;padding:3px 0}
+.pcut.strip .step:hover{background:var(--hover)}
+.pcut.gone{opacity:0;transition:opacity .2s}
+.hold{display:grid;place-items:center;height:60%;color:var(--mut)}
+@media (max-width:760px){.formats button{padding:6px 10px}.leafed .leaf{margin-top:22px}.phone.pdf .page{padding-top:10px}#round1{display:none}}
