@@ -97,7 +97,7 @@ Inside the package:
 | `highlights.md` | Colors 1–6, quote, prefix, suffix, optional PDF rects |
 | `marks.md` | Lowercase (and digit / punctuation) vim marks for this book |
 | `state.json` | Last page, zoom, sidebar, panel tab, rotation, bookmarks |
-| `learning.json` | Re-entry cue state, unfinished Honest Check drafts, chapter-wrap recall drafts, and FSRS-6 review cards (stored as `.reader-learning.json` in vault mode) |
+| `learning.json` | Re-entry cue state, unfinished Honest Check drafts, chapter recall and connection drafts, note links, and FSRS-6 review cards (stored as `.reader-learning.json` in vault mode) |
 
 Every entry has a `<!-- reader {…} -->` comment with an id, a page, EPUB CFI, or section anchor (`mdloc` for Markdown and HTML), the quote, and a little text before and after. The comment is the machine-readable anchor; the Markdown around it is for you. An entry with a missing or damaged comment is ignored, reported as a warning, and preserved verbatim in the file across saves so hand-edited text is never discarded. Deleting a block deletes it in Reader. If you edit a sidecar file outside Reader while the book is open, saving detects the on-disk changes and merges them by entry id: outside edits win when only the file changed, both copies are kept when both sides edited the same entry, and deletions on either side are respected.
 
@@ -183,6 +183,8 @@ Choose **Tools → Silent Visual Pacer** (⌥⌘P) to follow the text without au
 **Pre-Read Chapter Brief** (⇧⌘B) asks the selected AI provider for a preview and caches it locally. **Unpack Passage** (⇧⌘U) explains the selected text. **Recall Checkpoint** (⇧⌘R) lets you save your own answer as a note, with optional AI questions and feedback. In vault mode a checkpoint also logs metadata and the response length in `learning/events.jsonl`, without the answer text.
 
 The **Study** menu and inspector tab add four active-reading tools that keep your own words first and never auto-save AI text as a note: **Check My Words** (⇧⌘K) runs a two-stage blind rubric check against a passage and saves only your own draft; **Wrap Up Chapter** (⇧⌘L) collects blank-sheet chapter recall and a two-note connection; **Show Re-entry Cue** surfaces a previous note or pre-read guess after time away; and **Daily Review…** (⌃⇧R) runs an FSRS-6 session across notes and looked-up words you explicitly opted into (never raw highlights). Offline or failing checks pause cleanly and keep drafts in `learning.json` (`.reader-learning.json` in vault mode). The phone companion mirrors FSRS-6 opt-in from **Notes** and **Words** and opens due items from the Library review banner.
+
+In **Wrap Up Chapter**, write what you remember and choose **Compare** to read your notes and highlights offline. Choose **Connect two notes** to put a note from this book next to another note from here or a different book. Use **Change** to try a different pairing. Reader keeps a separate draft for each pair and resumes the last unfinished one when you return. **Save linked note** adds your connection to the current book and shows the two notes it links.
 
 On the Mac, **Daily Review** shows the selected line if a note has no question or scenario. You can write a response or just think it through, then choose **Reveal note** to compare your recall with the saved note. If you start answering while **Another setting** is loading, the question stays put. For long answers, scroll or use Page Up, Page Down, Home, and End in the focused reading area. The grades and their next review intervals stay visible.
 

@@ -116,7 +116,6 @@ final class LearningController: ObservableObject {
     @Published var wrapSavedNoteID: String?
     @Published var wrapSelectedChapterNoteID: String?
     @Published var wrapSelectedOtherNoteID: String?
-    @Published var wrapSynthesisDraft = ""
     @Published var wrapSavedSynthesisID: String?
     @Published var crossBookNotes: [CrossBookNote] = []
 
@@ -488,10 +487,10 @@ final class LearningController: ObservableObject {
 
     // MARK: - Evidence Return Pill
 
-    func jumpToEvidence(quote: String, page: Int?, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
+    func jumpToEvidence(quote: String, page: Int?, cfi: String? = nil, kind: EvidenceReturnTarget.Kind, label: String, onReturn: @escaping () -> Void) {
         guard let session, let wc = ReaderWindowController.controller(for: session) else { return }
         evidenceReturn = EvidenceReturnTarget(kind: kind, label: label, onReturn: onReturn)
-        wc.reveal(ReadingPosition(page: page, cfi: nil, section: nil, quote: quote.isEmpty ? nil : quote))
+        wc.reveal(ReadingPosition(page: page, cfi: cfi, section: nil, quote: quote.isEmpty ? nil : quote))
     }
 
     func clearEvidenceReturn(kind: EvidenceReturnTarget.Kind? = nil) {

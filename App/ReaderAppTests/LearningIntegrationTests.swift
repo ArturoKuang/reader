@@ -59,6 +59,116 @@ final class LearningIntegrationTests: XCTestCase {
         XCTAssertEqual(store.dynamicScenario?.prompt, "What would happen on Mars?")
     }
 
+    func testRecheckingAChapterKeepsNewerTypingAndTheOpenConnection() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "chapter-recheck")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+        let env = AppEnvironment.current
+        let fake = try XCTUnwrap(env.fakeHTTPTransport)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
+        var settings = env.settings.load()
+        settings.defaultProvider = .openai
+        env.settings.save(settings)
+        let (doc, _) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { session.bookText != nil })
+        let learning = session.learning
+        learning.startChapterWrap()
+        learning.updateWrapRecall("A fox jumps.")
+        learning.wrapStep = .localCompare
+        fake.reset()
+        fake.enqueueOpenAI(text: #"{"claims":[{"id":"fox","claim":"The fox is brown.","quote":"brown fox","trap":""}]}"#)
+        fake.enqueueOpenAI(text: #"{"evaluations":[{"id":"fox","status":"missing","explanation":"The colour is missing."}]}"#)
+        learning.runChapterGapCheck()
+        XCTAssertTrue(learning.wrapPhase.isBusy)
+        learning.updateWrapRecall("A brown fox jumps.")
+        learning.wrapStep = .connect
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { learning.wrapPhase == .done })
+        XCTAssertEqual(learning.wrapStep, .connect)
+        XCTAssertEqual(learning.wrapLastCheckedDraft, "A fox jumps.")
+        let path = try XCTUnwrap(learning.statePath)
+        let record = try XCTUnwrap(LearningStore.load(from: path, fs: env.fs).chapterWraps[learning.wrapChapterKey])
+        XCTAssertEqual(record.lastCheckedDraft, "A fox jumps.")
+        XCTAssertEqual(record.recallDraft, "A brown fox jumps.")
+        XCTAssertEqual(fake.recordedRequests.count, 2)
+        try staged.hashGuard.verify()
+    }
+
+    func testChapterConnectionKeepsDraftsAndLinksWithTheirPair() throws {
+        let (manifest, paths) = try AppTestHarness.loadManifest()
+        let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)
+        let staged = try AppTestHarness.stageBook(book, mode: .sidecar, paths: paths, caseName: "chapter-connection")
+        defer {
+            AppTestHarness.closeAllOpenDocuments()
+            staged.cleanup()
+        }
+        let (doc, _) = try AppTestHarness.openDocument(at: staged.openURL, timeout: 20)
+        let session = try XCTUnwrap(doc.session)
+        let learning = session.learning
+        let path = try XCTUnwrap(learning.statePath)
+        let local = ["a", "b", "c"].map { NoteEntry(id: "n_\($0)", quote: "Quote \($0)", body: "Idea \($0)") }
+        session.package.notes.notes = [local[0]]
+        learning.startChapterWrap()
+        learning.wrapSynthesisDraft = "Only one note."
+        learning.saveSynthesisConnection()
+        XCTAssertNil(learning.wrapSavedSynthesisID)
+        XCTAssertTrue(learning.state.synthesisLinks.isEmpty)
+
+        session.package.notes.notes = local
+        learning.startChapterWrap()
+        let firstPair = "\(session.fingerprint):n_b"
+        let nextPair = "\(session.fingerprint):n_c"
+        learning.wrapSelectedChapterNoteID = "n_a"
+        learning.wrapSelectedOtherNoteID = firstPair
+        learning.wrapSynthesisDraft = "A relates to B."
+        learning.wrapSelectedOtherNoteID = nextPair
+        XCTAssertEqual(learning.wrapSynthesisDraft, "")
+        learning.wrapSynthesisDraft = "A challenges C."
+        let drafts = LearningStore.load(from: path, fs: AppEnvironment.current.fs).drafts
+        XCTAssertEqual(Set(drafts.values.filter { $0.kind == .synthesis }.map(\.body)), ["A relates to B.", "A challenges C."])
+        learning.loadState()
+        learning.wrapSelectedOtherNoteID = firstPair
+        XCTAssertEqual(learning.wrapSynthesisDraft, "A relates to B.")
+        learning.wrapSelectedOtherNoteID = nextPair
+        learning.saveSynthesisConnection()
+        let saved = try XCTUnwrap(session.notes.first { $0.id == learning.wrapSavedSynthesisID })
+        XCTAssertEqual(saved.body, "A challenges C.")
+        XCTAssertEqual(saved.extras["links"], .array([.string("n_a"), .string("n_c")]))
+        let disk = LearningStore.load(from: path, fs: AppEnvironment.current.fs)
+        XCTAssertEqual(disk.synthesisLinks[saved.id]?.map(\.noteID), ["n_a", "n_c"])
+        XCTAssertEqual(disk.synthesisLinks["n_c"]?.map(\.noteID), [saved.id])
+        XCTAssertNil(disk.synthesisLinks["n_b"])
+        XCTAssertEqual(disk.drafts.values.map(\.body), ["A relates to B."])
+
+        // Re-entering Study in the same window must also find the unfinished
+        // pair. A saved confirmation for A+C should not hide the draft for A+B.
+        learning.startChapterWrap()
+        XCTAssertNil(learning.wrapSavedSynthesisID)
+        XCTAssertEqual(learning.chapterPair?.second.id, firstPair)
+        XCTAssertEqual(learning.wrapSynthesisDraft, "A relates to B.")
+        XCTAssertEqual(learning.state.chapterWraps[learning.wrapChapterKey]?.synthesisNoteID, saved.id)
+
+        let other = CrossBookNote(
+            bookFingerprint: "another", bookTitle: "Another book", bookPath: "/another",
+            sidecarPath: "/another.reader", vaultBookFolder: nil,
+            note: NoteEntry(id: "n_d", quote: "From elsewhere", body: "A different angle")
+        )
+        learning.crossBookNotes = [other]
+        learning.wrapSelectedOtherNoteID = other.id
+        XCTAssertEqual(learning.wrapSynthesisDraft, "")
+        learning.wrapSynthesisDraft = "Across books."
+        learning.saveSynthesisConnection()
+        let linked = try XCTUnwrap(learning.wrapSavedSynthesisID)
+        XCTAssertEqual(learning.state.synthesisLinks[linked]?.map(\.bookFingerprint), [session.fingerprint, "another"])
+        XCTAssertNil(learning.state.synthesisLinks["n_d"])
+        try session.saveNow()
+        try staged.hashGuard.verify()
+    }
+
     func testHonestCheckBlindRubricOwnWordsAndOfflineDraftPreservation() throws {
         let (manifest, paths) = try AppTestHarness.loadManifest()
         let book = try XCTUnwrap(manifest.books(format: .pdf, tier: .small, tags: ["text-layer"], platform: .mac, opens: true).first)

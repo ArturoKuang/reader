@@ -181,6 +181,7 @@ extension LearningController {
 
     func startChapterWrap() {
         guard let session else { return }
+        cancelChapterCheck()
         let title = session.sectionTitle.isEmpty ? "Page \(session.page)" : session.sectionTitle
         let key = "ch:\(title.lowercased().replacingOccurrences(of: " ", with: "-"))"
         wrapChapterKey = key
@@ -203,9 +204,7 @@ extension LearningController {
         wrapStep = .recall
         wrapFocusToken &+= 1
         refreshCrossBookNotes()
-        let chapterNotes = chapterWrapLocalNotes
-        if wrapSelectedChapterNoteID == nil { wrapSelectedChapterNoteID = chapterNotes.first?.id }
-        if wrapSelectedOtherNoteID == nil { wrapSelectedOtherNoteID = crossBookNotes.first?.id }
+        selectChapterPair()
         studyMode = .chapterWrap
         session.show(tab: .study, forceOpen: true)
     }
@@ -224,6 +223,12 @@ extension LearningController {
         record.updatedAt = AppEnvironment.current.clock.now().timeIntervalSince1970
         state.chapterWraps[wrapChapterKey] = record
         saveState()
+    }
+
+    private func cancelChapterCheck() {
+        wrapGeneration &+= 1
+        wrapTask?.cancel()
+        wrapRunner?.cancel()
     }
 
     func runChapterGapCheck() {
@@ -248,10 +253,9 @@ extension LearningController {
             return
         }
 
-        wrapGeneration += 1
+        cancelChapterCheck()
         let generation = wrapGeneration
-        wrapTask?.cancel()
-        wrapRunner?.cancel()
+        let startingStep = wrapStep
         let runnerInstance = env.makeCommandRunner()
         wrapRunner = runnerInstance
         wrapPhase = .listingClaims
@@ -287,7 +291,7 @@ extension LearningController {
                     fs: env.fs,
                     onStage: { stage in
                         Task { @MainActor [weak self] in
-                            guard let self, self.wrapGeneration == generation else { return }
+                            guard let self, self.wrapGeneration == generation, self.wrapPhase.isBusy else { return }
                             self.wrapPhase = stage == .listingClaims ? .listingClaims : .readingRecall
                         }
                     }
@@ -297,9 +301,10 @@ extension LearningController {
                     self.wrapGaps = gaps
                     self.wrapLastCheckedDraft = recall
                     self.wrapPhase = .done
-                    self.wrapStep = .check
+                    if self.wrapStep == startingStep { self.wrapStep = .check }
                     var record = self.state.chapterWraps[key] ?? ChapterWrapRecord(chapterKey: key, chapterTitle: title)
-                    record.recallDraft = recall
+                    // Edits in Compare can continue while the earlier recall is checked.
+                    record.recallDraft = self.wrapRecallDraft
                     record.lastCheckedDraft = recall
                     record.gaps = gaps
                     record.updatedAt = env.clock.now().timeIntervalSince1970
@@ -310,7 +315,7 @@ extension LearningController {
                 await MainActor.run {
                     guard let self, self.wrapGeneration == generation else { return }
                     self.wrapPhase = .pausedOffline("AI Gap Check paused (\(error.localizedDescription)). Your recall stays saved.")
-                    self.wrapStep = .check
+                    if self.wrapStep == startingStep { self.wrapStep = .check }
                 }
             }
         }
@@ -354,96 +359,5 @@ extension LearningController {
         state.chapterWraps[wrapChapterKey] = record
         saveState()
         session.showToast("Recall saved in Notes")
-    }
-
-    var pairQuestion: String {
-        guard let localNote = chapterWrapLocalNotes.first(where: { $0.id == wrapSelectedChapterNoteID }) else {
-            return "Where do these two notes agree, and where do they pull apart?"
-        }
-        let otherTitle = crossBookNotes.first(where: { $0.id == wrapSelectedOtherNoteID })?.bookTitle
-        if let otherTitle {
-            return "Where do this note and your note from \(otherTitle) agree, and where do they pull apart?"
-        }
-        let trimmed = localNote.quote.prefix(40)
-        return "How does “\(trimmed)” refine or challenge the other note?"
-    }
-
-    func saveSynthesisConnection() {
-        guard let session else { return }
-        let body = wrapSynthesisDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty,
-              let localNote = chapterWrapLocalNotes.first(where: { $0.id == wrapSelectedChapterNoteID }) else { return }
-        let bookTitle = session.bookURL.deletingPathExtension().lastPathComponent
-        let localRef = SynthesisLinkRef(
-            bookFingerprint: session.fingerprint,
-            bookTitle: bookTitle,
-            bookPath: session.bookURL.path,
-            noteID: localNote.id,
-            noteExcerpt: String(localNote.body.prefix(120))
-        )
-        var linkedRefs = [localRef]
-        var linkIDs = [localNote.id]
-        if let other = crossBookNotes.first(where: { $0.id == wrapSelectedOtherNoteID }) {
-            linkedRefs.append(SynthesisLinkRef(
-                bookFingerprint: other.bookFingerprint,
-                bookTitle: other.bookTitle,
-                bookPath: other.bookPath,
-                noteID: other.note.id,
-                noteExcerpt: String(other.note.body.prefix(120))
-            ))
-            linkIDs.append(other.note.id)
-        } else if let secondLocal = chapterWrapLocalNotes.first(where: { $0.id != localNote.id }) {
-            linkedRefs.append(SynthesisLinkRef(
-                bookFingerprint: session.fingerprint,
-                bookTitle: bookTitle,
-                bookPath: session.bookURL.path,
-                noteID: secondLocal.id,
-                noteExcerpt: String(secondLocal.body.prefix(120))
-            ))
-            linkIDs.append(secondLocal.id)
-        }
-
-        let now = ISO8601Clock.string()
-        let synID = IDs.make("s")
-        let question = pairQuestion
-        session.editAnnotations("Save Connection") {
-            let note = NoteEntry(
-                id: synID,
-                page: localNote.page ?? session.page,
-                quote: localNote.quote,
-                section: wrapChapterTitle,
-                created: now,
-                updated: now,
-                ai: false,
-                scope: "synthesis",
-                body: body,
-                extras: [
-                    "learningKind": .string("synthesis"),
-                    "question": .string(question),
-                    "links": .array(linkIDs.map(JSONValue.string)),
-                ]
-            )
-            session.package.notes.notes.insert(note, at: 0)
-        }
-        state.synthesisLinks[synID] = linkedRefs
-        for ref in linkedRefs where ref.bookFingerprint == session.fingerprint {
-            var existing = state.synthesisLinks[ref.noteID] ?? []
-            existing.append(SynthesisLinkRef(
-                bookFingerprint: session.fingerprint,
-                bookTitle: bookTitle,
-                bookPath: session.bookURL.path,
-                noteID: synID,
-                noteExcerpt: String(body.prefix(120))
-            ))
-            state.synthesisLinks[ref.noteID] = existing
-        }
-        wrapSavedSynthesisID = synID
-        wrapSynthesisDraft = ""
-        var record = state.chapterWraps[wrapChapterKey] ?? ChapterWrapRecord(chapterKey: wrapChapterKey, chapterTitle: wrapChapterTitle)
-        record.synthesisNoteID = synID
-        record.updatedAt = AppEnvironment.current.clock.now().timeIntervalSince1970
-        state.chapterWraps[wrapChapterKey] = record
-        saveState()
-        session.showToast("Saved with both links")
     }
 }
