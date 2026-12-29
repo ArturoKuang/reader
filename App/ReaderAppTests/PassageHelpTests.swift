@@ -189,13 +189,24 @@ final class PassageHelpTests: XCTestCase {
             AppTestHarness.drainRunLoop()
             let tree = try XCTUnwrap(walker.buildTree(windowFilter: nil).windows.first(where: \.isKey))
             let card = window.convertToScreen(try XCTUnwrap(wc.helpCard.cardFrame))
-            let refs = try [AccessibilityID.helpStartButton, .helpWriteButton, .helpMoreButton].map { id in
+            let controls = try [AccessibilityID.helpStartButton, .helpWriteButton, .helpMoreButton].map { id in
                 let ref = try XCTUnwrap(button(id, in: tree.root), id.rawValue)
                 let frame = try XCTUnwrap(walker.target(for: ref)?.screenFrame)
                 XCTAssertTrue(card.contains(frame), "\(size) clips \(id.rawValue) at \(frame) in \(card)")
-                return ref
+                XCTAssertGreaterThanOrEqual(frame.height, 32)
+                return (ref: ref, frame: frame)
             }
-            _ = try E2EInputActions.press(ref: refs[1])
+            XCTAssertGreaterThanOrEqual(controls[1].frame.width, 46)
+            XCTAssertGreaterThanOrEqual(controls[2].frame.width, 36)
+            let row = controls.map(\.frame).sorted { $0.minX < $1.minX }
+            for (left, right) in zip(row, row.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(right.minX - left.maxX, 4)
+            }
+            // Keep the same margin fit for every primary label. The secondary
+            // controls, two gaps and outer insets need 100 points in total.
+            // Allow one more for the integral window frame.
+            XCTAssertLessThanOrEqual(card.width - controls[0].frame.width, 101)
+            _ = try E2EInputActions.press(ref: controls[1].ref)
             XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { help.phase == .writing })
             XCTAssertTrue(wc.helpCard.handleEscape())
             XCTAssertEqual(help.phase, .offer)

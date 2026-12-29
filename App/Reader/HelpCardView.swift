@@ -93,7 +93,7 @@ struct HelpCardView: View {
                         })
                     }
             }
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 Button { model.start() } label: {
                     HStack(spacing: 8) {
                         Text(model.offerTitle)
@@ -102,16 +102,17 @@ struct HelpCardView: View {
                 }
                 .buttonStyle(HelpPrimaryButtonStyle())
                 .accessibilityIdentifier(AccessibilityID.helpStartButton)
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
                 Button { model.write() } label: {
-                    Text("Note").frame(minWidth: 44, minHeight: 32)
+                    Text("Note").frame(minWidth: 46, minHeight: 32)
                 }
                 .buttonStyle(HelpQuietButtonStyle(padded: false))
                 .help("Write a note")
                 .accessibilityLabel("Write a note")
                 .accessibilityIdentifier(AccessibilityID.helpWriteButton)
+                .padding(.trailing, 4)
                 Button(action: actions.more) {
-                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).frame(width: 34, height: 32)
+                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .medium)).frame(width: 36, height: 32)
                 }
                 .buttonStyle(HelpQuietButtonStyle(padded: false))
                 .help("Highlight, write a note, listen, copy")
