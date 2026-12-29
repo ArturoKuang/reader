@@ -205,6 +205,39 @@ final class PassageHelpTests: XCTestCase {
         try staged?.hashGuard.verify()
     }
 
+    func testHelpConnectorClearsTheFirstLineBesideADropCap() throws {
+        let (_, _, pane) = try open("markdown-journal", named: "help-drop-cap")
+        let web = try XCTUnwrap(pane as? WebDocumentContainerViewController)
+        let webView = try XCTUnwrap(web.webView)
+        let quote = "Imagine throwing a stone."
+        let width = try XCTUnwrap(try AppTestHarness.evaluateJS("""
+            (() => {
+                const p = document.querySelector('#reader-md-article p');
+                const cap = document.createElement('span');
+                cap.className = 'reader-initial';
+                cap.textContent = 'I';
+                const rest = document.createTextNode('magine throwing a stone. With each throw it lands a little farther away.');
+                p.replaceChildren(cap, rest);
+                getSelection().removeAllRanges();
+                const line = document.createRange();
+                line.selectNodeContents(rest);
+                return line.getClientRects()[0].width;
+            })()
+            """, in: webView) as? Double)
+        XCTAssertGreaterThan(width, 300)
+        let selection = SelectionContext(text: quote, page: nil, cfi: nil, section: nil, prefix: "", suffix: "",
+                                         sentence: quote, rects: [], ttsStart: nil)
+        var placement: HelpPlace?
+        web.beginHelp(selection) { placement = $0 }
+        defer { web.endHelp() }
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 3) { placement != nil })
+        let actual = try XCTUnwrap(placement)
+        XCTAssertGreaterThanOrEqual(actual.line.width, width - 1)
+        XCTAssertGreaterThan(actual.line.maxX, actual.passage.maxX + 50)
+        XCTAssertLessThan(actual.line.height, actual.passage.height)
+        try staged?.hashGuard.verify()
+    }
+
     func testCompactOfferFollowsTheColumnAsTheAvailableMarginChanges() throws {
         let (session, wc, pane) = try open("markdown-journal", named: "help-compact-margin")
         let web = try XCTUnwrap(pane as? WebDocumentContainerViewController)

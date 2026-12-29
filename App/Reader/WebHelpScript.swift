@@ -62,13 +62,19 @@ enum WebHelpScript {
       }
 
       // The first line, out to where its text ends.
-      function firstLine(range) {
-        const first = boxes(range)[0];
+      function firstLine(range, first) {
         if (!first) return null;
-        const line = { left: first.left, right: first.right, top: first.top, bottom: first.bottom };
         const block = element(range.startContainer)?.closest(BLOCK);
         const all = document.createRange();
         if (block) all.selectNodeContents(block);
+        // The midpoint of a drop cap can fall between two lines of type.
+        // Follow the first ordinary line so the connector clears its words.
+        const initial = block?.firstElementChild;
+        if (initial?.matches(".reader-initial") && range.intersectsNode(initial)) {
+          all.setStartAfter(initial);
+          first = boxes(all)[0] || first;
+        }
+        const line = { left: first.left, right: first.right, top: first.top, bottom: first.bottom };
         const middle = (first.top + first.bottom) / 2;
         for (const box of block ? boxes(all) : boxes(range)) {
           if (box.top < middle && box.bottom > middle && box.height < first.height * 2) line.right = Math.max(line.right, box.right);
@@ -78,7 +84,7 @@ enum WebHelpScript {
 
       function report() {
         if (!held || sliding) return;
-        const parts = boxes(held), line = firstLine(held);
+        const parts = boxes(held), line = firstLine(held, parts[0]);
         const message = { kind: "help-place", line: null, passage: null, edge: columnEdges().right };
         if (parts.length && line) {
           message.line = plain(line);
