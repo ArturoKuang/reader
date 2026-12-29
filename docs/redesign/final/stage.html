@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reader · Learning prototype</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 32'%3E%3Cpath d='M3 3h20v26l-10-6-10 6z' fill='%23215549'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/stage.css">
+</head>
+<body>
+<header>
+  <nav class="seg" id="devices" aria-label="Device">
+    <button data-show="pair">Mac + iPhone</button><button data-show="mac">Mac</button><button data-show="iphone">iPhone</button><button data-show="ipad">iPad</button><button data-show="android">Android</button><button data-show="all">All devices</button>
+  </nav>
+  <div class="right">
+    <button id="shape" hidden></button>
+    <button id="offline" role="switch" aria-checked="false"><i></i>Offline</button>
+    <button id="why" aria-expanded="false" aria-controls="rationale">Why</button>
+    <button id="theme">Dark</button>
+    <button id="reset">Start over</button>
+  </div>
+</header>
+<main id="scene"></main>
+<aside id="rationale" aria-label="Why it works this way" hidden>
+  <div class="rhead"><h2>Best-of-Both rationale</h2><button id="unwhy" aria-label="Close">Close</button></div>
+  <section><h3>Coming back</h3><dl>
+    <dt>Desirable difficulty</dt><dd>Opt-in recall of your own prior note (Just now vs. Four days ago) or a pre-read guess that waits at the answering line.</dd>
+    <dt>Trap it blocks</dt><dd>A “previously on” summary that feels like remembering while skipping the remembering.</dd>
+    <dt>First usability test</dt><dd>Does an opt-in slip invite recall without annoying returning readers, or do most click straight past?</dd></dl></section>
+  <section><h3>Honest check</h3><dl>
+    <dt>Desirable difficulty</dt><dd>Commit to your own phrasing, inspect a 2-stage blind rubric against exact book spans with a return pill, and revise it yourself.</dd>
+    <dt>Trap it blocks</dt><dd>Sycophantic praise on half-right drafts and copy-pasted AI prose pretending to be your note.</dd>
+    <dt>First usability test</dt><dd>Pairing flawed phrases directly against Darwin’s words with no auto-fix—does that read as clear and fair, or blunt?</dd></dl></section>
+  <section><h3>Chapter wrap</h3><dl>
+    <dt>Desirable difficulty</dt><dd>3-step spread (Recall · Check · Connect): blank recall first, omissions/inversions + omitted highlights, then pair-specific cross-book synthesis.</dd>
+    <dt>Trap it blocks</dt><dd>Reading a polished chapter summary and mistaking fluency for retention.</dd>
+    <dt>First usability test</dt><dd>Watch how often readers jump back to the book from Gaps &amp; traps vs. scrolling up during free recall.</dd></dl></section>
+  <section><h3>Day 4 review</h3><dl>
+    <dt>Desirable difficulty</dt><dd>Focused FSRS-6 spread with inline sentence cloze, varied scenarios (anti-card-rot), pre-reveal confidence check, and calm lapse recovery.</dd>
+    <dt>Trap it blocks</dt><dd>Auto-generated flashcard spam and memorizing card wording instead of the idea. Notes enter review only when you opt in.</dd>
+    <dt>First usability test</dt><dd>Compare honest grading across varied scenarios vs. fixed cards, and verify “I meant the same thing” stops false lapses.</dd></dl></section>
+  <p>Prototype · Checks use deterministic negation-aware passage rules and scenarios are scripted (zero AI calls). Scheduling uses real FSRS-6 math. The Offline switch simulates an unreachable Mac Studio while keeping drafts and local learning working.</p>
+</aside>
+<footer>
+  <nav class="seg learn" id="moments" aria-label="Learning moment">
+    <button data-m="reentry">Coming back</button><button data-m="check">Honest check</button><button data-m="wrap">Chapter wrap</button><button data-m="review">Day 4 review</button>
+  </nav>
+  <div class="rest">
+    <nav class="seg" id="basics" aria-label="Reading moment">
+      <button data-m="library">Library</button><button data-m="read">Reading</button><button data-m="word">A word</button><button data-m="sentence">A sentence</button><button data-m="argument">An argument</button><button data-m="write">Your words</button><button data-m="notes">Notes</button><button data-m="listen">Listening</button>
+    </nav>
+    <nav class="seg" id="books" aria-label="Book"><button data-b="darwin">PDF</button><button data-b="malthus">EPUB</button><button data-b="growth">Markdown</button></nav>
+  </div>
+</footer>
+<script src="/stage.js"></script>
+</body>
+</html>

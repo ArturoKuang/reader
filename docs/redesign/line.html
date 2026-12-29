@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Reader · in the line, round two</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/line.css">
+</head>
+<body>
+<header class="shell-top">
+  <nav class="seg formats" aria-label="Format">
+    <button data-book="darwin">PDF</button>
+    <button data-book="malthus">EPUB</button>
+    <button data-book="growth">Markdown</button>
+  </nav>
+  <div class="shell-right">
+    <div class="seg devices" aria-label="Device"><button data-device="mac">Mac</button><button data-device="phone">Phone</button></div>
+    <button class="plain" id="theme">Dark</button>
+    <button class="plain" id="reset">Reset</button>
+    <a class="plain" id="round1" href="/round-1/">Round 1</a>
+  </div>
+</header>
+<main id="stage"></main>
+<footer class="shell-bottom">
+  <p id="blurb"></p>
+  <div class="tries"><span>Try</span><button data-try="word">a word</button><button data-try="sentence">a sentence</button><button data-try="argument">an argument</button></div>
+</footer>
+<script src="/content.js"></script>
+<script src="/content2.js"></script>
+<script src="/line.js"></script>
+</body>
+</html>

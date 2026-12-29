@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "prototypes": {
+      "type": "service",
+      "command": "node docs/redesign/serve.mjs",
+      "port": 4180
+    }
+  }
+}
