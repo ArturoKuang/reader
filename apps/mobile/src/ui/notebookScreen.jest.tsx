@@ -5,7 +5,7 @@ import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import type { LibraryBook } from "../library/catalog";
 import { initialCard } from "../notebook/fsrs";
-import { cardKey } from "../notebook/learningStore";
+import { buildReviewLists, cardKey } from "../notebook/learningStore";
 import * as Speech from "expo-speech";
 import { WordsBrowserScreen } from "./WordsBrowserScreen";
 import { NotebookScreen } from "./NotebookScreen";
@@ -163,6 +163,84 @@ describe("notebook rows", () => {
     await fireEvent.press(screen.getByTestId("notebook-tab-words"));
     expect(screen.getByRole("button", { name: "Bring back in 3 days, word, stone", selected: false })).toBeTruthy();
     expect(jump).not.toHaveBeenCalled();
+  });
+
+  it("shows the same enrolled notes and words as the Library when a book carries a schedule", async () => {
+    const read = jest.mocked(AsyncStorage.getItem);
+    const original = read.getMockImplementation()!;
+    const shelf = JSON.parse((await original("fp"))!);
+    const fsrs = { stability: 2, difficulty: 3, last: 100, due: 200, turn: 6 };
+    shelf.notes[0].extras.fsrs = { ...fsrs, kind: "note" };
+    shelf.words[0].extras.fsrs = { ...fsrs, kind: "word" };
+    read.mockImplementation(async (key) => key === "reader.learning.v1" ? null : JSON.stringify(shelf));
+    try {
+      const { due } = await buildReviewLists([{ book, notes: shelf.notes, words: shelf.words }], 300);
+      expect(due.map((item) => item.card.id)).toEqual(["h1", "w_stone"]);
+      await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={() => undefined} />));
+      await screen.findByText("The narrator.");
+      for (const [tab, id] of [["notes", "note-h1"], ["words", "word-w_stone"]]) {
+        await fireEvent.press(screen.getByTestId(`notebook-tab-${tab}`));
+        const action = screen.getByTestId(`notebook-review-${id}`);
+        expect(action).toHaveTextContent(/In review/);
+        expect(action).toBeSelected();
+      }
+    } finally {
+      read.mockImplementation(original);
+    }
+  });
+
+  it("pauses only this book on this device without resetting a grade or writing the shelf", async () => {
+    const read = jest.mocked(AsyncStorage.getItem);
+    const write = jest.mocked(AsyncStorage.setItem);
+    const original = read.getMockImplementation()!;
+    const save = write.getMockImplementation()!;
+    const shelf = JSON.parse((await original("fp"))!);
+    const extra = { stability: 2, difficulty: 3, last: 100, due: 200, turn: 6 };
+    shelf.words[0].extras.fsrs = { ...extra, kind: "word" };
+    const key = cardKey(book.fingerprint, "w_stone");
+    const local = { ...initialCard("w_stone", "word", 100), turn: 7, dueAt: 220 };
+    const first = { [key]: local, "other::w_stone": local, future: { unknown: 4 } };
+    let stored = JSON.stringify(first);
+    const source = { book, notes: shelf.notes, words: shelf.words };
+    const other = { ...source, book: { ...book, fingerprint: "other" } };
+    const list = () => buildReviewLists([source, other], 300);
+    read.mockImplementation(async (k) => k === "reader.learning.v1" ? stored : JSON.stringify(shelf));
+    write.mockClear();
+    write.mockImplementation(async (k, value) => { stored = value; });
+    try {
+      const open = async () => {
+        const app = await render(wrap(<NotebookScreen book={book} onBack={() => undefined} onJump={() => undefined} />));
+        await screen.findByText("The narrator.");
+        await fireEvent.press(screen.getByTestId("notebook-tab-words"));
+        return app;
+      };
+      const firstOpen = await open();
+      expect((await list()).due).toHaveLength(2);
+      write.mockRejectedValueOnce(new Error("disk full"));
+      await fireEvent.press(screen.getByText(/Pause here/));
+      expect(await screen.findByRole("alert")).toHaveTextContent(/save/);
+      expect(JSON.parse(stored)).toEqual(first);
+      await fireEvent.press(screen.getByText(/Pause here/));
+      expect(await screen.findByText(/Resume review/)).toBeTruthy();
+      expect((await list()).scheduled.map((i) => i.key)).toEqual(["other::w_stone"]);
+      await firstOpen.unmount();
+      await open();
+      await fireEvent.press(screen.getByText(/Resume review/));
+      expect(await screen.findByText(/Pause here/)).toBeTruthy();
+      expect(JSON.parse(stored)).toEqual(first);
+      expect((await list()).due.find((i) => i.key === key)?.card).toEqual(local);
+      await fireEvent.press(screen.getByText(/Pause here/));
+      await screen.findByText(/Resume review/);
+      shelf.words[0].extras.fsrs.turn = 8;
+      expect((await list()).scheduled.map((i) => i.key)).toEqual(["other::w_stone"]);
+      await fireEvent.press(screen.getByText(/Resume review/));
+      await screen.findByText(/Pause here/);
+      expect((await list()).due.find((i) => i.key === key)?.card.turn).toBe(8);
+      expect(write.mock.calls.every(([k]) => k === "reader.learning.v1")).toBe(true);
+    } finally {
+      read.mockImplementation(original);
+      write.mockImplementation(save);
+    }
   });
 
   it("keeps notebook entries available while a review history read is retried", async () => {

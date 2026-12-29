@@ -99,36 +99,69 @@ export interface BookReviewSource {
   words: readonly WordRecord[];
 }
 
-export async function buildReviewLists(
-  sources: readonly BookReviewSource[],
-  nowSeconds = Date.now() / 1_000,
-): Promise<{ due: DueReviewItem[]; scheduled: DueReviewItem[] }> {
-  const stored = await loadCardMap();
-  const effective: LearningCardMap = { ...stored };
-  const itemsByKey = new Map<string, { book: LibraryBook; note?: NoteRecord; word?: WordRecord }>();
+// A book may already carry a schedule. Removing the phone's copy cannot
+// remove that schedule. Keep the previous local grade intact while paused.
+function isPaused(value: unknown): value is { pausedHere: true; previous?: unknown } {
+  return !!value && typeof value === "object" && "pausedHere" in value && value.pausedHere === true;
+}
 
+export async function setReviewPaused(key: string, paused: boolean): Promise<void> {
+  const map = await storedCards();
+  const current = map[key];
+  if (paused) {
+    if (isPaused(current)) return;
+    map[key] = { pausedHere: true, previous: current };
+  } else {
+    if (!isPaused(current)) return;
+    if (current.previous === undefined) delete map[key];
+    else map[key] = current.previous;
+  }
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+}
+
+type Membership = "local" | "book" | "paused";
+export type ReviewMembership = Record<string, Membership>;
+
+// Notebook controls and the Library queue must agree, including when a
+// newer schedule arrives with the book while reviews are paused here.
+async function reviewEntries(sources: readonly BookReviewSource[]) {
+  const stored = await storedCards();
+  const entries = new Map<string, { item: DueReviewItem; status: Membership }>();
+  function add(key: string, source: Omit<DueReviewItem, "key" | "card">, remote: FSRSCard | null) {
+    const value = stored[key];
+    const local = isPaused(value) ? value.previous : value;
+    const saved = isValidCard(local) ? local : undefined;
+    const card = remote ? preferCard(remote, saved) : saved;
+    if (!card) return;
+    const status = isPaused(value) ? "paused" : remote ? "book" : "local";
+    entries.set(key, { item: { key, ...source, card }, status });
+  }
   for (const source of sources) {
     const fp = source.book.fingerprint;
     for (const note of source.notes) {
       if (!note.body.trim()) continue;
-      const key = cardKey(fp, note.id);
-      itemsByKey.set(key, { book: source.book, note });
-      const remote = cardFromExtra(note.extras.fsrs, note.id, "note");
-      if (remote) effective[key] = preferCard(remote, effective[key]);
+      add(cardKey(fp, note.id), { book: source.book, note }, cardFromExtra(note.extras.fsrs, note.id, "note"));
     }
     for (const word of source.words) {
-      const key = cardKey(fp, word.id);
-      itemsByKey.set(key, { book: source.book, word });
-      const remote = cardFromExtra(word.extras.fsrs, word.id, "word");
-      if (remote) effective[key] = preferCard(remote, effective[key]);
+      add(cardKey(fp, word.id), { book: source.book, word }, cardFromExtra(word.extras.fsrs, word.id, "word"));
     }
   }
+  return entries;
+}
 
+export async function reviewMembership(source: BookReviewSource): Promise<ReviewMembership> {
+  const result: ReviewMembership = {};
+  for (const [key, entry] of await reviewEntries([source])) result[key] = entry.status;
+  return result;
+}
+
+export async function buildReviewLists(
+  sources: readonly BookReviewSource[],
+  nowSeconds = Date.now() / 1_000,
+): Promise<{ due: DueReviewItem[]; scheduled: DueReviewItem[] }> {
   const scheduled: DueReviewItem[] = [];
-  for (const [key, entry] of itemsByKey.entries()) {
-    const card = effective[key];
-    if (!card) continue;
-    scheduled.push({ key, book: entry.book, card, note: entry.note, word: entry.word });
+  for (const { item, status } of (await reviewEntries(sources)).values()) {
+    if (status !== "paused") scheduled.push(item);
   }
   scheduled.sort((a, b) => a.card.dueAt - b.card.dueAt);
 

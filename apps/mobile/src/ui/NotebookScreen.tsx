@@ -9,9 +9,10 @@ import { buildNotebookItems, filterNotebook, notebookCounts, type NotebookItem, 
 import {
   cardKey,
   enrollInReview,
-  loadCardMap,
   removeFromReview,
-  type LearningCardMap,
+  reviewMembership,
+  setReviewPaused,
+  type ReviewMembership,
 } from "../notebook/learningStore";
 import { queueShelfWrite, readShelf } from "../reader/shelfWrites";
 import { exportAnnotationsMarkdown } from "../shared/exportMarkdown";
@@ -60,7 +61,7 @@ export function NotebookScreen({
   const [highlights, setHighlights] = useState<HighlightRecord[]>([]);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [words, setWords] = useState<WordRecord[]>([]);
-  const [reviewCards, setReviewCards] = useState<LearningCardMap | null>({});
+  const [reviewCards, setReviewCards] = useState<ReviewMembership | null>({});
   const [failedReview, setFailedReview] = useState<string | null>(null);
   const [changingReview, setChangingReview] = useState(false);
   const reviewPending = useRef(false);
@@ -77,13 +78,13 @@ export function NotebookScreen({
     let cancelled = false;
     void (async () => {
       const loaded = await readShelf(book.fingerprint);
-      const cards = await loadCardMap().catch(() => null);
       const records = sync?.recordsFor(book.fingerprint) ?? [];
       const resolved = resolveBookAnnotations(
         loaded,
         records,
         sync ? (s) => sync.mergeShelf(s, book.fingerprint) : undefined,
       );
+      const cards = await reviewMembership({ book, notes: resolved.notes, words: resolved.words }).catch(() => null);
       const conflicts = (sync?.conflicts ?? []).filter((conflict) => conflict.bookId === book.fingerprint || conflict.bookId === book.id);
       const built = buildNotebookItems({
         bookId: book.fingerprint,
@@ -104,7 +105,7 @@ export function NotebookScreen({
     return () => {
       cancelled = true;
     };
-  }, [book.fingerprint, book.id, book.title, sync, sync?.isPaired, sync?.status.lastSyncedAt]);
+  }, [book, sync, sync?.isPaired, sync?.status.lastSyncedAt]);
 
   const counts = useMemo(() => notebookCounts(items), [items]);
   const chapters = useMemo(() => {
@@ -184,7 +185,11 @@ export function NotebookScreen({
     setChangingReview(true);
     setFailedReview(null);
     try {
-      if (reviewCards[key]) {
+      const status = reviewCards[key];
+      if (status === "book" || status === "paused") {
+        await setReviewPaused(key, status === "book");
+        setReviewCards(await reviewMembership({ book, notes, words }).catch(() => null));
+      } else if (status === "local") {
         await removeFromReview(book.fingerprint, itemId);
         setReviewCards((current) => {
           const next = { ...current };
@@ -192,8 +197,8 @@ export function NotebookScreen({
           return next;
         });
       } else {
-        const card = await enrollInReview(book.fingerprint, itemId, itemKind);
-        setReviewCards((current) => ({ ...current, [key]: card }));
+        await enrollInReview(book.fingerprint, itemId, itemKind);
+        setReviewCards((current) => ({ ...current, [key]: "local" }));
       }
     } catch {
       setFailedReview(key);
@@ -206,8 +211,12 @@ export function NotebookScreen({
   function reviewAction(itemId: string, kind: "note" | "word", text: string) {
     if (!reviewCards) return null;
     const key = cardKey(book.fingerprint, itemId);
-    const enrolled = !!reviewCards[key];
-    const label = enrolled ? "In review · Take out" : "Bring back in 3 days";
+    const status = reviewCards[key];
+    const enrolled = status === "local" || status === "book";
+    const label = status === "book" ? "In review · Pause here"
+      : status === "paused" ? "Resume review here"
+      : status === "local" ? "In review · Take out"
+      : "Bring back in 3 days";
     const item = text.trim().replace(/\s+/g, " ").slice(0, 70);
     return (
       <>
@@ -215,6 +224,7 @@ export function NotebookScreen({
           testID={`notebook-review-${kind}-${itemId}`}
           accessibilityRole="button"
           accessibilityLabel={`${label}, ${kind}, ${item}`}
+          accessibilityHint={status === "book" || status === "paused" ? "Changes reviews only on this device" : undefined}
           accessibilityState={{ selected: enrolled, disabled: changingReview }}
           disabled={changingReview}
           onPress={() => void handleToggleReview(itemId, kind)}
@@ -274,7 +284,8 @@ export function NotebookScreen({
             <Text accessibilityRole="alert" style={[typeRamp.meta, { color: palette.statusError }]}>
               Couldn’t open your review.
             </Text>
-            <PaperAction label="Try again" onPress={() => void loadCardMap().then(setReviewCards).catch(() => setReviewCards(null))} />
+            <PaperAction label="Try again" onPress={() => void reviewMembership({ book, notes, words })
+              .then(setReviewCards).catch(() => setReviewCards(null))} />
           </View>
         ) : null}
         <ScrollView

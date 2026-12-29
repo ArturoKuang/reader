@@ -34,6 +34,8 @@ Open **Notes in this book → Notebook** for this book’s highlights, notes and
 
 In Notebook, tap **Bring back in 3 days** under a note or word to add it to review. When it’s due, choose **Review** in Library. Give an answer or think it through, reveal the saved note or word, then rate how well you remembered it. To stop reviewing an item you added on this device, choose **In review · Take out**. The original note or word stays in the book.
 
+If a book already includes a review schedule, choose **In review · Pause here** to stop seeing that item on this device. **Resume review here** restores the latest schedule. Pausing leaves the book and the grades on your other devices alone.
+
 A book has the whole screen. Its controls show for a moment when it opens and leave when you read on. Tap the center of the page to bring them back. With a screen reader on they stay.
 
 - **Contents** lists the chapters, bookmarks and marks. Find, the bookmark for this page, page jump and Back and Forward are here too. On an iPad, tap the title.
