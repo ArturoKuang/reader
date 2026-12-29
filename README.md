@@ -188,6 +188,8 @@ In **Wrap Up Chapter**, write what you remember and choose **Compare** to read y
 
 On the Mac, **Daily Review** shows the selected line if a note has no question or scenario. You can write a response or just think it through, then choose **Reveal note** to compare your recall with the saved note. If you start answering while **Another setting** is loading, the question stays put. For long answers, scroll or use Page Up, Page Down, Home, and End in the focused reading area. The grades and their next review intervals stay visible.
 
+On the phone, the Library review count includes due words saved on this device. A word with a source sentence appears with a blank to fill in. A note without a question uses the selected line as a prompt. **Reveal note** keeps your response next to the saved note. On small screens or with larger text the grades wrap into two rows.
+
 ### Keyboard
 
 Preview’s viewing shortcuts win where the design draft overlapped them. ⌘1, ⌘2, and ⌘3 are Continuous Scroll, Single Page, and Two Pages. The inspector tabs are ⌃1–⌃3 (with ⌃4 kept as a compatibility alias for Ask AI). Fit Width (⌘8) is extra; Zoom to Fit is ⌘9, as in Preview. Split panes use ⌘\ (side by side) and ⌘− (horizontally); Zoom In is ⌘+ (or ⌘=) and Zoom Out is ⌥⌘−. Help → Keyboard Shortcuts (and Settings → Shortcuts) list the unified set.

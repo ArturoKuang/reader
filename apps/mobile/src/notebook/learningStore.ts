@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { NoteRecord, WordRecord } from "../contract/types";
 import type { LibraryBook } from "../library/catalog";
-import { readShelf } from "../reader/shelfWrites";
 import { cardFromExtra, dueCards, initialCard, type FSRSCard, type ReviewItemKind } from "./fsrs";
 
 const STORAGE_KEY = "reader.learning.v1";
@@ -149,23 +148,4 @@ export async function buildReviewLists(
     });
 
   return { due, scheduled };
-}
-
-export async function loadReviewCountForBooks(
-  books: readonly LibraryBook[],
-  mergeNotes: (book: LibraryBook, localNotes: NoteRecord[]) => NoteRecord[],
-  wordsForBook: (book: LibraryBook) => WordRecord[],
-  nowSeconds = Date.now() / 1_000,
-): Promise<number> {
-  const sources: BookReviewSource[] = [];
-  for (const book of books) {
-    const shelf = await readShelf(book.fingerprint);
-    sources.push({
-      book,
-      notes: mergeNotes(book, shelf.notes),
-      words: wordsForBook(book),
-    });
-  }
-  const { due } = await buildReviewLists(sources, nowSeconds);
-  return due.length;
 }

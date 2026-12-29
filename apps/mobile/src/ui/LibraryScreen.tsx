@@ -10,13 +10,12 @@ import { sampleBooks } from "../library/samples";
 import { cachedShaSet, discardIncomingCopy, readIncomingBytes, writeAddedBook } from "../reader/bookCache";
 import { coverUri } from "../reader/bookText";
 import { readShelf } from "../reader/shelfWrites";
-import { loadReviewCountForBooks } from "../notebook/learningStore";
-import type { WordRecord } from "../contract/types";
+import { loadReviewListsForBooks } from "./loadReviewLists";
 import { ownWords } from "../shared/ownWords";
 import { useSync } from "./sync/SyncProvider";
 import { SyncSheet, SyncStatusChip } from "./sync/SyncStatusChip";
 import { unpairedStatus } from "../sync/controller";
-import { highlightFromPayload, noteFromPayload, wordFromPayload } from "../sync/payload";
+import { highlightFromPayload, noteFromPayload } from "../sync/payload";
 import type { ReadElsewhere } from "../sync/engine";
 import type { OpenConflict } from "../sync/wire";
 import { useTheme } from "./ThemeProvider";
@@ -139,29 +138,9 @@ export function LibraryScreen({
   useEffect(() => {
     if (!onOpenReview || !reading) return;
     let cancelled = false;
-    const hasMerge = typeof sync?.mergeShelf === "function";
-    const hasRecords = typeof sync?.recordsFor === "function";
     void computeBooks().then(async (next) => {
-      const count = await loadReviewCountForBooks(
-        next,
-        (book, localNotes) => (
-          hasMerge && sync
-            ? sync.mergeShelf({ lastColor: 1, highlights: [], notes: localNotes }, book.fingerprint).notes
-            : localNotes
-        ),
-        (book) => {
-          if (!hasRecords || !sync) return [];
-          const words = new Map<string, WordRecord>();
-          for (const record of sync.recordsFor(book.fingerprint)) {
-            if (record.kind !== "word" || record.deleted) continue;
-            const word = wordFromPayload(record.id, record.payload);
-            if (word) words.set(word.id, word);
-          }
-          return [...words.values()];
-        },
-        Date.now() / 1_000,
-      );
-      if (!cancelled) setDueReviewCount(count);
+      const { due } = await loadReviewListsForBooks(next, sync);
+      if (!cancelled) setDueReviewCount(due.length);
     });
     return () => {
       cancelled = true;

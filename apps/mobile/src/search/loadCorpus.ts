@@ -13,7 +13,7 @@ export interface CorpusSource {
 }
 
 /** One book's shelf on this phone together with what other devices have sent. */
-async function annotationsOf(book: LibraryBook, source: CorpusSource) {
+export async function annotationsOf(book: LibraryBook, source: CorpusSource) {
   const { mergeShelf } = source;
   return resolveBookAnnotations(
     await source.readShelf(book.fingerprint),
