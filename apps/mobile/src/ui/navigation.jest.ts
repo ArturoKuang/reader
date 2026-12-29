@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 import { passageLocator } from "../shared/navigation";
-import { backFrom, backLabel, homeRoute, homeTab, libraryRoute, notebookRoute, readerRoute, settingsRoute, wordsRoute } from "./navigation";
+import { backFrom, backLabel, homeRoute, homeTab, libraryRoute, notebookRoute, readerRoute, reviewBehind, reviewRoute, settingsRoute, wordsRoute } from "./navigation";
 import type { LibraryBook } from "../library/catalog";
 
 const book: LibraryBook = {
@@ -44,6 +44,23 @@ describe("v1 navigation", () => {
 });
 
 describe("returning from a passage", () => {
+  it("keeps one review alive through a source passage and its related screens", () => {
+    const review = reviewRoute([book]);
+    const source = readerRoute(book, { highlightId: "n1" }, review);
+    const notebook = notebookRoute(book, review);
+    const related = readerRoute({ ...book, title: "Book B" }, undefined, source);
+    expect(backLabel(source.origin)).toBe("Back to review");
+    for (const route of [review, source, notebook, related, settingsRoute([book], source)]) {
+      expect(reviewBehind(route)).toBe(review);
+    }
+    expect(backFrom(source)).toBe(review);
+    expect(backFrom(backFrom(notebook))).toBe(review);
+    expect(backFrom(backFrom(related))).toBe(review);
+    expect(backFrom(review)).toBe(libraryRoute);
+    expect(reviewBehind(libraryRoute)).toBeUndefined();
+    expect(reviewBehind(readerRoute(book, undefined, homeRoute("search")))).toBeUndefined();
+  });
+
   it("returns to the search, including when visiting the notebook", () => {
     const search = homeRoute("search");
     const notebook = notebookRoute(book, search);

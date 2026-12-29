@@ -22,14 +22,14 @@ type WordsRoute = { name: "words"; books: readonly LibraryBook[]; view?: WordsVi
 type NotebookRoute = {
   name: "notebook"; book: LibraryBook; view?: NotebookView;
   /** Conflict review opens directly from the library. */
-  origin?: HomeRoute | WordsRoute | ReaderRoute;
+  origin?: HomeRoute | WordsRoute | ReaderRoute | ReviewRoute;
 };
 /** Where a book was opened from. A related note can lead from one book to another. */
-export type PassageOrigin = HomeRoute | NotebookRoute | WordsRoute | ReaderRoute;
+export type PassageOrigin = HomeRoute | NotebookRoute | WordsRoute | ReaderRoute | ReviewRoute;
 type ReaderRoute = { name: "reader"; book: LibraryBook; jumpTo?: JumpTo; origin?: PassageOrigin };
 type ReviewRoute = { name: "review"; books: readonly LibraryBook[] };
 type SettingsRoute = { name: "settings"; books: readonly LibraryBook[]; origin?: ReaderRoute };
-export type AppRoute = PassageOrigin | ReviewRoute | SettingsRoute;
+export type AppRoute = PassageOrigin | SettingsRoute;
 
 export function homeRoute(name: HomeTab): HomeRoute {
   return { name };
@@ -60,6 +60,12 @@ export function settingsRoute(books: readonly LibraryBook[], origin?: ReaderRout
 
 export function reviewRoute(books: readonly LibraryBook[]): ReviewRoute {
   return { name: "review", books };
+}
+
+/** A source can lead on to a related book, its notebook or settings. */
+export function reviewBehind(route: AppRoute): ReviewRoute | undefined {
+  if (route.name === "review") return route;
+  return "origin" in route && route.origin ? reviewBehind(route.origin) : undefined;
 }
 
 /** What the reader's back button says. */

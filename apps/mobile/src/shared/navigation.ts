@@ -4,7 +4,7 @@ import type { TextPlace } from "./bookText";
 
 /** Where to open a book: at a saved passage, a place, or a line of its text. */
 export type JumpTo =
-  | { highlightId: string; locator?: Locator; line?: undefined }
+  | { highlightId: string; locator?: Locator; sourceOnly?: boolean; line?: undefined }
   | { highlightId?: undefined; locator: Locator; line?: undefined }
   | { highlightId?: undefined; locator?: undefined; line: TextPlace };
 

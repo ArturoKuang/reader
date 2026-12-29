@@ -188,7 +188,7 @@ In **Wrap Up Chapter**, write what you remember and choose **Compare** to read y
 
 On the Mac, **Daily Review** shows the selected line if a note has no question or scenario. You can write a response or just think it through, then choose **Reveal note** to compare your recall with the saved note. If you start answering while **Another setting** is loading, the question stays put. For long answers, scroll or use Page Up, Page Down, Home, and End in the focused reading area. The grades and their next review intervals stay visible.
 
-On the phone, the Library review count includes due words saved on this device. A word with a source sentence appears with a blank to fill in. A note without a question uses the selected line as a prompt. **Reveal note** keeps your response next to the saved note. On small screens or with larger text the grades wrap into two rows.
+On the phone, the Library review count includes due words saved on this device. A word with a source sentence appears with a blank to fill in. A note without a question uses the selected line as a prompt. Choose **View source line** to read the passage without opening the saved answer. **Back to review** returns to your response, confidence choice or recovery step. **Reveal note** keeps your response next to the saved note. On small screens or with larger text the grades wrap into two rows.
 
 ### Keyboard
 

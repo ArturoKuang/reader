@@ -141,11 +141,10 @@ export function ReviewScreen({
   }
 
   function jumpToSource(item: DueReviewItem) {
+    Keyboard.dismiss();
     const anchor = item.note ?? item.word?.lookups[0];
     const locator = passageLocator(item.book.format, anchor?.page, anchor?.cfi);
-    const highlightId = item.note?.id;
-    if (highlightId && locator) onOpenSource(item.book, { highlightId, locator });
-    else if (highlightId) onOpenSource(item.book, { highlightId });
+    if (anchor?.id) onOpenSource(item.book, { highlightId: anchor.id, sourceOnly: true, ...(locator && { locator }) });
     else if (locator) onOpenSource(item.book, { locator });
     else onOpenSource(item.book);
   }

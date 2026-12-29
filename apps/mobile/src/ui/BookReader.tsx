@@ -746,7 +746,12 @@ export function BookReader({
       ? [...highlights, ...notes, ...words.flatMap((word) => word.lookups)].find((item) => item.id === target.highlightId) : undefined;
     const locator = (saved && passageLocator(book.format, saved.page, saved.cfi)) ?? target.locator;
     if (locator) gotoLocator(locator);
-    if (saved) openSaved(saved.id);
+    if (target.highlightId && target.sourceOnly) {
+      // Point out the line without giving away the answer. Keep Back in
+      // reach until the reader moves on or taps to hide the controls.
+      showChrome(true);
+      if (saved) send({ type: "glow", id: saved.id });
+    } else if (saved) openSaved(saved.id);
   }
 
   /** The line another device stopped at, in the text of the page or chapter it named. */

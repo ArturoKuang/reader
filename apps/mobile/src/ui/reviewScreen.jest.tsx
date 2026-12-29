@@ -87,7 +87,7 @@ describe("ReviewScreen", () => {
     await waitFor(() => expect(screen.getByText("The birds ________ in colour.")).toBeTruthy());
     expect(screen.queryByText(sentence)).toBeNull();
     await fireEvent.press(screen.getByText(/View source line/));
-    expect(open).toHaveBeenCalledWith(book, { locator: { format: "epub", cfi } });
+    expect(open).toHaveBeenCalledWith(book, { highlightId: "l_1", sourceOnly: true, locator: { format: "epub", cfi } });
     await fireEvent.changeText(screen.getByTestId("review-cloze-input"), "differ");
     await fireEvent.press(screen.getByTestId("review-check-word"));
     await waitFor(() => expect(screen.getByTestId("review-override-same")).toBeTruthy());
@@ -168,7 +168,7 @@ describe("ReviewScreen", () => {
     expect(screen.queryByText("A thought to remember")).toBeNull();
     if (question.trim()) expect(screen.queryByText(/A line in the book/)).toBeNull();
     await fireEvent.press(screen.getByText(/View source line/));
-    expect(open).toHaveBeenCalledWith(BOOK, { highlightId: "n2", locator: { format: "pdf", page: 3 } });
+    expect(open).toHaveBeenCalledWith(BOOK, { highlightId: "n2", sourceOnly: true, locator: { format: "pdf", page: 3 } });
     expect((await loadCardMap())[key]).toEqual(before);
   });
 });
