@@ -398,6 +398,7 @@ enum WebAnnotationScript {
           const card = document.createElement("button");
           card.type = "button";
           card.className = "reader-margin-note";
+          if (note.concealed) card.style.visibility = "hidden";
           card.dataset.id = note.id;
           card.dataset.ttsExclude = "true";
           card.setAttribute("aria-label", text);
@@ -507,7 +508,7 @@ enum WebAnnotationScript {
           mark.dataset.id = note.id;
           mark.dataset.ttsExclude = "true";
           mark.setAttribute("aria-label", "Open note");
-          mark.title = written(note).split("\n")[0];
+          if (!note.concealed) mark.title = written(note).split("\n")[0];
           anchor.after(mark);
         });
         layoutMarginCards();
@@ -1083,6 +1084,7 @@ extension WebDocumentContainerViewController {
                 "id": item.id, "quote": item.quote, "body": NoteText(item.body).words,
                 "prefix": place.prefix ?? "", "suffix": place.suffix ?? "", "ai": item.ai,
                 "dot": item.highlight == nil && HelpSize.of(item.quote) == .argument,
+                "concealed": session.learning.concealsMarginNote(item),
             ]
             object["spine"] = Self.section(of: item.cfi)
             return object

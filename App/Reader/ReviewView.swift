@@ -571,8 +571,21 @@ struct ReviewView: View {
     }
 }
 
-/// Scroll the text independently of the actions. Page keys leave one line of context.
 private struct ReviewPage<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        StudyScrollView {
+            VStack(alignment: .leading, spacing: 14) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 28).padding(.vertical, 14)
+        }
+    }
+}
+
+/// Scroll a comparison independently of its actions. Page keys leave one line of context.
+struct StudyScrollView<Content: View>: View {
+    var focusOnOpen = true
     @ViewBuilder let content: Content
     @State private var position = ScrollPosition(edge: .top)
     @State private var geometry: ScrollGeometry?
@@ -584,19 +597,18 @@ private struct ReviewPage<Content: View>: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) { content }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 28).padding(.vertical, 14)
-        }
+        ScrollView { content }
         .scrollBounceBehavior(.basedOnSize)
         .scrollPosition($position)
         .focusable(scrollable)
         .focused($reading)
         .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, current in
-            let initial = geometry == nil
             geometry = current
-            if initial && scrollable { reading = true }
+        }
+        .task(id: scrollable) {
+            guard scrollable, focusOnOpen else { return }
+            await Task.yield()
+            if !Task.isCancelled { reading = true }
         }
         .onKeyPress(keys: [.home, .end, .pageUp, .pageDown]) { press in
             guard reading, let visible = geometry?.visibleRect else { return .ignored }

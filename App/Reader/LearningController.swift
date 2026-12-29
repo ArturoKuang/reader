@@ -81,9 +81,17 @@ final class LearningController: ObservableObject {
     @Published var studyMode: StudyMode = .honestCheck
 
     // Moment 1: Re-entry
-    @Published var reentryVisible = false
+    @Published var reentryVisible = false {
+        didSet {
+            if reentryNote != nil, oldValue != reentryVisible { session?.publishAnnotationsChanged() }
+        }
+    }
     @Published var reentryStep: ReentryStep = .offer
-    @Published var reentryNote: NoteEntry?
+    @Published var reentryNote: NoteEntry? {
+        didSet {
+            if reentryVisible, oldValue?.id != reentryNote?.id { session?.publishAnnotationsChanged() }
+        }
+    }
     @Published var reentryEchoes: [CrossBookNote] = []
     @Published var reentryCrossExpanded = false
     @Published var reentryRecallDraft = ""
@@ -278,18 +286,39 @@ final class LearningController: ObservableObject {
 
     // MARK: - Moment 1: Re-entry
 
-    var reentryDaysAway: Int {
-        let now = AppEnvironment.current.clock.now().timeIntervalSince1970
-        return state.reentry.daysAway(now: now) ?? 1
+    /// Reserve the margin for the answer without showing it during recall.
+    func concealsMarginNote(_ item: Annotation) -> Bool {
+        guard reentryVisible, let reentryNote else { return false }
+        return item.note?.id == reentryNote.id
+    }
+
+    var reentryHeading: String {
+        let fallback = "Pick up where you left off"
+        guard let closed = state.reentry.lastClosedAt else { return fallback }
+        let elapsed = AppEnvironment.current.clock.now().timeIntervalSince1970 - closed
+        guard elapsed.isFinite, elapsed >= 3_600 else { return fallback }
+        if elapsed < FSRSScheduler.daySeconds {
+            let hours = Int(elapsed / 3_600)
+            return "Back after \(hours) \(hours == 1 ? "hour" : "hours")"
+        }
+        guard let days = Int(exactly: floor(elapsed / FSRSScheduler.daySeconds)) else { return fallback }
+        return "Back after \(days) \(days == 1 ? "day" : "days")"
     }
 
     func showReentryCue(force: Bool = true) {
         guard let session else { return }
+        cancelPreRead()
         refreshCrossBookNotes()
         let candidates = session.notes.filter {
             !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.scope != "synthesis"
         }
-        reentryNote = candidates.last(where: { $0.page == session.page }) ?? candidates.last
+        // A newly written note can be appended in memory, then reordered on disk.
+        // Prefer the current page and use the edit time within that set.
+        reentryNote = candidates.max { left, right in
+            let here = left.page == session.page
+            if here != (right.page == session.page) { return !here }
+            return (left.updated ?? left.created ?? "") < (right.updated ?? right.created ?? "")
+        }
         let contextText = [reentryNote?.quote, reentryNote?.body, session.sectionTitle]
             .compactMap { $0 }
             .joined(separator: " ")
@@ -305,6 +334,7 @@ final class LearningController: ObservableObject {
     }
 
     func dismissReentry() {
+        cancelPreRead()
         reentryVisible = false
         reentryStep = .offer
         state.reentry.lastDismissedAt = AppEnvironment.current.clock.now().timeIntervalSince1970
@@ -312,10 +342,28 @@ final class LearningController: ObservableObject {
     }
 
     func startReentryRecall() {
+        guard let note = reentryNote else { return }
+        // Older packages have just one unkeyed recall. Associate it with the
+        // first note the reader resumes, without showing it on every page.
+        if !state.reentry.recallDraft.isEmpty, !state.drafts.keys.contains(where: { $0.hasPrefix("reentry:") }) {
+            updateReentryRecall(state.reentry.recallDraft)
+        }
+        reentryRecallDraft = state.drafts["reentry:\(note.id)"]?.body ?? ""
         reentryStep = .recall
     }
 
     func updateReentryRecall(_ text: String) {
+        guard let note = reentryNote else { return }
+        let key = "reentry:\(note.id)"
+        if text.isEmpty {
+            state.drafts.removeValue(forKey: key)
+        } else {
+            state.drafts[key] = UnfinishedDraft(
+                id: key, kind: .review, quote: note.quote, body: text,
+                page: note.page, cfi: note.cfi, section: note.section, noteID: note.id,
+                updatedAt: AppEnvironment.current.clock.now().timeIntervalSince1970
+            )
+        }
         reentryRecallDraft = text
         state.reentry.recallDraft = text
         saveState()
@@ -346,10 +394,19 @@ final class LearningController: ObservableObject {
         openHonestCheck(focus: focus, noteID: note?.id, initialDraft: recalled.isEmpty ? nil : recalled)
     }
 
+    private func cancelPreRead() {
+        preReadTask?.cancel()
+        preReadTask = nil
+        reentryPreReadLoading = false
+    }
+
     func startReentryGuess() {
         guard let session else { return }
+        cancelPreRead()
         reentryStep = .guess
         reentryPreReadOffline = false
+        // A dismissed draft still belongs to the question the reader saw.
+        if !reentryGuessDraft.isEmpty, !preReadQuestion.isEmpty { return }
         let fallback = "Before reading further in \(session.sectionTitle.isEmpty ? "this section" : session.sectionTitle), what claim or mechanism do you expect next?"
         preReadQuestion = fallback
         guard let bookText = session.bookText else { return }
@@ -365,7 +422,6 @@ final class LearningController: ObservableObject {
         let env = AppEnvironment.current
         let bookPath = session.bookURL.path
         let section = session.sectionTitle.isEmpty ? nil : session.sectionTitle
-        preReadTask?.cancel()
         preReadTask = Task.detached(priority: .userInitiated) { [weak self] in
             let router = AIRouter(
                 settings: settings,
@@ -388,13 +444,15 @@ final class LearningController: ObservableObject {
                     fs: env.fs
                 )
                 await MainActor.run {
-                    self?.preReadQuestion = result.question
-                    self?.reentryPreReadLoading = false
+                    guard !Task.isCancelled, let self else { return }
+                    self.reentryPreReadLoading = false
+                    if self.reentryGuessDraft.isEmpty { self.preReadQuestion = result.question }
                 }
             } catch {
                 await MainActor.run {
-                    self?.reentryPreReadOffline = true
-                    self?.reentryPreReadLoading = false
+                    guard !Task.isCancelled, let self else { return }
+                    self.reentryPreReadOffline = true
+                    self.reentryPreReadLoading = false
                 }
             }
         }
@@ -404,6 +462,7 @@ final class LearningController: ObservableObject {
         guard let session else { return }
         let text = reentryGuessDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        cancelPreRead()
         state.reentry.travelingGuess = TravelingGuess(
             id: IDs.make("g"),
             question: preReadQuestion,

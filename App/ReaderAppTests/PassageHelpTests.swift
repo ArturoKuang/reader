@@ -260,6 +260,118 @@ final class PassageHelpTests: XCTestCase {
         }
     }
 
+    func testReentryResumesOnlyTheRecallForTheSelectedNote() throws {
+        let (session, _, pane) = try open("pdf-text-10p", named: "reentry-recall")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        for (page, first, last) in [(3, "brown", "fox"), (5, "harbor", "beacon")] {
+            _ = try select(from: first, to: last, page: page, in: pdf)
+            let focus = try XCTUnwrap(session.selection)
+            session.addNote(to: focus, body: "About the \(focus.text)", ai: false, provider: nil)
+        }
+        let learning = session.learning
+        func openRecall(page: Int) {
+            session.page = page
+            learning.showReentryCue()
+            learning.startReentryRecall()
+            XCTAssertEqual(learning.reentryNote?.page, page)
+        }
+        learning.state.reentry.recallDraft = "From an earlier version"
+        learning.saveState()
+        learning.loadState()
+        openRecall(page: 3)
+        XCTAssertEqual(learning.reentryRecallDraft, "From an earlier version")
+        learning.updateReentryRecall("The first fox.")
+        learning.dismissReentry()
+        openRecall(page: 5)
+        XCTAssertEqual(learning.reentryRecallDraft, "")
+        learning.updateReentryRecall("The beacon blinked.")
+        learning.dismissReentry()
+        learning.loadState()
+        openRecall(page: 3)
+        XCTAssertEqual(learning.reentryRecallDraft, "The first fox.")
+        learning.updateReentryRecall("")
+        learning.dismissReentry()
+        learning.loadState()
+        openRecall(page: 5)
+        XCTAssertEqual(learning.reentryRecallDraft, "The beacon blinked.")
+    }
+
+    func testReentryKeepsTheQuestionThatTheReaderBeganAnswering() throws {
+        let env = AppEnvironment.current
+        let fake = try XCTUnwrap(env.fakeHTTPTransport)
+        _ = try env.secrets.update(account: "openai", secret: "fake-openai-key")
+        var settings = env.settings.load()
+        settings.defaultProvider = .openai
+        env.settings.save(settings)
+        let (session, _, _) = try open("pdf-text-10p", named: "reentry-question")
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 10) { session.bookText != nil })
+        let learning = session.learning
+        learning.showReentryCue()
+        fake.reset()
+        fake.enqueueOpenAI(text: #"{"question":"Which animal appears?"}"#)
+        learning.startReentryGuess()
+        XCTAssertTrue(learning.reentryPreReadLoading)
+        let initial = learning.preReadQuestion
+        learning.reentryGuessDraft = "There will be a chase."
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { !learning.reentryPreReadLoading })
+        XCTAssertEqual(learning.preReadQuestion, initial)
+        XCTAssertEqual(learning.reentryGuessDraft, "There will be a chase.")
+        learning.commitTravelingGuess()
+        XCTAssertEqual(learning.state.reentry.travelingGuess?.question, initial)
+        learning.dismissTravelingGuess()
+
+        learning.showReentryCue()
+        fake.enqueueOpenAI(text: #"{"question":"How does the fox move?"}"#)
+        learning.startReentryGuess()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 5) { !learning.reentryPreReadLoading })
+        XCTAssertEqual(learning.preReadQuestion, "How does the fox move?")
+        learning.dismissReentry()
+
+        learning.showReentryCue()
+        fake.enqueueOpenAI(text: #"{"question":"Dismissed"}"#)
+        learning.startReentryGuess()
+        let pending = try XCTUnwrap(learning.preReadTask)
+        learning.dismissReentry()
+        XCTAssertTrue(pending.isCancelled)
+        XCTAssertFalse(learning.reentryPreReadLoading)
+        AppTestHarness.drainRunLoop(cycles: 5)
+        XCTAssertNotEqual(learning.preReadQuestion, "Dismissed")
+    }
+
+    func testReentryEditorsAcceptTypingOnlyAfterChoosingRecallOrGuess() throws {
+        let (session, controller, pane) = try open("pdf-text-10p", named: "reentry-input")
+        let pdf = try XCTUnwrap(pane as? PDFContainerViewController)
+        _ = try select(from: "brown", to: "fox", page: 3, in: pdf)
+        let focus = try XCTUnwrap(session.selection)
+        session.addNote(to: focus, body: "The animal is a fox.", ai: false, provider: nil)
+        let window = try XCTUnwrap(controller.window)
+        let learning = session.learning
+        func editor() -> String? {
+            (window.firstResponder as? NSTextView)?.accessibilityIdentifier()
+        }
+        learning.showReentryCue()
+        AppTestHarness.drainRunLoop(cycles: 6)
+        XCTAssertNotEqual(editor(), AccessibilityID.reentryRecallInput.rawValue)
+        learning.startReentryRecall()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { editor() == AccessibilityID.reentryRecallInput.rawValue })
+        _ = E2EInputActions.insertText("A brown")
+        AppTestHarness.drainRunLoop()
+        _ = E2EInputActions.insertText(" fox")
+        AppTestHarness.drainRunLoop()
+        XCTAssertEqual(learning.reentryRecallDraft, "A brown fox")
+        XCTAssertEqual(learning.state.reentry.recallDraft, "A brown fox")
+        learning.dismissReentry()
+        AppTestHarness.drainRunLoop(cycles: 6)
+        learning.showReentryCue()
+        learning.startReentryGuess()
+        XCTAssertTrue(AppTestHarness.waitUntil(timeout: 2) { editor() == AccessibilityID.reentryGuessInput.rawValue })
+        _ = E2EInputActions.insertText("It jumps.")
+        AppTestHarness.drainRunLoop()
+        XCTAssertEqual(learning.reentryGuessDraft, "It jumps.")
+        XCTAssertEqual(learning.reentryRecallDraft, "A brown fox")
+        try staged?.hashGuard.verify()
+    }
+
     func testChapterConnectionReceivesKeyboardInputOnEntry() throws {
         let (session, wc, pane) = try open("pdf-text-10p", named: "help-connect")
         let pdf = try XCTUnwrap(pane as? PDFContainerViewController)

@@ -9,6 +9,13 @@ Use the isolated launch and cleanup instructions in the verification skill. Star
 - Type a connection. Use `chapter-wrap-second-note` to change the second note, write something different and change back. Each pair should show its own draft. Save one with `chapter-wrap-save-synthesis-button` and ⌘S. Compare both excerpts on screen with the two IDs in `notes.md` and `synthesisLinks` in `learning.json`.
 - Reopen Wrap Up Chapter in the same window and again after relaunch. Check the unfinished pair returns. With only one note and no other books, check that no single-source connection can be saved.
 
+## Returning to a book
+
+- Use **Study → Show Re-entry Cue** in the test host. Automatic tips are off. With two notes on the same page, check that the more recently edited note disappears from the margin. The other note and the text column should stay put.
+- Choose **Recall my note** and type directly into `reentry-recall-input`. Check the starting question or passage against the selected note. Choose **Show my note**. Compare each column with the original text. On a long comparison, use End, Home and Page Down to check that the text scrolls and the actions stay visible.
+- Choose **Go to line**. Check that the cue closes, both margin notes return and the source is in view. Save and reopen the scratch book. Confirm the draft is attached to the same note ID in the drafts of `learning.json`. Repeat with another note and verify that the responses stay separate. Try **In my words** to check that the typed response reaches Check My Words.
+- Choose **Guess, then read**. Type immediately and click **Hold my guess**. Compare the saved question and answer in the traveling guess with the first prompt and your text. Use **Put away** to remove it. Verify book hashes after saving.
+
 ## Daily Review
 
 - Open **Study → Daily Review…** with `$RV menu Study "Daily Review…"`. With nothing due, look for "Nothing else due today". Use a test fixture with due cards to exercise the rest of the flow.
